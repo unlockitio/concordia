@@ -158,6 +158,9 @@ agent_log_summary() {
 }
 
 run_step() {
+  # Retired entry points refuse before anything is prepared or submitted, so a
+  # retired step cannot create a build root, a marker or a log.
+  case "$1" in 6) echo 'Step 6 was split into independent optional rounds; use opt-step 2, 3, 4 or 5. Nothing was run.' >&2; return 2 ;; esac
   # Raw logs live under the gitignored build root, never in the repository.
   if [ -z "$RAW_DIR" ]; then
     babycdf_build_root "$HERE/.." || return 2
@@ -182,7 +185,6 @@ run_step() {
          SCRIPT=milestoneVoteHandoff
        fi ;;
     5) NUMBER=5; INPUT="$STATE/step-4.json"; SCRIPT=couponAllocate ;;
-    6) echo 'Step 6 was split into independent optional rounds; use opt-step 2, 3, 4 or 5. Nothing was run.' >&2; return 2 ;;
     *) echo 'Steps 2-5 are implemented; pass a step number in that range.' >&2; return 2 ;;
   esac
   echo "EXPERIMENTAL step $NUMBER: host submits as synthetic opener/voters, not agent user." >&2
