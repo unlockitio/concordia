@@ -2,6 +2,7 @@ package org.concordia.babycdf;
 
 import com.daml.ledger.api.v2.EventOuterClass;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.*;
@@ -21,8 +22,10 @@ class ReviewCancellationTest {
         try{assertThrows(java.io.InterruptedIOException.class,()->cache.get("c".repeat(64),()->{evaluations.incrementAndGet();Thread.currentThread().interrupt();return new RuleVerdictCache.Entry(new RuleVerdict.Output(RuleVerdict.failure("synthetic"),""),"model");}));assertTrue(Thread.currentThread().isInterrupted());}finally{Thread.interrupted();}
         var hit=cache.get("c".repeat(64),()->{evaluations.incrementAndGet();return new RuleVerdictCache.Entry(new RuleVerdict.Output(RuleVerdict.failure("synthetic"),""),"model");});assertFalse(hit.cached());assertEquals(2,evaluations.get());
     }
-    @Test void canceledDiskEvaluationCannotPersistEntry()throws Exception {
-        var root=java.nio.file.Path.of("cancel-cache-"+java.util.UUID.randomUUID()).toAbsolutePath();var cache=new RuleVerdictCache(root);var evaluations=new AtomicInteger();
+    // RuleVerdictCache accepts any owner-private directory, so the cache root is a
+    // managed temporary directory rather than a leftover one in the project directory.
+    @Test void canceledDiskEvaluationCannotPersistEntry(@TempDir java.nio.file.Path root)throws Exception {
+        var cache=new RuleVerdictCache(root);var evaluations=new AtomicInteger();
         try{assertThrows(java.io.InterruptedIOException.class,()->cache.get("d".repeat(64),()->{evaluations.incrementAndGet();Thread.currentThread().interrupt();return new RuleVerdictCache.Entry(new RuleVerdict.Output(RuleVerdict.failure("synthetic"),""),"model");}));assertTrue(Thread.currentThread().isInterrupted());}finally{Thread.interrupted();}
         var hit=cache.get("d".repeat(64),()->{evaluations.incrementAndGet();return new RuleVerdictCache.Entry(new RuleVerdict.Output(RuleVerdict.failure("synthetic"),""),"model");});assertFalse(hit.cached());assertEquals(2,evaluations.get());if(java.nio.file.Files.exists(root))try(var files=java.nio.file.Files.list(root)){assertFalse(files.anyMatch(p->p.getFileName().toString().endsWith(".json")));}
     }

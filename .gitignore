@@ -7,6 +7,12 @@
 !cap-auctions/tests/lib/*.dar
 .daml-script-cache/
 
+# Local scratch build / evidence directories, at any depth
+.build/
+
+# Python bytecode cache, at any depth
+__pycache__/
+
 # Editor / IDE
 .vscode/settings.json
 .idea/

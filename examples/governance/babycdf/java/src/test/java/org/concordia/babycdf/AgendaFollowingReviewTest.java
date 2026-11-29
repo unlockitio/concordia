@@ -1,6 +1,10 @@
 package org.concordia.babycdf;
-import org.junit.jupiter.api.Test;import com.daml.ledger.api.v2.*;import java.util.*;import java.time.*;import static org.junit.jupiter.api.Assertions.*;import static org.concordia.babycdf.SourceCatalogueCodec.*;
+import org.junit.jupiter.api.AfterEach;import org.junit.jupiter.api.Test;import com.daml.ledger.api.v2.*;import java.util.*;import java.time.*;import static org.junit.jupiter.api.Assertions.*;import static org.concordia.babycdf.SourceCatalogueCodec.*;
 class AgendaFollowingReviewTest {
+ // The production state file must sit directly in the project directory, so the
+ // test writes there and removes its own file instead of leaving it behind.
+ private java.nio.file.Path stateFile;
+ @AfterEach void removeStateFile()throws Exception {if(stateFile!=null)java.nio.file.Files.deleteIfExists(stateFile);}
  @Test void samePendingSnapshotReevaluatesRuleWithoutRefetchAndIdleNoFallback()throws Exception {
   String content="hello immutable evidence\n",blob=EvidenceBundle.blob(content),head="a".repeat(40);var calls=new java.util.concurrent.atomic.AtomicInteger();
   Advisory.Api api=path->{calls.incrementAndGet();return Advisory.JSON.readTree(path.contains("trees")?"{\"truncated\":false,\"tree\":[{\"path\":\"proposals/concordia-new.md\",\"type\":\"blob\",\"sha\":\""+blob+"\"}]}":"{\"encoding\":\"base64\",\"content\":\""+Base64.getEncoder().encodeToString(content.getBytes())+"\"}");};
@@ -19,7 +23,7 @@ class AgendaFollowingReviewTest {
   try(var deadline=new ReviewDeadline(clock::get)){clock.set(java.time.Duration.ofSeconds(59).toNanos());assertEquals(LlmClient.Failure.TIMEOUT,assertInstanceOf(LlmClient.Failed.class,client.assess("evidence")).reason());assertTrue(canceled.get());}
  }
  @Test void allRoundOutputDeduplicatesInMemoryAndAfterRestart()throws Exception {
-  var path=java.nio.file.Path.of("multi-round-review-test-"+java.util.UUID.randomUUID()+".json");
+  var path=stateFile=java.nio.file.Path.of("multi-round-review-test-"+java.util.UUID.randomUUID()+".json");
   var result=Advisory.JSON.createObjectNode().put("status","evaluated");var rows=result.putArray("reviews");for(int i=0;i<3;i++)rows.addObject().put("round_id","round-"+i).put("evidence_identity","evidence-"+i).put("rule_version_evaluated",1);
   var calls=new java.util.concurrent.atomic.AtomicInteger();var output=new IntegratedReviewOutput(path);
   assertTrue(output.publish(result,r->calls.incrementAndGet()));assertFalse(output.publish(result,r->calls.incrementAndGet()));assertFalse(new IntegratedReviewOutput(path).publish(result,r->calls.incrementAndGet()));
