@@ -1370,3 +1370,29 @@ Steps 3 and 4 print a compact informational catalogue summary, not raw container
 Both unauthenticated demo APIs are published on host loopback only: gRPC `127.0.0.1:${LEDGER_PORT:-41000}` and HTTP JSON `http://127.0.0.1:${LEDGER_HTTP_PORT:-41001}`. Never expose these mappings on 0.0.0.0 or a public interface. `up` validates distinct ports in 1024–65535 and probes both loopback binds before starting. A busy port requires an explicit override. The pinned Canton config already listens on container 0.0.0.0:7575; host loopback publication is the security boundary. Applying the new mapping requires recreating Canton at the next user-authorized down/up; no running stack was changed.
 
 Use `BABYCDF_HTTP_VIA=host ./ledger.sh http contracts` or `BABYCDF_HTTP_VIA=host ./ledger.sh rule` for host curl without container exec; exec remains the compatibility default. The read-only allowlists apply equally. Rule output shows the ledger reference, not nonexistent embedded clauses. See `demo/postman/grpc-requests.md` (from repo example root) / `postman/grpc-requests.md` (from demo) for Postman HTTP collection import, gRPC reflection, request bodies, curl and pinned grpcurl client commands. This supersedes older text describing HTTP as unpublished.
+
+## PROPOSED delegated GitHub vote routing (NOT IMPLEMENTED)
+
+### What this is
+
+Stage-1 specification of a **proposed** path, for reading alongside [the BabyCDF README](../README.md) and [INTAKE.md](INTAKE.md). It is **not implemented**. No Daml, Java, DAR, runtime, compose or configuration change accompanies it, no step in this document behaves differently because this section exists, and nothing here is offline-validated or live-accepted. Every current-behaviour statement earlier in this document stays authoritative for the code as it stands today.
+
+### What does not change
+
+The demos remain **synthetic**. The synthetic parties, the host scripts that submit as the synthetic opener and voters, and the scripted synthetic YES votes all stay exactly as documented above.
+
+**No actor votes automatically.** That holds for every actor, in the current demo and in this proposal. The explicit demo scripts are synthetic and still cast synthetic YES votes when no GitHub votes exist; that is scripted casting by an explicit operator command, not automatic voting. This section does not claim synthetic casting is absent anywhere, and it does not introduce auto-voting.
+
+Also unchanged: `all` still finishes at step 2, steps 3, 4 and 5 stay explicit operator commands, the agents still never publish, and the existing eligibility, `caster == owner`, ballot-binding, quorum and majority rules are untouched. A proposed authorization unanimously consented to by seven members (five permanent, two alternates) would authorize only this delegated path; it grants the alternates no extraordinary ballot votes and changes no primary ballot or quorum rule.
+
+### Proposed routing for steps 3, 4 and 5
+
+Steps 3, 4 and 5 would route on **the existence of GitHub votes for the subject**, not on the existence of a topic. Topic existence is not the signal.
+
+- **GitHub votes exist for the subject.** Those votes are taken through the delegated path **only**. There is no synthetic cast and no fallback cast for that subject. If the delegated path fails, the step **fails closed**; it never substitutes a synthetic vote to keep going.
+- **No GitHub votes exist for the subject.** Existing logic is unchanged, including the current scripted synthetic YES votes described earlier in this document.
+- **A GitHub non-voter is absent.** No abstention record is created for it. The minimum requirement is exactly one vote for each *participating* handle; anything else fails closed and registers nothing.
+
+**Step 5 is unchanged and allocates.** Step 5 allocates a sandbox Development Fund coupon citing the approval step 4 actually produced, and refuses when step 4 produced none. Step 5 **does not cast votes**, under current behaviour or under this proposal, and nothing in this section should be read as giving it a casting role.
+
+Each vote recorded through the proposed path would carry durable, verifiable GitHub evidence that survives round close and deletion of the authorization; see [INTAKE.md](INTAKE.md) for run identity, cleanup and evidence durability.

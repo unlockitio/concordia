@@ -91,6 +91,30 @@ polling run; it never automatically enables rejected-command retry. Explicit
 there is no network content fallback. Package changes require rebuilt/uploaded
 DARs before use. The read-only reviewer identity is never a write gateway.
 
+## PROPOSED delegated GitHub vote intake: run identity and lifecycle (NOT IMPLEMENTED)
+
+Stage-1 specification of a **proposed** path. It is **not implemented**: no Java, Daml, DAR, packaging, runtime or configuration change accompanies it, and no current intake behaviour documented in this file changes because this section exists. Current-behaviour statements elsewhere in this file remain authoritative for the code as it stands.
+
+**Subjects processed.** All proposals and milestones that have **already been voted on GitHub** are processed by this run. There is no allowlist, and no curated subject list gates them. The existing pinned `proposal-184` / `milestone-540` keys and the pinned demo `proposalSubject` blob describe the current static demo; they do not constrain this proposed path.
+
+**Intake execution identity.** The intake execution ID is **distinct** from `AgendaExecution`. They are separate identifiers and must not be conflated or reused for one another.
+
+**Interruption and resumption.** An interrupted execution **resumes under the same intake run ID and the same authorization**. Resumption is not a new run and requires no new authorization. Only a genuinely new run requires a new authorization. This follows the existing journal discipline: resumption preserves run and command identity rather than minting fresh identity to work around an interruption.
+
+**End-of-run cleanup.** At the end of an intake run the opener deletes the authorization. A failed cleanup is **reported and recoverable**, and it **never** permits a new run to start. A failed cleanup is not auto-ignored and not silently retried into success: the authorization is either deleted or the failure is visible and blocking for new runs. No withdrawal of a voter's acceptance exists; cleanup is deletion by the opener, not withdrawal.
+
+## PROPOSED durable vote evidence (NOT IMPLEMENTED)
+
+Also **proposed and not implemented**.
+
+Each recorded vote carries durable, verifiable GitHub evidence: the GitHub URL or comment reference, or the Git vote ID, plus the SHA where a SHA applies to that subject. That evidence is **verifiable after the fact**, not a transient in-memory detail of the run that produced it.
+
+**Evidence outlives cleanup.** Recorded vote evidence survives both round close and authorization deletion. Deleting the authorization at end of run removes the authority to cast further votes; it does not remove or invalidate the evidence already recorded for votes that were cast. No withdrawal records are invented to represent cleanup, and cleanup is never represented as retracting a recorded vote.
+
+**Absence.** A GitHub non-voter is **absent**. No abstention record is created for it, and absence is never upgraded into an abstention to make a tally look complete.
+
+**Fail-closed registration.** Inputs are assumed unambiguous. The minimum requirement is exactly one vote for each **participating** handle; anything else fails closed and registers nothing. Handles that did not vote remain absent.
+
 ## Journal states and bounded recovery
 
 Before RPC, exact protobuf command bytes are exclusively persisted to

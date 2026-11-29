@@ -109,3 +109,48 @@ Reviewer is the sole read-only evidence agent. One ledger rule read and one evid
 Both unauthenticated demo APIs are published on host loopback only: gRPC `127.0.0.1:${LEDGER_PORT:-41000}` and HTTP JSON `http://127.0.0.1:${LEDGER_HTTP_PORT:-41001}`. Never expose these mappings on 0.0.0.0 or a public interface. `up` validates distinct ports in 1024–65535 and probes both loopback binds before starting. A busy port requires an explicit override. The pinned Canton config already listens on container 0.0.0.0:7575; host loopback publication is the security boundary. Applying the new mapping requires recreating Canton at the next user-authorized down/up; no running stack was changed.
 
 Use `BABYCDF_HTTP_VIA=host ./ledger.sh http contracts` or `BABYCDF_HTTP_VIA=host ./ledger.sh rule` for host curl without container exec; exec remains the compatibility default. The read-only allowlists apply equally. Rule output shows the ledger reference, not nonexistent embedded clauses. See `demo/postman/grpc-requests.md` (from repo example root) / `postman/grpc-requests.md` (from demo) for Postman HTTP collection import, gRPC reflection, request bodies, curl and pinned grpcurl client commands. This supersedes older text describing HTTP as unpublished.
+
+## PROPOSED delegated GitHub votes (NOT IMPLEMENTED)
+
+Everything in this section is a Stage-1 specification of a **proposed** path. It is **not implemented**: nothing here is built, wired, packaged or acceptance-tested, and no Daml, Java, DAR, runtime or configuration change accompanies it. No current behaviour described elsewhere in this README, in [demo/DEMO.md](demo/DEMO.md) or in [demo/INTAKE.md](demo/INTAKE.md) is changed by this section existing. Where this section and a current-behaviour statement appear to disagree, the current-behaviour statement is authoritative for the code as it stands today.
+
+**Current (implemented).** The existing Java APIs act only as the demo opener, or under the configured party's own name. They never act as another party without that party's own ledger authorization. The proposed path does not relax that and introduces no impersonation.
+
+**Proposed (not implemented) authorization.** A new authorization record consented to unanimously by seven voters: five permanent members and two alternates. Each voter accepts on its own party, following the existing propose/accept pattern. Unanimity means all seven; there is no partial-consent variant.
+
+**Proposed authorization is not voting eligibility.** The seven-member authorization electorate exists only to consent to this delegated-vote path. It gives the two alternates no extraordinary ballot votes, and it changes no existing primary ballot, eligibility, quorum or majority rule. Nothing in this section derives a ballot count from the authorization count, and nothing here may be read as doing so.
+
+**Proposed record shape.** Seven individual authorizations, each signed by the opener and by that one voter, plus one active execution authorization that validates all seven. Every recorded delegated vote requires all seven individual authorizations *and* the active execution authorization; an individual authorization alone can never cast. Casting would reuse the existing `CastAgendaVote` choice with the caster fixed to the authorized voter, preserving `caster == owner`, electorate eligibility and ballot binding exactly as they are today.
+
+**No acceptance withdrawal.** The design contains no withdrawal of an acceptance. No withdrawal choice, flag or compensating record is specified or implied.
+
+**Proposed configuration.** The party-to-handle mapping is swappable configuration with no hardcoded party or handle names. Validation requires seven distinct parties and seven distinct handles, with each party in the electorate. The authorization binds the digest of that configuration.
+
+**Proposed routing.** Where GitHub votes are present for a subject, the delegated path is the only source of those votes: there is no synthetic or fallback cast if the delegated path fails, and a delegated failure fails closed rather than substituting a synthetic vote. Where no GitHub votes exist, existing logic is unchanged. A GitHub non-voter is **absent**; no abstention record is created for it.
+
+**Proposed inputs.** Inputs are assumed unambiguous. The minimal requirement is exactly one vote for each *participating* handle; anything else fails closed and registers nothing. Handles that did not vote remain absent and are not coerced into abstentions or forced votes.
+
+### Proposed acceptance-criteria trace (D1-D12)
+
+Bounded trace of the twelve fixed decisions to where each is specified. It is a traceability aid for this proposal, not a statement that any row is implemented.
+
+| ID | Fixed decision | Specified in |
+| --- | --- | --- |
+| D1 | Existing Java APIs act only as demo opener or the configured party's own name; never act as another party without that party's ledger authorization | this section, "Current (implemented)" |
+| D2 | New authorization is unanimous across seven voters, five permanent and two alternates, each accepting its own party via the propose/accept pattern | this section, "Proposed (not implemented) authorization" |
+| D3 | Seven individual authorizations (opener + voter signed) plus one active execution authorization validating all seven; all mandatory per record; individual alone cannot cast; reuses `CastAgendaVote` with caster fixed to the authorized voter, keeping `caster == owner`, eligibility and ballot binding; grants alternates no extraordinary ballot votes and changes no primary rule | this section, "Proposed record shape" and "Proposed authorization is not voting eligibility" |
+| D4 | Proposals/milestones already voted on GitHub are processed by this intake run with no allowlist; the intake execution ID is distinct from `AgendaExecution`; an interrupted execution resumes under the same intake run ID and same authorization, and only a genuinely new run requires new authorization | [demo/INTAKE.md](demo/INTAKE.md), "PROPOSED delegated GitHub vote intake: run identity and lifecycle (NOT IMPLEMENTED)" |
+| D5 | At the end of an intake run the opener deletes the authorization; a failed cleanup is reported and recoverable and never permits a new run; recorded vote evidence outlives cleanup | [demo/INTAKE.md](demo/INTAKE.md), same section, and "PROPOSED durable vote evidence (NOT IMPLEMENTED)" |
+| D6 | No acceptance withdrawal exists in the design | this section, "No acceptance withdrawal" |
+| D7 | Swappable party-to-handle configuration with no hardcoded names; validates seven distinct parties and seven distinct handles, each party in the electorate; the authorization binds the configuration digest | this section, "Proposed configuration" |
+| D8 | Each recorded vote carries durable, verifiable GitHub evidence (URL/comment or Git vote ID, plus SHA where applicable) that survives round close and authorization deletion | [demo/INTAKE.md](demo/INTAKE.md), "PROPOSED durable vote evidence (NOT IMPLEMENTED)" |
+| D9 | A GitHub non-voter is absent, with no abstention record | this section, "Proposed routing"; [demo/DEMO.md](demo/DEMO.md), "PROPOSED delegated GitHub vote routing (NOT IMPLEMENTED)" |
+| D10 | Inputs assumed unambiguous; minimum is exactly one vote per participating handle, else fail closed and register nothing | this section, "Proposed inputs" |
+| D11 | GitHub votes present means delegated only, never synthetic or fallback if delegated fails; with no votes, existing logic is unchanged | this section, "Proposed routing"; [demo/DEMO.md](demo/DEMO.md), same section |
+| D12 | Demos stay synthetic, with no automatic votes by any actor; steps 3-5 would route on the existence of GitHub votes, not the existence of a topic; step 5 allocates and does not cast | [demo/DEMO.md](demo/DEMO.md), "PROPOSED delegated GitHub vote routing (NOT IMPLEMENTED)" |
+
+### Pre-existing documentation discrepancy (observation only)
+
+This README states above that every round accounts for exactly five primary ballots, while [demo/DEMO.md](demo/DEMO.md) "Attendance, quorum and majority" describes a quorum of at least three of the seven present with four absent ledger ballots. The current Daml sources agree with this README: in `impl/daml/Cap/Examples/BabyCdf/RuleVote.daml`, `eligible permanent alternates = permanent`, the proposal's `members` is that eligible set, and `InviteBallots` creates one ballot per member of it, so ballots and quorum operate over the five permanent members and the two alternates receive no ballots. The "three of the seven present" wording in DEMO.md is therefore **pre-existing stale narration**, recorded here as an observation.
+
+This proposal does not change it. No ballot, eligibility, quorum or majority rule is modified, and correcting that narration belongs to whoever owns that demo text, not to this Stage-1 specification.
