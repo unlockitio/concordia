@@ -110,9 +110,39 @@ Both unauthenticated demo APIs are published on host loopback only: gRPC `127.0.
 
 Use `BABYCDF_HTTP_VIA=host ./ledger.sh http contracts` or `BABYCDF_HTTP_VIA=host ./ledger.sh rule` for host curl without container exec; exec remains the compatibility default. The read-only allowlists apply equally. Rule output shows the ledger reference, not nonexistent embedded clauses. See `demo/postman/grpc-requests.md` (from repo example root) / `postman/grpc-requests.md` (from demo) for Postman HTTP collection import, gRPC reflection, request bodies, curl and pinned grpcurl client commands. This supersedes older text describing HTTP as unpublished.
 
-## PROPOSED delegated GitHub votes (NOT IMPLEMENTED)
+## Delegated GitHub vote preparation status
 
-Everything in this section is a Stage-1 specification of a **proposed** path. It is **not implemented**: nothing here is built, wired, packaged or acceptance-tested, and no Daml, Java, DAR, runtime or configuration change accompanies it. No current behaviour described elsewhere in this README, in [demo/DEMO.md](demo/DEMO.md) or in [demo/INTAKE.md](demo/INTAKE.md) is changed by this section existing. Where this section and a current-behaviour statement appear to disagree, the current-behaviour statement is authoritative for the code as it stands today.
+Stage 3 currently provides `DelegatedIdentityConfig` and the pure
+`AttributedVoteInputs` contract, with illustrative attributed-input tests and a
+`GitVoteTableInputs` adapter tested against the captured issue-540 close comment. This
+is partial preparation for a future Intake action, not vote orchestration.
+The mapping requires seven distinct parties and case-insensitively distinct
+GitHub logins; party text is preserved exactly. Electorate validation remains
+`PENDING_LEDGER_CHECK` until an explicitly supplied governor electorate matches.
+No additional GitHub login syntax restriction is imposed.
+
+The attributed-input contract preserves supplied run context, subject identity,
+party binding and source references. It distinguishes `NONE`, `PRESENT` and
+`INVALID`; invalid subjects have no usable ballots. Nonparticipants are absent,
+not abstentions. This contract does not verify its source or create consent.
+The captured issue-540 comments contain reaction totals and bot-reported voter
+rows, but no expanded reaction author records. The adapter reads a single
+GitVote close comment's binding-votes table and retains its URL and comment ID;
+it never infers a human voter from the producer's identity. Missing or malformed
+rows fail closed. Multiple close comments require caller-selected round evidence:
+`extractRound` uses the existing collector's correlated result comment ID for
+an explicitly requested round, without latest-round selection or cross-round
+merging. No requirement for a separate reaction ID is imposed here. This
+adapter is not wired into Intake. Java and Daml assert the same fixed Unicode
+digest vector. Stage 4 must bind the prepared result to the configuration digest
+and electorate-check status before durable submission; this input seam does
+not perform that authorization or ledger check. Existing v1 evidence manifests and aggregate APIs are
+unchanged. Submission, authorization lifecycle and scheduler wiring remain
+future work.
+
+## PROPOSED delegated GitHub votes (FULL PATH NOT IMPLEMENTED)
+
+The following Stage-1 specification describes the full **proposed** path. The preparation status above records the partial Java input seam; the full path is not implemented, wired or acceptance-tested. No current runtime behaviour in [demo/DEMO.md](demo/DEMO.md) or [demo/INTAKE.md](demo/INTAKE.md) changes. Current-behaviour statements remain authoritative for the running system.
 
 **Current (implemented).** The existing Java APIs act only as the demo opener, or under the configured party's own name. They never act as another party without that party's own ledger authorization. The proposed path does not relax that and introduces no impersonation.
 

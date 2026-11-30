@@ -1,0 +1,27 @@
+-- SPDX-License-Identifier: Apache-2.0
+module Cap.Examples.BabyCdf.DelegatedIdentityDigestTest where
+
+import Daml.Script
+import DA.Assert ((===))
+import DA.Optional (fromSome)
+import qualified DA.Set as Set
+import qualified DA.Text as Text
+import Cap.Examples.BabyCdf.DelegatedVote
+import Cap.Examples.BabyCdf.RuleVote
+
+digestVector : Script ()
+digestVector = script do
+  opener <- allocateParty "digest-opener"
+  allocated <- forA [1..7] $ \n -> allocateParty ("digest-member-" <> show n)
+  governor <- submit opener $ createCmd AgendaGovernor with
+    opener; consortiumId = "digest-vector"
+    permanent = Set.fromList (take 5 allocated)
+    alternates = Set.fromList (drop 5 allocated)
+  let parties = map (\n -> fromSome (partyFromText ("delegated-voter-" <> show n))) [1..7]
+      handles = "café😀" :: map (\n -> "handle-" <> show n) [2..7]
+      pairs = zip parties handles
+      config = DelegatedVoteConfig governor pairs
+  map partyToText parties === map (\n -> "delegated-voter-" <> show n) [1..7]
+  Text.length "café😀" === 5
+  delegatedConfigDigest config === "d4df0afd0c94025d8d1c4dba3d5be5a2de6f2263e442929f8158c37ac2218fa3"
+  delegatedConfigDigest (DelegatedVoteConfig governor (reverse pairs)) === delegatedConfigDigest config
