@@ -1,0 +1,157 @@
+-- SPDX-License-Identifier: Apache-2.0
+module Cap.Examples.BabyCdf.DelegatedVote where
+
+import DA.Foldable (forA_)
+import DA.List (sortOn)
+import qualified DA.Set as Set
+import qualified DA.Text as Text
+import qualified DA.TextMap as TextMap
+import Cap.Governance.VoteTopicV1
+import Cap.Governance.Types (OwnerId)
+import Splice.Api.Token.MetadataV1
+import qualified Cap.Governance.Utils.Count as Count
+import Cap.Examples.BabyCdf.RuleVote
+
+data IntakeRunId = IntakeRunId Text deriving (Eq, Show)
+
+data DelegatedVoteConfig = DelegatedVoteConfig with
+    governorCid : ContractId AgendaGovernor
+    handles : [(Party, Text)]
+  deriving (Eq, Show)
+
+delegatedConfigDigest : DelegatedVoteConfig -> Text
+delegatedConfigDigest config = Text.sha256 (mconcat (map encode (sortOn (partyToText . fst) config.handles)))
+  where
+    encode (party, handle) = field (partyToText party) <> field handle
+    field value = show (Text.length value) <> ":" <> value
+
+checkConfig opener config digest = do
+  governor <- fetch config.governorCid
+  let parties = map fst config.handles
+      handles = map snd config.handles
+  assertMsg "authorization configuration matches governor and exact seven voters"
+    (governor.opener == opener && length parties == 7
+      && Set.size (Set.fromList parties) == 7
+      && Set.fromList parties == Set.union governor.permanent governor.alternates
+      && Set.size (Set.fromList handles) == 7 && all (/= "") handles
+      && digest == delegatedConfigDigest config)
+
+checkAuthorization authorization = do
+  assertMsg "intake run identity required" (authorization.runId /= IntakeRunId "")
+  checkConfig authorization.opener authorization.config authorization.configDigest
+  assertMsg "seven individual authorizations required" (length authorization.consentCids == 7)
+  consents <- forA authorization.consentCids fetch
+  assertMsg "individual authorizations match run and configuration"
+    (all (\consent -> consent.opener == authorization.opener
+      && consent.runId == authorization.runId && consent.config == authorization.config
+      && consent.configDigest == authorization.configDigest) consents)
+  assertMsg "exact distinct authorized electorate"
+    (Set.size (Set.fromList (map (\consent -> consent.voter) consents)) == 7
+      && Set.fromList (map (\consent -> consent.voter) consents) == Set.fromList (map fst authorization.config.handles))
+
+template DelegatedVoteInvitation
+  with opener : Party; voter : Party; runId : IntakeRunId
+       config : DelegatedVoteConfig; configDigest : Text
+  where
+    signatory opener
+    observer voter
+    choice AcceptDelegatedVote : ContractId DelegatedVoteConsent
+      controller voter
+      do
+        assertMsg "intake run identity required" (runId /= IntakeRunId "")
+        checkConfig opener config configDigest
+        assertMsg "voter belongs to authorization electorate" (voter `elem` map fst config.handles)
+        create DelegatedVoteConsent with ..
+
+template DelegatedVoteConsent
+  with opener : Party; voter : Party; runId : IntakeRunId
+       config : DelegatedVoteConfig; configDigest : Text
+  where
+    signatory opener, voter
+    observer map fst config.handles
+    ensure runId /= IntakeRunId "" && configDigest == delegatedConfigDigest config
+      && voter `elem` map fst config.handles
+    nonconsuming choice ActivateIntakeAuthorization : ContractId ActiveIntakeAuthorization
+      with consentCids : [ContractId DelegatedVoteConsent]
+      controller opener
+      do
+        let authorization = ActiveIntakeAuthorization opener config runId configDigest consentCids
+        checkAuthorization authorization
+        assertMsg "activating consent belongs to run" (self `elem` consentCids)
+        create authorization
+    choice RetireIntakeConsent : ()
+      with authorizationCid : ContractId ActiveIntakeAuthorization
+      controller opener
+      do
+        authorization <- fetch authorizationCid
+        assertMsg "cleanup belongs to consent run"
+          (authorization.opener == opener && authorization.runId == runId
+            && authorization.config == config && authorization.configDigest == configDigest
+            && self `elem` authorization.consentCids)
+    nonconsuming choice CastConsentedVote : (ContractId AgendaBallot, ContractId DelegatedVoteEvidence)
+      with authorizationCid : ContractId ActiveIntakeAuthorization
+           proposalCid : ContractId AgendaProposal; ballotCid : ContractId AgendaBallot
+           ownerId : OwnerId; option : Count.Vote RuleVote; evidence : GithubVoteEvidence
+      controller opener
+      do
+        authorization <- fetch authorizationCid
+        checkAuthorization authorization
+        assertMsg "consent bound to active intake authorization"
+          (authorization.opener == opener && authorization.runId == runId
+            && authorization.config == config && authorization.configDigest == configDigest
+            && self `elem` authorization.consentCids)
+        proposal <- fetch proposalCid
+        governor <- fetch config.governorCid
+        assertMsg "proposal belongs to configured governor"
+          (proposal.opener == opener && proposal.members == eligible governor.permanent governor.alternates)
+        assertMsg "GitHub vote evidence required"
+          (evidence.reference /= "" && evidence.voteId /= ""
+            && optional True (\sha -> (Text.length sha == 64 || Text.length sha == 40)
+              && all (\c -> c `elem` Text.explode "0123456789abcdefABCDEF") (Text.explode sha)) evidence.sha)
+        result <- exercise (toInterfaceContractId @VoteTopic proposalCid) VoteTopic_CastVote with
+          caster = voter; ownerId; vote = encodeRuleVote option; reason = None
+          extraArgs = ExtraArgs (ChoiceContext (TextMap.singleton "babycdf/invited-ballot"
+            (AV_ContractId (coerceContractId ballotCid)))) emptyMetadata
+        voted <- case result.created of
+          [cid] -> pure (coerceContractId cid : ContractId AgendaBallot)
+          _ -> abort "expected one existing agenda ballot"
+        receipt <- create DelegatedVoteEvidence with
+          opener; voter; runId; configDigest; evidence
+          roundId = proposal.roundId; ballotCid = voted; option
+        pure (voted, receipt)
+
+template ActiveIntakeAuthorization
+  with opener : Party; config : DelegatedVoteConfig; runId : IntakeRunId
+       configDigest : Text; consentCids : [ContractId DelegatedVoteConsent]
+  where
+    signatory opener
+    observer map fst config.handles
+    nonconsuming choice CheckIntakeAuthorization : ()
+      controller opener
+      do checkAuthorization this
+    nonconsuming choice RecordDelegatedVote : (ContractId AgendaBallot, ContractId DelegatedVoteEvidence)
+      with consentCid : ContractId DelegatedVoteConsent
+           proposalCid : ContractId AgendaProposal; ballotCid : ContractId AgendaBallot
+           ownerId : OwnerId; option : Count.Vote RuleVote; evidence : GithubVoteEvidence
+      controller opener
+      do
+        checkAuthorization this
+        assertMsg "consent required by active authorization" (consentCid `elem` consentCids)
+        exercise consentCid CastConsentedVote with authorizationCid = self; ..
+    nonconsuming choice CloseIntakeAuthorization : ()
+      controller opener
+      do
+        checkAuthorization this
+        forA_ consentCids $ \cid -> exercise cid RetireIntakeConsent with authorizationCid = self
+        exercise self Archive
+
+data GithubVoteEvidence = GithubVoteEvidence with
+    reference : Text; voteId : Text; sha : Optional Text
+  deriving (Eq, Show)
+
+template DelegatedVoteEvidence
+  with opener : Party; voter : Party; runId : IntakeRunId; configDigest : Text
+       roundId : Text; ballotCid : ContractId AgendaBallot
+       option : Count.Vote RuleVote; evidence : GithubVoteEvidence
+  where
+    signatory opener, voter

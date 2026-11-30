@@ -1,0 +1,156 @@
+-- SPDX-License-Identifier: Apache-2.0
+module Cap.Examples.BabyCdf.DelegatedVoteTest where
+
+import DA.Assert ((===))
+import DA.Optional (fromSome)
+import qualified DA.List.Total as List
+import qualified DA.Set as Set
+import qualified DA.Text as Text
+import DA.Time (addRelTime, hours)
+import Daml.Script
+import qualified Cap.Governance.Utils.Count as Count
+import Cap.Examples.BabyCdf.RuleVote
+import Cap.Examples.BabyCdf.DelegatedVote
+import Cap.Examples.BabyCdf.PrimaryRightsFixture
+import Cap.Examples.BabyCdf.SourceAgendaFixtures
+
+head xs = fromSome (List.head xs)
+tail xs = fromSome (List.tail xs)
+(!!) xs index = fromSome (xs List.!! index)
+
+setup () = do
+  opener <- allocateParty "delegated-opener"
+  voters <- forA [1..7] $ \n -> allocateParty ("delegated-voter-" <> show n)
+  let permanent = Set.fromList (take 5 voters)
+      alternates = Set.fromList (drop 5 voters)
+  governor <- submit opener $ createCmd AgendaGovernor with
+    opener; consortiumId = "delegated-example"; permanent; alternates
+  let config = DelegatedVoteConfig governor (zip voters (map (\n -> "handle-" <> show n) [1..7]))
+      runId = IntakeRunId "intake-run-1"
+      digest = delegatedConfigDigest config
+      propose voter = submit opener $ createCmd DelegatedVoteInvitation with
+        opener; voter; runId; config; configDigest = digest
+      accept voter = do
+        invitation <- propose voter
+        submit voter $ exerciseCmd invitation AcceptDelegatedVote
+  consents <- forA voters accept
+  pure (opener, voters, governor, config, runId, digest, consents)
+
+activate opener consents = submit opener $ exerciseCmd (head consents) ActivateIntakeAuthorization with
+  consentCids = consents
+
+sevenRequiredAndBindings : Script ()
+sevenRequiredAndBindings = do
+  (opener, voters, governor, config, runId, digest, consents) <- setup ()
+  outsider <- allocateParty "delegated-outsider"
+  foreignOpener <- allocateParty "delegated-foreign-opener"
+  let voter = head voters
+      consent = head consents
+      invitation owner who run cfg hash = submit owner $ createCmd DelegatedVoteInvitation with
+        opener = owner; voter = who; runId = run; config = cfg; configDigest = hash
+  pending <- invitation opener voter runId config digest
+  submitMustFail opener $ exerciseCmd pending AcceptDelegatedVote
+  submitMustFail outsider $ exerciseCmd pending AcceptDelegatedVote
+  submitMustFail opener $ createCmd DelegatedVoteConsent with
+    opener; voter; runId; config; configDigest = digest
+  let invalid rows cfg run hash = do
+        candidate <- submit opener $ createCmd ActiveIntakeAuthorization with
+          opener; config = cfg; runId = run; configDigest = hash; consentCids = rows
+        submitMustFail opener $ exerciseCmd candidate CheckIntakeAuthorization
+  invalid (take 6 consents) config runId digest
+  invalid (take 6 consents <> [head consents]) config runId digest
+  invalid consents config (IntakeRunId "different-run") digest
+  invalid consents config runId (Text.sha256 "different-config")
+  let changedConfig = config with handles = zip voters (reverse (map snd config.handles))
+  invalid consents changedConfig runId (delegatedConfigDigest changedConfig)
+  foreignRunConsent <- submit (actAs opener <> actAs voter) $ createCmd DelegatedVoteConsent with
+    opener; voter; runId = IntakeRunId "foreign-run"; config; configDigest = digest
+  invalid (foreignRunConsent :: tail consents) config runId digest
+  foreignConsent <- submit (actAs foreignOpener <> actAs voter) $ createCmd DelegatedVoteConsent with
+    opener = foreignOpener; voter; runId; config; configDigest = digest
+  invalid (foreignConsent :: tail consents) config runId digest
+  outsiderInvitation <- invitation opener outsider runId config digest
+  submitMustFail outsider $ exerciseCmd outsiderInvitation AcceptDelegatedVote
+  let substituted = config with handles = zip (outsider :: tail voters) (map snd config.handles)
+  substitutedInvitation <- invitation opener outsider runId substituted (delegatedConfigDigest substituted)
+  submitMustFail outsider $ exerciseCmd substitutedInvitation AcceptDelegatedVote
+  let duplicateHandles = config with handles = zip voters (replicate 7 "same")
+  duplicateInvitation <- invitation opener voter runId duplicateHandles (delegatedConfigDigest duplicateHandles)
+  submitMustFail voter $ exerciseCmd duplicateInvitation AcceptDelegatedVote
+  active <- activate opener consents
+  submit opener $ exerciseCmd active CheckIntakeAuthorization
+
+recordingGateAndLifecycle : Script ()
+recordingGateAndLifecycle = do
+  (opener, voters, governor, config, runId, digest, consents) <- setup ()
+  now <- getTime
+  rights <- fixturePrimaryRights opener governor
+  (source, subject) <- fixtureSource opener False
+  proposal <- submit opener $ exerciseCmd governor ProposeAgenda with
+    proposer = opener; roundId = "delegated-round"; agenda = Grant subject
+    baseVersion = 0; source = Some source; closesAt = now `addRelTime` hours 1; primaryRights = rights
+  ballots <- submit opener $ exerciseCmd proposal InviteBallots
+  Some topic <- queryContractId opener proposal
+  let voter = head (Set.toList topic.members)
+      consent = head [cid | (party,cid) <- zip voters consents, party == voter]
+  Some firstBallot <- queryContractId opener (head ballots)
+  firstBallot.voter === voter
+  let ballot = head ballots
+      evidence = GithubVoteEvidence "https://github.com/example/governance/pull/1#issuecomment-1" "comment-1" (Some (Text.sha256 "subject"))
+      record active cid topicCid owner = exerciseCmd active RecordDelegatedVote with
+        consentCid = consent; proposalCid = topicCid; ballotCid = cid
+        ownerId = owner; option = Count.Voted Yes; evidence
+      owner = partyToText voter
+  submitMustFail opener $ exerciseCmd ballot CastAgendaVote with option = Count.Voted Yes
+  submitMustFail opener $ exerciseCmd (head consents) ActivateIntakeAuthorization with consentCids = take 6 consents
+  incomplete <- submit opener $ createCmd ActiveIntakeAuthorization with
+    opener; config; runId; configDigest = digest; consentCids = take 6 consents
+  submitMustFail opener $ record incomplete ballot proposal owner
+  submitMustFail opener $ exerciseCmd consent CastConsentedVote with
+    authorizationCid = incomplete; proposalCid = proposal; ballotCid = ballot
+    ownerId = owner; option = Count.Voted Yes; evidence
+  active <- activate opener consents
+  submitMustFail opener $ record active ballot proposal "wrong-owner"
+  submitMustFail opener $ exerciseCmd active RecordDelegatedVote with
+    consentCid = consent; proposalCid = proposal; ballotCid = ballot; ownerId = owner
+    option = Count.Absent; evidence
+  submitMustFail opener $ exerciseCmd active RecordDelegatedVote with
+    consentCid = consent; proposalCid = proposal; ballotCid = ballot; ownerId = owner
+    option = Count.Voted Yes; evidence = evidence with reference = ""
+  submitMustFail opener $ record active (ballots !! 1) proposal owner
+  let alternate = voters !! 5
+  alternateConsent <- pure (consents !! 5)
+  alternateBallot <- submit opener $ createCmd AgendaBallot with
+    opener; voter = alternate; roundId = topic.roundId; actionCid = topic.actionCid
+    closesAt = topic.closesAt; vote = Count.Absent
+  submitMustFail opener $ exerciseCmd active RecordDelegatedVote with
+    consentCid = alternateConsent; proposalCid = proposal; ballotCid = alternateBallot
+    ownerId = partyToText alternate; option = Count.Voted Yes; evidence
+  other <- submit opener $ exerciseCmd governor ProposeAgenda with
+    proposer = opener; roundId = "other-round"; agenda = Grant subject
+    baseVersion = 0; source = Some source; closesAt = now `addRelTime` hours 1; primaryRights = rights
+  submitMustFail opener $ record active ballot other owner
+  (voted, receipt) <- submit opener $ record active ballot proposal owner
+  Some cast <- queryContractId opener voted
+  cast.voter === voter
+  cast.vote === Count.Voted Yes
+  submitMustFail opener $ record active voted proposal owner
+  submitMustFail (voters !! 5) $ exerciseCmd active CloseIntakeAuthorization
+  submit opener $ exerciseCmd active CloseIntakeAuthorization
+  submitMustFail opener $ exerciseCmd consent ActivateIntakeAuthorization with consentCids = consents
+  submitMustFail opener $ record active (ballots !! 1) proposal owner
+  submitMustFail opener $ exerciseCmd consent CastConsentedVote with
+    authorizationCid = active; proposalCid = proposal; ballotCid = ballots !! 1
+    ownerId = owner; option = Count.Voted Yes; evidence
+  Some durable <- queryContractId opener receipt
+  durable.evidence === evidence
+  durable.runId === runId
+  durable.configDigest === digest
+  let remaining = tail ballots
+  setTime (now `addRelTime` hours 1)
+  _ <- submit opener $ exerciseCmd governor ResolveAgenda with
+    proposalCid = proposal; ballotCids = voted :: remaining; rights = [r | r <- rights, fst r == voter]
+  None <- queryContractId opener voted
+  Some afterResolution <- queryContractId voter receipt
+  afterResolution.evidence === evidence
+  length remaining === 4
