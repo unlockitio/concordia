@@ -6,6 +6,8 @@ import DA.Assert ((===))
 import qualified DA.Map as Map
 import Daml.Script
 
+import Splice.Api.Token.MetadataV1 (AnyValue (..))
+
 import Cap.Core.IdentityV1 (Identity (..))
 import Cap.Core.Identity (validateDistinctIdentitiesAmong)
 import Cap.Governance.VoteRecordV1 (Vote (..))
@@ -18,7 +20,7 @@ import Cap.Governance.Tests.Support
 distinctVotersFailsEveryVoteRecordOfARepeatedVoter : Script ()
 distinctVotersFailsEveryVoteRecordOfARepeatedVoter = do
   let (twice, once, alone) = (ExternalIdentity "twice", ExternalIdentity "once", ExternalIdentity "alone")
-      recordOf parties = TestVoteRecord $ Map.fromList [(p, Voted "yes") | p <- parties]
+      recordOf parties = TestVoteRecord $ Map.fromList [(p, Voted (AV_Text "yes")) | p <- parties]
       first = recordOf [twice]
       second = recordOf [twice, once]
       third = recordOf [alone]

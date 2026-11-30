@@ -8,16 +8,16 @@ import qualified DA.Map as Map
 import qualified DA.Set as Set
 import DA.Optional (isNone, isSome)
 
-import Splice.Util (HasCheckedFetch (..), require)
-
+import Cap.Core.Fetch (HasCheckedFetch (..))
 import Cap.Core.IdentityV1 (Identity (..))
 import Cap.Core.ResolutionV1 (ResolutionInfo)
 import Cap.Core.Identity (HasIdentities (..))
-import Cap.Core.Checks (requireMet)
+import Cap.Core.Checks (requireMet, require)
 import Cap.Core.Time (validExpired, validOpen)
 import Cap.Governance.ActionV1 (Action)
-import Cap.Governance.Vote (IsVoteRecord (..))
-import Cap.Governance.Count (Vote (..))
+import Cap.Governance.VoteRecordV1 (Vote (..), VoteSchedule (..))
+import Cap.Governance.VoteRecord (IsVoteRecord (..))
+import Cap.Governance.VoteCodec (textVoteCodec)
 
 yay : Text
 yay = "yay"
@@ -75,8 +75,9 @@ instance HasCheckedFetch PrivateVoteRecord ResolutionInfo where
 instance HasIdentities PrivateVoteRecord where
   identitiesOf record = Set.singleton (PartyIdentity record.voter)
 
-instance IsVoteRecord PrivateVoteRecord Text (ContractId Action) where
-  votesOf record = Map.fromList [(PartyIdentity record.voter, optional Absent Voted record.vote)]
+instance IsVoteRecord PrivateVoteRecord (ContractId Action) where
+  votesOf record = Map.fromList [(PartyIdentity record.voter, textVoteCodec.encode (optional Absent Voted record.vote))]
   snapshotsOf _ = Map.empty
+  scheduleOf record = VoteSchedule with voteBefore = Some record.closesAt; quorumBefore = None; effectiveAt = None
   actionOf record = record.actionCid
   consume cid = exercise cid PrivateVoteRecord_Consume

@@ -1,0 +1,25 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | How many voters a mechanism's close rule requires. A threshold stored in a
+-- contract is a Fraction (Cap.Core.FractionV1) of the eligible voters, checked
+-- with validInUnitInterval when the contract is created.
+module Cap.Governance.Thresholds
+  ( votersForShare
+  , byzantineQuorum
+  ) where
+
+import Cap.Core.FractionV1 (Fraction (..))
+
+
+-- | The fewest of eligibleVoters that make at least the fraction of them,
+-- counting everyone with the right to vote, whether or not they voted. The
+-- fraction MUST pass validInUnitInterval.
+votersForShare : Fraction -> Int -> Int
+votersForShare f eligibleVoters =
+  (f.numerator * eligibleVoters + f.denominator - 1) / f.denominator
+
+-- | Two thirds of the eligible voters. ceiling ((n + f + 1) / 2) with
+-- f = floor ((n - 1) / 3) faulty voters. It tolerates f faulty voters, and f
+-- voters who do not vote cannot block a decision.
+byzantineQuorum : Int -> Int
+byzantineQuorum = votersForShare (Fraction 2 3)

@@ -50,9 +50,9 @@ patterns; a helper never constrains a format, it only saves work.
 | Implementation | Private votes reference flow | [private-majority-vote/impl](examples/governance/private-majority-vote/impl) | **M2** |
 | Demo | Private votes reference flow demo | [private-majority-vote/demo](examples/governance/private-majority-vote/demo) | **M2** |
 | Demo | Demo scripts and sandbox integration run | [demo package](examples/governance/private-majority-vote/demo) · [sandbox-test.sh](scripts/sandbox-test.sh) | **M2** |
-| Toolkit | Separable quorum and tally rules | [Count](cap-governance/vote/utils/daml/Cap/Governance/Count.daml) | **M3** |
+| Toolkit | Separable quorum and tally rules | [Mechanism](cap-governance/resolution/utils/daml/Cap/Governance/Mechanism.daml) · [Thresholds](cap-governance/resolution/utils/daml/Cap/Governance/Thresholds.daml) | **M3** |
 | Toolkit | Default implementations for downstream execution hooks | [Targets](cap-governance/execution/utils/daml/Cap/Governance/Targets) · [tests](cap-governance/tests) | **M3** |
-| Interfaces | Generalized weighted ballots logic | [Vote](cap-governance/vote/utils/daml/Cap/Governance/Vote.daml) · [Rights](cap-governance/rights/utils/daml/Cap/Governance/Rights.daml) | **M3** |
+| Interfaces | Generalized weighted ballots logic | [VoteRecord](cap-governance/vote/utils/daml/Cap/Governance/VoteRecord.daml) · [Count](cap-governance/resolution/utils/daml/Cap/Governance/Count.daml) · [Rights](cap-governance/rights/utils/daml/Cap/Governance/Rights.daml) | **M3** |
 | Implementation | Weighted voting flow | [babydso](examples/governance/babydso) | **M3** |
 | Demo | Weighted voting flow demo | [babydso/demo](examples/governance/babydso/demo) · [sandbox-test.sh](scripts/sandbox-test.sh) | **M3** |
 | Implementation | A prototype frontend + backend driving the governance flow | code | **M5** |

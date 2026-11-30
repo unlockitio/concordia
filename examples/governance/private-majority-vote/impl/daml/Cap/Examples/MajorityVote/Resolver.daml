@@ -5,30 +5,33 @@ module Cap.Examples.MajorityVote.Resolver where
 import Prelude hiding (Action)
 
 import DA.Foldable (forA_)
-import DA.List (sort, unique)
+import DA.List (sort)
 import qualified DA.Map as Map
 import DA.Set (Set)
 import qualified DA.Set as Set
 import qualified DA.TextMap as TextMap
 
 import Splice.Api.Token.MetadataV1
-import Splice.Util (HasCheckedFetch (..), fetchChecked, require)
 
 import Cap.Core.AuthenticKeyV1 (AuthenticKey (..))
+import Cap.Core.Fetch (HasCheckedFetch (..))
 import Cap.Governance.ExecutableV1 (ExecutionTerms (..))
 import Cap.Core.IdentityV1 (Identity (..))
 import Cap.Core.ResolutionV1 (ResolutionInfo (..))
 import Cap.Core.AnyValue (IsAnyValue (..))
-import Cap.Core.Checks (requireMet)
+import Cap.Core.Checks (requireMet, expectMet, require)
 import Cap.Core.Time (validClosed)
-import Cap.Core.Resolution (requireResolvedBy)
+import Cap.Core.Resolution (fetchGroup)
 import Cap.Governance.ActionV1
-import Cap.Governance.VoteRecordV1 (Reason, Vote (..), VoteRecord, VoteRecordView (..))
+import Cap.Governance.VoteRecordV1 (Reason, Vote (..), VoteRecord, VoteRecordView (..), VoteSchedule (..))
 import qualified Cap.Governance.ResolverV1 as ResolverV1
 import Cap.Governance.Rights (HasWeights (..))
-import Cap.Governance.Count (Tally, Verdict (..), atLeastVotes, decide, weightedVotes)
-import Cap.Governance.Vote (decodeTextVote)
-import Cap.Governance.Resolution (casts, consumeVoteRecords, expectSameAction)
+import Cap.Governance.Count (castsForElectorate, decodeVotesWith)
+import Cap.Governance.Mechanism (Verdict (..))
+import Cap.Examples.MajorityVote.Count (Tally, atLeastVotes, decide, rejectUnless, weightedVotes)
+import Cap.Governance.VoteCodec (textVoteCodec)
+import Cap.Governance.VoteChecks (validateIsOneOf)
+import Cap.Governance.Resolution (consumeVoteRecords, expectSameAction)
 
 import Cap.Examples.MajorityVote.VoteRecord
 
@@ -80,8 +83,8 @@ template Proposal
         requester = PartyIdentity proposer
         reason = subject
         options = [actionId]
-        voteBefore = Some terms.votingClosesAt
-        effectiveAt = None
+        schedule = VoteSchedule with
+          voteBefore = Some terms.votingClosesAt; quorumBefore = None; effectiveAt = None
         votes = Map.empty
         targets = Map.empty
         consumers = [dso]
@@ -187,15 +190,16 @@ template Resolver
         meta = emptyMetadata
 
       resolver_castVoteImpl resolverCid arg = do
-        requireResolvedBy this (fromInterfaceContractId @Resolver resolverCid) arg.resolution
         recordCid <- case TextMap.lookup voteRecordContextKey arg.extraArgs.context.values of
           Some (AV_ContractId cid) -> pure (coerceContractId cid : ContractId PrivateVoteRecord)
           _ -> abort ("the choice context carries no vote record under " <> voteRecordContextKey)
-        record <- fetch recordCid
-        require "the vote record is for this round" (record.resolution == arg.resolution)
+        presented <- fetchGroup this (fromInterfaceContractId @Resolver resolverCid) [] [] arg.resolution [recordCid]
+        record <- case presented of
+          [(_, record)] -> pure record
+          _ -> abort "fetchGroup returned other than the one presented record"
         require "the caster casts on its own vote record" (record.voter == arg.caster)
         require "the caster casts for its own identity" (arg.identity == PartyIdentity arg.caster)
-        option <- case decodeTextVote arg.vote of
+        option <- case textVoteCodec.decode arg.vote of
           Some (Voted option) -> pure option
           _ -> abort "a majority vote is the option yay or nay"
         cid <- exercise recordCid PrivateVoteRecord_Cast with option
@@ -227,7 +231,6 @@ resolveMajority
 resolveMajority resolver self proposalCid recordCids = do
   now <- getTime
   proposal <- fetch proposalCid
-  requireResolvedBy resolver self proposal.resolution
   require ("the resolution names the mechanism " <> majorityMechanismName)
     (proposal.resolution.mechanism == majorityMechanismName)
   require "the proposal is on this resolver's electorate" (proposal.electorate == resolver.electorate)
@@ -236,8 +239,7 @@ resolveMajority resolver self proposalCid recordCids = do
   -- The records are signed by the operator and the voter, not by the dso the
   -- resolver's key names, so the dso does not see the votes. They are fetched
   -- as this package's own template, not through fetchVoteRecords.
-  require "the presented vote records are distinct" (unique recordCids)
-  records <- forA recordCids (fetchChecked proposal.resolution)
+  records <- map snd <$> fetchGroup resolver self [] [] proposal.resolution recordCids
   forA_ records $ \record -> do
     requireMet (validClosed "the voting window" record.closesAt now)
     require "every vote record votes in the proposal's window"
@@ -249,17 +251,19 @@ resolveMajority resolver self proposalCid recordCids = do
   -- The roll holds each entitled voter once, so covering it exactly admits
   -- only voters with a right, each on one record.
   require "the presented vote records cover the roll" (sort (map (.voter) records) == sort proposal.roll)
-  let counted = casts Some (weightsOf resolver) records
+  votes <- expectMet (decodeVotesWith textVoteCodec (validateIsOneOf [yay, nay]) records)
+  counted <- expectMet (castsForElectorate (weightsOf resolver) votes)
   consumeVoteRecords recordCids
 
-  let verdict = decide (atLeastVotes 1) (majorityOf (intToDecimal (Set.size resolver.electorate))) counted
+  let verdict = rejectUnless (== yay)
+        (decide (atLeastVotes 1) (majorityOf (intToDecimal (Set.size resolver.electorate))) counted)
   created <- case verdict of
-    Decided winner | winner == yay -> do
+    Decided winner -> do
       action <- fetch terms.actionCid
       require "the executed action is the option the vote is on" ((view action).actionId == proposal.actionId)
-      result <- exercise terms.actionCid Action_AuthorizeExecution with
+      result <- exercise terms.actionCid Action_Execute with
         actors = [resolver.dso]
-        executionTerms = ExecutionTerms with
+        timing = AT_Scheduled ExecutionTerms with
           authorities = Set.fromList [resolver.dso]
           executors = map (:: []) (Set.toList resolver.electorate)
           cancellers = []
@@ -270,7 +274,9 @@ resolveMajority resolver self proposalCid recordCids = do
         outcome = Some (toAnyValue winner)
         snapshots = Map.empty
         extraArgs = ExtraArgs with context = emptyChoiceContext; meta = emptyMetadata
-      pure (map coerceContractId result.executionCids)
+      case result.output of
+        Action_Pending executionCids -> pure (map coerceContractId executionCids)
+        Action_Completed created -> pure created
     _ -> pure []
 
   archive proposalCid

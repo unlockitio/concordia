@@ -17,10 +17,10 @@ import Splice.Api.Token.MetadataV1
 import qualified Splice.Api.Token.MetadataV1 as Meta
 
 import Cap.Core.AuthenticKeyV1 (AuthenticKey (..))
-import Cap.Governance.KeyedTargetV1 (Snapshot (..))
+import Cap.Governance.ExecutableV1 (Snapshot (..))
 import Cap.Core.ResolutionV1 (ResolutionInfo (..))
 import Cap.Core.AnyValue (IsAnyValue (..))
-import Cap.Governance.ActionV1 (Action, Action_AuthorizeExecution (..))
+import Cap.Governance.ActionV1 (Action, Action_Execute (..), Action_Timing (..))
 import Cap.Governance.ExecutableV1
 import Cap.Governance.VoteRecordV1 (Reason (..))
 
@@ -179,9 +179,9 @@ forgedCore f = ExecutionTerms with
 runIssueMustFail : Fixture -> Party -> ExecutionTerms -> Script ()
 runIssueMustFail f actor core =
   submitMustFail actor $
-    exerciseCmd (toInterfaceContractId @Action f.actionCid) Action_AuthorizeExecution with
+    exerciseCmd (toInterfaceContractId @Action f.actionCid) Action_Execute with
       actors = [actor]
-      executionTerms = core
+      timing = AT_Scheduled core
       outcome = Some (toAnyValue yay)
       snapshots = configSnapshots f.dso openingSetting
       extraArgs = noArgs

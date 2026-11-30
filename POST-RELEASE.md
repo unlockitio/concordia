@@ -45,12 +45,17 @@ these.
 
 ## New governance formats
 
-A new governance format is a new mechanism: a choice on the app's resolver that
-counts its ballots with a quorum and a tally. `Quorum` and `Tally` are plain
-functions, so a format that needs a rule the toolkit does not have writes it and
-combines it with `decide`. A mechanism that counts a new kind of vote adds a
-constructor to the app's vote type. Vote delegation can be built the same way in
-the future.
+A new governance format is a new mechanism: a `VoteMechanism`
+(`Cap.Governance.Mechanism`) in a module of its own under
+`Cap.Governance.Mechanisms`. It states its `VoteCodec`, its vote checks, and a
+close rule from the time, the `VoteSchedule` and the `Casts` to a `Verdict`.
+The parts a mechanism needs go in their own modules:
+
+- a codec for a new kind of vote in `Cap.Governance.VoteCodec`;
+- a vote check in `Cap.Governance.VoteChecks`;
+- a threshold in `Cap.Governance.Thresholds`.
+
+Vote delegation can be built the same way in the future.
 
 ## New auction formats
 

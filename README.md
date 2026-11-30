@@ -24,8 +24,8 @@ voting flow built on them.
 
 | M3 deliverable | Where to look |
 | --- | --- |
-| Weighted-vote implementation | [`examples/governance/babydso/impl`](examples/governance/babydso/impl) — weights read by [`Rights.daml`](cap-governance/rights/utils/daml/Cap/Governance/Rights.daml) and attached to votes by [`Resolution.daml`](cap-governance/vote/utils/daml/Cap/Governance/Resolution.daml) · [sequence diagrams](examples/governance/DEMOS-happy.md#babydso) |
-| Quorum, threshold, and approval logic for supported governance formats | [`Count.daml`](cap-governance/vote/utils/daml/Cap/Governance/Count.daml) — quorums (`atLeastPresent`, `atLeastVotes`, `atLeastVotedWeight`, `atLeastShareOfTotal`), thresholds and tallies (`shareOfVotes`, `plurality`, `unanimous`, `weightedMedian`) combined by `decide` |
+| Weighted-vote implementation | [`examples/governance/babydso/impl`](examples/governance/babydso/impl) — weights read by [`Rights.daml`](cap-governance/rights/utils/daml/Cap/Governance/Rights.daml) and attached to votes by [`Count.daml`](cap-governance/resolution/utils/daml/Cap/Governance/Count.daml) · [sequence diagrams](examples/governance/DEMOS-happy.md#babydso) |
+| Quorum, threshold, and approval logic for supported governance formats | [`Mechanism.daml`](cap-governance/resolution/utils/daml/Cap/Governance/Mechanism.daml) (`VoteMechanism`, `Verdict`) and the Splice vote in [`Mechanisms/Splice.daml`](cap-governance/resolution/utils/daml/Cap/Governance/Mechanisms/Splice.daml), with its threshold from [`Thresholds.daml`](cap-governance/resolution/utils/daml/Cap/Governance/Thresholds.daml) |
 | Downstream execution hooks for approved proposals | [`ActionV1`](cap-governance/execution/interfaces/daml/Cap/Governance/ActionV1.daml) and [`ExecutableV1`](cap-governance/execution/interfaces/daml/Cap/Governance/ExecutableV1.daml) · [`Targets`](cap-governance/execution/utils/daml/Cap/Governance/Targets) · drift checks in the BabyDso flow: [`BabyDso/ExecutionDemo.daml`](examples/governance/babydso/demo/daml/Cap/Examples/BabyDso/ExecutionDemo.daml) |
 | Daml Script and sandbox integration tests for supported governance formats | [`babydso/demo`](examples/governance/babydso/demo) and [`private-majority-vote/demo`](examples/governance/private-majority-vote/demo) — [how to run](#running-the-demos) · [`scripts/sandbox-test.sh`](scripts/sandbox-test.sh) — [how to run](#on-a-canton-sandbox) · library tests in [`cap-governance/tests`](cap-governance/tests) |
 
@@ -69,22 +69,34 @@ CAP defines an interface only where code works with a contract whose template it
 does not know at compile time. Everything else is stored types and helpers.
 
 - **`cap-core`** — what both domains share. It defines no interfaces.
-  - **identity**: `Identity` and `AuthenticKey` (`cap-core-identity-v1`), and
-    the modules `Identity` (acting parties, identity checks) and
-    `AuthenticKey` (`signatoriesKey`).
+  - **identity**: `Identity`, `AuthenticKey` and `signatoriesKey`
+    (`cap-core-identity-v1`), and the modules `Identity` (acting parties in
+    both directions, identity checks) and `AuthenticKey` (`validateSignedByKeyAuthorities`).
   - **resolution**: `ResolutionInfo` (`cap-core-resolution-v1`), and the module
     `Resolution` (`requireResolvedBy`, `fetchGroup`).
+  - **fraction**: `Fraction`, its `Ord` instance, `validFraction` and
+    `validInUnitInterval` (`cap-core-fraction-v1`), for thresholds stored as a share of the eligible
+    voters.
   - **base** (`cap-core-base`): `Checks`, `Authorization`, `Time`, `Fetch`,
     `AnyValue` and `Optional`, which use no cap-core type.
-- **`cap-governance`** — four goals, each with an `interfaces` package and,
-  except resolution, a `utils` package:
-  - **vote**: the `VoteRecord` interface with `Vote`, `CastVote` and `Reason`,
-    and the modules `Vote` (`IsVoteRecord`, vote encoding, vote and record
-    checks), `Resolution` (fetching, consuming and casting vote records) and
-    `Count` (quorums and tallies).
+- **`cap-governance`** — four goals, each with an `interfaces` package and a
+  `utils` package:
+  - **vote**: what a vote and a vote record are. The `VoteRecord` interface
+    with `Vote`, `VoteSchedule`, `CastVote` and `Reason`, and the modules
+    `VoteRecord` (`IsVoteRecord`), `VoteCodec` (how votes are encoded) and
+    `VoteChecks` (checks on a decoded vote).
   - **rights**: the `VotingRights` interface, and the module `Rights`
     (`HasWeights`, weight fetches).
-  - **resolution**: the `Resolver` interface with `ResolutionStatus`.
+  - **resolution**: what a resolver runs: checking a cast, counting the votes
+    and closing the decision. The `Resolver` interface with
+    `ResolutionStatus`, and the modules:
+    - `Resolution`: fetching, agreeing on and consuming vote records;
+    - `Count`: decoding votes and building the casts;
+    - `Mechanism`: `VoteMechanism`, `Verdict`, `validCast` for a cast and
+      `decodeVotes` for the count;
+    - `Thresholds`, and one module per mechanism under `Mechanisms`. Each
+      mechanism states its codec, vote checks and close rule. The first is
+      the Splice vote.
   - **execution**: `ActionId` and the `Action`, `Executable` and `KeyedTarget`
     interfaces, and the modules `Targets.Snapshots` and `Targets.Execution` (taking snapshots of
     targets, and checking them at execution under a `DriftPolicy` the action
@@ -102,14 +114,15 @@ the helpers it needs. CAP sits above Canton's asset and settlement layer.
 ```
 concordia/
 ├── cap-core/                          # Tier 1: domain-agnostic
-│   ├── identity/{types,utils}         #   Identity, AuthenticKey; acting parties
+│   ├── identity/{types,utils}         #   Identity, AuthenticKey, signatoriesKey; acting parties, key signatures
 │   ├── resolution/{types,utils}       #   ResolutionInfo; requireResolvedBy, fetchGroup
+│   ├── fraction/types                 #   Fraction (Ord by value), validFraction, validInUnitInterval
 │   ├── base/                          #   Checks, Authorization, Time, Fetch, AnyValue, Optional
 │   └── tests/{unit,ledger}
 ├── cap-governance/                    # Tier 2: governance
-│   ├── vote/{interfaces,utils}        #   VoteRecord, Vote, CastVote, Reason; Vote, Resolution, Count
+│   ├── vote/{interfaces,utils}        #   VoteRecord, Vote, CastVote, Reason; VoteRecord, VoteCodec, VoteChecks
 │   ├── rights/{interfaces,utils}      #   VotingRights; Rights
-│   ├── resolution/interfaces          #   Resolver, ResolutionStatus
+│   ├── resolution/{interfaces,utils}  #   Resolver, ResolutionStatus; Resolution, Count, Mechanism, Thresholds, Mechanisms
 │   ├── execution/{interfaces,utils}   #   ActionId, Action, Executable, KeyedTarget, Snapshot; Execution, Targets
 │   └── tests/{unit,ledger}
 ├── cap-auctions/                      # Tier 2: auctions (Token Standard V2)
@@ -120,6 +133,12 @@ concordia/
 │   ├── intro.md                       # governance flows in Canton and the cap-governance architecture
 │   ├── rationale.md                   # cap-governance design decisions
 │   └── considerations.md              # open topics: outcomes, vote encoding, where votes are cast
+├── docs/dec-operator/
+│   ├── ON-LEDGER.md                   # packages, contracts and choices of a decentralized operator
+│   ├── OFF-LEDGER.md                  # the DecOperator service: topology, onboarding, vetting
+│   ├── merge_notes.md                 # how dec-operator uses cap-core and cap-governance
+│   ├── possible-extensions.md         # extensions not yet designed
+│   └── images/
 ├── examples/governance/
 │   ├── babydso/                       # Splice DSO governance with weighted votes
 │   │                                  #   impl/{ans,config,rights,governance,action}, demo

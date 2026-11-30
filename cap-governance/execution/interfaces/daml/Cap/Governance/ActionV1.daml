@@ -9,8 +9,7 @@ import DA.Map (Map)
 import Splice.Api.Token.MetadataV1
 
 import Cap.Core.AuthenticKeyV1 (AuthenticKey)
-import Cap.Governance.ExecutableV1 (Executable, ExecutionTerms)
-import Cap.Governance.KeyedTargetV1 (Snapshot)
+import Cap.Governance.ExecutableV1 (Executable, ExecutionTerms, Snapshot)
 
 
 -- | Reads a target named by a key: checks the contract is the one the key
@@ -32,9 +31,36 @@ data ActionView = ActionView
     meta : Metadata
   deriving (Eq, Show)
 
-data Action_AuthorizeExecutionResult = Action_AuthorizeExecutionResult
+-- | When the action applies the outcome.
+data Action_Timing
+  = AT_Atomic
+      with
+        targetCids : Map AuthenticKey AnyContractId
+        -- ^ The current contract id of each target. The action applies the
+        -- outcome in the transaction that calls it.
+  | AT_Scheduled
+      with
+        executionTerms : ExecutionTerms
+        -- ^ The terms of the executions that apply the outcome in a later
+        -- transaction.
+  deriving (Eq, Show)
+
+-- | What executing an action produced.
+data Action_ExecuteOutput
+  = Action_Completed
+      with
+        created : [AnyContractId]
+        -- ^ The contracts the action created, including re-created targets.
+  | Action_Pending
+      with
+        executionCids : [ContractId Executable]
+        -- ^ The executions that carry out the outcome under the execution
+        -- terms.
+  deriving (Eq, Show)
+
+data Action_ExecuteResult = Action_ExecuteResult
   with
-    executionCids : [ContractId Executable]
+    output : Action_ExecuteOutput
     meta : Metadata
   deriving (Eq, Show)
 
@@ -42,20 +68,26 @@ data Action_AuthorizeExecutionResult = Action_AuthorizeExecutionResult
 interface Action where
   viewtype ActionView
 
-  action_authorizeExecutionImpl : ContractId Action -> Action_AuthorizeExecution -> Update Action_AuthorizeExecutionResult
+  action_executeImpl : ContractId Action -> Action_Execute -> Update Action_ExecuteResult
 
   action_readStateImpl : TargetReader
 
-  -- | Creates the executions of a decided outcome. Implementations MUST
-  -- require that the actors are one of the action's authorizer sets
-  -- (validAuthorizers), and MUST NOT let the resolution's snapshots override
-  -- parts the action fixed (mergeSnapshotsWithoutConflicts).
-  nonconsuming choice Action_AuthorizeExecution : Action_AuthorizeExecutionResult
+  -- | Executes a decided outcome, atomically or through executions. 
+  -- 
+  -- Implementations MUST require that the actors are validAuthorizers
+  -- and MUST NOT let the resolution's snapshots override
+  -- parts the action fixed (mergeSnapshotsWithoutConflicts). With
+  -- AT_Scheduled, they MUST NOT change the targets and return Action_Pending.
+  -- With AT_Atomic, they MUST check every target they act on against its
+  -- snapshot (fetchTargetMatchingSnapshot, fetchTargetMatchingIdentity) and
+  -- return Action_Completed. An action that supports only one timing aborts
+  -- on the other.
+  nonconsuming choice Action_Execute : Action_ExecuteResult
     with
       actors : [Party]
-      executionTerms : ExecutionTerms
+      timing : Action_Timing
       outcome : Optional AnyValue
       snapshots : Map AuthenticKey Snapshot
       extraArgs : ExtraArgs
     controller actors
-    do action_authorizeExecutionImpl this self arg
+    do action_executeImpl this self arg

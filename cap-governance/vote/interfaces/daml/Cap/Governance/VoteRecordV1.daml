@@ -20,7 +20,7 @@ import Splice.Api.Token.MetadataV1
 import Cap.Core.AuthenticKeyV1 (AuthenticKey)
 import Cap.Core.IdentityV1 (Identity)
 import Cap.Core.ResolutionV1 (ResolutionInfo)
-import Cap.Governance.KeyedTargetV1 (Snapshot)
+import Cap.Governance.ExecutableV1 (Snapshot)
 import Cap.Governance.ActionV1 (ActionId)
 
 
@@ -73,6 +73,27 @@ data CastVote = CastVote
   deriving (Eq, Show)
 
 
+------------------  SCHEDULE  ------------------
+
+data VoteSchedule = VoteSchedule
+  with
+    voteBefore : Optional Time
+    -- ^ Casts MUST be rejected from this time. None: casts are accepted until
+    -- the decision closes.
+    quorumBefore : Optional Time
+    -- ^ The decision expires unless enough voters have voted by this time.
+    -- None: voteBefore is that deadline.
+    effectiveAt : Optional Time
+    -- ^ The time an accepted action executes. None: when the decision closes.
+  deriving (Eq, Show)
+
+-- | The time by which enough voters must have voted: quorumBefore, or
+-- voteBefore when quorumBefore is None. None: no deadline. It defines what
+-- quorumBefore = None means.
+quorumDeadline : VoteSchedule -> Optional Time
+quorumDeadline schedule = optional schedule.voteBefore Some schedule.quorumBefore
+
+
 ------------------  VOTE RECORD  ------------------
 
 data VoteRecordView = VoteRecordView
@@ -87,10 +108,7 @@ data VoteRecordView = VoteRecordView
     -- them, without duplicates. The view MUST compute each id from the typed
     -- action the record stores, or from the Action contract it names, never
     -- from text the requester supplied.
-    voteBefore : Optional Time
-    -- ^ Casts MUST be rejected from this time. None for a standing record.
-    effectiveAt : Optional Time
-    -- ^ None: an accepted action executes when the decision closes.
+    schedule : VoteSchedule
     votes : Map Identity CastVote
     targets : Map AuthenticKey Snapshot
     -- ^ The contracts the options change, with their state or contract id

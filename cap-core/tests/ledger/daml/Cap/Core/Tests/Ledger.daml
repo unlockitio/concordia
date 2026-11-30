@@ -4,15 +4,18 @@ module Cap.Core.Tests.Ledger where
 
 import DA.Assert ((===))
 import DA.Date (Month (..), date)
+import qualified DA.Map as Map
 import qualified DA.Set as Set
 import DA.Time (addRelTime, days, time)
 import Daml.Script hiding (AnyContractId)
 
 import Splice.Api.Token.MetadataV1 (AnyContractId)
 
-import Cap.Core.AuthenticKeyV1 (AuthenticKey (..))
+import Cap.Core.AuthenticKey (validateSignedByKeyAuthorities)
+import Cap.Core.Identity (identitiesOfActingParty)
+import Cap.Core.IdentityV1 (Identity (..))
+import Cap.Core.AuthenticKeyV1 (AuthenticKey (..), signatoriesKey)
 import Cap.Core.ResolutionV1 (ResolutionInfo (..))
-import Cap.Core.AuthenticKey
 import Cap.Core.Checks
 import Cap.Core.Fetch
 import Cap.Core.Resolution
@@ -66,7 +69,9 @@ template Probe
       with
         resolution : ResolutionInfo
       controller owner
-      do requireResolvedBy this self resolution
+      do
+        _ <- fetchGroup this self [] [] resolution ([] : [ContractId Grouped])
+        pure ()
 
     nonconsuming choice Probe_ValidOpen : ()
       with
@@ -218,3 +223,43 @@ validExpiredChecksTheExpiry = do
     exerciseCmd probe Probe_ValidExpired with expiresAt = Some (addRelTime t0 (days 1))
   submitMustFailContaining "the contract has no expiry" owner $
     exerciseCmd probe Probe_ValidExpired with expiresAt = None
+
+-- The key's authorities must sign; other signatories are allowed.
+validateSignedByKeyAuthoritiesNeedsEveryAuthority : Script ()
+validateSignedByKeyAuthoritiesNeedsEveryAuthority = do
+  owner <- allocateParty "key-owner"
+  other <- allocateParty "key-other"
+  let contract = Grouped with owner; group = groupOf owner "g"
+  validateSignedByKeyAuthorities (AuthenticKey with authorities = Set.singleton owner; id = "k") contract === []
+  validateSignedByKeyAuthorities (AuthenticKey with authorities = Set.empty; id = "k") contract === []
+  validateSignedByKeyAuthorities (AuthenticKey with authorities = Set.fromList [owner, other]; id = "k") contract
+    === ["the contract is not signed by the authority " <> show other <> " of its key " <> show "k"]
+
+-- The resolver check applies the key check to the resolution's resolver.
+validateContractSignedByResolverAuthoritiesChecksTheResolverKey : Script ()
+validateContractSignedByResolverAuthoritiesChecksTheResolverKey = do
+  owner <- allocateParty "resolver-owner"
+  other <- allocateParty "resolver-other"
+  let signedByResolver = Grouped with owner; group = groupOf owner "g"
+      signedByAnother = Grouped with owner = other; group = groupOf owner "g"
+  validateContractSignedByResolverAuthorities signedByResolver === []
+  validateContractSignedByResolverAuthorities signedByAnother
+    === ["the contract is not signed by the authority " <> show owner <> " of its key " <> show "resolver"]
+
+-- A custodian acts for two funds; a party identity acts for itself only when
+-- the mapping names it.
+identitiesOfActingPartyFindsEveryIdentity : Script ()
+identitiesOfActingPartyFindsEveryIdentity = do
+  custodian <- allocateParty "identities-custodian"
+  alice <- allocateParty "identities-alice"
+  bob <- allocateParty "identities-bob"
+  let mapping = Map.fromList
+        [ (ExternalIdentity "fund-a", Set.fromList [custodian])
+        , (ExternalIdentity "fund-b", Set.fromList [custodian, bob])
+        , (PartyIdentity alice, Set.empty)
+        ]
+  identitiesOfActingParty mapping custodian === Set.fromList [ExternalIdentity "fund-a", ExternalIdentity "fund-b"]
+  identitiesOfActingParty mapping bob === Set.singleton (ExternalIdentity "fund-b")
+  identitiesOfActingParty mapping alice === Set.singleton (PartyIdentity alice)
+  identitiesOfActingParty (Map.delete (PartyIdentity alice) mapping) alice === Set.empty
+

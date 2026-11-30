@@ -1,0 +1,176 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | The member checks in Cap.DecOperator.Members, and the admission
+-- checks of admitMember.
+module Cap.DecOperator.Tests.Members where
+
+import DA.Action (void)
+import DA.Assert ((===))
+import qualified DA.Map as Map
+import qualified DA.Set as Set
+import Daml.Script
+
+import Cap.Core.IdentityV1 (Identity (..))
+
+import Cap.DecOperator.DecOperatorRulesV1
+import Cap.DecOperator.Members
+import Cap.DecOperator.MemberState (MemberState, admitMember)
+
+import Cap.DecOperator.Tests.Fixtures
+
+
+------------------  MEMBER CHECKS  ------------------
+
+validPartyOfMemberAcceptsEveryStatus : Script ()
+validPartyOfMemberAcceptsEveryStatus = do
+  ps <- allocate "unit-acts-for"
+  let rules = rulesView ps False
+  validPartyOfMember rules (PartyIdentity ps.alice) ps.aliceOps === []
+  validPartyOfMember rules (ExternalIdentity "bank") ps.bank === []
+  validPartyOfMember rules (ExternalIdentity "bank") ps.alice
+    === ["the party " <> show ps.alice <> " does not act for the member " <> show (ExternalIdentity "bank")]
+  validPartyOfMember rules (PartyIdentity ps.former) ps.former
+    === [show (PartyIdentity ps.former) <> " is not a member"]
+
+validPartyOfMemberWithStatusRequiresTheStatus : Script ()
+validPartyOfMemberWithStatusRequiresTheStatus = do
+  ps <- allocate "unit-status"
+  let rules = rulesView ps False
+  validPartyOfMemberWithStatus rules Admitted (ExternalIdentity "bank") ps.bank === []
+  validPartyOfMemberWithStatus rules Active (ExternalIdentity "bank") ps.bank
+    === ["the member " <> show (ExternalIdentity "bank") <> " is Admitted, not Active"]
+  validPartyOfMemberWithStatus rules Admitted (ExternalIdentity "bank") ps.outsider
+    === ["the party " <> show ps.outsider <> " does not act for the member " <> show (ExternalIdentity "bank")]
+
+validPartyOfActiveMemberRefusesAdmittedAndOutsiders : Script ()
+validPartyOfActiveMemberRefusesAdmittedAndOutsiders = do
+  ps <- allocate "unit-active"
+  let rules = rulesView ps False
+  validPartyOfActiveMember rules ps.aliceOps === []
+  validPartyOfActiveMember rules ps.bank === ["the party " <> show ps.bank <> " acts for no Active member"]
+  validPartyOfActiveMember rules ps.outsider === ["the party " <> show ps.outsider <> " acts for no member"]
+
+-- A party that acts for an Admitted and an Active member passes.
+validPartyOfActiveMemberAcceptsAPartyOfSeveralMembers : Script ()
+validPartyOfActiveMemberAcceptsAPartyOfSeveralMembers = do
+  ps <- allocate "unit-active-several"
+  let rules = sharedAliceOps ps
+  validPartyOfActiveMember rules ps.aliceOps === []
+  validPartyOfMemberWithStatus rules Admitted (ExternalIdentity "bank") ps.aliceOps === []
+  validPartyOfMemberWithStatus rules Active (PartyIdentity ps.alice) ps.aliceOps === []
+
+-- | The default rules view, where aliceOps also acts for the Admitted member
+-- bank.
+sharedAliceOps : Parties -> DecOperatorRulesView
+sharedAliceOps ps =
+  let base = rulesView ps False
+  in base with
+       members = Map.alter (fmap (\bank -> bank with actingParties = Set.fromList [ps.bank, ps.aliceOps]))
+         (ExternalIdentity "bank") base.members
+
+
+------------------  DISTINCT MEMBERS  ------------------
+
+-- Participant IDs and namespace keys are compared separately.
+validDistinctNodesRefusesASharedNodeOrKey : Script ()
+validDistinctNodesRefusesASharedNodeOrKey = do
+  ps <- allocate "unit-distinct-nodes"
+  let nodesWith bankNode = Map.fromList [(PartyIdentity ps.alice, node "alice"), (ExternalIdentity "bank", bankNode)]
+  validDistinctNodes (nodesWith (node "bank")) === []
+  validDistinctNodes (nodesWith (ParticipantNode with participantId = "alice::participant"; namespace = "bank::namespace"))
+    === ["the participant node alice::participant is used by " <> show (ExternalIdentity "bank")]
+  validDistinctNodes (nodesWith (ParticipantNode with participantId = "bank::participant"; namespace = "alice::namespace"))
+    === ["the namespace key alice::namespace is used by " <> show (ExternalIdentity "bank")]
+
+
+------------------  BENEFICIARIES  ------------------
+
+validBeneficiariesChecksSharesAndSum : Script ()
+validBeneficiariesChecksSharesAndSum = do
+  ps <- allocate "unit-beneficiaries"
+  validBeneficiaries [(ps.alice, 0.35), (ps.aliceOps, 0.65)] === []
+  validBeneficiaries [] === ["there are no beneficiaries"]
+  validBeneficiaries [(ps.alice, 1.15), (ps.aliceOps, -0.15)]
+    === ["the share of " <> show ps.aliceOps <> " is -0.15, not positive"]
+  validBeneficiaries [(ps.alice, 0.35), (ps.aliceOps, 0.6)]
+    === ["the shares sum to 0.95, not 1.0"]
+  validBeneficiaries [(ps.alice, 0.35), (ps.aliceOps, 0.4), (ps.alice, 0.25)]
+    === ["the beneficiary " <> show ps.alice <> " appears more than once"]
+
+
+------------------  ADMISSION  ------------------
+
+-- | Runs admitMember with the authority of the decentralized party.
+template AdmitHarness
+  with
+    operator : Party
+  where
+    signatory operator
+
+    nonconsuming choice AdmitHarness_Admit : ContractId MemberState
+      with
+        rules : DecOperatorRulesView
+        addMember : AddMember
+      controller operator
+      do admitMember rules.governance rules addMember
+
+admit : Parties -> Bool -> AddMember -> Script (ContractId MemberState)
+admit ps enableReadmission addMember = do
+  harness <- submit ps.operator $ createCmd AdmitHarness with operator = ps.operator
+  submit ps.operator $ exerciseCmd harness AdmitHarness_Admit with
+    rules = rulesView ps enableReadmission
+    addMember
+
+admitMustFail : Parties -> Bool -> AddMember -> Script ()
+admitMustFail ps enableReadmission addMember = do
+  harness <- submit ps.operator $ createCmd AdmitHarness with operator = ps.operator
+  submitMustFail ps.operator $ exerciseCmd harness AdmitHarness_Admit with
+    rules = rulesView ps enableReadmission
+    addMember
+
+application : Identity -> [Party] -> Text -> AddMember
+application identity actingParties nodeName = AddMember with
+  applicant = identity
+  actingParties = Set.fromList actingParties
+  participantNode = node nodeName
+  payoutWeight = 0.75
+
+admitMemberAcceptsANewApplicant : Script ()
+admitMemberAcceptsANewApplicant = do
+  ps <- allocate "unit-admit-new"
+  void (admit ps False (application (PartyIdentity ps.outsider) [] "outsider"))
+
+-- | An applicant may share an acting party with a member, even the own
+-- party of a PartyIdentity member.
+admitMemberAcceptsASharedActingParty : Script ()
+admitMemberAcceptsASharedActingParty = do
+  ps <- allocate "unit-admit-shared-party"
+  void (admit ps False (application (ExternalIdentity "fund") [ps.alice, ps.aliceOps] "fund"))
+
+-- | The participant ID and the namespace key are each refused alone.
+admitMemberRefusesASharedNodeOrKey : Script ()
+admitMemberRefusesASharedNodeOrKey = do
+  ps <- allocate "unit-admit-shared-node"
+  let fundWith participantNode = (application (ExternalIdentity "fund") [ps.outsider] "fund") with participantNode
+  admitMustFail ps False (fundWith (node "alice"))
+  admitMustFail ps False (fundWith (ParticipantNode with participantId = "alice::participant"; namespace = "fund::namespace"))
+  admitMustFail ps False (fundWith (ParticipantNode with participantId = "fund::participant"; namespace = "alice::namespace"))
+
+-- | While readmission is off, a former member's identity, participant node
+-- and namespace key are refused. Its acting parties are not.
+admitMemberRefusesAFormerMemberWithoutReadmission : Script ()
+admitMemberRefusesAFormerMemberWithoutReadmission = do
+  ps <- allocate "unit-admit-former"
+  admitMustFail ps False (application (PartyIdentity ps.former) [] "former-new")
+  admitMustFail ps False (application (ExternalIdentity "fund") [ps.outsider] "former")
+  admitMustFail ps False ((application (ExternalIdentity "fund") [ps.outsider] "fund")
+    with participantNode = ParticipantNode with participantId = "fund::participant"; namespace = "former::namespace")
+  void (admit ps False (application (ExternalIdentity "fund") [ps.former] "fund"))
+  void (admit ps True (application (PartyIdentity ps.former) [] "former-new"))
+  void (admit ps True (application (ExternalIdentity "fund") [ps.outsider] "former"))
+
+admitMemberRefusesAMemberAndAZeroWeight : Script ()
+admitMemberRefusesAMemberAndAZeroWeight = do
+  ps <- allocate "unit-admit-member"
+  admitMustFail ps False (application (ExternalIdentity "bank") [ps.outsider] "bank-new")
+  admitMustFail ps False ((application (PartyIdentity ps.outsider) [] "outsider") with payoutWeight = 0.0)

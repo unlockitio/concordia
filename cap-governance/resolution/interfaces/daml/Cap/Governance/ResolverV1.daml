@@ -5,11 +5,14 @@
 -- reject a resolution that does not name this resolver.
 module Cap.Governance.ResolverV1 where
 
+import DA.Map (Map)
+
 import Splice.Api.Token.MetadataV1
 
+import Cap.Core.AuthenticKeyV1 (AuthenticKey)
 import Cap.Core.IdentityV1 (Identity)
 import Cap.Core.ResolutionV1 (ResolutionInfo)
-import Cap.Governance.ExecutableV1 (Executable)
+import Cap.Governance.ActionV1 (Action_ExecuteOutput)
 import Cap.Governance.VoteRecordV1 (Reason, Vote, VoteRecord)
 
 
@@ -17,7 +20,7 @@ import Cap.Governance.VoteRecordV1 (Reason, Vote, VoteRecord)
 data ResolutionStatus
   = RS_Decided    -- an outcome was reached
   | RS_Rejected   -- the voters decided against the action
-  | RS_Lapsed     -- too few voters took part, or the vote expired first
+  | RS_Expired    -- too few voters took part before the quorum deadline
   | RS_Undecided  -- enough voters took part, but the votes reached no outcome
   deriving (Eq, Show)
 
@@ -38,7 +41,8 @@ data Resolver_ResolveResult = Resolver_ResolveResult
   with
     status : ResolutionStatus
     outcome : Optional AnyValue
-    executions : [ContractId Executable]
+    execution : Optional Action_ExecuteOutput
+    -- ^ What executing the action produced; None when no action was executed.
     meta : Metadata
   deriving (Eq, Show)
 
@@ -51,8 +55,8 @@ interface Resolver where
   resolver_resolveImpl : ContractId Resolver -> Resolver_Resolve -> Update Resolver_ResolveResult
 
   -- | Implementations MUST check that caster may act for identity, that the
-  -- decision's voteBefore has not passed, and that a Voted vote for an option
-  -- is one of the record's options (validOneOf). The vote record of the
+  -- decision's schedule.voteBefore has not passed, and that a Voted vote for an option
+  -- is one of the record's options (validateIsOneOf). The vote record of the
   -- decision names what the vote is for.
   nonconsuming choice Resolver_CastVote : Resolver_CastVoteResult
     with
@@ -72,6 +76,9 @@ interface Resolver where
       actors : [Party]
       resolution : ResolutionInfo
       voteRecordCids : [ContractId VoteRecord]
+      targetCids : Map AuthenticKey AnyContractId
+      -- ^ The current contract id of each target, for a mechanism that
+      -- executes the action at resolution. Empty otherwise.
       extraArgs : ExtraArgs
     controller actors
     do resolver_resolveImpl this self (Resolver_Resolve with ..)

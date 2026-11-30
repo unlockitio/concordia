@@ -45,41 +45,67 @@ don't have.
 ### Admitting votes
 
 A vote counts only if its voter has the right to vote, has not voted already,
-and voted for something the mechanism counts. A resolver passes the vote records
-through `validVotes`, `fetchVoteRecords` and `validateDistinctIdentitiesAmong`,
-and the voting rights through `validWeights`, before `casts` counts them. They
-refuse:
+and voted for something the mechanism counts. A record carries its votes
+encoded, as `Vote AnyValue`, and the mechanism's `VoteCodec` decodes them.
+
+A resolver admits votes in four steps:
+
+1. `fetchVoteRecords` fetches the records.
+2. `decodeVotes` decodes their votes once.
+3. `validWeights` checks the voting rights, and refuses a negative weight.
+4. `castsForElectorate` builds the casts.
+
+`decodeVotes` and `castsForElectorate` return the votes they admit, and a
+problem for each vote they leave out:
 
 - a voter who appears on two vote records;
 - a voter with no weight;
-- a negative weight;
-- a vote that the mechanism's decoder does not accept.
+- a vote that the mechanism's codec does not decode, or that fails its value
+  checks.
+
+The resolver chooses what a problem does:
+
+- With `expectMet`, the resolution aborts on the first problem. `Absent` then
+  means only that an eligible voter did not vote.
+- Without it, the resolver counts the admitted votes, and a voter whose vote
+  was left out counts as `Absent`.
+
+`validCast` runs the same codec and checks when a vote is cast. A resolver
+that runs it uses `expectMet` at the count, because a vote left out there
+means that a cast skipped the check.
 
 **Example:** a vote record template carries votes of type `Approve | Reject | SetFee
 Decimal`, and a yes/no mechanism counts only `Approve` and `Reject`. 
 
 ### Quorums and tallies
 
-Every governance app decides two things: whether enough voters took part
-(`Quorum`), and what the votes concluded (`Tally`). `decide` combines them into a
-`Verdict`: `Lapsed` when the quorum fails, `Undecided` when the tally reaches
-nothing, and `Decided` otherwise. They are kept separate because low turnout
-and a split vote are different outcomes, and an app may handle them
-differently. `Cap.Governance.Count` provides common quorums
-(`atLeastPresent`, `atLeastVotes`, `atLeastVotedWeight`, `atLeastShareOfTotal`)
-and tallies (`unanimous`, `plurality`, `shareOfVotes`, `median`,
-`weightedMedian`), so an app builds its rule from these parts.
+A mechanism's close rule turns the casts into a `Verdict`:
+
+- `Decided`, with the outcome to apply;
+- `Rejected`, when the voters decide against the action;
+- `Undecided`, when the votes reach no outcome;
+- `Expired`, when too few voters took part before the quorum deadline;
+- `Pending`, when more votes can still change the result.
+
+Low turnout and a split vote are different verdicts because an app
+may handle them differently. Each mechanism is a `VoteMechanism`
+(`Cap.Governance.Mechanism`) in a module under `Cap.Governance.Mechanisms`. It
+names its vote kind, the checks on each vote and its close rule. The first is `splice`, the vote of the Splice DSO, which needs
+two thirds of the eligible voters (`byzantineQuorum`).
 
 `Casts` holds one cast per eligible voter. Each cast's `vote` is `Absent`
 when no vote was presented for the voter, `Abstained` when the voter took part
-without choosing an option, or `Voted` with the option. Quorums can count
-abstentions as turnout, and tallies only see `Voted`, because an abstention is
-part of the turnout but not of the result.
+without choosing an option, or `Voted` with the option. A mechanism decides
+whether an abstention counts as turnout; `splice` counts it as not voting, as
+Splice does.
 
-**Example:** `decide (atLeastShareOfTotal 1 2) (shareOfVotes 2 3)` requires the
-voters present, abstentions included, to hold half of the eligible voters' weight, and
-one option to get at least two thirds of the weight of the votes. Shares are
-given as a numerator and a denominator so that a share like two thirds is exact.
+**Example:** with seven eligible voters, `splice` needs five approvals to decide
+and five rejections to reject.
+
+A threshold is a `Fraction` of the eligible voters. A fraction keeps a share
+like two thirds exact, and the share stays the same when voters join or leave.
+`votersForShare` turns it into the number of voters it needs, and it counts
+everyone with the right to vote, whether or not they voted.
 
 ### Taking a snapshot of a target and checking it again at execution
 
@@ -126,7 +152,7 @@ and one action contract can be used by several governance mechanisms.
 `Action` is an interface because a resolver calls it on contracts written by
 someone else. The owner of a target signs an action that names the
 decentralized party in `authorizers`, and the resolver's choice that runs the
-mechanism exercises `Action_AuthorizeExecution` on it. That choice is written without
+mechanism exercises `Action_Execute` on it. That choice is written without
 knowing the action's package. The action's signatories don't have to be the
 resolver's signatories, so a target owner can delegate authority over it to a
 decentralized party.
@@ -154,7 +180,7 @@ flowchart LR
 
   VoteRecord -- "① action_readStateImpl<br/>snapshotStates / snapshotCids" --> Action
   Action -. "reads state" .-> Targets
-  Resolver -- "② Action_AuthorizeExecution<br/>outcome + snapshots" --> Action
+  Resolver -- "② Action_Execute<br/>outcome + snapshots" --> Action
   Action -- "mergeSnapshots, creates" --> Executable
   Executable -- "③ Executable_Execute<br/>fetchTargetMatchingSnapshot + DriftPolicy" --> Targets
 ```
@@ -162,7 +188,7 @@ flowchart LR
 1. When a vote record is cast or at resolution, the governance app reads the
    targets through `action_readStateImpl`, using `snapshotStates` or
    `snapshotCids`. The result is a `Snapshot` per target.
-2. The resolver's choice that runs the mechanism exercises `Action_AuthorizeExecution` with the
+2. The resolver's choice that runs the mechanism exercises `Action_Execute` with the
    `outcome` (vote aggregation) and the snapshots. The action merges them into its own targets
    using `mergeSnapshots` and creates an `Executable`.
 3. An entitled actor exercises `Executable_Execute` and presents the target
@@ -172,7 +198,7 @@ flowchart LR
 
 ### Vote records
 
-`IsVoteRecord` in `Cap.Governance.Vote` lets the library work with any
+`IsVoteRecord` in `Cap.Governance.VoteRecord` lets the library work with any
 vote record template. It gives the library a vote record's casts,
 its snapshots, the action it asks to authorize, and how to consume it. An app writes
 one instance per vote record template. The `VoteRecord` interface has one
@@ -199,8 +225,12 @@ what they share:
   of one decision share it, whether one record holds every vote or each voter
   has a record of its own.
 - `options` lists the `ActionId` of each action the voters choose among.
-- `voteBefore` and `effectiveAt` give the voting window and the execution time.
-  `voteBefore` is `None` for a standing record.
+- `schedule` is a `VoteSchedule` with the times of the decision:
+  - `voteBefore` closes the voting window. It is `None` for a standing record,
+    and for a record that accepts votes until it closes.
+  - `quorumBefore` is the time by which enough voters must have voted. `None`
+    means `voteBefore`, as `quorumDeadline` computes.
+  - `effectiveAt` is the time an accepted action executes.
 - `votes` holds one `CastVote` per identity that voted: the vote, the acting
   party that cast it, its reason and its time.
 - `targets` holds the snapshots of the contracts the options change.

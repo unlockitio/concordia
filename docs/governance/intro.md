@@ -136,7 +136,7 @@ classDiagram
       «interface»
       authorizers : [[Party]]
       snapshots : Map AuthenticKey Snapshot
-      Action_AuthorizeExecution()
+      Action_Execute()
     }
     class MyAction {
       «template»
@@ -164,8 +164,8 @@ classDiagram
   Resolver ..> VotingRights : reads weights
   Resolver ..> VoteRecord : counts
   VoteRecord --> Action : references
-  Resolver ..> Action : exercises Action_AuthorizeExecution
-  OtherResolver ..> Action : exercises Action_AuthorizeExecution
+  Resolver ..> Action : exercises Action_Execute
+  OtherResolver ..> Action : exercises Action_Execute
   MyAction ..|> Action : implements
   MyExecution ..|> Executable : implements
   MyAction ..> MyExecution : creates

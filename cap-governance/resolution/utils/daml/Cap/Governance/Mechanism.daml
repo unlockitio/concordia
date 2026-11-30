@@ -1,0 +1,76 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | Vote mechanisms. A mechanism states the codec of the votes it counts, the
+-- checks on each vote, and the rule that closes a decision. A resolver checks
+-- a vote with validCast when it is cast, decodes the records once with
+-- decodeVotes when it counts, builds the casts with castsForElectorate
+-- (Cap.Governance.Count) and closes the decision with mechanism.close.
+-- Casting and counting use the same codec and checks.
+--
+-- Each mechanism has a module under Cap.Governance.Mechanisms, built from the
+-- codecs (Cap.Governance.VoteCodec), the vote checks
+-- (Cap.Governance.VoteChecks) and the thresholds (Cap.Governance.Thresholds).
+-- A mechanism with parameters is a function from them to a VoteMechanism.
+module Cap.Governance.Mechanism
+  ( VoteMechanism (..)
+  , Verdict (..)
+  , validCast
+  , decodeVotes
+  ) where
+
+import DA.Map (Map)
+
+import Splice.Api.Token.MetadataV1 (AnyValue)
+
+import Cap.Core.Checks (Check, Unmet)
+import Cap.Core.IdentityV1 (Identity)
+import Cap.Governance.VoteRecordV1 (Vote, VoteSchedule)
+import Cap.Governance.VoteCodec (VoteCodec (..))
+import Cap.Governance.VoteRecord (IsVoteRecord)
+import Cap.Governance.Count (Casts, decodeVotesWith)
+
+
+-- | A vote mechanism: counts the votes of kind a and decides an outcome of
+-- kind o.
+data VoteMechanism a o = VoteMechanism
+  with
+    name : Text
+    -- ^ The mechanism a resolution names in ResolutionInfo.mechanism.
+    codec : VoteCodec a
+    -- ^ How the votes it counts are encoded.
+    validVote : Check (Vote a)
+    -- ^ The checks on each decoded vote, including whether it accepts
+    -- Abstained.
+    close : Time -> VoteSchedule -> Casts a -> Verdict o
+    -- ^ The verdict of the casts at a time, by the decision's schedule
+    -- (scheduleOf or expectSameSchedule).
+    -- Pending while more votes can still change it.
+
+-- | What a mechanism concluded.
+data Verdict o
+  = Decided o
+  -- ^ The outcome the action applies.
+  | Rejected
+  -- ^ The voters decided against the action.
+  | Undecided
+  -- ^ Enough voters took part, but the votes reached no outcome.
+  | Expired
+  -- ^ Too few voters took part before the quorum deadline: quorumBefore, or
+  -- voteBefore when it is None.
+  | Pending
+  -- ^ No final result yet: more votes can still change it.
+  deriving (Eq, Show)
+
+-- | The unmet checks of a vote as the mechanism counts it: it does not
+-- decode, or it fails the mechanism's checks. A resolver SHOULD run it when a
+-- vote is cast.
+validCast : VoteMechanism a o -> Vote AnyValue -> Unmet
+validCast mechanism raw =
+  optional ["the vote does not decode as the kind " <> mechanism.name <> " counts"]
+    mechanism.validVote (mechanism.codec.decode raw)
+
+-- | The votes of all the records that the mechanism decodes and accepts, one
+-- per voter, and the unmet checks of the others (decodeVotesWith). A resolver
+-- MUST count only the votes it returns.
+decodeVotes : IsVoteRecord r act => VoteMechanism a o -> [r] -> (Map Identity (Vote a), Unmet)
+decodeVotes mechanism = decodeVotesWith mechanism.codec mechanism.validVote

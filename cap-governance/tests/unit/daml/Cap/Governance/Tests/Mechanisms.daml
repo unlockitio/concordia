@@ -1,0 +1,89 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+module Cap.Governance.Tests.Mechanisms where
+
+import DA.Assert ((===))
+import DA.Date (Month (..), date)
+import qualified DA.Map as Map
+import DA.Time (addRelTime, days, time)
+import Daml.Script
+
+import Splice.Api.Token.MetadataV1 (AnyValue (..))
+
+import Cap.Core.IdentityV1 (Identity (..))
+import Cap.Governance.VoteRecordV1 (Vote (..), VoteSchedule (..))
+import Cap.Governance.Count
+import Cap.Governance.Mechanism
+import Cap.Governance.Mechanisms.Splice
+
+
+t0 : Time
+t0 = time (date 2026 Jan 1) 0 0 0
+
+-- | The quorum deadline, and the time the decision takes effect.
+deadline, effective : Time
+deadline = addRelTime t0 (days 7)
+effective = addRelTime t0 (days 14)
+
+-- | A Splice schedule: casts until the decision closes, the quorum deadline,
+-- and the time the decision takes effect.
+scheduleWith : Optional Time -> VoteSchedule
+scheduleWith effectiveAt = VoteSchedule with voteBefore = None; quorumBefore = Some deadline; effectiveAt
+
+-- | Four voters, so three votes decide (n = 4, f = 1). Each vote is True
+-- (approve), False (reject) or Abstained/Absent.
+fourVoting : [Vote Bool] -> Casts Bool
+fourVoting votes = Map.fromList
+  [ (ExternalIdentity ("voter-" <> show i), Cast with weight = 1.0; vote)
+  | (i, vote) <- zip [1 .. 4] (votes <> replicate (4 - length votes) Absent)
+  ]
+
+closeFour : Time -> Optional Time -> [Vote Bool] -> Verdict ()
+closeFour now effectiveAt votes = splice.close now (scheduleWith effectiveAt) (fourVoting votes)
+
+
+withoutEffectiveAtTheThresholdClosesEarly : Script ()
+withoutEffectiveAtTheThresholdClosesEarly = do
+  closeFour t0 None [Voted True, Voted True, Voted True] === Decided ()
+  closeFour t0 None [Voted False, Voted False, Voted False] === Rejected
+  closeFour t0 None [Voted True, Voted True, Voted False] === Pending
+
+withoutEffectiveAtTheDeadlineExpires : Script ()
+withoutEffectiveAtTheDeadlineExpires = do
+  closeFour deadline None [Voted True, Voted True, Voted False, Voted False] === Expired
+  closeFour deadline None [Voted True, Voted True, Voted True] === Decided ()
+
+withEffectiveAtApprovalWaitsForEffectiveAt : Script ()
+withEffectiveAtApprovalWaitsForEffectiveAt = do
+  let votes = [Voted True, Voted True, Voted True]
+  closeFour t0 (Some effective) votes === Pending
+  closeFour deadline (Some effective) votes === Pending
+  closeFour effective (Some effective) votes === Decided ()
+
+withEffectiveAtRejectionClosesEarly : Script ()
+withEffectiveAtRejectionClosesEarly =
+  closeFour t0 (Some effective) [Voted False, Voted False, Voted False] === Rejected
+
+withEffectiveAtTooFewVotersExpireAtTheDeadline : Script ()
+withEffectiveAtTooFewVotersExpireAtTheDeadline = do
+  let votes = [Voted True, Voted True, Abstained]
+  closeFour t0 (Some effective) votes === Pending
+  closeFour deadline (Some effective) votes === Expired
+
+withEffectiveAtTooFewApprovalsAreRejectedAtEffectiveAt : Script ()
+withEffectiveAtTooFewApprovalsAreRejectedAtEffectiveAt = do
+  let votes = [Voted True, Voted True, Voted False]
+  closeFour deadline (Some effective) votes === Pending
+  closeFour effective (Some effective) votes === Rejected
+
+withoutADeadlineTheDecisionStaysPending : Script ()
+withoutADeadlineTheDecisionStaysPending = do
+  let schedule = VoteSchedule with voteBefore = None; quorumBefore = None; effectiveAt = None
+  splice.close effective schedule (fourVoting [Voted True]) === Pending
+
+validCastChecksTheVoteKind : Script ()
+validCastChecksTheVoteKind = do
+  validCast splice (Voted (AV_Bool True)) === []
+  validCast splice Abstained === []
+  validCast splice (Voted (AV_Text "yes"))
+    === ["the vote does not decode as the kind " <> spliceMechanismName <> " counts"]

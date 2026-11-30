@@ -8,7 +8,7 @@ import Daml.Script hiding (AnyContractId)
 
 import Splice.Api.Token.MetadataV1 (AnyValue (..))
 
-import Cap.Governance.KeyedTargetV1 (Snapshot (..))
+import Cap.Governance.ExecutableV1 (Snapshot (..))
 import Cap.Governance.Targets.Snapshots
 
 import Cap.Governance.Tests.Support

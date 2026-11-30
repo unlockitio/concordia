@@ -1,16 +1,24 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- | Building authentic keys.
+-- | Checks on contracts named by an AuthenticKey. A key is unique only among
+-- the contracts its authorities sign, so a contract that carries a key its
+-- authorities did not sign can claim any key.
 module Cap.Core.AuthenticKey
-  ( signatoriesKey
+  ( validateSignedByKeyAuthorities
   ) where
 
 import qualified DA.Set as Set
 
 import Cap.Core.AuthenticKeyV1 (AuthenticKey (..))
+import Cap.Core.Checks (Check)
 
 
--- | The key of a contract built from its signatories, for use in a
--- HasCheckedFetch instance so that fetchChecked also checks who signed it.
-signatoriesKey : HasSignatory t => Text -> t -> AuthenticKey
-signatoriesKey id contract = AuthenticKey with authorities = Set.fromList (signatory contract); id
+-- | Validates that the authorities of the key are among the signatories of
+-- the contract; other signatories are allowed. fetchChecked checks that a
+-- contract carries the key, not who signed it, so run this check after it.
+validateSignedByKeyAuthorities : HasSignatory t => AuthenticKey -> Check t
+validateSignedByKeyAuthorities key contract =
+  [ "the contract is not signed by the authority " <> show party <> " of its key " <> show key.id
+  | party <- Set.toList key.authorities
+  , party `notElem` signatory contract
+  ]

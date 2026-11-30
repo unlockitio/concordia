@@ -3,7 +3,7 @@
 module Cap.Auctions.SingleLotQuotesBid where
 
 import Splice.Api.Token.MetadataV1
-import Splice.Util (HasCheckedFetch (..))
+import Cap.Core.Fetch (HasCheckedFetch (..))
 import Cap.Core.ResolutionV1 (ResolutionInfo)
 
 import Cap.Auctions.Bid (Bid)

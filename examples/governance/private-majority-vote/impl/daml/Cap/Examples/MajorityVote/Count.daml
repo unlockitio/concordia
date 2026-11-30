@@ -1,0 +1,44 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | The quorum and tally this example counts with.
+module Cap.Examples.MajorityVote.Count
+  ( Quorum
+  , Tally
+  , weightedVotes
+  , atLeastVotes
+  , decide
+  , rejectUnless
+  ) where
+
+import qualified DA.Map as Map
+
+import Cap.Governance.VoteRecordV1 (Vote (..))
+import Cap.Governance.Count (Casts)
+import Cap.Governance.Mechanism (Verdict (..))
+
+
+-- | Whether the casts meet the quorum.
+type Quorum a = Casts a -> Bool
+
+-- | The outcome of the casts, or None when they decide nothing.
+type Tally a o = Casts a -> Optional o
+
+-- | The votes and their weights, without absent voters and abstentions.
+weightedVotes : Casts a -> [(a, Decimal)]
+weightedVotes casts = [(v, c.weight) | c <- Map.values casts, Voted v <- [c.vote]]
+
+atLeastVotes : Int -> Quorum a
+atLeastVotes n casts = length (weightedVotes casts) >= n
+
+-- | Expired when the quorum fails, Undecided when the tally reaches nothing,
+-- and Decided otherwise.
+decide : Quorum a -> Tally a o -> Casts a -> Verdict o
+decide quorum tally casts
+  | not (quorum casts) = Expired
+  | otherwise = optional Undecided Decided (tally casts)
+
+-- | Rejected when the decided outcome is not one the action applies.
+rejectUnless : (o -> Bool) -> Verdict o -> Verdict o
+rejectUnless applies (Decided outcome)
+  | not (applies outcome) = Rejected
+rejectUnless _ verdict = verdict

@@ -2,6 +2,7 @@
 
 packages:
 - ./cap-core/identity/types
+- ./cap-core/fraction/types
 - ./cap-core/resolution/types
 - ./cap-core/base
 - ./cap-core/identity/utils
@@ -15,10 +16,14 @@ packages:
 - ./cap-governance/rights/interfaces
 - ./cap-governance/rights/utils
 - ./cap-governance/resolution/interfaces
+- ./cap-governance/resolution/utils
 - ./cap-governance/tests/unit
 - ./cap-governance/tests/ledger
-- ./dec-operator/interfaces
+- ./dec-operator/rules/interfaces
+- ./dec-operator/rules/utils
+- ./dec-operator/confirmation/interfaces
 - ./dec-operator/templates
+- ./dec-operator/tests/unit
 - ./cap-auctions/interfaces/bid
 - ./cap-auctions/interfaces/settlement
 - ./cap-auctions/utils

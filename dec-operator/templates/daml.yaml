@@ -10,9 +10,13 @@ dependencies:
 data-dependencies:
 - ../../lib/splice-api-token-metadata-v1-1.0.0.dar
 - ../../cap-core/identity/types/.daml/dist/cap-core-identity-v1-0.1.0.dar
+- ../../cap-core/fraction/types/.daml/dist/cap-core-fraction-v1-0.1.0.dar
 - ../../cap-core/resolution/types/.daml/dist/cap-core-resolution-v1-0.1.0.dar
+- ../../cap-core/base/.daml/dist/cap-core-base-0.1.0.dar
+- ../../cap-core/identity/utils/.daml/dist/cap-core-identity-utils-0.1.0.dar
 - ../../cap-governance/execution/interfaces/.daml/dist/cap-governance-execution-v1-0.1.0.dar
 - ../../cap-governance/vote/interfaces/.daml/dist/cap-governance-vote-v1-0.1.0.dar
-- ../interfaces/.daml/dist/dec-operator-interfaces-v1-0.1.0.dar
+- ../rules/interfaces/.daml/dist/dec-operator-rules-v1-0.1.0.dar
+- ../rules/utils/.daml/dist/dec-operator-rules-utils-0.1.0.dar
 build-options:
   - --target=2.3

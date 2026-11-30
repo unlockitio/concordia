@@ -7,7 +7,7 @@ import DA.Set (Set)
 
 import Splice.Api.Token.MetadataV1
 import Splice.Api.Token.AllocationV2 (Allocation)
-import Splice.Util (HasCheckedFetch (..))
+import Cap.Core.Fetch (HasCheckedFetch (..))
 import Cap.Core.ResolutionV1 (ResolutionInfo)
 
 import Cap.Auctions.Types (AuctionSchedule, AuctionTerms, Funding)

@@ -8,13 +8,11 @@ import DA.Map (Map)
 import qualified DA.Set as Set
 
 import Splice.Api.Token.MetadataV1
-import Splice.Util (HasCheckedFetch (..))
 
-import Cap.Core.AuthenticKeyV1 (AuthenticKey (..))
-import Cap.Governance.KeyedTargetV1 (Snapshot (..))
+import Cap.Core.AuthenticKeyV1 (AuthenticKey (..), signatoriesKey)
+import Cap.Governance.ExecutableV1 (Snapshot (..))
 import Cap.Core.AnyValue (IsAnyValue (..))
-import Cap.Core.Fetch (fetchCheckedAny)
-import Cap.Core.AuthenticKey (signatoriesKey)
+import Cap.Core.Fetch (fetchCheckedAny, HasCheckedFetch (..))
 import Cap.Governance.Targets.Snapshots (HasState (..), TargetReader, snapshotCidsWith, snapshotStatesWith)
 import Cap.Governance.Targets.Execution (fetchTargetMatchingSnapshot, unchanged)
 

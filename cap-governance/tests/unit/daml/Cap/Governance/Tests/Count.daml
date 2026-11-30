@@ -3,154 +3,97 @@
 module Cap.Governance.Tests.Count where
 
 import DA.Assert ((===))
+import DA.List (sort)
 import qualified DA.Map as Map
 import Daml.Script
 
+import Cap.Core.FractionV1 (Fraction (..), validFraction, validInUnitInterval)
+import Cap.Core.IdentityV1 (Identity (..))
+import Cap.Governance.VoteRecordV1 (Vote (..))
 import Cap.Governance.Count
+import Cap.Governance.Thresholds
 
 
-data Voters = Voters with
-    alice : Identity
-    bob : Identity
-    carol : Identity
-    dave : Identity
+-- The Byzantine quorum is the Splice threshold, ceiling ((n + f + 1) / 2)
+-- with f = floor ((n - 1) / 3).
+byzantineQuorumMatchesTheSpliceThreshold : Script ()
+byzantineQuorumMatchesTheSpliceThreshold = do
+  let voters = [1 .. 30]
+      splice n = ceiling (intToDecimal (n + floor (intToDecimal (n - 1) / 3.0) + 1) / 2.0)
+  map byzantineQuorum voters === map splice voters
 
-votersIn : Text -> Script Voters
-votersIn ns = pure Voters with
-  alice = ExternalIdentity (ns <> "-alice")
-  bob = ExternalIdentity (ns <> "-bob")
-  carol = ExternalIdentity (ns <> "-carol")
-  dave = ExternalIdentity (ns <> "-dave")
+votersForShareRoundsUp : Script ()
+votersForShareRoundsUp = do
+  map (votersForShare (Fraction 1 2)) [1, 2, 3, 4] === [1, 1, 2, 2]
+  votersForShare (Fraction 0 1) 5 === 0
+  votersForShare (Fraction 1 1) 5 === 5
 
-cast : Decimal -> Vote a -> Cast a
-cast weight vote = Cast with weight; vote
+validFractionNeedsAPositiveDenominator : Script ()
+validFractionNeedsAPositiveDenominator = do
+  validFraction (Fraction 4 3) === []
+  validFraction (Fraction 1 0) === ["the denominator of " <> show (Fraction 1 0) <> " is positive"]
+  validFraction (Fraction 1 (-2)) === ["the denominator of " <> show (Fraction 1 (-2)) <> " is positive"]
 
+-- Each value has one stored form: the message names it.
+validFractionNeedsLowestTerms : Script ()
+validFractionNeedsLowestTerms = do
+  validFraction (Fraction 2 3) === []
+  validFraction (Fraction (-2) 3) === []
+  validFraction (Fraction 0 1) === []
+  validFraction (Fraction 4 6) === [show (Fraction 4 6) <> " is in lowest terms, as " <> show (Fraction 2 3)]
+  validFraction (Fraction (-4) 6) === [show (Fraction (-4) 6) <> " is in lowest terms, as " <> show (Fraction (-2) 3)]
+  validFraction (Fraction 0 3) === [show (Fraction 0 3) <> " is in lowest terms, as " <> show (Fraction 0 1)]
+  validFraction (Fraction 3 3) === [show (Fraction 3 3) <> " is in lowest terms, as " <> show (Fraction 1 1)]
 
-weightedVotesSkipsAbsentVotersAndAbstentions : Script ()
-weightedVotesSkipsAbsentVotersAndAbstentions = do
-  v <- votersIn "weighted-votes"
-  let casts = Map.fromList
-        [(v.alice, cast 2.0 (Voted "yes")), (v.bob, cast 3.0 Abstained), (v.carol, cast 4.0 Absent)]
-  weightedVotes casts === [("yes", 2.0)]
-  votedWeight casts === 2.0
-  presentWeight casts === 5.0
+validInUnitIntervalRejectsSharesOutsideZeroToOne : Script ()
+validInUnitIntervalRejectsSharesOutsideZeroToOne = do
+  validInUnitInterval (Fraction 0 1) === []
+  validInUnitInterval (Fraction 2 3) === []
+  validInUnitInterval (Fraction 1 1) === []
+  validInUnitInterval (Fraction 4 3) === [show (Fraction 4 3) <> " is in the unit interval [0, 1]"]
+  validInUnitInterval (Fraction (-1) 3) === [show (Fraction (-1) 3) <> " is in the unit interval [0, 1]"]
+  validInUnitInterval (Fraction 1 0) === validFraction (Fraction 1 0)
+  validInUnitInterval (Fraction 2 6) === validFraction (Fraction 2 6)
 
-quorumsCountPresenceVotesOrWeight : Script ()
-quorumsCountPresenceVotesOrWeight = do
-  v <- votersIn "quorums"
-  let casts = Map.fromList
-        [(v.alice, cast 1.0 (Voted "yes")), (v.bob, cast 1.0 Abstained), (v.carol, cast 1.0 Absent)]
-  anyTurnout casts === True
-  atLeastPresent 2 casts === True
-  atLeastPresent 3 casts === False
-  atLeastVotes 2 casts === False
-  atLeastVotes 1 casts === True
-  atLeastVotedWeight 1.0 casts === True
-  atLeastVotedWeight 1.5 casts === False
+-- A larger numerator does not make a larger fraction: 2/5 is below 1/2.
+ordComparesValues : Script ()
+ordComparesValues = do
+  compare (Fraction 2 5) (Fraction 1 2) === LT
+  compare (Fraction 1 2) (Fraction 2 5) === GT
+  compare (Fraction 2 3) (Fraction 2 3) === EQ
+  compare (Fraction (-1) 3) (Fraction 0 1) === LT
+  (Fraction 2 3 < Fraction 7 10) === True
+  (Fraction 2 3 >= Fraction 1 2) === True
+  max (Fraction 3 7) (Fraction 2 5) === Fraction 3 7
+  sort [Fraction 1 1, Fraction 2 5, Fraction 1 2, Fraction 0 1] === [Fraction 0 1, Fraction 2 5, Fraction 1 2, Fraction 1 1]
 
-atLeastShareOfTotalComparesThePresentWeightWithTheEligibleWeight : Script ()
-atLeastShareOfTotalComparesThePresentWeightWithTheEligibleWeight = do
-  v <- votersIn "share-total"
-  let casts = Map.fromList
-        [(v.alice, cast 1.0 (Voted "yes")), (v.bob, cast 1.0 Abstained), (v.carol, cast 2.0 Absent)]
-  atLeastShareOfTotal 1 2 casts === True
-  atLeastShareOfTotal 3 4 casts === False
-  atLeastShareOfTotal 1 0 casts === False
-  atLeastShareOfTotal 1 2 (Map.fromList [(v.alice, cast 0.0 (Voted "yes"))]) === False
+-- Invalid fractions come below every valid one, and compare EQ only to an
+-- equal fraction, so the order stays total and agrees with Eq.
+ordPutsInvalidFractionsFirst : Script ()
+ordPutsInvalidFractionsFirst = do
+  compare (Fraction 0 0) (Fraction 1 3) === LT
+  compare (Fraction 0 0) (Fraction 0 1) === LT
+  compare (Fraction 2 4) (Fraction 1 2) === LT
+  compare (Fraction 1 0) (Fraction 2 0) === LT
+  compare (Fraction 0 0) (Fraction 0 0) === EQ
+  sort [Fraction 1 2, Fraction 2 4, Fraction 1 0] === [Fraction 1 0, Fraction 2 4, Fraction 1 2]
 
-atLeastShareOfTotalMeetsAnExactTwoThirds : Script ()
-atLeastShareOfTotalMeetsAnExactTwoThirds = do
-  v <- votersIn "share-thirds"
-  let eligible present absent =
-        Map.fromList [(v.alice, cast present (Voted "yes")), (v.bob, cast absent Absent)]
-  atLeastShareOfTotal 2 3 (eligible 6.0 3.0) === True
-  atLeastShareOfTotal 2 3 (eligible 5.9 3.1) === False
-  atLeastShareOfTotal 2 3 (eligible 6.6666666667 3.3333333333) === True
-  atLeastShareOfTotal 2 3 (eligible 6.6666666666 3.3333333334) === False
-
-allOfAndAnyOfCombineQuorums : Script ()
-allOfAndAnyOfCombineQuorums = do
-  v <- votersIn "combine"
-  let casts = Map.fromList [(v.alice, cast 1.0 (Voted "yes"))]
-  allOf [atLeastVotes 1, atLeastVotedWeight 5.0] casts === False
-  anyOf [atLeastVotes 1, atLeastVotedWeight 5.0] casts === True
-  allOf [] casts === True
-  anyOf [] casts === False
-
-unanimousNeedsEveryVoteToAgree : Script ()
-unanimousNeedsEveryVoteToAgree = do
-  v <- votersIn "unanimous"
-  unanimous (Map.fromList
-    [(v.alice, cast 1.0 (Voted "yes")), (v.bob, cast 1.0 (Voted "yes")), (v.carol, cast 1.0 Abstained)])
-    === Some "yes"
-  unanimous (Map.fromList [(v.alice, cast 1.0 (Voted "yes")), (v.bob, cast 1.0 (Voted "no"))])
-    === None
-  unanimous (Map.fromList [(v.alice, cast 1.0 (Abstained : Vote Text))]) === None
-
-pluralityPicksTheHeaviestOption : Script ()
-pluralityPicksTheHeaviestOption = do
-  v <- votersIn "plurality"
-  plurality (Map.fromList
-    [(v.alice, cast 3.0 (Voted "yes")), (v.bob, cast 1.0 (Voted "no")), (v.carol, cast 1.0 (Voted "no"))])
-    === Some "yes"
-  plurality (Map.fromList [(v.alice, cast 2.0 (Voted "yes")), (v.bob, cast 2.0 (Voted "no"))])
-    === None
-  plurality (Map.fromList [(v.alice, cast 1.0 (Abstained : Vote Text))]) === None
-
-shareOfVotesNeedsExactlyOneOptionOverTheBar : Script ()
-shareOfVotesNeedsExactlyOneOptionOverTheBar = do
-  v <- votersIn "share-votes"
-  let casts = Map.fromList [(v.alice, cast 3.0 (Voted "yes")), (v.bob, cast 1.0 (Voted "no"))]
-  shareOfVotes 1 2 casts === Some "yes"
-  shareOfVotes 3 4 casts === Some "yes"
-  shareOfVotes 1 5 casts === None
-  shareOfVotes 9 10 casts === None
-  shareOfVotes 1 0 casts === None
-
-shareOfVotesMeetsAnExactTwoThirds : Script ()
-shareOfVotesMeetsAnExactTwoThirds = do
-  v <- votersIn "share-votes-thirds"
-  let casts = Map.fromList
-        [(v.alice, cast 2.0 (Voted "yes")), (v.bob, cast 1.0 (Voted "no"))]
-  shareOfVotes 2 3 casts === Some "yes"
-
-medianAveragesTheTwoMiddlesOnAnEvenCount : Script ()
-medianAveragesTheTwoMiddlesOnAnEvenCount = do
-  v <- votersIn "median"
-  median (Map.fromList
-    [(v.alice, cast 5.0 (Voted 1.0)), (v.bob, cast 1.0 (Voted 3.0)), (v.carol, cast 1.0 (Voted 2.0))])
-    === Some 2.0
-  median (Map.fromList
-    [ (v.alice, cast 1.0 (Voted 1.0)), (v.bob, cast 1.0 (Voted 2.0))
-    , (v.carol, cast 1.0 (Voted 3.0)), (v.dave, cast 1.0 (Voted 4.0)) ])
-    === Some 2.5
-  median (Map.fromList [(v.alice, cast 1.0 Abstained)]) === None
-
-weightedMedianTakesTheValueThatCrossesHalfTheWeight : Script ()
-weightedMedianTakesTheValueThatCrossesHalfTheWeight = do
-  v <- votersIn "weighted-median"
-  weightedMedian (Map.fromList
-    [(v.alice, cast 1.0 (Voted 1.0)), (v.bob, cast 1.0 (Voted 2.0)), (v.carol, cast 5.0 (Voted 10.0))])
-    === Some 10.0
-  weightedMedian (Map.fromList
-    [(v.alice, cast 1.0 (Voted 1.0)), (v.bob, cast 0.0 (Voted 100.0))])
-    === Some 1.0
-  weightedMedian (Map.fromList [(v.alice, cast 1.0 Abstained)]) === None
-
-firstOfTakesTheFirstTallyThatDecides : Script ()
-firstOfTakesTheFirstTallyThatDecides = do
-  v <- votersIn "first-of"
-  let casts = Map.fromList [(v.alice, cast 1.0 (Voted "yes"))]
-  firstOf [const None, unanimous] casts === Some "yes"
-  firstOf [] casts === (None : Optional Text)
-
-decideCombinesTheQuorumAndTheTally : Script ()
-decideCombinesTheQuorumAndTheTally = do
-  v <- votersIn "decide"
-  let agreed = Map.fromList [(v.alice, cast 1.0 (Voted "yes")), (v.bob, cast 1.0 (Voted "yes"))]
-      split = Map.fromList [(v.alice, cast 1.0 (Voted "yes")), (v.bob, cast 1.0 (Voted "no"))]
-  decide (atLeastVotes 5) unanimous agreed === Lapsed
-  decide anyTurnout unanimous split === Undecided
-  decide anyTurnout unanimous agreed === Decided "yes"
-
-
+-- Every eligible voter gets a cast, Absent when it did not vote; a vote from
+-- an identity with no weight is left out, with a problem.
+castsForElectorateCoversAndLeavesOutVotersWithoutWeight : Script ()
+castsForElectorateCoversAndLeavesOutVotersWithoutWeight = do
+  let (yes, abstains, silent, outside) =
+        (ExternalIdentity "yes", ExternalIdentity "abstains", ExternalIdentity "silent", ExternalIdentity "outside")
+      weights = Map.fromList [(yes, 2.0), (abstains, 1.0), (silent, 3.0)]
+  castsForElectorate weights (Map.fromList [(yes, Voted "yes"), (abstains, Abstained)])
+    === (Map.fromList
+      [ (yes, Cast with weight = 2.0; vote = Voted "yes")
+      , (abstains, Cast with weight = 1.0; vote = Abstained)
+      , (silent, Cast with weight = 3.0; vote = Absent)
+      ], [])
+  castsForElectorate weights (Map.fromList [(yes, Voted "yes"), (outside, Voted "no")])
+    === (Map.fromList
+      [ (yes, Cast with weight = 2.0; vote = Voted "yes")
+      , (abstains, Cast with weight = 1.0; vote = Absent)
+      , (silent, Cast with weight = 3.0; vote = Absent)
+      ], ["the voter " <> show outside <> " has no voting weight"])

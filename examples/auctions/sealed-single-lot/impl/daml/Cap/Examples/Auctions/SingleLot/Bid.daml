@@ -9,10 +9,10 @@ import qualified DA.Set as Set
 import DA.Optional (fromSomeNote)
 
 import Splice.Api.Token.MetadataV1
-import Splice.Util (HasCheckedFetch (..), require)
 
+import Cap.Core.Fetch (HasCheckedFetch (..))
 import Cap.Core.ResolutionV1 (ResolutionInfo)
-import Cap.Core.Checks (requireMet)
+import Cap.Core.Checks (requireMet, require)
 import Cap.Core.Time (validOpen)
 import Cap.Core.Optional (singleOptional)
 import Cap.Auctions.Types (AuctionSchedule (..), AuctionTerms, Funding (..), HasSingleLotQuotes (..), Quote)

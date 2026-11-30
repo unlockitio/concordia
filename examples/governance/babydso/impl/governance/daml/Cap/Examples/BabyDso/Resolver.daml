@@ -14,29 +14,31 @@ import DA.Optional (fromSomeNote)
 import DA.Time (RelTime, addRelTime)
 
 import Splice.Api.Token.MetadataV1
-import Splice.Util (HasCheckedFetch (..), fetchChecked, require)
 
-import Cap.Core.AuthenticKeyV1 (AuthenticKey (..))
+import Cap.Core.AuthenticKeyV1 (AuthenticKey (..), signatoriesKey)
+import Cap.Core.Fetch (HasCheckedFetch (..))
 import Cap.Governance.ExecutableV1 (ExecutionTerms (..))
 import Cap.Core.IdentityV1 (Identity (..))
 import Cap.Core.ResolutionV1 (ResolutionInfo (..))
 import Cap.Core.Identity (HasActingParties (..), validateDistinctIdentitiesAmong, validateContractSignedByActingParties)
 import Cap.Core.AnyValue (IsAnyValue (..))
 import Cap.Core.Time (validClosed)
-import Cap.Core.Checks (requireMet, requireMetFrom)
-import Cap.Core.Resolution (requireResolvedBy)
-import Cap.Core.AuthenticKey (signatoriesKey)
+import Cap.Core.Checks (requireMet, expectMet, require)
+import Cap.Core.Resolution (fetchGroup)
 import Cap.Core.Optional (sameOptional)
 import Cap.Governance.ActionV1
-import Cap.Governance.VoteRecordV1 (Reason, VoteRecord)
+import Cap.Governance.VoteRecordV1 (Reason, Vote (..), VoteRecord)
 import Cap.Governance.ExecutableV1 (Executable)
 import Cap.Governance.ResolverV1
   ( Resolver, ResolverView (..), ResolutionStatus (..), Resolver_CastVoteResult (..), Resolver_ResolveResult (..) )
 import Cap.Governance.Rights (HasWeights (..), fetchSummedWeights)
-import Cap.Governance.Count (Cast (..), Tally, Verdict (..), Vote (..), atLeastShareOfTotal, atLeastVotes, decide, unanimous, weightedMedian)
+import Cap.Governance.Count (Cast (..), castsForElectorate, decodeVotesWith)
+import Cap.Governance.Mechanism (Verdict (..))
+import Cap.Governance.Thresholds (byzantineQuorum)
+import Cap.Examples.BabyDso.Count (Tally, atLeastShareOfTotal, atLeastVotes, decide, unanimous, weightedMedian)
 import Cap.Governance.Resolution
-  ( casts, consumeVoteRecords, expectSameAction, fetchSharedVoteRecord, fetchVoteRecords, expectSameSnapshots )
-import Cap.Governance.Vote (validVotes)
+  ( consumeVoteRecords, expectSameAction, fetchSharedVoteRecord, fetchVoteRecords, expectSameSnapshots )
+import Cap.Governance.VoteCodec (VoteCodec (..))
 import Cap.Governance.Targets.Snapshots (snapshotStates)
 
 import Cap.Examples.BabyDso.Rights
@@ -51,7 +53,8 @@ voteRecordContextKey = "babydso.vote-record"
 data ResolveResult r = ResolveResult
   with
     verdict : Verdict r
-    executions : [ContractId Executable]
+    execution : Optional Action_ExecuteOutput
+    -- ^ None when no action was executed.
   deriving (Eq, Show)
 
 
@@ -81,7 +84,7 @@ template DsoResolver
         expiresAt : Time
       controller proposer
       do
-        requireResolvedBy this self resolution
+        _ <- fetchGroup this self [] [] resolution ([] : [ContractId SharedVoteRecord])
         require ("the resolution names the mechanism " <> weightedVoteMechanismName) (resolution.mechanism == weightedVoteMechanismName)
         openingWeights <- fetchSummedWeights rightKeys rightCids
         require "the proposer is a voter: it holds weight at opening"
@@ -116,7 +119,7 @@ template DsoResolver
       controller confirmer
       do
         require "the confirmer is an sv" (confirmer `Set.member` svs)
-        requireResolvedBy this self resolution
+        _ <- fetchGroup this self [] [] resolution ([] : [ContractId SvConfirmation])
         require ("the resolution names the mechanism " <> confirmationMechanismName) (resolution.mechanism == confirmationMechanismName)
         action <- fetch actionCid
         snapshots <- snapshotStates action targetCids
@@ -132,10 +135,12 @@ template DsoResolver
         sv : Party
         resolution : ResolutionInfo
         confirmationCids : [ContractId SvConfirmation]
+        targetCids : Map AuthenticKey AnyContractId
+        -- ^ The current contract id of each target: confirmed fees apply now.
       controller sv
       do
         require "the resolving party is an sv" (sv `Set.member` svs)
-        resolveConfirmationsOf this self resolution confirmationCids
+        resolveConfirmationsOf this self resolution confirmationCids targetCids
 
     -- Lets a wallet that knows only the interfaces cast and resolve. A weighted
     -- vote is cast on the SharedVoteRecord the choice context names; a
@@ -147,15 +152,14 @@ template DsoResolver
         meta = emptyMetadata
 
       resolver_castVoteImpl resolverCid arg = do
-        requireResolvedBy this (fromInterfaceContractId @DsoResolver resolverCid) arg.resolution
         require "the caster casts for its own identity" (arg.identity == PartyIdentity arg.caster)
         require ("a cast through the interface is on the mechanism " <> weightedVoteMechanismName)
           (arg.resolution.mechanism == weightedVoteMechanismName)
         recordCid <- case TextMap.lookup voteRecordContextKey arg.extraArgs.context.values of
           Some (AV_ContractId cid) -> pure (coerceContractId cid : ContractId SharedVoteRecord)
           _ -> abort ("the choice context carries no vote record under " <> voteRecordContextKey)
-        _ <- fetchChecked arg.resolution recordCid
-        vote <- case decodeParametersVote arg.vote of
+        _ <- fetchGroup this (fromInterfaceContractId @DsoResolver resolverCid) [] [] arg.resolution [recordCid]
+        vote <- case parametersVoteCodec.decode arg.vote of
           Some (Voted vote) -> pure vote
           _ -> abort "a weighted vote is a map of named decimals, and cannot abstain"
         cid <- exercise recordCid SharedVoteRecord_Cast with
@@ -174,7 +178,7 @@ template DsoResolver
               _ -> abort "a weighted vote is resolved on its one shared vote record"
             toResolveResult <$> resolveVote this self arg.resolution recordCid
           else toResolveResult <$> resolveConfirmationsOf this self arg.resolution
-            (map (fromInterfaceContractId @SvConfirmation) arg.voteRecordCids)
+            (map (fromInterfaceContractId @SvConfirmation) arg.voteRecordCids) arg.targetCids
 
 -- | Every sv has one vote, cast by itself.
 instance HasWeights DsoResolver where
@@ -221,8 +225,8 @@ resolveVote resolver self resolution recordCid = do
 -- | Resolves the confirmations of one action.
 resolveConfirmationsOf
   : DsoResolver -> ContractId DsoResolver -> ResolutionInfo -> [ContractId SvConfirmation]
-  -> Update (ResolveResult AnyValue)
-resolveConfirmationsOf resolver self resolution confirmationCids = do
+  -> Map AuthenticKey AnyContractId -> Update (ResolveResult AnyValue)
+resolveConfirmationsOf resolver self resolution confirmationCids targetCids = do
   require ("the resolution names the mechanism " <> confirmationMechanismName) (resolution.mechanism == confirmationMechanismName)
   presented <- fetchVoteRecords resolver self [validateContractSignedByActingParties resolver] resolution
     (map (toInterfaceContractId @VoteRecord) confirmationCids)
@@ -231,18 +235,20 @@ resolveConfirmationsOf resolver self resolution confirmationCids = do
         (fromSomeNote "a presented confirmation is not an SvConfirmation" . fromInterface @SvConfirmation)
         records
   consumeVoteRecords cids
-  resolveConfirmations resolver confirmations
+  resolveConfirmations resolver confirmations targetCids
 
 toResolveResult : IsAnyValue r => ResolveResult r -> Resolver_ResolveResult
 toResolveResult result = Resolver_ResolveResult with
   status = case result.verdict of
     Decided _ -> RS_Decided
+    Rejected -> RS_Rejected
     Undecided -> RS_Undecided
-    Lapsed -> RS_Lapsed
+    Expired -> RS_Expired
+    Pending -> error "the decision is still pending"
   outcome = case result.verdict of
     Decided winner -> Some (toAnyValue winner)
     _ -> None
-  executions = result.executions
+  execution = result.execution
   meta = emptyMetadata
 
 resolveWeightedVote
@@ -256,20 +262,17 @@ resolveWeightedVote resolver record = do
       snapshots = record.snapshots
   let weights = record.openingWeights
       records = [toInterface @VoteRecord record]
-  requireMetFrom
-    [validVotes decodeParametersVote (const [])]
-    [validateDistinctIdentitiesAmong]
-    records
-  let counted = casts decodeParametersVote weights records
-      verdict = decide (atLeastShareOfTotal 2 3) weightedMedianByField counted
-  executions <- case verdict of
+  votes <- expectMet (decodeVotesWith parametersVoteCodec (const []) records)
+  counted <- expectMet (castsForElectorate weights votes)
+  let verdict = decide (atLeastShareOfTotal 2 3) weightedMedianByField counted
+  execution <- case verdict of
     Decided winner -> do
       action <- fetch actionCid
       require "the executed action is the option the vote is on" ((view action).actionId == record.actionId)
       let opensAt = now `addRelTime` resolver.executionDelay
-      result <- exercise actionCid Action_AuthorizeExecution with
+      result <- exercise actionCid Action_Execute with
         actors = [resolver.dso]
-        executionTerms = ExecutionTerms with
+        timing = AT_Scheduled ExecutionTerms with
           authorities = Set.fromList [resolver.dso]
           executors = [[sv] | sv <- Set.toList resolver.svs]
           cancellers = []
@@ -280,9 +283,9 @@ resolveWeightedVote resolver record = do
         outcome = Some (toAnyValue winner)
         snapshots = snapshots
         extraArgs = ExtraArgs with context = emptyChoiceContext; meta = emptyMetadata
-      pure result.executionCids
-    _ -> pure []
-  pure ResolveResult with verdict; executions
+      pure (Some result.output)
+    _ -> pure None
+  pure ResolveResult with verdict; execution
 
 weightedMedianByField : Tally (TextMap Decimal) (TextMap Decimal)
 weightedMedianByField casts = case [parameters | Cast with vote = Voted parameters <- Map.values casts] of
@@ -300,9 +303,11 @@ weightedMedianByField casts = case [parameters | Cast with vote = Voted paramete
     fieldVote _ Absent = Absent
 
 
+-- | Confirmed fees apply in the same transaction: the svs computed them, so
+-- there is no delay to wait out.
 resolveConfirmations
-  : DsoResolver -> [SvConfirmation] -> Update (ResolveResult AnyValue)
-resolveConfirmations resolver confirmations = do
+  : DsoResolver -> [SvConfirmation] -> Map AuthenticKey AnyContractId -> Update (ResolveResult AnyValue)
+resolveConfirmations resolver confirmations targetCids = do
   now <- getTime
   require "no confirmation has expired" (all ((now <) . (.expiresAt)) confirmations)
   let records = map (toInterface @VoteRecord) confirmations
@@ -312,32 +317,25 @@ resolveConfirmations resolver confirmations = do
   option <- case expectSameAction records of
     [option] -> pure option
     _ -> abort "a confirmation has exactly one option"
-  let counted = casts Some (weightsOf resolver) records
-      verdict = decide (atLeastVotes (byzantineQuorum (Set.size resolver.svs))) unanimous counted
+  votes <- expectMet (decodeVotesWith confirmedOutcome (const []) records)
+  counted <- expectMet (castsForElectorate (weightsOf resolver) votes)
+  let verdict = decide (atLeastVotes (byzantineQuorum (Set.size resolver.svs))) unanimous counted
   outcome <- case verdict of
     Decided outcome -> pure outcome
     _ -> abort "too few svs confirmed one outcome"
   action <- fetch actionCid
   require "the executed action is the option the svs confirmed" ((view action).actionId == option)
 
-  result <- exercise actionCid Action_AuthorizeExecution with
+  result <- exercise actionCid Action_Execute with
     actors = [resolver.dso]
-    executionTerms = ExecutionTerms with
-      authorities = Set.fromList [resolver.dso]
-      executors = [[sv] | sv <- Set.toList resolver.svs]
-      cancellers = []
-      opensAt = now
-      cancelAfter = now
-      expiresAt = Some (now `addRelTime` resolver.executionWindow)
-      meta = emptyMetadata
+    timing = AT_Atomic targetCids
     outcome = Some outcome
     snapshots
     extraArgs = ExtraArgs with context = emptyChoiceContext; meta = emptyMetadata
   pure ResolveResult with
     verdict = Decided outcome
-    executions = result.executionCids
+    execution = Some result.output
 
-byzantineQuorum : Int -> Int
-byzantineQuorum voters =
-  let tolerated = floor (intToDecimal (voters - 1) / 3.0)
-  in ceiling (intToDecimal (voters + tolerated + 1) / 2.0)
+-- | A confirmation carries the outcome itself, so it is counted as it is.
+confirmedOutcome : VoteCodec AnyValue
+confirmedOutcome = VoteCodec with encode = identity; decode = Some

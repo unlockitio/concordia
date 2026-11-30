@@ -11,14 +11,15 @@ import qualified DA.TextMap as TextMap
 
 import Splice.Api.Token.MetadataV1 (AnyValue (..), ChoiceContext (..), ExtraArgs (..), emptyMetadata)
 
+import Cap.Governance.ActionV1 (Action_ExecuteOutput (..))
 import Cap.Governance.VoteRecordV1 (Vote (..), VoteRecord)
 import Cap.Governance.ResolverV1 (Resolver, Resolver_CastVote (..))
 import Cap.Core.IdentityV1 (Identity (..))
-import Cap.Governance.Count (Verdict (..))
+import Cap.Governance.Mechanism (Verdict (..))
 
 import Cap.Examples.BabyDso.Config
 import Cap.Examples.BabyDso.Resolver (voteRecordContextKey)
-import Cap.Examples.BabyDso.Submission (SharedVoteRecord, encodeParametersVote, weightedVoteMechanismName)
+import Cap.Examples.BabyDso.Submission (SharedVoteRecord, parametersVoteCodec, weightedVoteMechanismName)
 
 import Cap.Examples.BabyDso.Demo.Fixture
 
@@ -39,7 +40,7 @@ svsSetBothFees = do
   setTime f.terms.votingClosesAt
   result <- resolveVoteAs f f.sv1 recordCid
   result.verdict === Decided (feeParameters 0.05 2.0)
-  [execution] <- pure result.executions
+  Some (Action_Pending [execution]) <- pure result.execution
   queryContractId f.sv1 recordCid >>= (=== None)
 
   Some pending <- queryInterfaceContractId f.sv2 execution
@@ -62,13 +63,10 @@ svsConfirmBothFees = do
 
   result <- resolveConfirmationsAs f f.sv1 [sv2Confirmation, sv3Confirmation]
   result.verdict === Decided confirmed
-  [execution] <- pure result.executions
+  Some (Action_Completed created) <- pure result.execution
+  length created === 2
   queryContractId f.dso sv2Confirmation >>= (=== None)
   queryContractId f.dso sv3Confirmation >>= (=== None)
-
-  executed <- executeAs f f.sv1 execution
-  length executed.created === 2
-  queryInterfaceContractId f.sv1 execution >>= (=== None)
 
   feesNow f >>= (=== (0.04, 1.5))
   [(_, config)] <- query @AmuletConfig f.amuletAuthority
@@ -89,7 +87,7 @@ svCastsThroughTheResolverInterface = do
   proposal.resolution.mechanism === weightedVoteMechanismName
   proposal.requester === PartyIdentity f.sv1
   proposal.reason === feeSubject
-  proposal.voteBefore === Some f.terms.votingClosesAt
+  proposal.schedule.voteBefore === Some f.terms.votingClosesAt
   length proposal.options === 1
   Map.keys proposal.votes === [PartyIdentity f.sv1]
 
@@ -97,7 +95,7 @@ svCastsThroughTheResolverInterface = do
         caster = f.sv2
         identity
         resolution = proposal.resolution
-        vote = encodeParametersVote (Voted (feeVote 0.06 2.5))
+        vote = parametersVoteCodec.encode (Voted (feeVote 0.06 2.5))
         reason = None
         extraArgs = ExtraArgs with
           context = ChoiceContext with

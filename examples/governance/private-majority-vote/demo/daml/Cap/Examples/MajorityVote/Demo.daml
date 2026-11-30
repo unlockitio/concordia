@@ -17,8 +17,8 @@ import Splice.Api.Token.MetadataV1 (AnyValue (..), ChoiceContext (..), ExtraArgs
 import Cap.Governance.VoteRecordV1 (Vote (..), VoteRecord)
 import qualified Cap.Governance.ResolverV1 as ResolverV1
 import Cap.Core.IdentityV1 (Identity (..))
-import Cap.Governance.Count (Verdict (..))
-import Cap.Governance.Vote (encodeTextVote)
+import Cap.Governance.Mechanism (Verdict (..))
+import Cap.Governance.VoteCodec (VoteCodec (..), textVoteCodec)
 
 import Cap.Examples.MajorityVote.VoteRecord
 import Cap.Examples.MajorityVote.Config
@@ -206,6 +206,23 @@ theCountCoversTheElectorate = do
   result <- runResolve f (allPresented votes)
   result.verdict === Decided yay
 
+-- A majority of nay rejects the action: nothing is executed and the setting
+-- stays as it was.
+aMajorityOfNayRejectsTheAction : Script ()
+aMajorityOfNayRejectsTheAction = do
+  round <- openRound "nay"
+  let f = round.fixture
+
+  setTime f.terms.entryClosesAt
+  votes <- castAll round nay nay yay
+
+  setTime f.terms.votingClosesAt
+  result <- runResolve f (allPresented votes)
+  result.verdict === Rejected
+  result.created === []
+  [(_, config)] <- query @Config f.dso
+  config.setting === openingSetting
+
 theOperatorCannotSkipTheCount : Script ()
 theOperatorCannotSkipTheCount = do
   f <- setupAs "skip"
@@ -239,7 +256,7 @@ voterCastsThroughTheResolverInterface = do
   proposal.resolution.mechanism === majorityMechanismName
   proposal.requester === PartyIdentity f.alice
   proposal.reason === configSubject
-  proposal.voteBefore === Some f.terms.votingClosesAt
+  proposal.schedule.voteBefore === Some f.terms.votingClosesAt
   length proposal.options === 1
 
   setTime f.terms.entryClosesAt
@@ -247,7 +264,7 @@ voterCastsThroughTheResolverInterface = do
         caster = voter
         identity = PartyIdentity voter
         resolution = proposal.resolution
-        vote = encodeTextVote (Voted yay)
+        vote = textVoteCodec.encode (Voted yay)
         reason = None
         extraArgs = ExtraArgs with
           context = ChoiceContext with

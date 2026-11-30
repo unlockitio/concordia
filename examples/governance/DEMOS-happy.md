@@ -22,7 +22,7 @@ The SVs vote on one `SharedVoteRecord` with weights read from `SvWeightSource`
 contracts. `DsoResolver_OpenVote` reads the weights and takes a snapshot of
 both targets when the vote opens. `DsoResolver_ResolveVote` requires two thirds
 of the opening weight and takes the weighted median of each fee field. The
-resolver then calls `Action_AuthorizeExecution`, which creates a `FeeUpdate`
+resolver then calls `Action_Execute`, which creates a `FeeUpdate`
 that any single SV can execute after `executionDelay`.
 
 SVs submit with `readAs dso` because the `DsoResolver`, `AnsRules` and the
@@ -53,7 +53,7 @@ sequenceDiagram
     SV3->>B: SharedVoteRecord_Cast — (0.09, 4.0)
     SV1->>R: DsoResolver_ResolveVote
     Note over R: two thirds reached, weighted median (0.05, 2.0)
-    R->>X: Action_AuthorizeExecution creates FeeUpdate
+    R->>X: Action_Execute creates FeeUpdate
     SV2->>X: Executable_Execute, after executionDelay
     X->>T: check drift, set transferFee 0.05 and entryFee 2.0
 ```
@@ -104,11 +104,11 @@ sequenceDiagram
 
     Note over AA,ANS: Resolve, after votingClosesAt
     SV1->>R: DsoResolver_ResolveVote — resolution, [recordCid]
-    R->>B: fetchGroup, requireClosed, requireMetFrom (validVotes, validateDistinctIdentitiesAmong), casts
+    R->>B: fetchGroup, requireClosed, decodeVotesWith parametersVoteCodec, castsForElectorate
     R->>B: consumeVoteRecords — VoteRecord_Consume
     R->>R: decide (atLeastShareOfTotal 2 3) weightedMedianByField — 9.0 cast of 6.0 needed
     Note over R: Decided (transferFee 0.05, entryFee 2.0)
-    R->>ACT: Action_AuthorizeExecution — actors [dso], outcome, snapshots from the vote record
+    R->>ACT: Action_Execute — actors [dso], outcome, snapshots from the vote record
     ACT->>X: create FeeUpdate — opensAt now + 2h, executors = each SV alone
     R-->>SV1: ResolveResult — verdict, [FeeUpdate]
 
@@ -137,7 +137,7 @@ the operator and the voter. No other party observes a `PrivateVoteRecord`.
 
 After the voting window closes, the operator presents every vote record on the roll
 to `Resolver_ResolveMajority`. A `yay` wins when its weight is more than half
-of the electorate. On a `yay` the resolver calls `Action_AuthorizeExecution` on
+of the electorate. On a `yay` the resolver calls `Action_Execute` on
 `SetConfigAction`, which creates a `ConfigUpdate` that any single voter can
 execute. The execution requires the setting to still be `"sync-a"`.
 
@@ -161,7 +161,7 @@ sequenceDiagram
     Note over OP,BL: votes are visible to the operator, not to dso or other voters
     OP->>R: Resolver_ResolveMajority
     Note over R: vote records cover the roll, 2 of 3 yay
-    R->>X: Action_AuthorizeExecution creates ConfigUpdate
+    R->>X: Action_Execute creates ConfigUpdate
     V->>X: Executable_Execute (Alice)
     X->>CFG: setting is still "sync-a", set "sync-b"
 ```
@@ -221,7 +221,7 @@ sequenceDiagram
     R->>BL: consumeVoteRecords — PrivateVoteRecord_Consume
     R->>R: decide majorityOf — 2 yay of 3
     Note over R: Decided yay
-    R->>ACT: Action_AuthorizeExecution — actors [dso], outcome yay
+    R->>ACT: Action_Execute — actors [dso], outcome yay
     ACT->>X: create ConfigUpdate — snapshot of Config at "sync-a", executors = each voter alone
     R->>P: archive
     R-->>OP: ResolveResult — verdict, [ConfigUpdate]

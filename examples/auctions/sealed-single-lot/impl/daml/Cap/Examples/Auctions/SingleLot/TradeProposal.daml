@@ -8,11 +8,10 @@ import DA.Set (Set)
 import qualified DA.Set as Set
 
 import Splice.Api.Token.MetadataV1
-import Splice.Util (require)
 
 import Cap.Core.ResolutionV1 (ResolutionInfo)
-import Cap.Core.Authorization (validActorsForRights)
-import Cap.Core.Checks (requireMet)
+import Cap.Core.Authorization (validateActorsForRights)
+import Cap.Core.Checks (requireMet, require)
 import Cap.Core.Time (validBefore, validExpired)
 import Cap.Auctions.Types (AuctionSchedule, AuctionTerms (..))
 import Cap.Auctions.TradeProposal
@@ -55,7 +54,7 @@ template SingleLotTradeProposal
       tradeProposal_acceptImpl _ arg = do
         let v = (view (toInterface @TradeProposal this))
         now <- getTime
-        requireMet (validActorsForRights v.availableActions SPA_Accept arg.actors
+        requireMet (validateActorsForRights v.availableActions SPA_Accept arg.actors
           <> validBefore "the acceptance deadline" v.acceptBefore now
           <> validAuctionTerms v.terms <> validAuctionSchedule v.schedule)
         require "every principal account is the principal's"
@@ -69,11 +68,11 @@ template SingleLotTradeProposal
           meta = emptyMetadata
 
       tradeProposal_rejectImpl _ arg = do
-        requireMet (validActorsForRights (view (toInterface @TradeProposal this)).availableActions SPA_Reject arg.actors)
+        requireMet (validateActorsForRights (view (toInterface @TradeProposal this)).availableActions SPA_Reject arg.actors)
         pure TradeProposal_RejectResult with meta = emptyMetadata
 
       tradeProposal_withdrawImpl _ arg = do
-        requireMet (validActorsForRights (view (toInterface @TradeProposal this)).availableActions SPA_Withdraw arg.actors)
+        requireMet (validateActorsForRights (view (toInterface @TradeProposal this)).availableActions SPA_Withdraw arg.actors)
         pure TradeProposal_WithdrawResult with meta = emptyMetadata
 
       tradeProposal_expireImpl _ _ = do

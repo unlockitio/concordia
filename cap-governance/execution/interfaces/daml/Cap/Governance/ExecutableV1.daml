@@ -9,10 +9,19 @@ import Splice.Api.Token.MetadataV1
 import DA.Set (Set)
 
 import Cap.Core.AuthenticKeyV1 (AuthenticKey)
-import Cap.Governance.KeyedTargetV1 (Snapshot)
+
+-- | What a decision recorded of a target, named by its key. Snapshot the
+-- state only when the target might change between decisions; a contract id
+-- fixes the exact contract that will change. The execution checks each
+-- target against its snapshot.
+data Snapshot = Snapshot
+  with
+    state : Optional AnyValue
+    cid : Optional AnyContractId
+  deriving (Eq, Show)
 
 -- | When an outcome may be executed or cancelled, and by whom. The resolver
--- sets it in Action_AuthorizeExecution, and the executable stores it.
+-- passes it to Action_Execute, and the executable stores it.
 data ExecutionTerms = ExecutionTerms
   with
     authorities : Set Party

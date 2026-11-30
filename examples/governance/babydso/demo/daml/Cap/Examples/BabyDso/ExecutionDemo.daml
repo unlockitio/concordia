@@ -6,6 +6,7 @@ import DA.Assert ((===))
 import qualified DA.Map as Map
 import Daml.Script hiding (AnyContractId)
 
+import Cap.Governance.ActionV1 (Action_ExecuteOutput (..))
 import Cap.Governance.ExecutableV1 (Executable)
 
 import Cap.Examples.BabyDso.Action (ansTargetKey)
@@ -21,7 +22,7 @@ approveFees f = do
   recordCid <- castAs f f.sv3 withSv2 (feeVote 0.09 4.0)
   setTime f.terms.votingClosesAt
   result <- resolveVoteAs f f.sv1 recordCid
-  [execution] <- pure result.executions
+  Some (Action_Pending [execution]) <- pure result.execution
   Some pending <- queryInterfaceContractId f.sv2 execution
   setTime pending.executionTerms.opensAt
   pure execution

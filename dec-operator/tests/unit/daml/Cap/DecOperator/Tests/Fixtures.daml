@@ -1,0 +1,92 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | Parties, rules views and configurations shared by the unit tests.
+module Cap.DecOperator.Tests.Fixtures where
+
+import qualified DA.Map as Map
+import qualified DA.Set as Set
+import DA.Time (days)
+import Daml.Script
+
+import Splice.Api.Token.MetadataV1 (emptyMetadata)
+
+import Cap.Core.AuthenticKeyV1 (AuthenticKey (..))
+import Cap.Core.FractionV1 (Fraction (..))
+import Cap.Core.IdentityV1 (Identity (..))
+
+import Cap.DecOperator.DecOperatorRulesV1
+
+
+------------------  FIXTURES  ------------------
+
+data Parties = Parties
+  with
+    operator : Party
+    -- ^ The decentralized party.
+    alice : Party
+    -- ^ A PartyIdentity member that also has a second acting party, aliceOps.
+    aliceOps : Party
+    bank : Party
+    -- ^ The acting party of ExternalIdentity "bank", an Admitted member.
+    former : Party
+    -- ^ A removed PartyIdentity member.
+    outsider : Party
+
+allocate : Text -> Script Parties
+allocate prefix = do
+  operator <- allocateParty (prefix <> "-operator")
+  alice <- allocateParty (prefix <> "-alice")
+  aliceOps <- allocateParty (prefix <> "-alice-ops")
+  bank <- allocateParty (prefix <> "-bank")
+  former <- allocateParty (prefix <> "-former")
+  outsider <- allocateParty (prefix <> "-outsider")
+  pure Parties with ..
+
+node : Text -> ParticipantNode
+node name = ParticipantNode with participantId = name <> "::participant"; namespace = name <> "::namespace"
+
+governanceOf : Party -> AuthenticKey
+governanceOf operator = AuthenticKey with authorities = Set.singleton operator; id = "test-operator"
+
+rulesView : Parties -> Bool -> DecOperatorRulesView
+rulesView ps enableReadmission = DecOperatorRulesView with
+  governance = governanceOf ps.operator
+  synchronizers = Map.fromList [("sync-1", SS_Active)]
+  members = Map.fromList
+    [ (PartyIdentity ps.alice, Member with
+        actingParties = Set.singleton ps.aliceOps
+        participantNode = node "alice"
+        status = Active
+        payoutWeight = 2.5)
+    , (ExternalIdentity "bank", Member with
+        actingParties = Set.singleton ps.bank
+        participantNode = node "bank"
+        status = Admitted
+        payoutWeight = 1.25)
+    ]
+  formerMembers = Map.fromList
+    [ (PartyIdentity ps.former, FormerMember with
+        actingParties = Set.empty
+        participantNode = node "former")
+    ]
+  config =
+    let base = configOf (Fraction 2 3)
+    in base with onboarding = base.onboarding with enableReadmission
+  meta = emptyMetadata
+
+-- | A valid configuration with every threshold at the fraction.
+configOf : Fraction -> DecOperatorConfig
+configOf fraction = DecOperatorConfig with
+  thresholds = ThresholdConfig with
+    vote = fraction
+    confirmation = fraction
+    namespace = fraction
+  voting = VotingConfig with voteTimeout = days 7; castCooldown = days 1; maxOptions = 3
+  onboarding = OnboardingConfig with
+    enableFreezing = False
+    freezeTimeout = days 1
+    onboardingTimeout = days 3
+    enableReadmission = False
+  maxTextLength = 280
+  packages = Map.empty
+  meta = emptyMetadata

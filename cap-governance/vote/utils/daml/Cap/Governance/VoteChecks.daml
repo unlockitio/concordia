@@ -1,0 +1,49 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | Checks on a decoded vote. A mechanism states its checks as one
+-- Check (Vote a), combined with validateAll (Cap.Core.Checks). A resolver
+-- runs them through decodeVotes when it counts, and SHOULD run them through
+-- validCast when a vote is cast. The checks on the value pass Abstained and
+-- Absent; validateNotAbstained refuses an abstention. A new check is a
+-- Check (Vote a) here, built from a check on the value with validateVoted.
+module Cap.Governance.VoteChecks
+  ( validateVoted
+  , validateNotAbstained
+  , validateIsOneOf
+  , validWithinBounds
+  ) where
+
+import Cap.Core.Checks (Check)
+import Cap.Governance.VoteRecordV1 (Vote (..))
+
+
+-- | The check on the value of a Voted vote. Abstained and Absent pass. It
+-- builds a vote check from a check on the value.
+validateVoted : Check a -> Check (Vote a)
+validateVoted valueCheck (Voted value) = valueCheck value
+validateVoted _ _ = []
+
+-- | Validates that the vote is not Abstained, for a mechanism that refuses
+-- abstentions.
+validateNotAbstained : Check (Vote a)
+validateNotAbstained Abstained = ["the mechanism does not accept an abstention"]
+validateNotAbstained _ = []
+
+-- | Validates that a Voted vote is one of the values the mechanism accepts,
+-- such as yay and nay, or a vote record's options.
+validateIsOneOf : (Eq a, Show a) => [a] -> Check (Vote a)
+validateIsOneOf allowed = validateVoted $ \value ->
+  [ "the value " <> show value <> " is not among " <> show allowed
+  | value `notElem` allowed
+  ]
+
+-- | Validates that a Voted vote is within the bounds, both inclusive. None
+-- leaves that side unbounded.
+validWithinBounds : Optional Decimal -> Optional Decimal -> Check (Vote Decimal)
+validWithinBounds minimum maximum = validateVoted $ \value ->
+  [ "the value " <> show value <> " is below the minimum " <> show m
+  | Some m <- [minimum], value < m
+  ]
+    <> [ "the value " <> show value <> " is above the maximum " <> show m
+       | Some m <- [maximum], value > m
+       ]

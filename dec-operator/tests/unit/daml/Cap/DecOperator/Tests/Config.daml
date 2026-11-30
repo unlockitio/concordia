@@ -1,0 +1,156 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | The configuration checks in Cap.DecOperator.Config, and the check at
+-- bootstrap.
+module Cap.DecOperator.Tests.Config where
+
+import DA.Assert ((===))
+import qualified DA.Map as Map
+import DA.Optional (fromSome)
+import qualified DA.Set as Set
+import DA.Time (days, seconds)
+import Daml.Script
+
+import Cap.Core.FractionV1 (Fraction (..))
+import Cap.Core.IdentityV1 (Identity (..))
+
+import Cap.DecOperator.DecOperatorRulesV1
+import Cap.DecOperator.Config
+import Cap.DecOperator.FoundingAgreement
+import Cap.DecOperator.MemberState (DecOperatorService (..))
+
+import Cap.DecOperator.Tests.Fixtures
+
+
+thresholdsAt : Fraction -> Fraction -> Fraction -> ThresholdConfig
+thresholdsAt vote confirmation namespace = ThresholdConfig with vote; confirmation; namespace
+
+
+------------------  THRESHOLD CONFIGURATION  ------------------
+
+validThresholdConfigAcceptsTheDefault : Script ()
+validThresholdConfigAcceptsTheDefault = do
+  validConfig (configOf (Fraction 2 3)) === []
+  validThresholdConfig (thresholdsAt (Fraction 4 7) (Fraction 2 3) (Fraction 1 1)) === []
+
+-- Two sets of members that each reach the vote threshold must share a member.
+validThresholdConfigNeedsAVoteAboveOneHalf : Script ()
+validThresholdConfigNeedsAVoteAboveOneHalf = do
+  validThresholdConfig (thresholdsAt (Fraction 1 2) (Fraction 1 2) (Fraction 1 2))
+    === ["the vote threshold " <> show (Fraction 1 2) <> " is not above 1/2"]
+  validThresholdConfig (thresholdsAt (Fraction 2 5) (Fraction 2 3) (Fraction 2 3))
+    === ["the vote threshold " <> show (Fraction 2 5) <> " is not above 1/2"]
+
+-- 3/5 is below 2/3, although its numerator is larger.
+validThresholdConfigNeedsTopologyThresholdsAtLeastTheVote : Script ()
+validThresholdConfigNeedsTopologyThresholdsAtLeastTheVote = do
+  validThresholdConfig (thresholdsAt (Fraction 2 3) (Fraction 3 5) (Fraction 5 7))
+    === [ "the confirmation threshold " <> show (Fraction 3 5)
+            <> " is below the vote threshold " <> show (Fraction 2 3) ]
+  validThresholdConfig (thresholdsAt (Fraction 2 3) (Fraction 5 7) (Fraction 3 5))
+    === [ "the namespace threshold " <> show (Fraction 3 5)
+            <> " is below the vote threshold " <> show (Fraction 2 3) ]
+
+-- A fraction outside the unit interval is reported alone, without comparisons.
+validThresholdConfigReportsInvalidFractionsFirst : Script ()
+validThresholdConfigReportsInvalidFractionsFirst =
+  validThresholdConfig (thresholdsAt (Fraction 4 3) (Fraction 4 6) (Fraction 1 3))
+    === [ "the vote threshold: " <> show (Fraction 4 3) <> " is in the unit interval [0, 1]"
+        , "the confirmation threshold: " <> show (Fraction 4 6) <> " is in lowest terms, as " <> show (Fraction 2 3)
+        ]
+
+
+------------------  OTHER SETTINGS  ------------------
+
+validConfigRefusesSettingsThatStopTheOperator : Script ()
+validConfigRefusesSettingsThatStopTheOperator = do
+  let base = configOf (Fraction 2 3)
+      config = base with
+        voting = VotingConfig with voteTimeout = seconds 0; castCooldown = seconds (-5); maxOptions = 0
+        onboarding = base.onboarding with freezeTimeout = seconds 0; onboardingTimeout = days (-2)
+        maxTextLength = 0
+  validConfig config
+    === [ "the vote timeout " <> show (seconds 0) <> " is not positive"
+        , "the cast cooldown " <> show (seconds (-5)) <> " is negative"
+        , "the maximum number of options 0 is below 1"
+        , "the freeze timeout " <> show (seconds 0) <> " is not positive"
+        , "the onboarding timeout " <> show (days (-2)) <> " is not positive"
+        , "the maximum text length 0 is not positive"
+        ]
+
+validConfigAcceptsNoCastCooldown : Script ()
+validConfigAcceptsNoCastCooldown = do
+  let base = configOf (Fraction 2 3)
+  validConfig (base with voting = base.voting with castCooldown = seconds 0) === []
+
+
+------------------  BOOTSTRAP  ------------------
+
+foundingAgreementWith : Parties -> DecOperatorConfig -> FoundingAgreement
+foundingAgreementWith ps config = FoundingAgreement with
+  governance = governanceOf ps.operator
+  synchronizerId = "sync-1"
+  members = Map.fromList
+    [ (PartyIdentity ps.alice, Member with
+        actingParties = Set.empty
+        participantNode = node "alice"
+        status = Active
+        payoutWeight = 2.5)
+    ]
+  config
+  signatures = Map.fromList
+    [ (PartyIdentity ps.alice, FounderSignature with
+        signer = ps.alice
+        beneficiaries = [(ps.alice, 0.4), (ps.aliceOps, 0.6)]
+        service = DecOperatorService with url = "https://alice.example"; publicKey = "alice-key")
+    ]
+
+foundingAgreementRefusesAnInvalidConfig : Script ()
+foundingAgreementRefusesAnInvalidConfig = do
+  ps <- allocate "unit-founding-config"
+  let base = configOf (Fraction 2 3)
+  _ <- submit ps.alice $ createCmd (foundingAgreementWith ps base)
+  submitMustFail ps.alice $ createCmd
+    (foundingAgreementWith ps (base with thresholds = thresholdsAt (Fraction 1 2) (Fraction 2 3) (Fraction 2 3)))
+  submitMustFail ps.alice $ createCmd
+    (foundingAgreementWith ps (base with maxTextLength = 0))
+
+-- Founders may share an acting party, not a participant node.
+foundingAgreementRefusesSharedNodes : Script ()
+foundingAgreementRefusesSharedNodes = do
+  ps <- allocate "unit-founding-nodes"
+  let base = foundingAgreementWith ps (configOf (Fraction 2 3))
+      fund = Member with
+        actingParties = Set.fromList [ps.alice]
+        participantNode = node "fund"
+        status = Active
+        payoutWeight = 1.25
+      withFund member = base with members = Map.insert (ExternalIdentity "fund") member base.members
+  _ <- submit ps.alice $ createCmd (withFund fund)
+  submitMustFail ps.alice $ createCmd (withFund (fund with participantNode = node "alice"))
+  submitMustFail ps.alice $ createCmd
+    (withFund (fund with participantNode = ParticipantNode with participantId = "fund::participant"; namespace = "alice::namespace"))
+  pure ()
+
+-- A party that acts for two founders names the one it signs for.
+foundingAgreementSignNamesTheFounder : Script ()
+foundingAgreementSignNamesTheFounder = do
+  ps <- allocate "unit-founding-sign"
+  let base = foundingAgreementWith ps (configOf (Fraction 2 3))
+      fund = Member with
+        actingParties = Set.fromList [ps.alice]
+        participantNode = node "fund"
+        status = Active
+        payoutWeight = 1.25
+      signature = (fromSome (Map.lookup (PartyIdentity ps.alice) base.signatures)) with
+        beneficiaries = [(ps.aliceOps, 1.0)]
+  founding <- submit ps.alice $ createCmd
+    (base with members = Map.insert (ExternalIdentity "fund") fund base.members)
+  submitMustFail ps.alice $ exerciseCmd founding FoundingAgreement_Sign with
+    founder = ExternalIdentity "nobody"; signature
+  submitMustFail ps.alice $ exerciseCmd founding FoundingAgreement_Sign with
+    founder = PartyIdentity ps.alice; signature
+  signed <- submit ps.alice $ exerciseCmd founding FoundingAgreement_Sign with
+    founder = ExternalIdentity "fund"; signature
+  Some agreed <- queryContractId ps.alice signed
+  Map.keys agreed.signatures === [PartyIdentity ps.alice, ExternalIdentity "fund"]

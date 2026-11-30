@@ -1,0 +1,73 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | A fraction of two integers. A threshold stored as a fraction of the
+-- eligible voters stays the same share when voters join or leave. What makes
+-- a fraction valid, and how two fractions compare, cannot change, so the
+-- checks and the Ord instance are frozen with the type. A contract that
+-- stores a Fraction MUST check it, because the Ledger API accepts any
+-- numerator and denominator.
+--
+-- The design follows Data.Ratio in Haskell's base library: a valid fraction
+-- has a positive denominator and is in lowest terms, so each value has one
+-- stored form. Data.Ratio builds that form with a smart constructor; a Daml
+-- type that contracts store cannot hide its constructor, so validFraction
+-- checks it instead.
+module Cap.Core.FractionV1
+  ( Fraction (..)
+  , validFraction
+  , validInUnitInterval
+  ) where
+
+-- | Eq is derived and compares the stored numerator and denominator. For
+-- valid fractions this compares their values, because each value has one
+-- stored form.
+data Fraction = Fraction
+  with
+    numerator : Int
+    denominator : Int
+    -- ^ Positive, and with no common divisor with the numerator other
+    -- than 1.
+  deriving (Eq, Show)
+
+-- | Orders valid fractions by value, as Data.Ratio does: 2/5 is below 1/2.
+-- A derived instance would compare the numerators first and put 1/2 below
+-- 2/5. Invalid fractions are ordered below every valid one, by numerator and
+-- then denominator, so the order is total and agrees with Eq for any input.
+-- The comparison multiplies a numerator by the other denominator, and fails
+-- the transaction if the product overflows Int.
+instance Ord Fraction where
+  compare a b = case (null (validFraction a), null (validFraction b)) of
+    (True, True) -> compare (a.numerator * b.denominator) (b.numerator * a.denominator)
+    (False, False) -> compare (a.numerator, a.denominator) (b.numerator, b.denominator)
+    (False, True) -> LT
+    (True, False) -> GT
+
+-- | The problems with a fraction, as the Unmet of Cap.Core.Checks: a
+-- denominator that is not positive, or a fraction that is not in lowest terms.
+validFraction : Fraction -> [Text]
+validFraction f
+  | f.denominator <= 0 = ["the denominator of " <> show f <> " is positive"]
+  | divisor /= 1 =
+      [ show f <> " is in lowest terms, as "
+          <> show (Fraction with numerator = f.numerator / divisor; denominator = f.denominator / divisor)
+      ]
+  | otherwise = []
+  where
+    divisor = greatestCommonDivisor f.numerator f.denominator
+
+-- | The problems with a fraction as a share, as the Unmet of
+-- Cap.Core.Checks: it is not a valid fraction, or it is outside the unit
+-- interval [0, 1]. A threshold MUST be in the unit interval, so that some
+-- number of voters meets it.
+validInUnitInterval : Fraction -> [Text]
+validInUnitInterval f = case validFraction f of
+  [] | f.numerator < 0 || f.numerator > f.denominator ->
+         [show f <> " is in the unit interval [0, 1]"]
+     | otherwise -> []
+  unmetChecks -> unmetChecks
+
+-- | Non-negative. The divisor of 0 and n is the absolute value of n, so 0/n
+-- reduces to 0/1.
+greatestCommonDivisor : Int -> Int -> Int
+greatestCommonDivisor a 0 = abs a
+greatestCommonDivisor a b = greatestCommonDivisor b (a % b)

@@ -1,7 +1,8 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- | Voting rights: how much each identity's vote counts, read from contracts
--- a resolver trusts. casts counts only the identities with a weight.
+-- a resolver trusts. castsForElectorate (Cap.Governance.Count) leaves out a vote from an
+-- identity with no weight, with a problem.
 module Cap.Governance.Rights
   ( HasWeights (..)
 
@@ -20,8 +21,7 @@ import DA.Optional (fromSome)
 import DA.Set (Set)
 import qualified DA.Set as Set
 
-import Splice.Util (HasCheckedFetch, fetchChecked)
-
+import Cap.Core.Fetch (HasCheckedFetch, fetchChecked)
 import Cap.Core.IdentityV1 (Identity)
 import Cap.Core.Identity (HasActingParties (..))
 import Cap.Core.Checks (Unmet, requireMet)

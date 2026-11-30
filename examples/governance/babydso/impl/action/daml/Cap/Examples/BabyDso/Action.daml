@@ -12,13 +12,12 @@ import qualified DA.TextMap as TextMap
 import DA.Optional (fromSomeNote)
 
 import Splice.Api.Token.MetadataV1
-import Splice.Util (HasCheckedFetch (..))
 
-import Cap.Core.AuthenticKeyV1 (AuthenticKey (..))
-import Cap.Governance.KeyedTargetV1 (Snapshot (..))
+import Cap.Core.AuthenticKeyV1 (AuthenticKey (..), signatoriesKey)
+import Cap.Core.Fetch (HasCheckedFetch (..))
+import Cap.Governance.ExecutableV1 (Snapshot (..))
 import Cap.Core.AnyValue (IsAnyValue (..))
 import Cap.Core.Checks (requireMet)
-import Cap.Core.AuthenticKey (signatoriesKey)
 import Cap.Governance.ActionV1
 import Cap.Governance.ExecutableV1
 import Cap.Governance.Execution (validAuthorizers, validCancellation, validExecution, validExpiry)
@@ -76,19 +75,23 @@ template SetFeesAction
         | tkey == ansTargetKey dso = readIdentity @AnsRules tkey cid
         | otherwise = abort ("this action names no target " <> show tkey)
 
-      action_authorizeExecutionImpl _ arg = do
+      -- Scheduled, the fees change when a FeeUpdate executes; atomic, they
+      -- change in this transaction.
+      action_executeImpl _ arg = do
         requireMet (validAuthorizers [[dso]] arg.actors)
         let fees =
               fromSomeNote "the execution carries no fees this action can apply" (arg.outcome >>= fromAnyValue)
         snapshots <- mergeSnapshotsWithoutConflicts (setFeesTargets amuletAuthority dso) arg.snapshots
-        cid <- create FeeUpdate with
-          amuletAuthority; dso; fees
-          snapshots
-          core = arg.executionTerms
-          outcome = arg.outcome
-        pure Action_AuthorizeExecutionResult with
-          executionCids = [toInterfaceContractId cid]
-          meta = emptyMetadata
+        output <- case arg.timing of
+          AT_Scheduled core -> do
+            cid <- create FeeUpdate with
+              amuletAuthority; dso; fees; snapshots; core
+              outcome = arg.outcome
+            pure Action_Pending with executionCids = [toInterfaceContractId cid]
+          AT_Atomic targetCids -> do
+            created <- applyFees amuletAuthority dso fees snapshots targetCids
+            pure Action_Completed with created
+        pure Action_ExecuteResult with output; meta = emptyMetadata
 
 setFeesTargets : Party -> Party -> Map AuthenticKey Snapshot
 setFeesTargets amuletAuthority dso = Map.fromList
@@ -153,15 +156,21 @@ template FeeUpdate
       executable_executeImpl arg = do
         now <- getTime
         requireMet (validExecution core arg.actors now)
-        let targetCids = arg.targetCids
-        requireMet (validTargetsForSnapshots snapshots targetCids)
-        (configCid, _) <- fetchTargetMatchingSnapshot @AmuletConfig unchanged
-          (configTargetKey amuletAuthority) snapshots targetCids
-        (ansCid, _) <- fetchTargetMatchingIdentity @AnsRules (ansTargetKey dso) snapshots targetCids
-        updatedConfig <- exercise configCid
-          AmuletConfig_SetFee with newTransferFee = fees.transferFee
-        updatedAns <- exercise ansCid
-          AnsRules_SetFee with newEntryFee = fees.entryFee
-        pure Executable_ExecuteResult with
-          created = [coerceContractId updatedConfig, coerceContractId updatedAns]
-          meta = emptyMetadata
+        created <- applyFees amuletAuthority dso fees snapshots arg.targetCids
+        pure Executable_ExecuteResult with created; meta = emptyMetadata
+
+-- | Checks the targets against their snapshots and sets the fees on them.
+-- Returns the re-created targets.
+applyFees
+  : Party -> Party -> Fees -> Map AuthenticKey Snapshot -> Map AuthenticKey AnyContractId
+  -> Update [AnyContractId]
+applyFees amuletAuthority dso fees snapshots targetCids = do
+  requireMet (validTargetsForSnapshots snapshots targetCids)
+  (configCid, _) <- fetchTargetMatchingSnapshot @AmuletConfig unchanged
+    (configTargetKey amuletAuthority) snapshots targetCids
+  (ansCid, _) <- fetchTargetMatchingIdentity @AnsRules (ansTargetKey dso) snapshots targetCids
+  updatedConfig <- exercise configCid
+    AmuletConfig_SetFee with newTransferFee = fees.transferFee
+  updatedAns <- exercise ansCid
+    AnsRules_SetFee with newEntryFee = fees.entryFee
+  pure [coerceContractId updatedConfig, coerceContractId updatedAns]

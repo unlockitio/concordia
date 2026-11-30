@@ -16,7 +16,7 @@ import Cap.Core.Time (validExpired, validOpen)
 import Cap.Governance.ExecutableV1 (ExecutionTerms (..))
 
 
--- | For Action_AuthorizeExecution: the actors are one of the action's
+-- | For Action_Execute: the actors are one of the action's
 -- authorizer sets.
 validAuthorizers : [[Party]] -> Check [Party]
 validAuthorizers = validActors "authorize this action"

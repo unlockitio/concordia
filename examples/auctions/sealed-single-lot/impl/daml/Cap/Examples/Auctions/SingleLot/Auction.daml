@@ -14,9 +14,8 @@ import Splice.Api.Token.MetadataV1
 import qualified Splice.Api.Token.AllocationV2 as Alloc
 import Splice.Api.Token.HoldingV2 (Account (..))
 
-import Splice.Util (HasCheckedFetch (..))
-
 import Cap.Core.AuthenticKeyV1 (AuthenticKey (..))
+import Cap.Core.Fetch (HasCheckedFetch (..))
 import Cap.Core.ResolutionV1 (ResolutionInfo)
 import Cap.Core.Checks (Ignored, requireMet)
 import Cap.Core.Resolution (fetchGroup)

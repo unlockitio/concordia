@@ -1,0 +1,49 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | How votes are encoded in AnyValue. A wallet encodes a vote with the codec
+-- of the mechanism the vote record names, a vote record template encodes
+-- typed votes with it in votesOf, and a resolver decodes them with it. See
+-- "Vote encoding" in docs/governance/considerations.md. A new kind of vote,
+-- such as a ranking, adds its codec here.
+module Cap.Governance.VoteCodec
+  ( VoteCodec (..)
+  , anyValueCodec
+  , textVoteCodec
+  , decimalVoteCodec
+  , boolVoteCodec
+  ) where
+
+import qualified DA.Traversable as Traversable
+
+import Splice.Api.Token.MetadataV1 (AnyValue)
+
+import Cap.Core.AnyValue (IsAnyValue (..))
+import Cap.Governance.VoteRecordV1 (Vote)
+
+
+-- | How the votes of a kind are encoded in AnyValue. decode MUST invert
+-- encode, and both MUST map Abstained to Abstained and Absent to Absent, so
+-- that an abstention reads the same in every mechanism. A mechanism refuses
+-- abstentions with its vote check (validateNotAbstained), not its codec.
+data VoteCodec a = VoteCodec
+  with
+    encode : Vote a -> Vote AnyValue
+    decode : Vote AnyValue -> Optional (Vote a)
+
+-- | The codec of a type with an IsAnyValue instance.
+anyValueCodec : IsAnyValue a => VoteCodec a
+anyValueCodec = VoteCodec with
+  encode = fmap toAnyValue
+  decode = Traversable.mapA fromAnyValue
+
+-- | An option label, as AV_Text.
+textVoteCodec : VoteCodec Text
+textVoteCodec = anyValueCodec
+
+-- | A number, as AV_Decimal.
+decimalVoteCodec : VoteCodec Decimal
+decimalVoteCodec = anyValueCodec
+
+-- | An approval or a rejection, as AV_Bool True or AV_Bool False.
+boolVoteCodec : VoteCodec Bool
+boolVoteCodec = anyValueCodec

@@ -1,14 +1,39 @@
+-- Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
 -- SPDX-License-Identifier: Apache-2.0
+--
+-- HasCheckedFetch and fetchChecked are copied from Splice.Util in
+-- splice-util 0.1.9 (https://github.com/canton-network/splice), with the same
+-- error message.
 
--- | Checked fetches of contracts named by an AnyContractId.
+-- | Fetches that check the group of the fetched contract.
 module Cap.Core.Fetch
   ( HasCheckedFetch (..)
+  , fetchChecked
   , fetchCheckedAny
   ) where
 
-import Splice.Api.Token.MetadataV1 (AnyContractId)
-import Splice.Util (HasCheckedFetch (..), fetchChecked)
+import DA.Action (unless)
 
+import Splice.Api.Token.MetadataV1 (AnyContractId)
+
+
+-- | A contract belongs to a group, such as the contracts of one resolution or
+-- of one authentic key. Fetch with the expected group, so that a contract of
+-- another group aborts the transaction.
+--
+-- HasFetch is not required, so that the class also applies to interface views.
+class (Show t, Eq cgid, Show cgid) => HasCheckedFetch t cgid where
+  contractGroupId : t -> cgid
+
+-- | Fetches a contract and aborts unless it belongs to the expected group.
+fetchChecked : (HasFetch t, HasCheckedFetch t cgid) => cgid -> ContractId t -> Update t
+fetchChecked expectedcgid cid = do
+  co <- fetch cid
+  let cgid = contractGroupId co
+  unless (expectedcgid == cgid) $ fail $
+    "Contract group identifier mismatch: expected " <> show expectedcgid <>
+    ", got " <> show cgid <> " for " <> show (cid, co)
+  pure co
 
 -- | Fetches a contract named by an AnyContractId as its concrete template and
 -- checks its key, returning the typed contract id with the contract.

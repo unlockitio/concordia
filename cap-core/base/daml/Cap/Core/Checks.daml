@@ -1,14 +1,21 @@
 -- SPDX-License-Identifier: Apache-2.0
+--
+-- require is copied from Splice.Util in splice-util 0.1.9
+-- (https://github.com/canton-network/splice), Copyright (c) 2024 Digital Asset
+-- (Switzerland) GmbH and/or its affiliates, with the same error message.
 
 -- | Checks return their unmet conditions; requireMet and requireMetFrom abort
 -- on them, and the filters ignore the contracts that fail them, each with its
 -- first unmet condition, keeping the others in their input order.
 module Cap.Core.Checks
-  ( Unmet
+  ( require
+  , Unmet
   , Check
   , AmongCheck
+  , validateAll
   , unmetFrom
   , requireMet
+  , expectMet
   , requireMetFrom
 
     -- * Filters
@@ -25,6 +32,13 @@ module Cap.Core.Checks
 import DA.Action (foldlA)
 
 
+-- | Aborts unless the condition holds, with a message that names the
+-- requirement.
+require : CanAssert m => Text -> Bool -> m ()
+require msg invariant =
+  assertMsg ("The requirement '" <> msg <> "' was not met.") invariant
+
+
 -- | The conditions of a check that are not met. Empty when the check passes.
 type Unmet = [Text]
 
@@ -33,6 +47,10 @@ type Check t = t -> Unmet
 
 -- | A check on one contract among the others presented with it.
 type AmongCheck t = [t] -> t -> Unmet
+
+-- | Runs every check, and joins their unmet conditions in order.
+validateAll : [Check t] -> Check t
+validateAll checks t = concatMap (\check -> check t) checks
 
 -- | The unmet conditions of every contract, one contract after the other:
 -- first the checks on the contract alone, then the checks among all the
@@ -46,6 +64,15 @@ unmetFrom checks amongChecks contracts =
 requireMet : Unmet -> Update ()
 requireMet [] = pure ()
 requireMet (errorMsg :: _) = abort errorMsg
+
+-- | The value, or aborts with the first unmet condition. A function that
+-- returns a value with the problems it found, such as the inputs it left out,
+-- lets the caller choose: expectMet fails on any problem, and taking the
+-- value alone ignores them.
+expectMet : (a, Unmet) -> Update a
+expectMet (value, unmet) = do
+  requireMet unmet
+  pure value
 
 -- | Aborts with the first unmet condition of any contract. Use it for the
 -- conditions that are the error of the party presenting the contracts. Run it

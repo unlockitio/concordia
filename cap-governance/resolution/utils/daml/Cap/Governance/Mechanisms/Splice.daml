@@ -1,0 +1,68 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | The vote of the Splice DSO (DsoRules_CloseVoteRequest in
+-- splice-dso-governance). Each voter approves (True) or rejects (False) an
+-- action with fixed parameters, so the outcome is (). Each eligible voter
+-- counts once, whatever its weight. Abstained and Absent count as not voting,
+-- as an SV without a vote does in Splice.
+--
+-- A Splice vote record accepts votes until it closes, so its voteBefore is
+-- None. Its quorumBefore is the Splice voteBefore, and its effectiveAt the
+-- Splice targetEffectiveAt. The resolver applies a Decided verdict with
+-- AT_Atomic, in the transaction that closes the decision.
+module Cap.Governance.Mechanisms.Splice
+  ( spliceMechanismName
+  , splice
+  ) where
+
+import qualified DA.Map as Map
+
+import Cap.Governance.VoteRecordV1 (Vote (..), VoteSchedule (..), quorumDeadline)
+import Cap.Governance.VoteCodec (boolVoteCodec)
+import Cap.Governance.Count (Cast (..), Casts)
+import Cap.Governance.Mechanism (VoteMechanism (..), Verdict (..))
+import Cap.Governance.Thresholds (byzantineQuorum)
+
+
+spliceMechanismName : Text
+spliceMechanismName = "splice-vote"
+
+-- | Closes as DsoRules_CloseVoteRequest does. With n eligible voters, a
+-- decision needs byzantineQuorum n approvals to be decided and as many
+-- rejections to be rejected.
+--
+-- Without effectiveAt: Rejected once the rejections reach the threshold,
+-- Decided once the approvals do, Expired at the quorum deadline, and Pending
+-- before it.
+--
+-- With effectiveAt: Rejected once the rejections reach the threshold, and
+-- Expired at the quorum deadline unless as many voters have voted. At
+-- effectiveAt, Decided if the approvals reach the threshold and Rejected
+-- otherwise. Pending before that, so voters can change their votes until
+-- effectiveAt.
+splice : VoteMechanism Bool ()
+splice = VoteMechanism with
+  name = spliceMechanismName
+  codec = boolVoteCodec
+  validVote = const []
+  close = closeSplice
+
+closeSplice : Time -> VoteSchedule -> Casts Bool -> Verdict ()
+closeSplice now schedule casts =
+  case schedule.effectiveAt of
+    Some effectiveAt
+      | rejections >= required -> Rejected
+      | quorumPassed && approvals + rejections < required -> Expired
+      | now >= effectiveAt && approvals >= required -> Decided ()
+      | now >= effectiveAt -> Rejected
+      | otherwise -> Pending
+    None
+      | rejections >= required -> Rejected
+      | approvals >= required -> Decided ()
+      | quorumPassed -> Expired
+      | otherwise -> Pending
+  where
+    required = byzantineQuorum (Map.size casts)
+    approvals = length [() | Cast with vote = Voted True <- Map.values casts]
+    rejections = length [() | Cast with vote = Voted False <- Map.values casts]
+    quorumPassed = optional False (now >=) (quorumDeadline schedule)

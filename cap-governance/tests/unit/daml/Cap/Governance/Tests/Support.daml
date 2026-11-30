@@ -13,32 +13,32 @@ import qualified DA.Map as Map
 import qualified DA.Set as Set
 import Daml.Script hiding (AnyContractId)
 
-import Splice.Api.Token.MetadataV1 (AnyContractId)
-
-import Splice.Util (HasCheckedFetch (..))
+import Splice.Api.Token.MetadataV1 (AnyContractId, AnyValue)
 
 import Cap.Core.AuthenticKeyV1 (AuthenticKey (..))
+import Cap.Core.Fetch (HasCheckedFetch (..))
 import Cap.Core.IdentityV1 (Identity)
 import Cap.Core.ResolutionV1 (ResolutionInfo)
 import Cap.Core.Identity (HasIdentities (..))
-import Cap.Governance.VoteRecordV1 (Vote)
-import Cap.Governance.Vote (IsVoteRecord (..))
+import Cap.Governance.VoteRecordV1 (Vote, VoteSchedule (..))
+import Cap.Governance.VoteRecord (IsVoteRecord (..))
 
 
 -- | A vote record carrying only votes. The tests that use it read nothing else, so
 -- the other IsVoteRecord methods are stubs.
-data TestVoteRecord v = TestVoteRecord with
-    votes : Map Identity (Vote v)
+data TestVoteRecord = TestVoteRecord with
+    votes : Map Identity (Vote AnyValue)
   deriving (Eq, Show)
 
-instance Show v => HasCheckedFetch (TestVoteRecord v) ResolutionInfo where
+instance HasCheckedFetch TestVoteRecord ResolutionInfo where
   contractGroupId _ = error "a TestVoteRecord belongs to no resolution"
 
-instance HasIdentities (TestVoteRecord v) where
+instance HasIdentities TestVoteRecord where
   identitiesOf record = Set.fromList (Map.keys record.votes)
 
-instance Show v => IsVoteRecord (TestVoteRecord v) v () where
+instance IsVoteRecord TestVoteRecord () where
   votesOf record = record.votes
+  scheduleOf _ = VoteSchedule with voteBefore = None; quorumBefore = None; effectiveAt = None
   snapshotsOf _ = Map.empty
   actionOf _ = ()
   consume _ = pure ()

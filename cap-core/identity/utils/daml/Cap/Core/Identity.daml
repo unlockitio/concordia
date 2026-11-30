@@ -6,6 +6,7 @@ module Cap.Core.Identity
   ( HasActingParties (..)
   , HasIdentities (..)
   , actingPartiesFor
+  , identitiesOfActingParty
 
     -- * Checks
   , validateContractSignedByActingParties
@@ -29,6 +30,11 @@ import Cap.Core.IdentityV1 (Identity (..))
 class HasActingParties t where
   actingPartiesOf : t -> Map Identity (Set Party)
 
+-- | A mapping held outside a contract, such as an applicant's acting parties
+-- before it is admitted.
+instance HasActingParties (Map Identity (Set Party)) where
+  actingPartiesOf mapping = mapping
+
 -- | The identities a contract acts for: the voters on a vote record, the
 -- owners of a bid's accounts.
 class HasIdentities t where
@@ -43,6 +49,15 @@ actingPartiesFor p identity =
   where
     own (PartyIdentity party) = Set.singleton party
     own (ExternalIdentity _) = Set.empty
+
+-- | The identities in the mapping that the party may act for. Allows 
+-- a party to act for several identities.
+identitiesOfActingParty : HasActingParties p => p -> Party -> Set Identity
+identitiesOfActingParty p party = Set.fromList
+  [ identity
+  | identity <- Map.keys (actingPartiesOf p)
+  , party `Set.member` actingPartiesFor p identity
+  ]
 
 
 ------------------  CHECK IDENTITIES  ------------------

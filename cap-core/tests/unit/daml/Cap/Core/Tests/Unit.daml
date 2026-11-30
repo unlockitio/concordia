@@ -67,14 +67,14 @@ actingPartiesForReadsTheMappingForEveryIdentity = do
   actingPartiesFor mapping (PartyIdentity carol) === Set.fromList [bob, carol]
   actingPartiesFor mapping (PartyIdentity alice) === Set.singleton alice
 
-validActorsForRightsLooksUpTheRight : Script ()
-validActorsForRightsLooksUpTheRight = do
+validateActorsForRightsLooksUpTheRight : Script ()
+validateActorsForRightsLooksUpTheRight = do
   alice <- allocateParty "unit-entitled-alice"
   bob <- allocateParty "unit-entitled-bob"
   let actions = Map.fromList [("execute", [[alice]])]
-  validActorsForRights actions "execute" [alice] === []
-  validActorsForRights actions "execute" [bob] === ["the actors " <> show [bob] <> " are not entitled to \"execute\""]
-  validActorsForRights actions "cancel" [alice] === ["the actors " <> show [alice] <> " are not entitled to \"cancel\""]
+  validateActorsForRights actions "execute" [alice] === []
+  validateActorsForRights actions "execute" [bob] === ["the actors " <> show [bob] <> " are not entitled to \"execute\""]
+  validateActorsForRights actions "cancel" [alice] === ["the actors " <> show [alice] <> " are not entitled to \"cancel\""]
 
 isOpenHasAnInclusiveFloorAndAnExclusiveCeiling : Script ()
 isOpenHasAnInclusiveFloorAndAnExclusiveCeiling = do

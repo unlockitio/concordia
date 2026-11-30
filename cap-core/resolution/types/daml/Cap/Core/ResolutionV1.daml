@@ -18,6 +18,5 @@ data ResolutionInfo = ResolutionInfo
     -- ^ Some: the resolution is bound to this resolver contract.
     mechanism : Text
     id : Text
-    -- ^ The resolver keeps it unique among resolutions whose settlements can
-    -- share executors; it is the settlement id.
+    -- ^ The resolver keeps it unique among resolutions.
   deriving (Eq, Show)

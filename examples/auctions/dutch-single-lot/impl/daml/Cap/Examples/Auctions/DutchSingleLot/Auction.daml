@@ -13,11 +13,11 @@ import qualified DA.Set as Set
 import Splice.Api.Token.MetadataV1
 import qualified Splice.Api.Token.AllocationV2 as Alloc
 import Splice.Api.Token.HoldingV2 (Account (..))
-import Splice.Util (HasCheckedFetch (..), require)
 
 import Cap.Core.AuthenticKeyV1 (AuthenticKey (..))
+import Cap.Core.Fetch (HasCheckedFetch (..))
 import Cap.Core.ResolutionV1 (ResolutionInfo)
-import Cap.Core.Checks (Ignored)
+import Cap.Core.Checks (Ignored, require)
 import Cap.Core.Resolution (fetchGroup)
 import Cap.Auctions.Types (AuctionSchedule (..), AuctionTerms, Funding (..), HasSingleLotQuotes (..))
 import Cap.Auctions.Bid (Bid, Bid_Close (..))

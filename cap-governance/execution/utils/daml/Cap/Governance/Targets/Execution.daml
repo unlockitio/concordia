@@ -28,13 +28,12 @@ import qualified DA.Map as Map
 import DA.Optional (fromSomeNote, isNone)
 
 import Splice.Api.Token.MetadataV1
-import Splice.Util (HasCheckedFetch)
 
 import Cap.Core.AuthenticKeyV1 (AuthenticKey)
-import Cap.Governance.KeyedTargetV1 (Snapshot (..))
+import Cap.Governance.ExecutableV1 (Snapshot (..))
 import Cap.Core.AnyValue (IsAnyValue (..))
 import Cap.Core.Checks (Unmet, requireMet)
-import Cap.Core.Fetch (fetchCheckedAny)
+import Cap.Core.Fetch (fetchCheckedAny, HasCheckedFetch)
 import Cap.Governance.Targets.Snapshots (HasState (..))
 
 

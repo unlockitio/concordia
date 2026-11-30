@@ -8,8 +8,8 @@ Each entry points at where the term is defined.
 
 **Authentic key** — names a contract by the set of parties that sign it and an
 id. A checked fetch compares the key a contract computes from its own
-signatories with the key the caller expects. `AuthenticKey` in `Cap.Core.AuthenticKeyV1`;
-`signatoriesKey` in `Cap.Core.AuthenticKey`, `fetchCheckedAny` in `Cap.Core.Fetch`.
+signatories with the key the caller expects. `AuthenticKey` and
+`signatoriesKey` in `Cap.Core.AuthenticKeyV1`, `fetchCheckedAny` in `Cap.Core.Fetch`.
 
 **Mechanism** — the rule a resolver runs to turn ballots or bids into an
 outcome: a voting rule in cap-governance, an auction format in cap-auctions.
@@ -37,7 +37,7 @@ same fields in `SettlementView` (`Cap.Auctions.Settlement`).
 
 **Authority, admission** — `Set Party` is authority, every member signs;
 `[[Party]]` is admission, the caller must cover one listed group entirely.
-`validActors` and `validActorsForRights` in `Cap.Core.Authorization`.
+`validActors` and `validateActorsForRights` in `Cap.Core.Authorization`.
 
 ## cap-governance
 
@@ -54,7 +54,8 @@ and its weight come from voting rights ·
 [Governance flows in Canton](docs/governance/intro.md#2-governance-flows-in-canton).
 
 **Outcome** — what a mechanism decides. The resolver passes it to
-`Action_AuthorizeExecution` as `outcome`, and the `Executable` carries it.
+`Action_Execute` as `outcome`. An action that defers execution stores it in
+the `Executable` it creates.
 
 **Parameters** — what the action applies to its targets. They come from the
 outcome (for example, the median of the proposed fees) or are fixed by the
@@ -66,7 +67,7 @@ are presented as a `Map AuthenticKey AnyContractId`. `Cap.Governance.Targets`.
 
 **Snapshot** — what must still be true of a target when the execution acts on
 it: a recorded state, a recorded contract id, or neither. `Snapshot` in
-`Cap.Governance.KeyedTargetV1`.
+`Cap.Governance.ExecutableV1`.
 
 **Taking a snapshot** — filling an open part of an action's target with the
 target's current state or contract id. `snapshotStates` and `snapshotCids` take
@@ -105,7 +106,8 @@ contract per key, `fetchWeightsOfContract` reads a single contract, and
 
 ## Counting
 
-Exported from `Cap.Governance.Count`.
+`Vote` is in `Cap.Governance.VoteRecordV1`, `Cast` and `Casts` in
+`Cap.Governance.Count`, and `Verdict` in `Cap.Governance.Mechanism`.
 
 **Vote** — what a cast records for a voter: `Absent` when no vote was
 presented, `Abstained` when the voter took part without choosing an option, or
@@ -114,11 +116,8 @@ presented, `Abstained` when the voter took part without choosing an option, or
 **Cast** — one voter's weight and `Vote`. `Casts` maps every eligible
 voter to their cast.
 
-**Quorum** — whether the turnout is enough for the tally to bind. Decides
-nothing about which outcome won.
-
-**Tally** — what the votes concluded, or nothing.
-
-**Verdict** — what a count concluded: `Decided`, `Undecided` when the tally
-reached nothing, or `Lapsed` when the quorum failed. `decide` combines a quorum
-and a tally into one. `Verdict` in `Cap.Governance.Count`.
+**Verdict** — what a count concluded: `Decided` with the outcome to apply,
+`Rejected` when the voters decided against the action, `Undecided` when the
+tally reached nothing, `Expired` when too few voters took part before the
+quorum deadline, or `Pending` when more votes can still change the result.
+A mechanism's close rule returns it.

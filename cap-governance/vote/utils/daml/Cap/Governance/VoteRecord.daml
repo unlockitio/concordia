@@ -1,0 +1,85 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | Vote records as a resolver reads them: the IsVoteRecord class, its
+-- instance for the VoteRecord interface, and the checks a vote record template
+-- runs on itself. A record carries its votes encoded, as Vote AnyValue, with
+-- the codec of its mechanism (Cap.Governance.VoteCodec). What a resolver runs
+-- (checking a cast, counting the votes and closing the decision) is in
+-- cap-governance-resolution-utils.
+module Cap.Governance.VoteRecord
+  ( IsVoteRecord (..)
+
+    -- * Record checks
+  , validDistinctOptions
+  ) where
+
+import Prelude hiding (Action)
+
+import DA.Action (unless)
+import DA.List (group, sort)
+import DA.Map (Map)
+import qualified DA.Map as Map
+import qualified DA.Set as Set
+
+import Splice.Api.Token.MetadataV1 (AnyValue)
+
+import Cap.Core.AuthenticKeyV1 (AuthenticKey)
+import Cap.Core.Fetch (HasCheckedFetch (..))
+import Cap.Core.IdentityV1 (Identity)
+import Cap.Core.ResolutionV1 (ResolutionInfo)
+import Cap.Governance.ExecutableV1 (Snapshot)
+import Cap.Core.Checks (Check)
+import Cap.Core.Identity (HasIdentities (..))
+import Cap.Governance.ActionV1 (ActionId)
+import Cap.Governance.VoteRecordV1 (Vote, VoteRecord, VoteRecord_Consume (..), VoteSchedule)
+
+
+------------------  VOTE RECORDS  ------------------
+
+-- r is the record and act the type of the action it asks for, such as an
+-- app-specific enum or a ContractId Action. The identities of a record are its
+-- voters, and it belongs to the resolution its HasCheckedFetch instance names.
+-- votesOf gives the votes encoded; a template that stores typed votes encodes
+-- them with the codec of its mechanism. scheduleOf gives the times of the
+-- decision the record votes in.
+class (Eq act, HasIdentities r, HasCheckedFetch r ResolutionInfo) => IsVoteRecord r act | r -> act where
+  votesOf : r -> Map Identity (Vote AnyValue)
+  scheduleOf : r -> VoteSchedule
+  snapshotsOf : r -> Map AuthenticKey Snapshot
+  actionOf : r -> act
+  consume : ContractId r -> Update ()
+
+
+------------------  RECORD CHECKS  ------------------
+
+-- | Validates that no option of a vote record appears twice. Use it in the
+-- ensure clause of a vote record template.
+validDistinctOptions : Check [ActionId]
+validDistinctOptions options =
+  [ "the option " <> show option <> " appears more than once"
+  | option :: _ :: _ <- group (sort options)
+  ]
+
+
+------------------  THE VOTE RECORD INTERFACE  ------------------
+
+-- Consuming a record needs the authority of its consumers, so the ledger rejects the resolution when they
+-- are not among the resolving parties. A record with no consumers is not
+-- consumed.
+
+instance HasCheckedFetch VoteRecord ResolutionInfo where
+  contractGroupId record = (view record).resolution
+
+instance HasIdentities VoteRecord where
+  identitiesOf record = Set.fromList (Map.keys (view record).votes)
+
+-- | The action of a record is its options, sorted, so that the records of one
+-- decision agree whatever order they list them in.
+instance IsVoteRecord VoteRecord [ActionId] where
+  votesOf record = fmap (.vote) (view record).votes
+  scheduleOf record = (view record).schedule
+  snapshotsOf record = (view record).targets
+  actionOf record = sort (view record).options
+  consume cid = do
+    record <- fetch cid
+    unless (null (view record).consumers) $ exercise cid VoteRecord_Consume

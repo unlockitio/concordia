@@ -12,7 +12,6 @@ data-dependencies:
 - ../../../lib/splice-api-token-metadata-v1-1.0.0.dar
 - ../../../lib/splice-api-token-holding-v2-1.0.0.dar
 - ../../../lib/splice-api-token-allocation-v2-1.0.0.dar
-- ../../../lib/splice-util-0.1.9.dar
 - ../../../lib/splice-token-standard-utils-2.0.1.dar
 - ../../../cap-core/identity/types/.daml/dist/cap-core-identity-v1-0.1.0.dar
 - ../../../cap-core/resolution/types/.daml/dist/cap-core-resolution-v1-0.1.0.dar

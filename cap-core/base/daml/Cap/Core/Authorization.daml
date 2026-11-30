@@ -4,7 +4,7 @@
 -- at least one non-empty set of parties.
 module Cap.Core.Authorization
   ( validActors
-  , validActorsForRights
+  , validateActorsForRights
   ) where
 
 import DA.Map (Map)
@@ -25,6 +25,6 @@ validActors what sets actors =
 
 -- | Validates that the actors hold the right, by the sets the map holds for
 -- it. A right without an entry is held by no one.
-validActorsForRights : (Ord k, Show k) => Map k [[Party]] -> k -> Check [Party]
-validActorsForRights rights right =
+validateActorsForRights : (Ord k, Show k) => Map k [[Party]] -> k -> Check [Party]
+validateActorsForRights rights right =
   validActors (show right) (fromOptional [] (Map.lookup right rights))

@@ -10,13 +10,12 @@ import DA.Set (Set)
 import qualified DA.Set as Set
 
 import Splice.Api.Token.MetadataV1
-import Splice.Util (HasCheckedFetch (..))
 
-import Cap.Core.AuthenticKeyV1 (AuthenticKey (..))
-import Cap.Governance.KeyedTargetV1 (Snapshot (..))
+import Cap.Core.AuthenticKeyV1 (AuthenticKey (..), signatoriesKey)
+import Cap.Core.Fetch (HasCheckedFetch (..))
+import Cap.Governance.ExecutableV1 (Snapshot (..))
 import Cap.Core.AnyValue (IsAnyValue (..))
 import Cap.Core.Checks (requireMet)
-import Cap.Core.AuthenticKey (signatoriesKey)
 import Cap.Governance.ActionV1
 import Cap.Governance.ExecutableV1
 import Cap.Governance.Execution (validAuthorizers, validCancellation, validExecution, validExpiry)
@@ -118,16 +117,21 @@ template SetConfigAction
 
       action_readStateImpl = readConfigTargets dso
 
-      action_authorizeExecutionImpl _ arg = do
+      -- The setting changes only through a ConfigUpdate, so this action
+      -- is scheduled only.
+      action_executeImpl _ arg = do
         requireMet (validAuthorizers [[dso]] arg.actors)
+        core <- case arg.timing of
+          AT_Scheduled core -> pure core
+          AT_Atomic _ -> abort "this action executes only through a ConfigUpdate: schedule it"
         snapshots <- mergeSnapshotsWithoutConflicts (setConfigTargets dso baseSetting) arg.snapshots
         cid <- create ConfigUpdate with
           dso; newSetting
           snapshots
-          core = arg.executionTerms
+          core
           outcome = arg.outcome
-        pure Action_AuthorizeExecutionResult with
-          executionCids = [toInterfaceContractId cid]
+        pure Action_ExecuteResult with
+          output = Action_Pending with executionCids = [toInterfaceContractId cid]
           meta = emptyMetadata
 
 

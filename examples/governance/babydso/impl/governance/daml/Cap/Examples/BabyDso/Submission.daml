@@ -10,18 +10,18 @@ import DA.Set (Set)
 import qualified DA.Set as Set
 import DA.TextMap (TextMap)
 import qualified DA.TextMap as TextMap
-import qualified DA.Traversable as Traversable
 
 import Splice.Api.Token.MetadataV1
-import Splice.Util (HasCheckedFetch (..), require)
 
 import Cap.Core.AuthenticKeyV1 (AuthenticKey)
+import Cap.Core.Checks (require)
+import Cap.Core.Fetch (HasCheckedFetch (..))
 import Cap.Core.IdentityV1 (Identity (..))
-import Cap.Governance.KeyedTargetV1 (Snapshot)
+import Cap.Governance.ExecutableV1 (Snapshot)
 import Cap.Core.ResolutionV1 (ResolutionInfo (..))
-import Cap.Core.AnyValue (IsAnyValue (..))
+import Cap.Governance.VoteCodec (VoteCodec (..), anyValueCodec)
 import Cap.Governance.ActionV1 (Action, ActionId)
-import Cap.Governance.VoteRecordV1 (CastVote (..), Reason (..), Vote (..), VoteRecord, VoteRecordView (..))
+import Cap.Governance.VoteRecordV1 (CastVote (..), Reason (..), Vote (..), VoteRecord, VoteRecordView (..), VoteSchedule (..))
 
 
 confirmationMechanismName : Text
@@ -32,13 +32,9 @@ weightedVoteMechanismName = "babydso.weighted-vote"
 
 
 
--- | Encodes named numbers as AV_Map of AV_Decimal.
-encodeParametersVote : Vote (TextMap Decimal) -> Vote AnyValue
-encodeParametersVote = fmap toAnyValue
-
--- | Decodes named numbers from AV_Map of AV_Decimal.
-decodeParametersVote : Vote AnyValue -> Optional (Vote (TextMap Decimal))
-decodeParametersVote = Traversable.mapA fromAnyValue
+-- | Named numbers, as AV_Map of AV_Decimal.
+parametersVoteCodec : VoteCodec (TextMap Decimal)
+parametersVoteCodec = anyValueCodec
 
 -- | One SV's vote on a shared vote record.
 data SvVote = SvVote
@@ -104,13 +100,13 @@ template SharedVoteRecord
         requester = PartyIdentity proposer
         reason = subject
         options = [actionId]
-        voteBefore = Some votingClosesAt
-        effectiveAt = None
+        schedule = VoteSchedule with
+          voteBefore = Some votingClosesAt; quorumBefore = None; effectiveAt = None
         votes = Map.fromList
           [ ( PartyIdentity voter
             , CastVote with
                 voter; reason = v.reason; castAt = v.castAt
-                vote = encodeParametersVote (Voted v.parameters)
+                vote = parametersVoteCodec.encode (Voted v.parameters)
             )
           | (voter, v) <- Map.toList votes
           ]
@@ -153,8 +149,8 @@ template SvConfirmation
         requester = PartyIdentity confirmer
         reason = Reason with url = ""; body = "Confirmation by " <> partyToText confirmer
         options = [actionId]
-        voteBefore = Some expiresAt
-        effectiveAt = None
+        schedule = VoteSchedule with
+          voteBefore = Some expiresAt; quorumBefore = None; effectiveAt = None
         votes = Map.singleton (PartyIdentity confirmer) CastVote with
           voter = confirmer; vote = Voted vote; reason = None; castAt = confirmedAt
         targets = snapshots

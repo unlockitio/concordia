@@ -8,9 +8,9 @@ import qualified DA.Set as Set
 
 import Splice.Api.Token.MetadataV1 (ExtraArgs, emptyMetadata)
 import qualified Splice.Api.Token.AllocationV2 as Alloc
-import Splice.Util (HasCheckedFetch (..))
 
 import Cap.Core.AuthenticKeyV1 (AuthenticKey (..))
+import Cap.Core.Fetch (HasCheckedFetch (..))
 import Cap.Core.ResolutionV1 (ResolutionInfo)
 import Cap.Core.Checks (Contracts, Ignored, requireMet)
 import Cap.Core.Resolution (fetchGroup)

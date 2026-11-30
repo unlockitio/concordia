@@ -1,0 +1,130 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | The members of a decentralized operator, as its rules contract records
+-- them, and the checks that choices run against it. The rules contract is read through
+-- `DecOperatorRules`, so these checks work with every app's rules template.
+-- Each check returns its unmet conditions (Cap.Core.Checks); a choice aborts
+-- on them with requireMet.
+module Cap.DecOperator.Members
+  ( fetchRulesView
+
+    -- * Checks
+  , validPartyOfMember
+  , validPartyOfMemberWithStatus
+  , validPartyOfActiveMember
+  , validDistinctNodes
+  , validNodeUnusedBy
+  , validBeneficiaries
+  ) where
+
+import DA.List (group, sort, tails)
+import DA.Map (Map)
+import qualified DA.Map as Map
+import qualified DA.Set as Set
+
+import Cap.Core.AuthenticKey (validateSignedByKeyAuthorities)
+import Cap.Core.AuthenticKeyV1 (AuthenticKey)
+import Cap.Core.Checks (Check, requireMet)
+import Cap.Core.Fetch (HasCheckedFetch (..), fetchChecked)
+import Cap.Core.Identity (HasActingParties (..), actingPartiesFor, identitiesOfActingParty)
+import Cap.Core.IdentityV1 (Identity)
+
+import Cap.DecOperator.DecOperatorRulesV1
+
+
+------------------  THE RULES CONTRACT  ------------------
+
+-- | The rules contract is named by its governance key.
+instance HasCheckedFetch DecOperatorRules AuthenticKey where
+  contractGroupId rules = (view rules).governance
+
+-- | The acting parties of the Admitted and Active members.
+instance HasActingParties DecOperatorRulesView where
+  actingPartiesOf rules = fmap (.actingParties) rules.members
+
+-- | Fetches the rules contract and returns its view. Fails unless the view
+-- has this governance key and the key's authorities sign the contract.
+fetchRulesView : AuthenticKey -> ContractId DecOperatorRules -> Update DecOperatorRulesView
+fetchRulesView governance rulesCid = do
+  rules <- fetchChecked governance rulesCid
+  requireMet (validateSignedByKeyAuthorities governance rules)
+  pure (view rules)
+
+
+------------------  CHECKS  ------------------
+
+-- | Validates that the party is an acting party of the member, in any status.
+validPartyOfMember : DecOperatorRulesView -> Identity -> Check Party
+validPartyOfMember rules identity party = case Map.lookup identity rules.members of
+  None -> [show identity <> " is not a member"]
+  Some _ ->
+    [ "the party " <> show party <> " does not act for the member " <> show identity
+    | not (party `Set.member` actingPartiesFor rules identity)
+    ]
+
+-- | Validates that the party is an acting party of the member and that the
+-- member has the status.
+validPartyOfMemberWithStatus : DecOperatorRulesView -> MemberStatus -> Identity -> Check Party
+validPartyOfMemberWithStatus rules status identity party = case validPartyOfMember rules identity party of
+  [] -> statusUnmet
+  unmet -> unmet
+  where
+    statusUnmet =
+      [ "the member " <> show identity <> " is " <> show member.status <> ", not " <> show status
+      | Some member <- [Map.lookup identity rules.members]
+      , member.status /= status
+      ]
+
+-- | Validates that the party is an acting party of at least one Active
+-- member. For the choices that any Active member may take; a choice that acts
+-- for one member takes its identity and runs validPartyOfMemberWithStatus.
+validPartyOfActiveMember : DecOperatorRulesView -> Check Party
+validPartyOfActiveMember rules party
+  | Set.null identities = ["the party " <> show party <> " acts for no member"]
+  | any isActive (Set.toList identities) = []
+  | otherwise = ["the party " <> show party <> " acts for no Active member"]
+  where
+    identities = identitiesOfActingParty rules party
+    isActive identity = optional False (\member -> member.status == Active) (Map.lookup identity rules.members)
+
+-- | Validates that no two of the nodes share a participant ID or a namespace
+-- key. The library requires it of the members: the topology lists each
+-- participant node and namespace key once, so a shared one would count once
+-- in topology but twice towards the thresholds.
+validDistinctNodes : Check (Map Identity ParticipantNode)
+validDistinctNodes nodes = concat
+  [ validNodeUnusedBy (Map.fromList rest) node
+  | (_, node) :: rest <- tails (Map.toList nodes)
+  ]
+
+-- | Validates that the node shares neither its participant ID nor its
+-- namespace key with the nodes of the given identities.
+validNodeUnusedBy : Map Identity ParticipantNode -> Check ParticipantNode
+validNodeUnusedBy others node = concat
+  [ [ "the participant node " <> node.participantId <> " is used by " <> show identity
+    | other.participantId == node.participantId
+    ]
+      <> [ "the namespace key " <> node.namespace <> " is used by " <> show identity
+         | other.namespace == node.namespace
+         ]
+  | (identity, other) <- Map.toList others
+  ]
+
+-- | Validates that there is at least one beneficiary, that no beneficiary
+-- appears twice, that every share is positive and that the shares sum to 1.0.
+validBeneficiaries : Check [(Party, Decimal)]
+validBeneficiaries beneficiaries =
+  ["there are no beneficiaries" | null beneficiaries]
+    <> [ "the beneficiary " <> show party <> " appears more than once"
+       | party :: _ :: _ <- group (sort (map fst beneficiaries))
+       ]
+    <> [ "the share of " <> show party <> " is " <> show share <> ", not positive"
+       | (party, share) <- beneficiaries
+       , share <= 0.0
+       ]
+    <> [ "the shares sum to " <> show total <> ", not 1.0"
+       | not (null beneficiaries)
+       , total /= 1.0
+       ]
+  where
+    total = sum (map snd beneficiaries)
