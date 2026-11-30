@@ -91,17 +91,19 @@ polling run; it never automatically enables rejected-command retry. Explicit
 there is no network content fallback. Package changes require rebuilt/uploaded
 DARs before use. The read-only reviewer identity is never a write gateway.
 
-## PROPOSED delegated GitHub vote intake: run identity and lifecycle (NOT IMPLEMENTED)
+## PROPOSED delegated GitHub vote intake: independent opener actions (NOT IMPLEMENTED)
 
-Stage-1 specification of a **proposed** path. It is **not implemented**: no Java, Daml, DAR, packaging, runtime or configuration change accompanies it, and no current intake behaviour documented in this file changes because this section exists. Current-behaviour statements elsewhere in this file remain authoritative for the code as it stands.
+This revised user-authorized specification supersedes the published run-scoped Stage-1 proposal where inconsistent. It is **not implemented**: existing stage outputs and partial preparation need revision, not retrospective claims of completion. No Java, Daml, DAR, packaging, runtime or configuration change accompanies this documentation. Current-behaviour sections remain authoritative for the existing implementation.
 
-**Subjects processed.** All proposals and milestones that have **already been voted on GitHub** are processed by this run. There is no allowlist, and no curated subject list gates them. The existing pinned `proposal-184` / `milestone-540` keys and the pinned demo `proposalSubject` blob describe the current static demo; they do not constrain this proposed path.
+**Action 1: catalogue and open.** The opener discovers and ingests proposals and milestones and opens eligible vote topics under existing conditions. This action is independent of delegation: missing collective consent or expired credentials must not gate cataloguing or topic opening. No fixed or curated list limits needed discovery; pinned `proposal-184`, `milestone-540` and demo subject blobs describe the existing static demo only.
 
-**Intake execution identity.** The intake execution ID is **distinct** from `AgendaExecution`. They are separate identifiers and must not be conflated or reused for one another.
+**Action 2: register delegated votes.** The same opener microservice independently scans EXISTING OPEN topics and each open round's actual GitHub vote evidence. With valid delegation it casts missing delegated ledger votes and records evidence. Closed topics receive no casts. The submitter acts only as itself (the BabyCDF opener); stakeholders only self-accept delegation through their own propose/accept flow and do not run Intake or cast these ledger submissions.
 
-**Interruption and resumption.** An interrupted execution **resumes under the same intake run ID and the same authorization**. Resumption is not a new run and requires no new authorization. Only a genuinely new run requires a new authorization. This follows the existing journal discipline: resumption preserves run and command identity rather than minting fresh identity to work around an interruption.
+**Authority before every cast.** Each stakeholder/delegate-signed individual credential is presented to the authorized choice; an all-seven-stakeholder-plus-opener-signed collective validates all seven credentials (five primary and two alternate). All bindings must agree on scope, configuration digest and explicitly authorized delegate. The represented caster is fixed to the credential stakeholder, preserving `caster == owner`, eligibility and ballot matching. A generic choice can authorize another delegate only if both credential and collective explicitly bind it; the BabyCDF example uses only the opener. No stakeholder key impersonation is permitted. Seven-party consent grants no extra ordinary ballot votes.
 
-**End-of-run cleanup.** At the end of an intake run the opener deletes the authorization. A failed cleanup is **reported and recoverable**, and it **never** permits a new run to start. A failed cleanup is not auto-ignored and not silently retried into success: the authorization is either deleted or the failure is visible and blocking for new runs. No withdrawal of a voter's acceptance exists; cleanup is deletion by the opener, not withdrawal.
+**Persistent validity.** The ledger transaction checks configured expiry and validity of the collective and all seven credentials before casting. Missing or invalid authority blocks delegated registration only. No duration default or renewal workflow is prescribed. Delegation persists across passes and restarts until expiry or archival; neither a new Intake run ID, seven new consents per run nor end-of-run authorization deletion is required. Intake run identity is not vote identity and is distinct from `AgendaExecution`. No acceptance withdrawal is designed.
+
+**Reconciliation and idempotency.** Identify a delegated vote by round, ballot owner, actual choice and source evidence, not Intake run ID. Read ledger vote and evidence state: skip an existing matching vote with matching evidence; atomically cast a missing vote and record its evidence; report conflicts without overwriting. After an uncertain submission, read and reconcile authoritative ledger state before any retry, never blindly resubmit. Existing duplicates are reported, not automatically archived; this proposal invents no reset policy.
 
 ## PROPOSED durable vote evidence (NOT IMPLEMENTED)
 
@@ -109,11 +111,11 @@ Also **proposed and not implemented**.
 
 Each recorded vote carries durable, verifiable GitHub evidence: the GitHub URL or comment reference, or the Git vote ID, plus the SHA where a SHA applies to that subject. That evidence is **verifiable after the fact**, not a transient in-memory detail of the run that produced it.
 
-**Evidence outlives cleanup.** Recorded vote evidence survives both round close and authorization deletion. Deleting the authorization at end of run removes the authority to cast further votes; it does not remove or invalidate the evidence already recorded for votes that were cast. No withdrawal records are invented to represent cleanup, and cleanup is never represented as retracting a recorded vote.
+**Evidence outlives authority.** Recorded vote evidence survives round closure, configured expiry, archival and authorization deletion. Loss of casting authority does not remove or invalidate evidence already recorded. No per-run cleanup or withdrawal record is required. Evidence and a missing delegated vote must be recorded atomically, with durable GitHub URL/comment reference or GitVote ID and SHA where applicable.
 
 **Absence.** A GitHub non-voter is **absent**. No abstention record is created for it, and absence is never upgraded into an abstention to make a tally look complete.
 
-**Fail-closed registration.** Inputs are assumed unambiguous. The minimum requirement is exactly one vote for each **participating** handle; anything else fails closed and registers nothing. Handles that did not vote remain absent.
+**Fail-closed registration.** For each open round, require exactly one actual GitHub vote for each **participating** handle; anything else is invalid and registers nothing for that round. Handles that did not vote remain absent. Where GitHub votes exist, use only delegated registration, never synthetic or fallback votes if authority or evidence fails. Where no GitHub votes exist, existing logic is unchanged. Configuration is replaceable, with seven distinct parties in the electorate and seven case-insensitively distinct handles; no hardcoded mapping. The collective and all credentials bind its digest consistently.
 
 ## Journal states and bounded recovery
 
