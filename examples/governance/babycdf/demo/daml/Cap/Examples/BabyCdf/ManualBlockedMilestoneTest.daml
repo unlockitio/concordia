@@ -3,12 +3,16 @@ module Cap.Examples.BabyCdf.ManualBlockedMilestoneTest where
 import Daml.Script
 import DA.Assert
 import DA.Time
+import qualified DA.List
 import qualified DA.Text as Text
 import Cap.Examples.BabyCdf.Live
 import Cap.Examples.BabyCdf.RuleVote
 import Cap.Examples.BabyCdf.SourceAgendaFixtures
 import Cap.Governance.VoteTopicV1 (VoteTopic)
 import qualified Cap.Examples.BabyCdf.SourceObservationCredential as Source
+
+byCid : [(ContractId a, b)] -> [(ContractId a, b)]
+byCid = DA.List.sortOn (show . fst)
 
 manualBlockedMilestone : Script ()
 manualBlockedMilestone = script do
@@ -41,6 +45,6 @@ manualBlockedMilestone = script do
   approvals <- query @ApprovedMilestone state.opener
   length approvals === 0
   receiptsAfter <- query @AgendaRoundReceipt state.opener
-  receiptsAfter === receiptsBefore
+  byCid receiptsAfter === byCid receiptsBefore
   sourcesAfter <- query @Source.SourceObservationCredential state.opener
-  sourcesAfter === sourcesBefore
+  byCid sourcesAfter === byCid sourcesBefore

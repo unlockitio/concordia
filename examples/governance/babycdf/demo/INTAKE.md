@@ -91,6 +91,14 @@ polling run; it never automatically enables rejected-command retry. Explicit
 there is no network content fallback. Package changes require rebuilt/uploaded
 DARs before use. The read-only reviewer identity is never a write gateway.
 
+## Callable delegated-vote adapter preparation
+
+The callable Java adapter is not wired to either Intake action below. Its caller supplies an immutable `DelegatedIdentityConfig` with an externally configured expected governor contract ID; the mapping digest intentionally retains its existing hash format and does not prove governor origin. Every read checks the grant and all seven credentials against that separate pin, exact mapping, digest, delegate and validity interval.
+
+BabyCDF defaults to submitting as its opener. A different configured delegate submits only as itself and requires explicitly granted opener `readAs` visibility. The RPC implementation must use the delegate and supplied authorized read scope for its authenticated ACS query; the adapter neither grants rights nor impersonates the opener. Missing visibility fails closed. `Rpc.now()` must supply a trusted ledger-time observation, not an unchecked host clock. Daml independently checks `getTime` within each cast transaction. No production delegated RPC or scheduler is wired here.
+
+Matching durable ballot/evidence state is reused across passes and service restarts without a run ID. Evidence is not removed with authority expiry or closure. The process-local uncertainty latch prevents blind retries within one service instance; durable recovery of uncertain submissions across restarts remains Stage 5 work.
+
 ## PROPOSED delegated GitHub vote intake: independent opener actions (NOT IMPLEMENTED)
 
 This revised user-authorized specification supersedes the published run-scoped Stage-1 proposal where inconsistent. It is **not implemented**: existing stage outputs and partial preparation need revision, not retrospective claims of completion. No Java, Daml, DAR, packaging, runtime or configuration change accompanies this documentation. Current-behaviour sections remain authoritative for the existing implementation.

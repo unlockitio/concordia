@@ -15,11 +15,11 @@ class DelegatedVoteServiceTest {
         Fake() {
             var identities = new ArrayList<DelegatedIdentityConfig.Identity>();
             for (int i=1;i<=7;i++) identities.add(new DelegatedIdentityConfig.Identity("p"+i,"h"+i));
-            config = new DelegatedIdentityConfig(identities).validateElectorate(Set.of("p1","p2","p3","p4","p5","p6","p7"));
+            config = new DelegatedIdentityConfig(identities,"g").validateElectorate(Set.of("p1","p2","p3","p4","p5","p6","p7"));
             var consentIds = new ArrayList<String>(); var consents = new ArrayList<DelegatedVoteService.Consent>();
-            for (int i=1;i<=7;i++) { consentIds.add("c"+i); consents.add(new DelegatedVoteService.Consent("c"+i,"opener","p"+i,"run","g",config.digest(),identities)); }
+            for (int i=1;i<=7;i++) { consentIds.add("c"+i); consents.add(new DelegatedVoteService.Consent("c"+i,"opener","p"+i,"opener","g",config.digest(),identities,NOW.minusSeconds(1),NOW.plusSeconds(120))); }
             state = new DelegatedVoteService.Snapshot(NOW,new DelegatedVoteService.Governor("g","opener",Set.of("p1","p2","p3","p4","p5"),Set.of("p6","p7")),
-                new DelegatedVoteService.Authorization("auth","opener","run","g",config.digest(),identities,consentIds),consents,
+                new DelegatedVoteService.Authorization("auth","opener","opener","g",config.digest(),identities,consentIds,NOW.minusSeconds(1),NOW.plusSeconds(120)),consents,
                 new DelegatedVoteService.Proposal("proposal","opener","round","action",NOW.plusSeconds(60),Set.of("p1","p2","p3","p4","p5"),new AttributedVoteInputs.Subject("org/repo",1,"proposal",SHA)),
                 List.of(ballot("p1",null),ballot("p2",null)),List.of());
         }
@@ -29,7 +29,7 @@ class DelegatedVoteServiceTest {
             assertEquals("opener",opener); assertEquals("auth",a); assertEquals("c"+vote.party().substring(1),c);
             submissions++; if(fail) throw new java.io.IOException("timeout");
             var ballots = new ArrayList<>(state.ballots()); ballots.removeIf(x->x.voter().equals(vote.party())); ballots.add(ballot(vote.party(),vote.choice()));
-            var receipts = new ArrayList<>(state.receipts()); receipts.add(new DelegatedVoteService.Receipt("receipt"+submissions,opener,vote.party(),"run",config.digest(),"round","b"+vote.party(),vote.choice(),vote.evidence()));
+            var receipts = new ArrayList<>(state.receipts()); receipts.add(new DelegatedVoteService.Receipt("receipt"+submissions,opener,vote.party(),"opener","g","proposal",config.digest(),"round","b"+vote.party(),vote.choice(),vote.evidence()));
             replace(ballots,receipts);
         }
         void replace(List<DelegatedVoteService.Ballot> b,List<DelegatedVoteService.Receipt> r) { state = new DelegatedVoteService.Snapshot(state.now(),state.governor(),state.authorization(),state.consents(),state.proposal(),b,r); }
@@ -58,7 +58,7 @@ class DelegatedVoteServiceTest {
         var receipt = f.state.receipts().getFirst();
         f.replace(f.state.ballots(),List.of(receipt,receipt));
         assertEquals(DelegatedVoteService.Status.BLOCKED,f.run(service).status()); assertEquals(1,f.submissions);
-        f.replace(f.state.ballots(),List.of(new DelegatedVoteService.Receipt("r","opener","p1","other",f.config.digest(),"round","bp1",AttributedVoteInputs.Choice.YES,receipt.evidence())));
+        f.replace(f.state.ballots(),List.of(new DelegatedVoteService.Receipt("r","opener","p1","other","g","proposal",f.config.digest(),"round","bp1",AttributedVoteInputs.Choice.YES,receipt.evidence())));
         assertEquals(DelegatedVoteService.Status.BLOCKED,f.run(service).status()); assertEquals(1,f.submissions);
     }
     @Test void pendingConfigAndAlternatesCannotSubmit() {
@@ -81,7 +81,7 @@ class DelegatedVoteServiceTest {
         var f = new Fake(); var sent = new ArrayList<com.daml.ledger.api.v2.CommandServiceOuterClass.SubmitAndWaitRequest>();
         var adapter = new DelegatedVoteLedger("opener","package","user",new DelegatedVoteLedger.Rpc() {
             public java.time.Instant now() { return NOW; }
-            public List<com.daml.ledger.api.v2.EventOuterClass.CreatedEvent> active(String m,String e) { return List.of(); }
+            public List<com.daml.ledger.api.v2.EventOuterClass.CreatedEvent> active(String m,String e,String delegate,Set<String> readAs) { return List.of(); }
             public void submit(com.daml.ledger.api.v2.CommandServiceOuterClass.SubmitAndWaitRequest r) { sent.add(r); }
         });
         for(var choice:AttributedVoteInputs.Choice.values()) adapter.cast("opener","auth","c1","proposal","bp1",f.input("p1",choice).inputs().ballots().getFirst());
@@ -93,11 +93,11 @@ class DelegatedVoteServiceTest {
         }
         assertThrows(java.io.IOException.class,()->adapter.cast("p1","auth","c1","proposal","bp1",f.input("p1",AttributedVoteInputs.Choice.YES).inputs().ballots().getFirst()));
     }
-    @Test void closedMissingAuthorizationWrongRunDigestElectorateFailWithoutWrite() {
+    @Test void closedMissingAuthorizationWrongDelegateDigestElectorateFailWithoutWrite() {
         for(int mutation=0;mutation<5;mutation++) {
             var f=new Fake(); var s=f.state; var a=s.authorization(); var g=s.governor();
             if(mutation==0) a=null;
-            if(mutation==1 || mutation==2) a=new DelegatedVoteService.Authorization(a.cid(),a.opener(),mutation==1?"wrong":a.runId(),a.governorCid(),mutation==2?"wrong":a.digest(),a.identities(),a.consentCids());
+            if(mutation==1 || mutation==2) a=new DelegatedVoteService.Authorization(a.cid(),a.opener(),mutation==1?"wrong":a.authorizedDelegate(),a.governorCid(),mutation==2?"wrong":a.digest(),a.identities(),a.consentCids(),a.validFrom(),a.expiresAt());
             if(mutation==3) g=new DelegatedVoteService.Governor("g","opener",Set.of("p1","p2","p3","p4","other"),Set.of("p6","p7"));
             f.state=new DelegatedVoteService.Snapshot(mutation==4?NOW.plusSeconds(60):NOW,g,a,s.consents(),s.proposal(),s.ballots(),s.receipts());
             assertEquals(DelegatedVoteService.Status.BLOCKED,f.run(new DelegatedVoteService(f)).status()); assertEquals(0,f.submissions);
@@ -138,9 +138,10 @@ class DelegatedVoteServiceTest {
         int submissions;
         Wire() {
             var config=rec("governorCid",cid("g"),"handles",list(f.config.identities().stream().map(i->rec("_1",party(i.party()),"_2",IntakeLedger.txt(i.handle()))).toList()));
-            var run=rec("_1",IntakeLedger.txt("run"));
-            put(DelegatedVoteLedger.MODULE,"ActiveIntakeAuthorization","auth",rec("opener",party("opener"),"runId",run,"config",config,"configDigest",IntakeLedger.txt(f.config.digest()),"consentCids",list(java.util.stream.IntStream.rangeClosed(1,7).mapToObj(i->cid("c"+i)).toList())),List.of("opener"));
-            for(int i=1;i<=7;i++) put(DelegatedVoteLedger.MODULE,"DelegatedVoteConsent","c"+i,rec("opener",party("opener"),"voter",party("p"+i),"runId",run,"config",config,"configDigest",IntakeLedger.txt(f.config.digest())),List.of("opener","p"+i));
+            var validFrom=com.daml.ledger.api.v2.ValueOuterClass.Value.newBuilder().setTimestamp(NOW.minusSeconds(1).getEpochSecond()*1000000).build();
+            var expiresAt=com.daml.ledger.api.v2.ValueOuterClass.Value.newBuilder().setTimestamp(NOW.plusSeconds(120).getEpochSecond()*1000000).build();
+            put(DelegatedVoteLedger.MODULE,"ActiveIntakeAuthorization","auth",rec("opener",party("opener"),"authorizedDelegate",party("opener"),"validFrom",validFrom,"expiresAt",expiresAt,"config",config,"configDigest",IntakeLedger.txt(f.config.digest()),"consentCids",list(java.util.stream.IntStream.rangeClosed(1,7).mapToObj(i->cid("c"+i)).toList())),List.of("opener","p1","p2","p3","p4","p5","p6","p7"));
+            for(int i=1;i<=7;i++) put(DelegatedVoteLedger.MODULE,"DelegatedVoteConsent","c"+i,rec("opener",party("opener"),"voter",party("p"+i),"authorizedDelegate",party("opener"),"validFrom",validFrom,"expiresAt",expiresAt,"config",config,"configDigest",IntakeLedger.txt(f.config.digest())),List.of("opener","p"+i));
             put(DelegatedVoteLedger.RULE,"AgendaGovernor","g",rec("opener",party("opener"),"permanent",set(f.state.governor().permanent()),"alternates",set(f.state.governor().alternates())),List.of("opener"));
             var deadline=com.daml.ledger.api.v2.ValueOuterClass.Value.newBuilder().setTimestamp(NOW.plusSeconds(60).getEpochSecond()*1000000).build();
             put(DelegatedVoteLedger.RULE,"AgendaProposal","proposal",rec("opener",party("opener"),"roundId",IntakeLedger.txt("round"),"actionCid",cid("action"),"closesAt",deadline,"members",set(f.state.proposal().members()),"sourceSnapshot",com.daml.ledger.api.v2.ValueOuterClass.Value.newBuilder().setOptional(com.daml.ledger.api.v2.ValueOuterClass.Optional.newBuilder().setValue(rec("opener",party("opener"),"roundId",IntakeLedger.txt("round"),"observation",rec("number",com.daml.ledger.api.v2.ValueOuterClass.Value.newBuilder().setInt64(1).build(),"kind",com.daml.ledger.api.v2.ValueOuterClass.Value.newBuilder().setEnum(com.daml.ledger.api.v2.ValueOuterClass.Enum.newBuilder().setConstructor("SourceProposal")).build(),"sourceUrl",IntakeLedger.txt("https://github.com/org/repo/pull/1")),"pin",com.daml.ledger.api.v2.ValueOuterClass.Value.newBuilder().setVariant(com.daml.ledger.api.v2.ValueOuterClass.Variant.newBuilder().setConstructor("ProposalPin").setValue(rec("headCommit",IntakeLedger.txt(SHA)))).build()))).build()),List.of("opener"));
@@ -150,7 +151,7 @@ class DelegatedVoteServiceTest {
             rows.computeIfAbsent(module+":"+entity,k->new ArrayList<>()).add(com.daml.ledger.api.v2.EventOuterClass.CreatedEvent.newBuilder().setContractId(id).setTemplateId(IntakeLedger.id("package",module,entity)).setCreateArguments(value.getRecord()).addWitnessParties("opener").addAllSignatories(signatories).build());
         }
         public java.time.Instant now() { return NOW; }
-        public List<com.daml.ledger.api.v2.EventOuterClass.CreatedEvent> active(String module,String entity) { return rows.getOrDefault(module+":"+entity,List.of()); }
+        public List<com.daml.ledger.api.v2.EventOuterClass.CreatedEvent> active(String module,String entity,String delegate,Set<String> readAs) { assertEquals("opener",delegate); assertTrue(readAs.isEmpty()); return rows.getOrDefault(module+":"+entity,List.of()); }
         public void submit(com.daml.ledger.api.v2.CommandServiceOuterClass.SubmitAndWaitRequest request) throws java.io.IOException {
             submissions++; assertEquals(List.of("opener"),request.getCommands().getActAsList()); assertEquals(1,request.getCommands().getCommandsCount());
             var exercise=request.getCommands().getCommands(0).getExercise(); assertEquals("RecordDelegatedVote",exercise.getChoice());
@@ -159,7 +160,7 @@ class DelegatedVoteServiceTest {
             var b=old.getCreateArguments().toBuilder().clearFields();
             for(var field:old.getCreateArguments().getFieldsList()) b.addFields(field.getLabel().equals("vote")?IntakeLedger.f("vote",IntakeLedger.field(args,"option")):field);
             ballots.set(0,old.toBuilder().setContractId("voted").setCreateArguments(b).build());
-            put(DelegatedVoteLedger.MODULE,"DelegatedVoteEvidence","receipt",rec("opener",party("opener"),"voter",party("p1"),"runId",rec("_1",IntakeLedger.txt("run")),"configDigest",IntakeLedger.txt(f.config.digest()),"roundId",IntakeLedger.txt("round"),"ballotCid",cid("voted"),"option",IntakeLedger.field(args,"option"),"evidence",IntakeLedger.field(args,"evidence")),List.of("opener","p1"));
+            put(DelegatedVoteLedger.MODULE,"DelegatedVoteEvidence","receipt",rec("opener",party("opener"),"voter",party("p1"),"authorizedDelegate",party("opener"),"governorCid",cid("g"),"proposalCid",cid("proposal"),"configDigest",IntakeLedger.txt(f.config.digest()),"roundId",IntakeLedger.txt("round"),"ballotCid",cid("voted"),"option",IntakeLedger.field(args,"option"),"evidence",IntakeLedger.field(args,"evidence")),List.of("opener","p1"));
         }
     }
     @Test void actualAdapterReadsAllSevenAndReconcilesAtomicChoiceEvidence() throws Exception {
@@ -203,7 +204,7 @@ class DelegatedVoteServiceTest {
             for(var field:old.getCreateArguments().getFieldsList()) record.addFields(field.getLabel().equals("vote")?IntakeLedger.f("vote",voted):field);
             ballots.set(0,old.toBuilder().setCreateArguments(record).build());
             var sha=com.daml.ledger.api.v2.ValueOuterClass.Value.newBuilder().setOptional(com.daml.ledger.api.v2.ValueOuterClass.Optional.newBuilder().setValue(IntakeLedger.txt(SHA))).build();
-            wire.put(DelegatedVoteLedger.MODULE,"DelegatedVoteEvidence","independent",rec("opener",party("opener"),"voter",party("p1"),"runId",rec("_1",IntakeLedger.txt("run")),"configDigest",IntakeLedger.txt(wire.f.config.digest()),"roundId",IntakeLedger.txt("round"),"ballotCid",cid("bp1"),"option",voted,"evidence",rec("reference",IntakeLedger.txt("https://github.com/org/repo/pull/1#issuecomment-9"),"voteId",IntakeLedger.txt("9"),"sha",sha)),List.of("opener","p1"));
+            wire.put(DelegatedVoteLedger.MODULE,"DelegatedVoteEvidence","independent",rec("opener",party("opener"),"voter",party("p1"),"authorizedDelegate",party("opener"),"governorCid",cid("g"),"proposalCid",cid("proposal"),"configDigest",IntakeLedger.txt(wire.f.config.digest()),"roundId",IntakeLedger.txt("round"),"ballotCid",cid("bp1"),"option",voted,"evidence",rec("reference",IntakeLedger.txt("https://github.com/org/repo/pull/1#issuecomment-9"),"voteId",IntakeLedger.txt("9"),"sha",sha)),List.of("opener","p1"));
             var adapter=new DelegatedVoteLedger("opener","package","user",wire);
             var expected=constructor.equals("Yes")?AttributedVoteInputs.Choice.YES:AttributedVoteInputs.Choice.NO;
             assertEquals(expected,adapter.read("auth","proposal").ballots().getFirst().choice());

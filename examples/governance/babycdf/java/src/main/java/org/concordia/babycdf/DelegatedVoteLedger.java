@@ -9,20 +9,30 @@ import static org.concordia.babycdf.IntakeLedger.*;
 /** Ledger API adapter using the existing atomic delegated choice, never voter actAs. */
 public final class DelegatedVoteLedger implements DelegatedVoteService.Ledger {
     public interface Rpc {
-        List<EventOuterClass.CreatedEvent> active(String module, String entity) throws IOException;
+        /** ACS must be queried with the configured delegate and already-authorized readAs visibility. */
+        List<EventOuterClass.CreatedEvent> active(String module, String entity, String delegate, Set<String> authorizedReadAs) throws IOException;
         void submit(CommandServiceOuterClass.SubmitAndWaitRequest request) throws IOException;
+        /** Caller-supplied trusted ledger-time observation; Daml getTime independently enforces validity at cast. */
         Instant now();
     }
     static final String MODULE = "Cap.Examples.BabyCdf.DelegatedVote";
     static final String RULE = "Cap.Examples.BabyCdf.RuleVote";
-    private final String opener, impl, user;
+    private final String opener, delegate, impl, user;
+    private final Set<String> authorizedReadAs;
     private final Rpc rpc;
     public DelegatedVoteLedger(String opener, String impl, String user, Rpc rpc) {
-        if (opener.isBlank() || impl.isBlank()) throw new IllegalArgumentException("explicit ledger identity required");
-        this.opener = opener; this.impl = impl; this.user = user; this.rpc = Objects.requireNonNull(rpc);
+        this(opener, opener, Set.of(), impl, user, rpc);
+    }
+    /** readAs parties must already be granted to the ledger user; this adapter grants no access. */
+    public DelegatedVoteLedger(String opener, String delegate, Set<String> authorizedReadAs, String impl, String user, Rpc rpc) {
+        if (opener.isBlank() || delegate.isBlank() || impl.isBlank()) throw new IllegalArgumentException("explicit ledger identity required");
+        this.opener = opener; this.delegate = delegate; this.authorizedReadAs = Set.copyOf(authorizedReadAs);
+        if (!delegate.equals(opener) && !this.authorizedReadAs.contains(opener))
+            throw new IllegalArgumentException("non-opener delegate requires explicitly authorized opener readAs visibility");
+        this.impl = impl; this.user = user; this.rpc = Objects.requireNonNull(rpc);
     }
     private List<EventOuterClass.CreatedEvent> active(String module, String entity) throws IOException {
-        var rows = rpc.active(module, entity);
+        var rows = rpc.active(module, entity, delegate, authorizedReadAs);
         if (rows.size() > 10000) throw new IOException("bounded ACS exceeded");
         long bytes = 0; var seen = new HashSet<String>();
         for (var e : rows) {
@@ -46,10 +56,7 @@ public final class DelegatedVoteLedger implements DelegatedVoteService.Ledger {
     private static String cid(ValueOuterClass.Record r, String name) throws IOException {
         var v = field(r,name); if (!v.hasContractId()) throw new IOException("expected contract ID"); return v.getContractId();
     }
-    private static String run(ValueOuterClass.Record r) throws IOException {
-        return text(field(r,"runId").getRecord(), "_1");
-    }
-    private static Set<String> parties(ValueOuterClass.Record r, String name) throws IOException {
+        private static Set<String> parties(ValueOuterClass.Record r, String name) throws IOException {
         var map = field(field(r,name).getRecord(),"map");
         var result = new HashSet<String>();
         if (!map.hasGenMap()) throw new IOException("expected party set");
@@ -65,7 +72,10 @@ public final class DelegatedVoteLedger implements DelegatedVoteService.Ledger {
         return List.copyOf(result);
     }
     private static Instant time(ValueOuterClass.Record r) throws IOException {
-        var v = field(r,"closesAt"); if (!v.hasTimestamp()) throw new IOException("expected timestamp");
+        return time(r, "closesAt");
+    }
+    private static Instant time(ValueOuterClass.Record r, String name) throws IOException {
+        var v = field(r,name); if (!v.hasTimestamp()) throw new IOException("expected timestamp");
         return Instant.ofEpochSecond(Math.floorDiv(v.getTimestamp(),1000000),Math.floorMod(v.getTimestamp(),1000000)*1000);
     }
     private static AttributedVoteInputs.Choice choice(ValueOuterClass.Value value) throws IOException {
@@ -126,7 +136,11 @@ public final class DelegatedVoteLedger implements DelegatedVoteService.Ledger {
         String governorCid = cid(config,"governorCid");
         var ge = one(RULE,"AgendaGovernor",governorCid); var g = ge.getCreateArguments();
         var pe = one(RULE,"AgendaProposal",proposalCid); var p = pe.getCreateArguments();
-        openerSigned(ae); openerSigned(ge); openerSigned(pe);
+        var expectedSigners = new HashSet<String>(); expectedSigners.add(opener);
+        identities(config).forEach(identity -> expectedSigners.add(identity.party()));
+        if (!new HashSet<>(ae.getSignatoriesList()).equals(expectedSigners)) throw new IOException("collective signatories mismatch");
+        if (!party(a,"opener").equals(opener) || !party(a,"authorizedDelegate").equals(delegate)) throw new IOException("configured delegate mismatch");
+        openerSigned(ge); openerSigned(pe);
         var consentIds = new ArrayList<String>();
         var consentValue = field(a,"consentCids");
         if (!consentValue.hasList()) throw new IOException("expected consent IDs");
@@ -136,8 +150,8 @@ public final class DelegatedVoteLedger implements DelegatedVoteService.Ledger {
         var consents = new ArrayList<DelegatedVoteService.Consent>();
         for (String consentId : consentIds) {
             var e = one(MODULE,"DelegatedVoteConsent",consentId); var c = e.getCreateArguments(); var cc = field(c,"config").getRecord();
-            if (!new HashSet<>(e.getSignatoriesList()).equals(Set.of(opener,party(c,"voter")))) throw new IOException("consent signatories mismatch");
-            consents.add(new DelegatedVoteService.Consent(consentId,party(c,"opener"),party(c,"voter"),run(c),cid(cc,"governorCid"),text(c,"configDigest"),identities(cc)));
+            if (!new HashSet<>(e.getSignatoriesList()).equals(new HashSet<>(List.of(party(c,"authorizedDelegate"),party(c,"voter"))))) throw new IOException("consent signatories mismatch");
+            consents.add(new DelegatedVoteService.Consent(consentId,party(c,"opener"),party(c,"voter"),party(c,"authorizedDelegate"),cid(cc,"governorCid"),text(c,"configDigest"),identities(cc),time(c,"validFrom"),time(c,"expiresAt")));
         }
         var ballots = new ArrayList<DelegatedVoteService.Ballot>();
         for (var e : active(RULE,"AgendaBallot")) {
@@ -149,27 +163,28 @@ public final class DelegatedVoteLedger implements DelegatedVoteService.Ledger {
         for (var e : active(MODULE,"DelegatedVoteEvidence")) {
             var r = e.getCreateArguments(); var evidence = field(r,"evidence").getRecord();
             var sha = field(evidence,"sha"); if (!sha.hasOptional()) throw new IOException("expected optional SHA");
-            if (!new HashSet<>(e.getSignatoriesList()).equals(Set.of(opener,party(r,"voter")))) throw new IOException("receipt signatories mismatch");
-            receipts.add(new DelegatedVoteService.Receipt(e.getContractId(),party(r,"opener"),party(r,"voter"),run(r),text(r,"configDigest"),text(r,"roundId"),cid(r,"ballotCid"),choice(field(r,"option")),new AttributedVoteInputs.Evidence(text(evidence,"reference"),text(evidence,"voteId"),sha.getOptional().hasValue()?sha.getOptional().getValue().getText():"")));
+            if (!new HashSet<>(e.getSignatoriesList()).equals(new HashSet<>(List.of(party(r,"authorizedDelegate"),party(r,"voter"))))) throw new IOException("receipt signatories mismatch");
+            receipts.add(new DelegatedVoteService.Receipt(e.getContractId(),party(r,"opener"),party(r,"voter"),party(r,"authorizedDelegate"),cid(r,"governorCid"),cid(r,"proposalCid"),text(r,"configDigest"),text(r,"roundId"),cid(r,"ballotCid"),choice(field(r,"option")),new AttributedVoteInputs.Evidence(text(evidence,"reference"),text(evidence,"voteId"),sha.getOptional().hasValue()?sha.getOptional().getValue().getText():"")));
         }
         return new DelegatedVoteService.Snapshot(rpc.now(),new DelegatedVoteService.Governor(governorCid,party(g,"opener"),parties(g,"permanent"),parties(g,"alternates")),
-                new DelegatedVoteService.Authorization(authorizationCid,party(a,"opener"),run(a),governorCid,text(a,"configDigest"),identities(config),List.copyOf(consentIds)),List.copyOf(consents),
+                new DelegatedVoteService.Authorization(authorizationCid,party(a,"opener"),party(a,"authorizedDelegate"),governorCid,text(a,"configDigest"),identities(config),List.copyOf(consentIds),time(a,"validFrom"),time(a,"expiresAt")),List.copyOf(consents),
                 new DelegatedVoteService.Proposal(proposalCid,party(p,"opener"),text(p,"roundId"),cid(p,"actionCid"),time(p),parties(p,"members"),subject(p)),List.copyOf(ballots),List.copyOf(receipts));
     }
     static ValueOuterClass.Value option(AttributedVoteInputs.Choice choice) {
         var unit = ValueOuterClass.Value.newBuilder().setUnit(com.google.protobuf.Empty.getDefaultInstance()).build();
+        Objects.requireNonNull(choice, "participating choice required");
         var inner = ValueOuterClass.Value.newBuilder().setEnum(ValueOuterClass.Enum.newBuilder().setConstructor(choice == AttributedVoteInputs.Choice.YES ? "Yes" : "No")).build();
         return ValueOuterClass.Value.newBuilder().setVariant(ValueOuterClass.Variant.newBuilder().setConstructor(choice == AttributedVoteInputs.Choice.ABSTAIN ? "Abstained" : "Voted").setValue(choice == AttributedVoteInputs.Choice.ABSTAIN ? unit : inner)).build();
     }
     private static ValueOuterClass.Value contract(String cid) { return ValueOuterClass.Value.newBuilder().setContractId(cid).build(); }
     @Override public void cast(String actor, String authorizationCid, String consentCid, String proposalCid, String ballotCid, AttributedVoteInputs.Ballot vote) throws IOException {
-        if (!opener.equals(actor)) throw new IOException("opener-only submission");
+        if (!delegate.equals(actor)) throw new IOException("configured delegate submission required");
         DelegatedVoteService.evidence(vote.subject(),vote.evidence());
         var sha = ValueOuterClass.Optional.newBuilder(); if (!vote.evidence().sha().isEmpty()) sha.setValue(txt(vote.evidence().sha()));
         var evidence = ValueOuterClass.Value.newBuilder().setRecord(ValueOuterClass.Record.newBuilder().addFields(f("reference",txt(vote.evidence().url()))).addFields(f("voteId",txt(vote.evidence().commentOrVoteId()))).addFields(f("sha",ValueOuterClass.Value.newBuilder().setOptional(sha).build()))).build();
         var owner = txt(vote.party());
         var args = ValueOuterClass.Record.newBuilder().addFields(f("consentCid",contract(consentCid))).addFields(f("proposalCid",contract(proposalCid))).addFields(f("ballotCid",contract(ballotCid))).addFields(f("ownerId",owner)).addFields(f("option",option(vote.choice()))).addFields(f("evidence",evidence));
         var exercise = CommandsOuterClass.ExerciseCommand.newBuilder().setTemplateId(id(impl,MODULE,"ActiveIntakeAuthorization")).setContractId(authorizationCid).setChoice("RecordDelegatedVote").setChoiceArgument(ValueOuterClass.Value.newBuilder().setRecord(args));
-        rpc.submit(CommandServiceOuterClass.SubmitAndWaitRequest.newBuilder().setCommands(CommandsOuterClass.Commands.newBuilder().setUserId(user).setCommandId(UUID.randomUUID().toString()).addActAs(opener).addCommands(CommandsOuterClass.Command.newBuilder().setExercise(exercise))).build());
+        rpc.submit(CommandServiceOuterClass.SubmitAndWaitRequest.newBuilder().setCommands(CommandsOuterClass.Commands.newBuilder().setUserId(user).setCommandId(UUID.randomUUID().toString()).addActAs(delegate).addAllReadAs(authorizedReadAs).addCommands(CommandsOuterClass.Command.newBuilder().setExercise(exercise))).build());
     }
 }

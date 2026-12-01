@@ -12,22 +12,23 @@ import java.util.*;
  */
 public final class DelegatedVoteService {
     public record Governor(String cid, String opener, Set<String> permanent, Set<String> alternates) {}
-    public record Consent(String cid, String opener, String voter, String runId, String governorCid,
-                          String digest, List<DelegatedIdentityConfig.Identity> identities) {}
-    public record Authorization(String cid, String opener, String runId, String governorCid, String digest,
-                                List<DelegatedIdentityConfig.Identity> identities, List<String> consentCids) {}
+    public record Consent(String cid, String opener, String voter, String authorizedDelegate, String governorCid,
+                          String digest, List<DelegatedIdentityConfig.Identity> identities, Instant validFrom, Instant expiresAt) {}
+    public record Authorization(String cid, String opener, String authorizedDelegate, String governorCid, String digest,
+                                List<DelegatedIdentityConfig.Identity> identities, List<String> consentCids,
+                                Instant validFrom, Instant expiresAt) {}
     public record Proposal(String cid, String opener, String roundId, String actionCid, Instant closesAt,
                            Set<String> members, AttributedVoteInputs.Subject subject) {}
     public record Ballot(String cid, String opener, String voter, String roundId, String actionCid,
                          Instant closesAt, AttributedVoteInputs.Choice choice) {}
-    public record Receipt(String cid, String opener, String voter, String runId, String digest,
-                          String roundId, String ballotCid, AttributedVoteInputs.Choice choice,
+    public record Receipt(String cid, String opener, String voter, String authorizedDelegate, String governorCid,
+                          String proposalCid, String digest, String roundId, String ballotCid, AttributedVoteInputs.Choice choice,
                           AttributedVoteInputs.Evidence evidence) {}
     public record Snapshot(Instant now, Governor governor, Authorization authorization, List<Consent> consents,
                            Proposal proposal, List<Ballot> ballots, List<Receipt> receipts) {}
     public interface Ledger {
         Snapshot read(String authorizationCid, String proposalCid) throws IOException;
-        void cast(String opener, String authorizationCid, String consentCid, String proposalCid,
+        void cast(String delegate, String authorizationCid, String consentCid, String proposalCid,
                   String ballotCid, AttributedVoteInputs.Ballot vote) throws IOException;
     }
     public enum Status { RECORDED, ALREADY_RECORDED, NO_PARTICIPANTS, BLOCKED, UNCERTAIN }
@@ -39,13 +40,13 @@ public final class DelegatedVoteService {
     private List<Object> uncertainIdentity;
     public DelegatedVoteService(Ledger ledger) { this.ledger = Objects.requireNonNull(ledger); }
 
-    public synchronized Outcome record(String opener, String authorizationCid, String proposalCid,
+    public synchronized Outcome record(String delegate, String authorizationCid, String proposalCid,
                           DelegatedIdentityConfig config, GitVoteTableInputs.RoundInputs round) {
         var completed = new ArrayList<String>();
         try {
             var inputs = round.inputs();
             var snapshot = ledger.read(authorizationCid, proposalCid);
-            validate(opener, authorizationCid, proposalCid, config, round, snapshot);
+            validate(delegate, authorizationCid, proposalCid, config, round, snapshot);
             if (uncertain && !inputs.ballots().stream().anyMatch(v -> identity(authorizationCid, proposalCid, inputs, v).equals(uncertainIdentity)))
                 return new Outcome(Status.UNCERTAIN, completed, "outstanding uncertain vote requires reconciliation");
             if (inputs.ballots().isEmpty()) return new Outcome(Status.NO_PARTICIPANTS, completed, "");
@@ -54,7 +55,7 @@ public final class DelegatedVoteService {
             boolean submitted = false;
             for (var vote : inputs.ballots()) {
                 snapshot = ledger.read(authorizationCid, proposalCid);
-                validate(opener, authorizationCid, proposalCid, config, round, snapshot);
+                validate(delegate, authorizationCid, proposalCid, config, round, snapshot);
                 if (reconcile(snapshot, vote)) {
                     if (identity(authorizationCid, proposalCid, inputs, vote).equals(uncertainIdentity)) {
                         uncertain = false;
@@ -68,12 +69,12 @@ public final class DelegatedVoteService {
                 uncertain = true;
                 uncertainIdentity = identity(authorizationCid, proposalCid, inputs, vote);
                 try {
-                    ledger.cast(opener, authorizationCid, consent.cid(), proposalCid, ballot.cid(), vote);
+                    ledger.cast(delegate, authorizationCid, consent.cid(), proposalCid, ballot.cid(), vote);
                 } catch (IOException | RuntimeException failure) {
                     return new Outcome(Status.UNCERTAIN, completed, "submission outcome uncertain: " + failure.getMessage());
                 }
                 snapshot = ledger.read(authorizationCid, proposalCid);
-                validate(opener, authorizationCid, proposalCid, config, round, snapshot);
+                validate(delegate, authorizationCid, proposalCid, config, round, snapshot);
                 if (!reconcile(snapshot, vote)) return new Outcome(Status.UNCERTAIN, completed, "submission lacks matching durable receipt");
                 uncertain = false;
                 submitted = true;
@@ -86,7 +87,7 @@ public final class DelegatedVoteService {
         }
     }
     private static List<Object> identity(String authorization, String proposal, AttributedVoteInputs.Result input, AttributedVoteInputs.Ballot vote) {
-        return List.of(authorization, proposal, input.suppliedRunContext(), vote);
+        return List.of(authorization, proposal, input.subject(), vote);
     }
     private static void require(boolean valid, String message) {
         if (!valid) throw new IllegalArgumentException(message);
@@ -94,7 +95,7 @@ public final class DelegatedVoteService {
     private static boolean sameIdentities(List<DelegatedIdentityConfig.Identity> a, List<DelegatedIdentityConfig.Identity> b) {
         return a.size() == 7 && b.size() == 7 && new HashSet<>(a).equals(new HashSet<>(b));
     }
-    private static void validate(String opener, String authorizationCid, String proposalCid,
+    private static void validate(String delegate, String authorizationCid, String proposalCid,
                                  DelegatedIdentityConfig config, GitVoteTableInputs.RoundInputs round, Snapshot s) {
         var a = Objects.requireNonNull(s.authorization(), "active authorization missing");
         var g = Objects.requireNonNull(s.governor(), "governor missing");
@@ -104,14 +105,17 @@ public final class DelegatedVoteService {
         require(g.permanent().size() == 5 && g.alternates().size() == 2 && Collections.disjoint(g.permanent(), g.alternates()), "invalid governor electorate");
         var electorate = new HashSet<>(g.permanent()); electorate.addAll(g.alternates());
         config.validateElectorate(electorate);
-        require(a.cid().equals(authorizationCid) && a.opener().equals(opener) && g.opener().equals(opener)
+        String opener = g.opener();
+        require(a.cid().equals(authorizationCid) && a.opener().equals(opener) && a.authorizedDelegate().equals(delegate)
+                && !config.expectedGovernorCid().isBlank() && g.cid().equals(config.expectedGovernorCid())
                 && a.governorCid().equals(g.cid()) && a.digest().equals(config.digest())
-                && sameIdentities(a.identities(), config.identities()) && !a.runId().isBlank()
-                && a.runId().equals(input.suppliedRunContext()), "authorization binding mismatch");
+                && sameIdentities(a.identities(), config.identities()), "authorization binding mismatch");
+        validity(s.now(), a.validFrom(), a.expiresAt());
         require(a.consentCids().size() == 7 && new HashSet<>(a.consentCids()).size() == 7 && s.consents().size() == 7, "seven active consents required");
         var voters = new HashSet<String>(); var cids = new HashSet<String>();
         for (var c : s.consents()) {
-            require(c.opener().equals(opener) && c.runId().equals(a.runId()) && c.governorCid().equals(g.cid())
+            validity(s.now(), c.validFrom(), c.expiresAt());
+            require(c.opener().equals(opener) && c.authorizedDelegate().equals(a.authorizedDelegate()) && c.governorCid().equals(g.cid())
                     && c.digest().equals(a.digest()) && sameIdentities(c.identities(), config.identities())
                     && voters.add(c.voter()) && cids.add(c.cid()), "consent binding mismatch");
         }
@@ -128,6 +132,10 @@ public final class DelegatedVoteService {
             evidence(input.subject(), vote.evidence());
             ballot(s, vote.party());
         }
+    }
+    private static void validity(Instant now, Instant validFrom, Instant expiresAt) {
+        require(validFrom.isBefore(expiresAt) && !now.isBefore(validFrom) && now.isBefore(expiresAt),
+                "delegation outside configured validity");
     }
     static void evidence(AttributedVoteInputs.Subject subject, AttributedVoteInputs.Evidence evidence) {
         require(subject.sha().isEmpty() || subject.sha().matches("[0-9a-fA-F]{40}|[0-9a-fA-F]{64}"), "invalid subject SHA");
@@ -151,7 +159,8 @@ public final class DelegatedVoteService {
         require(receipts.size() <= 1, "duplicate durable receipts");
         if (receipts.isEmpty()) { require(b.choice() == null, "cast ballot without matching receipt"); return false; }
         var r = receipts.getFirst();
-        require(r.opener().equals(a.opener()) && r.runId().equals(a.runId()) && r.digest().equals(a.digest())
+        require(r.opener().equals(a.opener()) && r.authorizedDelegate().equals(a.authorizedDelegate())
+                && r.governorCid().equals(a.governorCid()) && r.proposalCid().equals(p.cid()) && r.digest().equals(a.digest())
                 && r.ballotCid().equals(b.cid()) && r.choice() == vote.choice() && b.choice() == vote.choice()
                 && r.evidence().equals(vote.evidence()), "durable receipt conflict");
         return true;
