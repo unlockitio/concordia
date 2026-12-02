@@ -177,8 +177,8 @@ REPO_REL="examples/governance/babycdf/demo/daml/Cap/Examples/BabyCdf/Live.daml"
 # refusals, and the no-mint/no-payment caveats. The anchor requirement moved
 # from an exact step 4 (which no step ever set, so step 5 could not run) to
 # "step 2 or later and not yet 5", which is the real run state.
-SPEC_VERSION='v25-step5-actual-approved-milestone'
-SPEC_DIGEST='f44ac9fddbd1ef9c7f6318014d28345b54246c5726a1fed6516e29c2af6649da'
+SPEC_VERSION='v26-open-no-github-vote-round-selection'
+SPEC_DIGEST='b9fc76ecf88ccf84c10e67bb73177ccc9dc4037b566b90807af4ba84a322fb4d'
 
 for required in "$LIVE" "$SELECTOR" "$RULE"; do
   if [ ! -f "$required" ]; then

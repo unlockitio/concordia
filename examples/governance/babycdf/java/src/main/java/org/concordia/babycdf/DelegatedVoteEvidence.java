@@ -17,6 +17,12 @@ public final class DelegatedVoteEvidence implements DelegatedVoteScanner.Evidenc
     private final SourceEvidenceCollector collector;
     private final Clock clock;
     private final DelegatedIdentityConfig config;
+    private java.nio.file.Path verdictJournal;
+
+    public DelegatedVoteEvidence journal(java.nio.file.Path journal) {
+        this.verdictJournal = IntakeLedger.validateJournal(journal);
+        return this;
+    }
 
     /** The configuration must already be validated against the actual governor electorate. */
     public DelegatedVoteEvidence(SourceEvidenceCollector collector, Clock clock, DelegatedIdentityConfig config) {
@@ -35,7 +41,15 @@ public final class DelegatedVoteEvidence implements DelegatedVoteScanner.Evidenc
     @Override public GitVoteTableInputs.RoundInputs round(DelegatedVoteScanner.Topic topic) throws IOException {
         var subject = topic.subject();
         var now = clock.instant();
+        if (verdictJournal != null) DelegatedNoVoteVerdict.invalidate(verdictJournal, topic.roundId());
         var capture = collector.voteCapture(subject, topic.roundId(), now);
+        if (verdictJournal != null) {
+            var verdict = DelegatedNoVoteVerdict.captured(topic, capture, clock.instant());
+            if (verdict.isPresent()) {
+                try { DelegatedNoVoteVerdict.record(verdictJournal, verdict.orElseThrow()); }
+                catch (IOException unavailable) { System.err.println("Demo no-vote verdict unavailable: " + unavailable.getMessage()); }
+            }
+        }
         return GitVoteTableInputs.extractRound(subject, topic.roundId(), config, topic.roundId(),
                 capture.batch(), capture.comments(), capture.complete());
     }

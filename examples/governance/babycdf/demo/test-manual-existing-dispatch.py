@@ -36,15 +36,21 @@ class ManualDispatchTest(unittest.TestCase):
                         attempted.write_text('uncertain retained marker\n')
                     if scenario == 'result':
                         result_file.write_text('existing result\n')
+                    (root / 'select-manual-round.py').write_text('print("synthetic-round")\n')
+                    import hashlib
+                    verdict = root / ('babycdf-no-vote-v1-' + hashlib.sha256(b'synthetic-round').hexdigest() + '.verdict')
+                    verdict.write_text('fixture')
                     harness = f'''set -eu
 STATE='{root}'
 HERE='{root}'
 RAW_DIR='{root}'
 LEDGER_PORT=0
+BABYCDF_INTAKE_JOURNAL='{root}'
 agent_log_summary() {{ :; }}
 render_step() {{
   printf '%s\\n' "$@" >> "$STATE/dispatch"
-  if [ '{scenario}' = uncertain ]; then return 9; fi
+  case "$*" in *manualRoundCandidates*) selection=yes ;; *) selection=no ;; esac
+  if [ '{scenario}' = uncertain ] && [ "$selection" = no ]; then return 9; fi
   previous=''
   for argument in "$@"; do
     if [ "$previous" = --output-file ]; then printf '"complete"' > "$argument"; fi

@@ -844,6 +844,9 @@ def runner_behaviour():
             if (DEMO / name).exists():
                 shutil.copy(DEMO / name, demo / name)
         (demo / "package-gate.py").write_text("pass\n")
+        (demo / "select-manual-round.py").write_text("print('synthetic-round')\n")
+        import hashlib
+        (state / ('babycdf-no-vote-v1-' + hashlib.sha256(b'synthetic-round').hexdigest() + '.verdict')).write_text('fixture')
         (state / "bootstrap.json").write_text(json.dumps({"opener": OPENER}))
         (state / "run-id.json").write_text(json.dumps("babycdf-synthetic"))
         dar = demo / ".daml" / "dist"
@@ -868,6 +871,7 @@ def runner_behaviour():
             (bin_dir / "mktemp").chmod(0o755)
         env = dict(os.environ,
                    PATH="%s:%s" % (bin_dir, os.environ.get("PATH", "")),
+                   BABYCDF_INTAKE_JOURNAL=str(state),
                    BABYCDF_RAW_LOG_DIR=str(raw),
                    BABYCDF_BUILD_ROOT=str(root / "build"))
         done = subprocess.run(["sh", "./run-demo.sh", "step", "4"], cwd=demo,
@@ -907,6 +911,9 @@ def runner_behaviour():
             if (DEMO / name).exists():
                 shutil.copy(DEMO / name, demo / name)
         (demo / "package-gate.py").write_text("pass\n")
+        (demo / "select-manual-round.py").write_text("print('synthetic-round')\n")
+        import hashlib
+        (state / ('babycdf-no-vote-v1-' + hashlib.sha256(b'synthetic-round').hexdigest() + '.verdict')).write_text('fixture')
         (state / "bootstrap.json").write_text(json.dumps({"opener": OPENER}))
         (state / "run-id.json").write_text(json.dumps("babycdf-synthetic"))
         dar = demo / ".daml" / "dist"
@@ -914,10 +921,11 @@ def runner_behaviour():
         (dar / "cap-example-babycdf-demo-0.1.0.dar").write_bytes(b"x")
         bin_dir = root / "bin"
         bin_dir.mkdir()
-        (bin_dir / "dpm").write_text("#!/bin/sh\nsleep %d\n" % sleep_seconds)
+        (bin_dir / "dpm").write_text("#!/bin/sh\ncase \"$*\" in *manualRoundCandidates*) exit 0 ;; esac\nsleep %d\n" % sleep_seconds)
         (bin_dir / "dpm").chmod(0o755)
         env = dict(os.environ,
                    PATH="%s:%s" % (bin_dir, os.environ.get("PATH", "")),
+                   BABYCDF_INTAKE_JOURNAL=str(state),
                    BABYCDF_RAW_LOG_DIR=str(raw),
                    BABYCDF_BUILD_ROOT=str(root / "build"))
         return demo, state, env
@@ -933,6 +941,7 @@ def runner_behaviour():
         # dpm records a long-lived grandchild's pid, then exits itself.
         (bin_dir / "dpm").write_text(
             '#!/bin/sh\n'
+            'case "$*" in *manualRoundCandidates*) exit 0 ;; esac\n'
             'sleep 120 &\n'
             'echo $! > "' + str(root / "descendant.pid") + '"\n'
             'exit 0\n')
@@ -1067,11 +1076,12 @@ def runner_behaviour():
         pinned.mkdir(parents=True)
         (pinned / "compose.yaml").write_text("services: {}\n")
         (demo / "compose" / "compose.yaml").write_text("services: {}\n")
+        shutil.copy(DEMO / "compose/check-journal.sh", demo / "compose/check-journal.sh")
         bin_dir = root / "bin"
         # A fake docker that records its arguments and never touches anything.
         (bin_dir / "docker").write_text(
             '#!/bin/sh\necho "$*" >> "' + str(root / "docker-calls")
-            + '"\nexit 0\n')
+            + '"\ncase "$*" in *images*) printf "%064d\\n" 0 ;; *"ps --all"*) printf \'[{"State":"exited"}]\\n\' ;; esac\nexit 0\n')
         (bin_dir / "docker").chmod(0o755)
         done = subprocess.run(["sh", "./run-demo.sh", "down"], cwd=demo,
                               capture_output=True, text=True, timeout=300,
@@ -1117,11 +1127,16 @@ def runner_behaviour():
         (raw / "step-4.log").write_text(prior)
         bin_dir = root / "bin"
         bin_dir.mkdir()
+        (demo / "select-manual-round.py").write_text("print('synthetic-round')\n")
+        import hashlib
+        (state / ('babycdf-no-vote-v1-' + hashlib.sha256(b'synthetic-round').hexdigest() + '.verdict')).write_text('fixture')
         stub_dpm = bin_dir / "dpm"
         stub_dpm.write_text("#!/bin/sh\nprintf 'stub dpm\\n'\nexit 1\n")
+        stub_dpm.write_text(stub_dpm.read_text().replace('#!/bin/sh\n', '#!/bin/sh\ncase "$*" in *manualRoundCandidates*) exit 0 ;; esac\n'))
         stub_dpm.chmod(0o755)
         env = dict(os.environ,
                    PATH="%s:%s" % (bin_dir, os.environ.get("PATH", "")),
+                   BABYCDF_INTAKE_JOURNAL=str(state),
                    BABYCDF_RAW_LOG_DIR=str(raw),
                    BABYCDF_BUILD_ROOT=str(root / "build"))
         (root / "build").mkdir()

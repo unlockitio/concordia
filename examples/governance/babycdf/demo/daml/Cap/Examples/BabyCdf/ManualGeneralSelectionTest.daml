@@ -1,0 +1,126 @@
+module Cap.Examples.BabyCdf.ManualGeneralSelectionTest where
+
+import Daml.Script
+import qualified DA.Set as Set
+import qualified Cap.Governance.Utils.Count as Count
+import Cap.Examples.BabyCdf.DelegatedVote
+import Cap.Examples.BabyCdf.DelegatedVoteTest (proposeCollective, acceptAll)
+import Cap.Examples.BabyCdf.ManualIdentityTest (manualRefuses)
+import DA.Assert
+import DA.Time
+import qualified DA.Text as Text
+import Cap.Examples.BabyCdf.Live
+import Cap.Examples.BabyCdf.RuleVote
+import Cap.Examples.BabyCdf.SourceAgenda
+import Cap.Examples.BabyCdf.SourceAgendaFixtures (proposalPin)
+import qualified Cap.Examples.BabyCdf.SourceObservationCredential as Source
+
+sourceFor : Party -> Int -> Bool -> Int -> Script (SourceAgendaRequest, GithubSubject)
+sourceFor opener number milestone original = do
+  now <- getTime
+  let url = "https://github.com/" <> Source.repository
+        <> (if milestone then "/issues/" else "/pull/") <> show number
+      observation = Source.Observation number
+        (if milestone then Source.SourceMilestone else Source.SourceProposal) url
+        "Non-curated selection fixture" (Text.sha256 "selection fixture") Source.SourceOpen
+        now now Source.ObservedUnverified (if milestone then Some original else None)
+        (if milestone then "fixture parent link" else "")
+      fingerprint = Source.contentDigest observation
+  credential <- submit opener $ createCmd (Source.SourceObservationCredential opener Source.repository observation fingerprint 1 None)
+  let pin = if milestone then DeliveryPin "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" observation.bodySha256 number now
+        else proposalPin
+  pure (SourceAgendaRequest credential fingerprint 1 pin original None,
+    GithubSubject (if milestone then "milestone" else "proposal") url fingerprint)
+
+manualGeneralSelection : Script ()
+manualGeneralSelection = script do
+  let runId = "general-selection"
+  state <- bootstrap (BootstrapInput runId 5 ruleRefV1 ruleRefV2)
+  now <- getTime
+  (source,subject) <- sourceFor state.opener 817 False 817
+  proposal <- submit state.opener $ exerciseCmd state.governor ProposeAgenda with
+    proposer = state.opener; roundId = "general/proposal/817"; agenda = Grant subject
+    baseVersion = 0; closesAt = addRelTime now (hours 2); source = Some source
+    primaryRights = presentedRights state.core state.credentials
+  candidates <- manualRoundCandidates (ManualSelectionInput runId False)
+  length [c | c <- candidates, c.reason == "ELIGIBLE"] === 1
+  _ <- proposalVoteFor (ManualRoundInput runId "general/proposal/817")
+  None <- queryContractId state.opener proposal
+  (milestoneSource,milestoneSubject) <- sourceFor state.opener 918 True 817
+  milestone <- submit state.opener $ exerciseCmd state.governor ProposeAgenda with
+    proposer = state.opener; roundId = "general/milestone/918"; agenda = Milestone milestoneSubject
+    baseVersion = 0; closesAt = addRelTime now (hours 2); source = Some milestoneSource
+    primaryRights = presentedRights state.core state.credentials
+  ready <- manualRoundCandidates (ManualSelectionInput runId True)
+  length [c | c <- ready, c.roundId == "general/milestone/918", c.reason == "ELIGIBLE"] === 1
+  handoff <- milestoneVoteHandoffFor (ManualRoundInput runId "general/milestone/918")
+  assert (case handoff.approval of Some _ -> True; None -> False)
+  None <- queryContractId state.opener milestone
+  pure ()
+
+manualGeneralMissingOriginalApproval : Script ()
+manualGeneralMissingOriginalApproval = script do
+  let runId = "general-missing-original"
+  state <- bootstrap (BootstrapInput runId 5 ruleRefV1 ruleRefV2)
+  now <- getTime
+  (source,subject) <- sourceFor state.opener 919 True 818
+  _ <- submit state.opener $ exerciseCmd state.governor ProposeAgenda with
+    proposer = state.opener; roundId = "general/milestone/919"; agenda = Milestone subject
+    baseVersion = 0; closesAt = addRelTime now (hours 2); source = Some source
+    primaryRights = presentedRights state.core state.credentials
+  candidates <- manualRoundCandidates (ManualSelectionInput runId True)
+  let [selected] = [c | c <- candidates, c.roundId == "general/milestone/919"]
+  selected.reason === "original proposal has no actual pinned ApprovedGrantProposal"
+
+manualGeneralClosedRound : Script ()
+manualGeneralClosedRound = script do
+  let runId = "general-closed"
+  state <- bootstrap (BootstrapInput runId 5 ruleRefV1 ruleRefV2)
+  now <- getTime
+  (source,subject) <- sourceFor state.opener 820 False 820
+  _ <- submit state.opener $ exerciseCmd state.governor ProposeAgenda with
+    proposer = state.opener; roundId = "general/proposal/820"; agenda = Grant subject
+    baseVersion = 0; closesAt = addRelTime now (seconds 1); source = Some source
+    primaryRights = presentedRights state.core state.credentials
+  setTime (addRelTime now (seconds 2))
+  candidates <- manualRoundCandidates (ManualSelectionInput runId False)
+  let [selected] = [c | c <- candidates, c.roundId == "general/proposal/820"]
+  selected.reason === "closed"
+
+manualGeneralDelegatedReceipt : Script ()
+manualGeneralDelegatedReceipt = script do
+  let runId = "general-delegated-receipt"
+  state <- bootstrap (BootstrapInput runId 5 ruleRefV1 ruleRefV2)
+  Some governor <- queryContractId state.opener state.governor
+  now <- getTime
+  let voters = Set.toList (Set.union governor.permanent governor.alternates)
+      config = DelegatedVoteConfig state.governor (zip voters (map (\n -> "handle-" <> show n) [1..7]))
+      digest = delegatedConfigDigest config
+      expiresAt = addRelTime now (hours 4)
+  consents <- forA voters $ \voter -> do
+    offer <- submit state.opener $ createCmd DelegatedVoteProposal with
+      opener = state.opener; voter; authorizedDelegate = state.opener
+      config; configDigest = digest; validFrom = now; expiresAt
+    invitation <- submit state.opener $ exerciseCmd offer OfferDelegation
+    submit voter $ exerciseCmd invitation AcceptDelegatedVote
+  pending <- proposeCollective state.opener state.opener config digest consents now expiresAt
+  active <- acceptAll voters pending
+  (source,subject) <- sourceFor state.opener 821 False 821
+  proposal <- submit state.opener $ exerciseCmd state.governor ProposeAgenda with
+    proposer = state.opener; roundId = "general/proposal/821"; agenda = Grant subject
+    baseVersion = 0; closesAt = addRelTime now (hours 2); source = Some source
+    primaryRights = presentedRights state.core state.credentials
+  ballots <- submit state.opener $ exerciseCmd proposal InviteBallots
+  let voter :: _ = Set.toList governor.permanent
+      [consent] = [ref | (party,ref) <- zip voters consents, party == voter]
+  ballotRows <- query @AgendaBallot state.opener
+  let [ballot] = [ref | (ref,b) <- ballotRows, ref `elem` ballots, b.voter == voter]
+  (_,receipt) <- submit state.opener $ exerciseCmd active RecordDelegatedVote with
+    consentCid = consent; proposalCid = proposal; ballotCid = ballot
+    ownerId = partyToText voter; option = Count.Voted Yes
+    evidence = GithubVoteEvidence (subject.url <> "#issuecomment-9001") "9001" None
+  Some _ <- queryContractId state.opener receipt
+  candidates <- manualRoundCandidates (ManualSelectionInput runId False)
+  let [selected] = [c | c <- candidates, c.roundId == "general/proposal/821"]
+  selected.reason === "delegated vote receipt exists"
+  manualRefuses (proposalVoteFor (ManualRoundInput runId "general/proposal/821"))

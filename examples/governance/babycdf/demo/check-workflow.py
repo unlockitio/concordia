@@ -10,6 +10,8 @@ runner = (root / 'run-demo.sh').read_text()
 errors = []
 
 def body(name):
+    if name == 'milestoneVote':
+        name = 'milestoneVoteFor'
     match = re.search(r'^' + name + r' .*?= do\n(.*?)(?=^\w[^\n]* :|\Z)', live, re.M | re.S)
     if not match:
         errors.append('missing function ' + name)

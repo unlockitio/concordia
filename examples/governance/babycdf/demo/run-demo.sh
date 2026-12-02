@@ -168,7 +168,7 @@ run_step() {
   fi
   case "$1" in
     2) NUMBER=2; INPUT="$STATE/bootstrap.json"; SCRIPT=ruleVote ;;
-    3) NUMBER=3; INPUT="$STATE/bootstrap.json"; SCRIPT=proposalVote ;;
+    3) NUMBER=3; INPUT="$STATE/bootstrap.json"; SCRIPT=proposalVoteFor ;;
     4) NUMBER=4; INPUT="$STATE/bootstrap.json"
        # Step 4 takes an optional explicit round selector: a full round id or
        # the bare trigger comment id. Without it the script proceeds only when
@@ -238,6 +238,41 @@ run_step() {
       return 2
     fi
   fi
+  if [ "$NUMBER" = 3 ] || [ "$NUMBER" = 4 ]; then
+    SELECTION_INPUT=$(mktemp "$STATE/manual-selection-input-XXXXXXXX") || return 2
+    SELECTION_OUTPUT=$(mktemp "$STATE/manual-selection-output-XXXXXXXX") || return 2
+    python3 -c 'import json,sys; json.dump({"runId":json.load(open(sys.argv[1])),"milestone":sys.argv[2]=="4"},open(sys.argv[3],"w"))' \
+      "$STATE/run-id.json" "$NUMBER" "$SELECTION_INPUT"
+    if ! render_step "step-$NUMBER-selection" \
+      dpm script --dar "$HERE/.daml/dist/cap-example-babycdf-demo-0.1.0.dar" \
+      --script-name Cap.Examples.BabyCdf.Live:manualRoundCandidates --input-file "$SELECTION_INPUT" \
+      --ledger-host 127.0.0.1 --ledger-port "$LEDGER_PORT" --wall-clock-time \
+      --upload-dar false --output-file "$SELECTION_OUTPUT"; then
+      rm -f -- "$SELECTION_INPUT" "$SELECTION_OUTPUT"
+      return 2
+    fi
+    VERDICT_SNAPSHOT=$(mktemp -d "$STATE/manual-verdicts-XXXXXXXX") || return 2
+    trap 'rm -f -- "$VERDICT_SNAPSHOT"/names "$VERDICT_SNAPSHOT"/babycdf-no-vote-v1-*.verdict; rmdir "$VERDICT_SNAPSHOT" 2>/dev/null || :' EXIT HUP INT TERM
+    if [ -z "${BABYCDF_INTAKE_JOURNAL:-}" ]; then
+      python3 -c 'import json,hashlib,sys; print("\n".join("babycdf-no-vote-v1-"+hashlib.sha256(c["roundId"].encode()).hexdigest()+".verdict" for c in json.load(open(sys.argv[1]))))' "$SELECTION_OUTPUT" > "$VERDICT_SNAPSHOT/names"
+      while IFS= read -r verdict_name; do
+        compose exec -T intake cat "/journal/$verdict_name" < /dev/null > "$VERDICT_SNAPSHOT/$verdict_name" 2>/dev/null || :
+      done < "$VERDICT_SNAPSHOT/names"
+    fi
+    STEP4_ROUND=$(python3 "$HERE/select-manual-round.py" "$SELECTION_OUTPUT" \
+      "${BABYCDF_INTAKE_JOURNAL:-$VERDICT_SNAPSHOT}" "$NUMBER" \
+      --selector "${2:-}" --interval-millis "${INTAKE_POLL_MILLIS:-1000}") || {
+      rm -f -- "$SELECTION_INPUT" "$SELECTION_OUTPUT"
+      return 2
+    }
+    SCRIPT=proposalVoteFor
+    if [ "$NUMBER" = 4 ]; then SCRIPT=milestoneVoteHandoffFor; fi
+    VERDICT_NAME=$(python3 -c 'import hashlib,sys; print("babycdf-no-vote-v1-"+hashlib.sha256(sys.argv[1].encode()).hexdigest()+".verdict")' "$STEP4_ROUND")
+    VERDICT_IDENTITY=$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "${BABYCDF_INTAKE_JOURNAL:-$VERDICT_SNAPSHOT}/$VERDICT_NAME") || return 2
+    SELECTION_OUTPUT_RECHECK=$SELECTION_OUTPUT
+    rm -f -- "$SELECTION_INPUT"
+    trap 'rm -f -- "${SELECTION_OUTPUT_RECHECK:-}" "$VERDICT_SNAPSHOT"/names "$VERDICT_SNAPSHOT"/babycdf-no-vote-v1-*.verdict; rmdir "$VERDICT_SNAPSHOT" 2>/dev/null || :' EXIT HUP INT TERM
+  fi
   # Steps 4 and 5: hold an exclusive per-step lock for the whole attempt, so a
   # recovery cannot run while a submission may be in flight and two runs of the
   # SAME step cannot overlap. One helper, step_lock_acquire, owns the atomic
@@ -254,7 +289,7 @@ run_step() {
   # stated plainly: cooperative and process-scoped, so it excludes concurrent
   # runner invocations, which is the supported case, and cannot exclude an
   # external ledger client, which is explicitly unsupported.
-  if [ "$NUMBER" = 4 ] || [ "$NUMBER" = 5 ]; then
+  if [ "$NUMBER" = 3 ] || [ "$NUMBER" = 4 ] || [ "$NUMBER" = 5 ]; then
     step_lock_acquire "$NUMBER" || return 2
     trap 'step_cleanup' EXIT
     trap 'step_cleanup signal; exit 2' HUP INT TERM
@@ -269,6 +304,18 @@ run_step() {
       echo 'Reconcile read-only; nothing was created or changed here.' >&2
       return 2
     fi
+  fi
+  if [ "$NUMBER" = 3 ] || [ "$NUMBER" = 4 ]; then
+    if [ -z "${BABYCDF_INTAKE_JOURNAL:-}" ]; then
+      compose exec -T intake cat "/journal/$VERDICT_NAME" < /dev/null > "$VERDICT_SNAPSHOT/$VERDICT_NAME" 2>/dev/null || : > "$VERDICT_SNAPSHOT/$VERDICT_NAME"
+    fi
+    if ! python3 "$HERE/select-manual-round.py" "$SELECTION_OUTPUT_RECHECK" \
+      "${BABYCDF_INTAKE_JOURNAL:-$VERDICT_SNAPSHOT}" "$NUMBER" \
+      --selector "$STEP4_ROUND" --interval-millis "${INTAKE_POLL_MILLIS:-1000}" --identity "$VERDICT_IDENTITY" >/dev/null; then
+      rm -f -- "$SELECTION_OUTPUT_RECHECK"
+      return 2
+    fi
+    rm -f -- "$SELECTION_OUTPUT_RECHECK"
   fi
   # Everything that can still fail is prepared BEFORE the one-shot marker is
   # written, so a failure here does not leave a marker that blocks every
@@ -313,8 +360,8 @@ run_step() {
   if [ "$NUMBER" = 4 ] && [ -z "${STEP4_ROUND:-}" ]; then
     STEP_INPUT="$STATE/run-id.json"
   fi
-  if [ "$NUMBER" = 4 ] && [ -n "${STEP4_ROUND:-}" ]; then
-    SEL_NEXT=$(mktemp "$STATE/step-4-selector-XXXXXXXX")
+  if { [ "$NUMBER" = 3 ] || [ "$NUMBER" = 4 ]; } && [ -n "${STEP4_ROUND:-}" ]; then
+    SEL_NEXT=$(mktemp "$STATE/step-$NUMBER-selector-XXXXXXXX")
     python3 -c 'import json,sys; json.dump({"runId": json.load(open(sys.argv[1])), "round": sys.argv[2]}, open(sys.argv[3], "w"))' \
       "$STATE/run-id.json" "$STEP4_ROUND" "$SEL_NEXT"
     STEP_INPUT=$SEL_NEXT
@@ -322,7 +369,7 @@ run_step() {
     trap 'step_cleanup signal; rm -f -- "${NEXT:-}" "${SEL_NEXT:-}"; exit 2' HUP INT TERM
     printf 'Explicit round selector: %s\n' "$STEP4_ROUND" >&2
   fi
-  if [ "$NUMBER" = 4 ] || [ "$NUMBER" = 5 ]; then
+  if [ "$NUMBER" = 3 ] || [ "$NUMBER" = 4 ] || [ "$NUMBER" = 5 ]; then
     # Run the whole render in a background subshell and record its pid, so the
     # lock provably covers the child's entire lifetime: step_cleanup waits for
     # this pid before releasing, and retains the lock if it cannot reap it.
@@ -348,6 +395,10 @@ run_step() {
       --upload-dar true --output-file "$NEXT"
   fi
   mv "$NEXT" "$STATE/step-$NUMBER.json"
+  if [ -n "${VERDICT_SNAPSHOT:-}" ]; then
+    rm -f -- "$VERDICT_SNAPSHOT"/names "$VERDICT_SNAPSHOT"/babycdf-no-vote-v1-*.verdict
+    rmdir "$VERDICT_SNAPSHOT" 2>/dev/null || :
+  fi
   step_lock_release
   trap - EXIT HUP INT TERM
   rm -f -- "${SEL_NEXT:-}"
@@ -447,6 +498,10 @@ step_mark_uncertain() {
 }
 
 step_cleanup() {
+  if [ -n "${VERDICT_SNAPSHOT:-}" ]; then
+    rm -f -- "$VERDICT_SNAPSHOT"/names "$VERDICT_SNAPSHOT"/babycdf-no-vote-v1-*.verdict
+    rmdir "$VERDICT_SNAPSHOT" 2>/dev/null || :
+  fi
   _sig=${1:-}
   if [ -n "$_sig" ] && [ -n "${STEP4_CHILD:-}" ]; then
     # Interrupted with a child outstanding: sticky-uncertain, whatever
@@ -632,7 +687,7 @@ case "${1:-help}" in
     rm -f -- "$HERE/compose/state/readback" "$STATE/readback-intake" "$STATE/intake-demo-package" "$STATE/impl-package.json" "$HERE/compose/state/bootstrap.json" "$STATE/step-2.json" "$STATE/step-3.json" "$STATE/step-4.json" "$STATE/step-5.json" "$STATE/step-6.json" "$STATE/step-2.attempted" "$STATE/step-3.attempted" "$STATE/step-4.attempted" "$STATE/step-5.attempted" "$STATE/step-6.attempted" "$STATE/demo-dar.json" "$STATE/demo-inspect.json" "$STATE/run-id.json" "$STATE/bootstrap-input.json" "$STATE/opt-step-1.json" "$STATE/opt-step-1.attempted" "$STATE/opt-step-2.json" "$STATE/opt-step-2.attempted" "$STATE/opt-step-3.json" "$STATE/opt-step-3.attempted" "$STATE/opt-step-4.json" "$STATE/opt-step-4.attempted" "$STATE/opt-step-5.json" "$STATE/opt-step-5.attempted"
     # Interrupted steps can leave their atomic temp file behind; these are exact
     # fixed-prefix demo paths, never a recursive delete.
-    rm -f -- "$STATE"/step-2-next-* "$STATE"/step-3-next-* "$STATE"/step-4-next-* "$STATE"/step-5-next-* "$STATE"/step-6-next-* "$STATE"/bootstrap-next-* "$STATE"/proposal-next-* "$STATE"/opt-step-1-next-* "$STATE"/opt-step-2-next-* "$STATE"/opt-step-3-next-* "$STATE"/opt-step-4-next-* "$STATE"/opt-step-5-next-* "$STATE"/step-4-selector-* "$STATE"/step-4.lock/pid "$STATE"/step-4.lock/uncertain "$STATE"/step-5.lock/pid "$STATE"/step-5.lock/uncertain "$STATE"/step-2.attempted.attempt "$STATE"/step-3.attempted.attempt "$STATE"/step-4.attempted.attempt "$STATE"/step-5.attempted.attempt "$STATE"/step-6.attempted.attempt
+    rm -f -- "$STATE"/step-2-next-* "$STATE"/step-3-next-* "$STATE"/step-4-next-* "$STATE"/step-5-next-* "$STATE"/step-6-next-* "$STATE"/bootstrap-next-* "$STATE"/proposal-next-* "$STATE"/opt-step-1-next-* "$STATE"/opt-step-2-next-* "$STATE"/opt-step-3-next-* "$STATE"/opt-step-4-next-* "$STATE"/opt-step-5-next-* "$STATE"/step-3-selector-* "$STATE"/step-4-selector-* "$STATE"/manual-selection-input-* "$STATE"/manual-selection-output-* "$STATE"/step-3.lock/pid "$STATE"/step-3.lock/uncertain "$STATE"/step-4.lock/pid "$STATE"/step-4.lock/uncertain "$STATE"/step-5.lock/pid "$STATE"/step-5.lock/uncertain "$STATE"/step-2.attempted.attempt "$STATE"/step-3.attempted.attempt "$STATE"/step-4.attempted.attempt "$STATE"/step-5.attempted.attempt "$STATE"/step-6.attempted.attempt
     up_stage intake-packaging-tests 'Checking Intake packaging offline' python3 -B "$HERE/test-intake-packaging.py"
     up_stage readback-tests 'Checking readback' python3 -B "$HERE/test_readback.py"
     up_stage entrypoint-tests 'Checking entrypoint and locales' sh "$HERE/compose/agents/test-entrypoint.sh"
@@ -725,12 +780,38 @@ PY
     ;;
   logs) compose logs -f --timestamps ;;
   down)
-    # Dedicated Compose project volume only; never delete arbitrary host journals.
+    # Dedicated Compose project volume only; never discard uncertain delegated casts.
+    if docker volume inspect babycdf-live_intake-journal >/dev/null 2>&1; then
+      journal_check=$(cat "$HERE/compose/check-journal.sh") || exit 2
+      if ! compose stop intake < /dev/null; then
+        echo 'Refused down: Intake stop failed; journal volume retained.' >&2
+        exit 2
+      fi
+      writer_state=$(compose ps --all --format json intake) || exit 2
+      if ! printf '%s\n' "$writer_state" | python3 -c 'import json,sys; raw=sys.stdin.read().strip(); rows=[] if not raw else json.loads(raw) if raw.startswith("[") else [json.loads(line) for line in raw.splitlines()]; sys.exit(0 if rows and all(row.get("State") in ("exited","dead") for row in rows) else 2)'; then
+        echo 'Refused down: Intake termination is unconfirmed; journal volume retained.' >&2
+        exit 2
+      fi
+      journal_readable=0
+      BABYCDF_JOURNAL_IMAGE=$(compose images -q intake) || exit 2
+      case "$BABYCDF_JOURNAL_IMAGE" in ''|*[!0-9a-f:]*) echo 'Refused down: existing Intake image unavailable.' >&2; exit 2 ;; esac
+      export BABYCDF_JOURNAL_IMAGE
+      docker compose -p babycdf-live -f "$HERE/compose/journal-reader.yaml" run --rm --no-deps --pull never -T journal-reader -c "$journal_check" < /dev/null || journal_readable=$?
+      if [ "$journal_readable" -ne 0 ]; then
+        echo 'Refused down: delegated vote journal is unavailable or has unresolved intents; reconcile before shutdown.' >&2
+        exit 2
+      fi
+    else
+      echo 'Refused down: existing journal volume missing or inspection failed; no reader volume will be created.' >&2
+      exit 2
+    fi
     compose down --volumes
     rm -f -- "$HERE/compose/state/readback" "$STATE/readback-intake" "$STATE/intake-demo-package" "$STATE/impl-package.json" "$HERE/compose/state/bootstrap.json" "$STATE/step-2.json" "$STATE/step-3.json" "$STATE/step-4.json" "$STATE/step-5.json" "$STATE/step-6.json" "$STATE/step-2.attempted" "$STATE/step-3.attempted" "$STATE/step-4.attempted" "$STATE/step-5.attempted" "$STATE/step-6.attempted" "$STATE/demo-dar.json" "$STATE/demo-inspect.json" "$STATE/run-id.json" "$STATE/bootstrap-input.json" "$STATE/opt-step-1.json" "$STATE/opt-step-1.attempted" "$STATE/opt-step-2.json" "$STATE/opt-step-2.attempted" "$STATE/opt-step-3.json" "$STATE/opt-step-3.attempted" "$STATE/opt-step-4.json" "$STATE/opt-step-4.attempted" "$STATE/opt-step-5.json" "$STATE/opt-step-5.attempted"
     # Interrupted steps can leave their atomic temp file behind; these are exact
     # fixed-prefix demo paths, never a recursive delete.
-    rm -f -- "$STATE"/step-2-next-* "$STATE"/step-3-next-* "$STATE"/step-4-next-* "$STATE"/step-5-next-* "$STATE"/step-6-next-* "$STATE"/bootstrap-next-* "$STATE"/proposal-next-* "$STATE"/opt-step-1-next-* "$STATE"/opt-step-2-next-* "$STATE"/opt-step-3-next-* "$STATE"/opt-step-4-next-* "$STATE"/opt-step-5-next-* "$STATE"/step-4-selector-* "$STATE"/step-4.lock/pid "$STATE"/step-4.lock/uncertain "$STATE"/step-5.lock/pid "$STATE"/step-5.lock/uncertain "$STATE"/step-2.attempted.attempt "$STATE"/step-3.attempted.attempt "$STATE"/step-4.attempted.attempt "$STATE"/step-5.attempted.attempt "$STATE"/step-6.attempted.attempt
+    rm -f -- "$STATE"/step-2-next-* "$STATE"/step-3-next-* "$STATE"/step-4-next-* "$STATE"/step-5-next-* "$STATE"/step-6-next-* "$STATE"/bootstrap-next-* "$STATE"/proposal-next-* "$STATE"/opt-step-1-next-* "$STATE"/opt-step-2-next-* "$STATE"/opt-step-3-next-* "$STATE"/opt-step-4-next-* "$STATE"/opt-step-5-next-* "$STATE"/step-3-selector-* "$STATE"/step-4-selector-* "$STATE"/manual-selection-input-* "$STATE"/manual-selection-output-* "$STATE"/step-3.lock/pid "$STATE"/step-3.lock/uncertain "$STATE"/step-4.lock/pid "$STATE"/step-4.lock/uncertain "$STATE"/step-5.lock/pid "$STATE"/step-5.lock/uncertain "$STATE"/step-2.attempted.attempt "$STATE"/step-3.attempted.attempt "$STATE"/step-4.attempted.attempt "$STATE"/step-5.attempted.attempt "$STATE"/step-6.attempted.attempt
+    rm -f -- "$STATE"/manual-verdicts-*/names "$STATE"/manual-verdicts-*/babycdf-no-vote-v1-*.verdict
+    for snapshot in "$STATE"/manual-verdicts-*; do [ ! -d "$snapshot" ] || rmdir "$snapshot" 2>/dev/null || :; done
     rmdir "$STATE/step-4.lock" 2>/dev/null || :
     rmdir "$STATE/step-5.lock" 2>/dev/null || :
     ;;
@@ -762,6 +843,8 @@ PY
     printf '  up        build, start Canton, bootstrap and start the offline agents\n'
     printf '  logs      follow Canton and agent logs (terminal 1)\n'
     printf '  step N    run one step, N in 2..5 (terminal 2)\n'
+    printf '  step 3 R  run step 3 against one explicit round R, with the same\n'
+    printf '            selector semantics as step 4 below.\n'
     printf '  step 4 R  run step 4 against one explicit round R: a full round id\n'
     printf '            or the bare trigger comment id. Without R, step 4 proceeds\n'
     printf '            only when exactly one round is eligible and otherwise\n'

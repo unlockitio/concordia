@@ -67,6 +67,11 @@ public final class IntakeLedger implements Intake.Transport, AutoCloseable {
             throw new IOException("BLOCKED: invalid delegated vote journal marker");
         persist(journal,name,payload);
     }
+    static void recordNoVoteVerdictMarker(java.nio.file.Path journal,String name,byte[] payload) throws IOException {
+        if(!name.matches("babycdf-no-vote-v1-[0-9a-f]{64}[.]verdict[.][0-9a-f-]{36}"))
+            throw new IOException("BLOCKED: invalid no-vote verdict marker");
+        persist(journal,name,payload);
+    }
     private static void persist(java.nio.file.Path journal,String name,byte[] payload) throws IOException {
         try { journal=validateJournal(journal); }
         catch(IllegalArgumentException e) { throw new IOException(e.getMessage(),e); }

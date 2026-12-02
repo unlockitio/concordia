@@ -2,6 +2,7 @@
 -- Parameterized live entry points are deliberately excluded from dpm test discovery.
 module Cap.Examples.BabyCdf.Live where
 
+import Cap.Examples.BabyCdf.DelegatedVote (DelegatedVoteEvidence(..))
 import Cap.Examples.BabyCdf.Intake
 import Cap.Examples.BabyCdf.SourceAgenda
 import Cap.Examples.BabyCdf.SourceAgendaFixtures
@@ -1059,9 +1060,7 @@ validateManualRoundBallots proposal ballots = do
 
 manualProposalPin : SourceAgendaSnapshot -> Bool
 manualProposalPin snapshot = case snapshot.pin of
-  ProposalPin head files -> case proposalPin of
-    ProposalPin expectedHead expectedFiles -> head == expectedHead && files == expectedFiles
-    _ -> False
+  ProposalPin _ _ -> validSnapshot snapshot
   _ -> False
 
 -- An explicit round selector for an existing manual round.
@@ -1114,6 +1113,8 @@ data ManualRoundCandidate = ManualRoundCandidate with
     candidateTrigger : Text
     candidateCid : Text
     candidateReason : Text
+    candidateUrl : Text
+    candidateClosesAt : Time
   deriving (Eq, Show)
 
 -- The first failing check for one candidate round, in the same order the
@@ -1132,8 +1133,7 @@ manualCandidateReason opener electorate expectedUrl milestone topicPublished act
   else case p.sourceSnapshot of
     None -> "no source snapshot"
     Some s ->
-      if s.originalProposal /= 184 then "original proposal is not 184"
-      else if s.observation.sourceUrl /= expectedUrl then "observation url mismatch"
+      if s.observation.sourceUrl /= expectedUrl then "observation url mismatch"
       else if not (validSnapshot s) then "validSnapshot failed"
       else if not milestone && not (executablePin s.pin) then "pin is not executable"
       else if p.subject.body /= s.fingerprint then "subject body is not the snapshot fingerprint"
@@ -1168,12 +1168,16 @@ manualCandidateOf opener electorate expectedUrl milestone topicPublished actions
     candidateCid = cid ref
     candidateReason = manualCandidateReason opener electorate expectedUrl milestone
       topicPublished actions receipts (ref,p)
+    candidateUrl = p.subject.url
+    candidateClosesAt = p.closesAt
 
 manualCandidateLine : ManualRoundCandidate -> Text
 manualCandidateLine c = "  round " <> c.candidateRound
   <> "; comment " <> c.candidateComment
   <> "; " <> c.candidateTrigger
   <> "; proposal " <> c.candidateCid
+  <> "; subject " <> c.candidateUrl
+  <> "; closesAt " <> show c.candidateClosesAt
   <> "; " <> c.candidateReason
 
 -- Two phase signals that together prove whether this run reached the ledger.
@@ -1229,7 +1233,7 @@ manualIdentityValid : Party -> Set.Set Party -> Text -> Bool -> AgendaProposal -
 manualIdentityValid opener electorate expectedUrl milestone proposal snapshot action receipts =
   proposal.opener == opener && proposal.proposer == opener && proposal.members == electorate
   && proposal.subject.url == expectedUrl && proposal.subject.body == snapshot.fingerprint
-  && snapshot.originalProposal == 184 && snapshot.observation.sourceUrl == expectedUrl
+  && snapshot.originalProposal > 0 && snapshot.observation.sourceUrl == expectedUrl
   && validSnapshot snapshot && (milestone || executablePin snapshot.pin) && snapshot.roundId == proposal.roundId
   && (if milestone then case snapshot.pin of DeliveryPin _ _ _ _ -> True; BlockedPin _ -> True; _ -> False
       else manualProposalPin snapshot)
@@ -1242,6 +1246,53 @@ manualIdentityValid opener electorate expectedUrl milestone proposal snapshot ac
                             Grant subject -> not milestone && subject.url == expectedUrl
                             _ -> False)
 
+data ManualSelectionInput = ManualSelectionInput with
+    runId : Text
+    milestone : Bool
+  deriving (Eq, Show)
+
+data ManualSelectionCandidate = ManualSelectionCandidate with
+    roundId : Text
+    subjectUrl : Text
+    closesAt : Time
+    reason : Text
+  deriving (Eq, Show)
+
+manualRoundCandidates : ManualSelectionInput -> Script [ManualSelectionCandidate]
+manualRoundCandidates input = do
+  (_,state) <- findAnchorAtLeast input.runId 1
+  Some governor <- queryContractId state.opener state.governor
+  now <- getTime
+  proposals <- query @AgendaProposal state.opener
+  topics <- queryInterface @VoteTopic state.opener
+  actions <- query @AgendaAction state.opener
+  receipts <- query @AgendaRoundReceipt state.opener
+  delegated <- query @DelegatedVoteEvidence state.opener
+  approvals <- query @ApprovedGrantProposal state.opener
+  let topicPublished ref p = any (\(topicCid,view) ->
+        topicCid == toInterfaceContractId @VoteTopic ref && case view of
+          Some topic -> topic.subject == p.subject && topic.action == Some p.actionCid
+            && topic.voteBefore == Some p.closesAt
+          None -> False) topics
+      approvalPresent s = any (\(_,a) -> a.opener == state.opener
+        && a.proposal.url == "https://github.com/canton-foundation/canton-dev-fund/pull/" <> show s.originalProposal
+        && a.sourceSnapshot.originalProposal == s.originalProposal
+        && validSnapshot a.sourceSnapshot && manualProposalPin a.sourceSnapshot
+        && a.proposal.contentVersion == a.sourceSnapshot.fingerprint
+        && a.members == governor.permanent) approvals
+      candidate ref p = ManualSelectionCandidate with
+        roundId = p.roundId
+        subjectUrl = p.subject.url
+        closesAt = p.closesAt
+        reason = if now >= p.closesAt then "closed"
+          else if any (\(_,e) -> e.roundId == p.roundId) delegated then "delegated vote receipt exists"
+          else case p.sourceSnapshot of
+            Some s | input.milestone && not (approvalPresent s) ->
+              "original proposal has no actual pinned ApprovedGrantProposal"
+            _ -> manualCandidateReason state.opener governor.permanent p.subject.url input.milestone
+              topicPublished actions (map snd receipts) (ref,p)
+  pure [candidate ref p | (ref,p) <- proposals]
+
 manualExistingRound : Text -> Int -> Bool -> Script Text
 manualExistingRound runId step milestone = manualExistingRoundFor runId step milestone None
 
@@ -1253,32 +1304,27 @@ manualExistingRoundFor runId step milestone selector = do
   debug manualEnteredSignal
   (_,state) <- findAnchorAtLeast runId 1
   let opener = state.opener
-      expectedUrl = "https://github.com/canton-foundation/canton-dev-fund/"
-        <> (if milestone then "issues/540" else "pull/184")
   Some governor <- queryContractId opener state.governor
   let electorate = governor.permanent
-  if milestone then do
-    approvals <- query @ApprovedGrantProposal opener
-    assertMsg "Milestone #540 requires an actual pinned approval of PR184."
-      (any (\(_,a) -> a.opener == opener && a.proposal.url == "https://github.com/canton-foundation/canton-dev-fund/pull/184"
-        && a.sourceSnapshot.originalProposal == 184 && validSnapshot a.sourceSnapshot
-        && manualProposalPin a.sourceSnapshot
-        && a.proposal.contentVersion == a.sourceSnapshot.fingerprint
-        && a.members == electorate) approvals)
-  else pure ()
-  let matches s = s.originalProposal == 184 && s.observation.sourceUrl == expectedUrl
+  now <- getTime
   do
     proposals <- query @AgendaProposal opener
     publicTopics <- queryInterface @VoteTopic opener
     actions <- query @AgendaAction opener
     receipts <- query @AgendaRoundReceipt opener
+    delegated <- query @DelegatedVoteEvidence opener
+    qualified <- manualRoundCandidates (ManualSelectionInput runId milestone)
     let eligible = [(ref,p,s) | (ref,p) <- proposals, p.opener == opener,
-          p.proposer == opener, p.members == electorate, p.subject.url == expectedUrl,
+          let expectedUrl = p.subject.url,
+          p.proposer == opener, p.members == electorate, now < p.closesAt,
+          not (any (\(_,e) -> e.roundId == p.roundId) delegated),
+          any (\c -> c.roundId == p.roundId && c.reason == "ELIGIBLE") qualified,
           (topicCid,Some topic) <- publicTopics,
           topicCid == toInterfaceContractId @VoteTopic ref,
           topic.subject == p.subject, topic.action == Some p.actionCid,
           topic.voteBefore == Some p.closesAt,
-          Some s <- [p.sourceSnapshot], matches s, validSnapshot s, (milestone || executablePin s.pin),
+          Some s <- [p.sourceSnapshot], s.observation.sourceUrl == expectedUrl,
+          validSnapshot s, (milestone || executablePin s.pin),
           p.subject.body == s.fingerprint,
           s.roundId == p.roundId,
           (if milestone then case s.pin of DeliveryPin _ _ _ _ -> True; BlockedPin _ -> True; _ -> False
@@ -1312,14 +1358,30 @@ manualExistingRoundFor runId step milestone selector = do
             topicCid == toInterfaceContractId @VoteTopic ref,
             topic.subject == p.subject, topic.action == Some p.actionCid,
             topic.voteBefore == Some p.closesAt])
-        subjectProposals = [(ref,p) | (ref,p) <- proposals, p.subject.url == expectedUrl]
-        candidates = map (manualCandidateOf opener electorate expectedUrl milestone
-          topicPublished actions (map snd receipts)) subjectProposals
+        subjectProposals = [(ref,p) | (ref,p) <- proposals]
+        candidates = [(manualCandidateOf opener electorate p.subject.url milestone
+          topicPublished actions (map snd receipts) (ref,p)) with
+            candidateReason = case [c.reason | c <- qualified, c.roundId == p.roundId] of
+              [reason] -> reason
+              _ -> "ambiguous candidate identity"
+          | (ref,p) <- subjectProposals]
     assertMsg (manualRoundRefusal milestone selector (length selected) candidates)
       (length selected == 1)
     let [(proposalCid,proposal,snapshot)] = selected
         voters = coreQuorum quorumSize state.core
         rights = presentedRights voters state.credentials
+    if milestone then do
+      approvals <- query @ApprovedGrantProposal opener
+      let originalUrl = "https://github.com/canton-foundation/canton-dev-fund/pull/"
+            <> show snapshot.originalProposal
+      assertMsg ("Milestone requires an actual pinned approval of its original proposal #"
+        <> show snapshot.originalProposal <> ".")
+        (any (\(_,a) -> a.opener == opener && a.proposal.url == originalUrl
+          && a.sourceSnapshot.originalProposal == snapshot.originalProposal
+          && validSnapshot a.sourceSnapshot && manualProposalPin a.sourceSnapshot
+          && a.proposal.contentVersion == a.sourceSnapshot.fingerprint
+          && a.members == electorate) approvals)
+    else pure ()
     assertMsg "Manual vote retains the five-primary electorate and actual selected credential holders."
       (Set.size proposal.members == 5 && length voters == quorumSize && length rights == quorumSize
         && all (\v -> Set.member v proposal.members) voters)
@@ -1432,6 +1494,17 @@ data ManualRoundInput = ManualRoundInput with
     runId : Text
     round : Text
   deriving (Eq, Show)
+
+proposalVoteFor : ManualRoundInput -> Script Text
+proposalVoteFor input = do
+  stepHeading 3 "EXISTING PROPOSAL MANUAL VOTE"
+  (_,state) <- findAnchorAtLeast input.runId 1
+  initialState 3 [state.opener, state.member]
+  sourceCatalogueEvidence state.opener
+  let selector = if input.round == "" then None else Some input.round
+  outcome <- manualExistingRoundFor input.runId 3 False selector
+  finalState 3 [state.opener, state.member] outcome
+  pure outcome
 
 milestoneVoteFor : ManualRoundInput -> Script Text
 milestoneVoteFor input = do

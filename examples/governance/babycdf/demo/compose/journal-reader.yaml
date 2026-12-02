@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+name: babycdf-live
+services:
+  journal-reader:
+    image: ${BABYCDF_JOURNAL_IMAGE:?existing Intake image ID required}
+    user: "65532:65532"
+    entrypoint: [sh]
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: "no"
+    volumes:
+      - type: volume
+        source: intake-journal
+        target: /journal
+        read_only: true
+        volume:
+          nocopy: true
+volumes:
+  intake-journal:
+    external: true
+    name: babycdf-live_intake-journal

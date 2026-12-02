@@ -21,6 +21,21 @@ def config(env, auth=False, llm=False):
         command += ['-f', str(compose.parent / 'llm-auth.yaml')]
     return json.loads(subprocess.check_output(
         command + ["config", "--format", "json"], text=True, env=env))
+reader = json.loads(subprocess.check_output(
+    ['docker', 'compose', '-f', str(compose.parent / 'journal-reader.yaml'), 'config', '--format', 'json'],
+    text=True, env=dict(environment, BABYCDF_JOURNAL_IMAGE='sha256:' + 'a' * 64)))
+service = reader['services']['journal-reader']
+assert set(reader['services']) == {'journal-reader'}
+assert service['image'] == 'sha256:' + 'a' * 64
+assert service['user'] == '65532:65532'
+assert service['network_mode'] == 'none' and service['read_only'] is True
+assert not service.get('depends_on') and not service.get('networks') and not service.get('build')
+assert service['entrypoint'] == ['sh']
+mount = service['volumes'][0]
+assert mount['target'] == '/journal' and mount['read_only'] is True
+assert mount['volume']['nocopy'] is True
+assert reader['volumes']['intake-journal']['external'] is True
+assert reader['volumes']['intake-journal']['name'] == 'babycdf-live_intake-journal'
 model = config(environment)
 budget_model = config(dict(environment, BABYCDF_LLM_MAX_ASSESSMENTS='6'))
 for agent in ('reviewer',):
