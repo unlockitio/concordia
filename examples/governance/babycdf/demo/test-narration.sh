@@ -177,8 +177,11 @@ REPO_REL="examples/governance/babycdf/demo/daml/Cap/Examples/BabyCdf/Live.daml"
 # refusals, and the no-mint/no-payment caveats. The anchor requirement moved
 # from an exact step 4 (which no step ever set, so step 5 could not run) to
 # "step 2 or later and not yet 5", which is the real run state.
-SPEC_VERSION='v27-cast-time-rights-atomic-primary-ballots'
-SPEC_DIGEST='db38a0e6bc2979ad8f9ba435590a62fadab051c392be68931965672dca0e87e1'
+# v28 adds dedicated Resolver/Executor user creation and exact opener-only rights
+# readback, plus their LiveState fields. The normalized delta contains no vote,
+# resolve, execute or coupon behavior changes. Private complete Daml tests pass.
+SPEC_VERSION='v28-separate-resolver-executor-identities'
+SPEC_DIGEST='de9e0bf5deffec3997d0af3105bc6ffaaed62d8cf2fb64989af32845e9fd6245'
 
 for required in "$LIVE" "$SELECTOR" "$RULE"; do
   if [ ! -f "$required" ]; then
@@ -188,7 +191,7 @@ for required in "$LIVE" "$SELECTOR" "$RULE"; do
 done
 
 WORK=$(mktemp -d)
-trap 'rm -rf "$WORK"' EXIT HUP INT TERM
+trap 'rm -f -- "$WORK/guard.py" "$WORK/baseline.daml" "$WORK/logic-current.txt" "$WORK/logic-baseline.txt"; rmdir "$WORK"' EXIT HUP INT TERM
 
 BASELINE=""
 if [ -n "$BASE_REV" ] && git -C "$HERE" rev-parse --git-dir >/dev/null 2>&1; then

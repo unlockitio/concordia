@@ -2,8 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 set -eu
 fail() { echo "BLOCKED: $*" >&2; exit 2; }
-if [ "${1:-}" = intake ]; then READBACK_FILE=${READBACK_FILE:-/state/readback-intake};
-else READBACK_FILE=${READBACK_FILE:-/state/readback}; fi
+case "${1:-}" in
+  intake) READBACK_FILE=${READBACK_FILE:-/state/readback-intake} ;;
+  resolver|resolver-health) READBACK_FILE=${READBACK_FILE:-/state/readback-resolver} ;;
+  executor|executor-health) READBACK_FILE=${READBACK_FILE:-/state/readback-executor} ;;
+  *) READBACK_FILE=${READBACK_FILE:-/state/readback} ;;
+esac
 if [ ! -r "$READBACK_FILE" ]; then fail 'readback unavailable'; fi
 # Validate under LC_ALL=C with explicit ASCII whitelists. A bracket RANGE such
 # as [0-9a-f] is matched by collation order, not ASCII order, so on macOS
@@ -51,6 +55,18 @@ if [ "${AGENT_EVIDENCE_MODE:-}" = offline ]; then
 fi
 # Shared Canton namespace uses internal port 6865, not host readback port.
 case "${1:-}" in
+  resolver|executor|resolver-health|executor-health)
+    role=${1%-health}
+    case "$user" in *-"$role") ;; *) fail "dedicated $role user required" ;; esac
+    JOURNAL=${SERVICE_JOURNAL:-/journal}
+    [ -d "$JOURNAL" ] && [ ! -L "$JOURNAL" ] && [ -w "$JOURNAL" ] || fail 'existing writable service journal required'
+    if [ "$role" = resolver ]; then
+      exec java -cp '/app/classes:/app/lib/*' org.concordia.babycdf.Resolver "${1##*-}" 6865 "$party" "$package" "$governor" "$user" "$JOURNAL" "${SERVICE_POLL_ATTEMPTS:-86400}" "${SERVICE_POLL_MILLIS:-1000}"
+    fi
+    META=${EXECUTABLE_PACKAGE_FILE:-/state/executable-package}
+    [ -r "$META" ] && [ ! -L "$META" ] || fail 'Executable package metadata unavailable'
+    executable_package=$(LC_ALL=C awk 'NR != 1 || $0 !~ /^[0123456789abcdef]+$/ || length($0) != 64 {bad=1} END {if(bad || NR != 1) exit 1; print $0}' "$META") || fail 'invalid Executable package metadata'
+    exec java -cp '/app/classes:/app/lib/*' org.concordia.babycdf.Executor "${1##*-}" 6865 "$party" "$package" "$governor" "$user" "$JOURNAL" "$executable_package" "${SERVICE_POLL_ATTEMPTS:-86400}" "${SERVICE_POLL_MILLIS:-1000}" ;;
   intake)
     META=${INTAKE_PACKAGE_FILE:-/state/intake-demo-package}
     [ -r "$META" ] && [ ! -L "$META" ] || fail 'Intake demo package metadata unavailable'

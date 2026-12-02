@@ -46,6 +46,56 @@ services:
     security_opt: [no-new-privileges:true]
     tmpfs: [/tmp]
     restart: "no"
+  resolver:
+    profiles: [agents]
+    build:
+      context: ../..
+      dockerfile: java/Dockerfile
+    command: [resolver]
+    network_mode: "service:canton"
+    volumes:
+      - ./state:/state:ro
+      - resolver-journal:/journal
+    environment:
+      SERVICE_POLL_ATTEMPTS: ${SERVICE_POLL_ATTEMPTS:-86400}
+      SERVICE_POLL_MILLIS: ${SERVICE_POLL_MILLIS:-1000}
+      JAVA_TOOL_OPTIONS: "-Xmx256m"
+    healthcheck:
+      test: [CMD, sh, /app/entrypoint.sh, resolver-health]
+      interval: 10s
+      timeout: 20s
+      retries: 3
+    mem_limit: 512m
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: [/tmp]
+    restart: "no"
+  executor:
+    profiles: [agents]
+    build:
+      context: ../..
+      dockerfile: java/Dockerfile
+    command: [executor]
+    network_mode: "service:canton"
+    volumes:
+      - ./state:/state:ro
+      - executor-journal:/journal
+    environment:
+      SERVICE_POLL_ATTEMPTS: ${SERVICE_POLL_ATTEMPTS:-86400}
+      SERVICE_POLL_MILLIS: ${SERVICE_POLL_MILLIS:-1000}
+      JAVA_TOOL_OPTIONS: "-Xmx256m"
+    healthcheck:
+      test: [CMD, sh, /app/entrypoint.sh, executor-health]
+      interval: 10s
+      timeout: 20s
+      retries: 3
+    mem_limit: 512m
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: [/tmp]
+    restart: "no"
   reviewer:
     profiles: [agents]
     build:
@@ -74,5 +124,7 @@ services:
     restart: "no"
 volumes:
   intake-journal:
+  resolver-journal:
+  executor-journal:
 networks:
   canton:

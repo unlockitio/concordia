@@ -14,6 +14,15 @@ bootstrapIdentities = do
   intakeRights <- listUserRights intake
   assert (readerRights == [CanReadAs state.opener])
   assert (intakeRights == [CanActAs state.opener])
+  resolver <- validateUserId state.resolverUserName
+  executor <- validateUserId state.executorUserName
+  resolverRights <- listUserRights resolver
+  executorRights <- listUserRights executor
+  assert (resolverRights == [CanActAs state.opener])
+  assert (executorRights == [CanActAs state.opener])
+  assert (state.resolverUserName /= state.executorUserName)
+  assert (state.resolverUserName /= state.intakeUserName)
+  assert (state.executorUserName /= state.intakeUserName)
   assert (state.userName /= state.intakeUserName)
   assert (state.member /= state.opener)
   Some _ <- queryContractId state.opener state.rule

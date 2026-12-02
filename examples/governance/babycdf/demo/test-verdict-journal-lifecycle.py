@@ -14,7 +14,7 @@ class JournalLifecycleTest(unittest.TestCase):
     def test_reader_configuration_is_isolated(self):
         config = (HERE / 'compose/journal-reader.yaml').read_text()
         for required in ('user: "65532:65532"', 'network_mode: none', 'read_only: true',
-                         'external: true', 'name: babycdf-live_intake-journal', 'nocopy: true',
+                         'external: true', 'babycdf-live_intake-journal}', 'nocopy: true',
                          'entrypoint: [sh]', 'cap_drop: [ALL]', '${BABYCDF_JOURNAL_IMAGE:'):
             self.assertIn(required, config)
         for forbidden in ('depends_on:', 'service:canton', 'build:', 'networks:', '/app/entrypoint'):

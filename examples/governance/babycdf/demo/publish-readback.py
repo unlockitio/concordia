@@ -33,6 +33,12 @@ def publish(state_dir, port, package, demo_package=None):
     if state["intakeUserName"] == state["userName"]:
         raise ValueError("Intake requires a separate user")
     publications = [("readback", fields), ("readback-intake", intake_fields)]
+    for role in ('resolver', 'executor'):
+        name = state.get(role + 'UserName')
+        rights = state.get(role + 'VerifiedRights')
+        if name != state['userName'] + '-' + role or rights != [{'tag': 'CanActAs', 'value': state['opener']}]:
+            raise ValueError(f'missing exact verified {role} identity and opener rights')
+        publications.append(('readback-' + role, fields[:-1] + [name]))
     if demo_package is not None:
         demo_inspected = json.loads(Path(demo_package).read_text())
         demo_id = demo_inspected.get("main_package_id") if isinstance(demo_inspected, dict) else None

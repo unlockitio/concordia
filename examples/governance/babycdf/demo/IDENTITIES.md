@@ -1,6 +1,6 @@
 # Demo identity provisioning
 
-Bootstrap provisions two distinct participant-local users and checks the complete
+Bootstrap provisions four distinct participant-local users and checks the complete
 rights returned by `listUserRights`, including cardinality:
 
 - The configured reader user (normally `babycdf-agent`) has exactly
@@ -9,10 +9,16 @@ rights returned by `listUserRights`, including cardinality:
 - `<reader-user>-intake` has exactly `[CanActAs opener]`, with opener as primary
   party. CanActAs includes reads, so no redundant explicit CanReadAs is granted.
 
-`readback` and `readback-intake` each retain five fields: ledger port, opener
-party, deployed implementation package ID, governor contract ID, user ID.
-The Intake file is provisioning plumbing only: no Intake ledger adapter, main,
-step trigger or submission is implemented by this slice.
+- `<reader-user>-resolver` and `<reader-user>-executor` each have exactly
+  `[CanActAs opener]`, with opener as primary party. Neither receives member
+  rights or redundant opener CanReadAs. Each has its own persistent journal.
+
+`readback`, `readback-intake`, `readback-resolver` and `readback-executor` each
+retain five fields: ledger port, opener party, deployed implementation package ID,
+governor contract ID, user ID. Publication requires exact verified service rights.
+`executable-package` separately pins the Executable interface package.
+Resolver and Executor use independent Java entrypoints and containers; their
+health modes read only and cannot submit. No GitHub or LLM secrets are mounted.
 
 Reviewer and the demo Advisory entrypoint use the opener party filter for
 StateService reads of EffectiveRule and AgendaProposal. Opener signs both

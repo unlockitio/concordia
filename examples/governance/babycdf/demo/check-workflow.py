@@ -47,7 +47,7 @@ for name in ('staleRuleChange', 'credentialRefusalsWith', 'noQuorumWith', 'doubl
     opt = body(name)
     if re.search(r'\badvance\b|archiveCmd.*anchor|createCmd DemoAnchor', opt):
         errors.append(name + ': optional round must not advance main anchor')
-if 'run_step 2' not in all_block.group(0) or 'exit $?' not in all_block.group(0):
+if 'run_manual_step 2' not in all_block.group(0) or 'exit $?' not in all_block.group(0):
     errors.append('integrated all must stop after Architecture step 2')
 if 'manualExistingRound runId 3 False' not in body('proposalVote'):
     errors.append('proposalVote: must dispatch the existing-round manual vote')

@@ -20,4 +20,4 @@ services:
 volumes:
   intake-journal:
     external: true
-    name: babycdf-live_intake-journal
+    name: ${BABYCDF_JOURNAL_VOLUME:-babycdf-live_intake-journal}

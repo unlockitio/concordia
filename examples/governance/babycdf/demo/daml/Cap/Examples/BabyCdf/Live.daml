@@ -61,6 +61,10 @@ data LiveState = LiveState with
   verifiedRights : [UserRight]
   intakeUserName : Text
   intakeVerifiedRights : [UserRight]
+  resolverUserName : Text
+  resolverVerifiedRights : [UserRight]
+  executorUserName : Text
+  executorVerifiedRights : [UserRight]
   registry : ContractId RuleRegistry
   rule : ContractId EffectiveRule
   credentials : [(Party, RightRef)]
@@ -197,7 +201,17 @@ bootstrapWithValidity validitySeconds input = do
   createUser (User intakeUserId (Some contract.opener)) intakeRequired
   intakeActual <- listUserRights intakeUserId
   assert (length intakeActual == length intakeRequired && all (`elem` intakeActual) intakeRequired)
-  evidenceLine 1 "[SETUP-SUMMARY] ACCESS: Reviewer user: CanReadAs opener; Intake user: CanActAs opener; members retain their own cast authority (unauthenticated sandbox)."
+  let resolverUserName = input.userName <> "-resolver"
+  resolverUserId <- validateUserId resolverUserName
+  createUser (User resolverUserId (Some contract.opener)) intakeRequired
+  resolverActual <- listUserRights resolverUserId
+  assert (length resolverActual == length intakeRequired && all (`elem` resolverActual) intakeRequired)
+  let executorUserName = input.userName <> "-executor"
+  executorUserId <- validateUserId executorUserName
+  createUser (User executorUserId (Some contract.opener)) intakeRequired
+  executorActual <- listUserRights executorUserId
+  assert (length executorActual == length intakeRequired && all (`elem` executorActual) intakeRequired)
+  evidenceLine 1 "[SETUP-SUMMARY] ACCESS: Reviewer user: CanReadAs opener; Intake, Resolver and Executor users: CanActAs opener; members retain their own cast authority (unauthenticated sandbox)."
   outcomeLine 1 "Provisioned opener-only reader and separate Intake user; Intake submission is not implemented here."
   let state = LiveState with
         member; opener = contract.opener; governor
@@ -205,6 +219,10 @@ bootstrapWithValidity validitySeconds input = do
         verifiedRights = actual
         intakeUserName
         intakeVerifiedRights = intakeActual
+        resolverUserName
+        resolverVerifiedRights = resolverActual
+        executorUserName
+        executorVerifiedRights = executorActual
         registry; rule; credentials; core
         windowSeconds = input.windowSeconds
         step = 1

@@ -7,8 +7,24 @@ legacy ambient GITHUB_TOKEN is ignored. The same Intake validator is reused.
 
 **Status of this revision: OFFLINE VALIDATED, LIVE ACCEPTANCE PENDING.**
 
-Current runtime: two Java processes (Intake and Reviewer). Intake has CanActAs opener and submits one
-OpenAgenda bridge per step 3/4; Reviewer have CanReadAs opener only.
+Current runtime: four separate Java processes, Intake, Reviewer, Resolver and Executor, alongside Canton.
+Reviewer retains CanReadAs opener only. Intake, Resolver and Executor each have a dedicated
+CanActAs opener user and separate persistent journal. Resolver never casts or executes;
+Executor never resolves, casts or allocates coupons. Both discover source-backed Grant/Milestone
+work only, excluding Architecture. Resolver waits for three primary YES votes or the deadline;
+closed nonapproval retains the actual DecidedNo, Undecided or Lapsed result. BlockedPin can
+resolve but returns no executable approval. Executor checks ResolveAgenda history and executes
+only a returned pinned executable. Missing or pruned history blocks proof, never authorizes replay.
+
+Manual steps 2/3/4 stop and confirm Resolver and Executor before mutation. Only services that
+were running are resumed after successful completion; failed or uncertain steps leave them
+stopped with journals intact. `down` stops and confirms all three writers before checking their
+separate journals and deleting volumes. Unresolved resolve/execute intents preserve the network.
+Health checks query configuration and ledger state only, never submit.
+
+Migration requires fresh protocol DARs and rebuilt Java images. Active rounds from the old
+protocol are not compatible; do not silently reuse them or destroy journals. This remains an
+opener-trusted sandbox: the existing issuer-forgery limitation is not solved by these services.
 The unauthenticated sandbox API is not an enforced security boundary. `all` runs
 only Architecture step 2; steps 3, 4 and 5 are explicit operator commands, and
 optional rounds 1–5 remain separate. Intake defaults to bounded

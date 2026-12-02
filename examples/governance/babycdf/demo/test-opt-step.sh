@@ -176,7 +176,7 @@ fi
 # unreachable dead code after `run_step 2; exit $?` and advertised an
 # aggregate journey the automatic-vote policy forbids.
 ALL_BLOCK=$(awk '/^  all\)/,/^    ;;/' "$HERE/run-demo.sh")
-if printf '%s' "$ALL_BLOCK" | grep -q 'run_step 2' \
+if printf '%s' "$ALL_BLOCK" | grep -q 'run_manual_step 2' \
    && printf '%s' "$ALL_BLOCK" | grep -q 'exit \$?'; then
   ok 'all runs step 2 and stops there'
 else no 'all runs step 2 and stops there'; fi

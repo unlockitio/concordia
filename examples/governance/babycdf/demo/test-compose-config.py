@@ -53,7 +53,7 @@ ports=model['services']['canton']['ports']
 assert {(p['target'],str(p['published']),p['host_ip']) for p in ports} == {(6865,'41000','127.0.0.1'),(7575,'41001','127.0.0.1')}
 http_override=config(dict(environment,LEDGER_HTTP_PORT='42001'))
 assert any(p['target']==7575 and str(p['published'])=='42001' and p['host_ip']=='127.0.0.1' for p in http_override['services']['canton']['ports'])
-assert set(model["services"]) == {"canton", "reviewer", "intake"}
+assert set(model["services"]) == {"canton", "reviewer", "intake", "resolver", "executor"}
 assert set(model["networks"]) == {"canton"}, model["networks"]
 assert model["networks"]["canton"]["name"] == "babycdf-live_canton"
 assert set(model["services"]["canton"]["networks"]) == {"canton"}
@@ -65,7 +65,7 @@ for name, service in model["services"].items():
         assert "credential" not in network
         for alias in (attachment or {}).get("aliases", []):
             assert "credential" not in alias, alias
-for agent in ("reviewer", "intake"):
+for agent in ("reviewer", "intake", "resolver", "executor"):
     assert model["services"][agent]["network_mode"] == "service:canton"
 assert model['services']['intake']['environment']['INTAKE_DISCOVERY_MODE'] == 'live'
 assert model['services']['intake']['environment']['INTAKE_SOURCE_INTERVAL_MILLIS'] == '30000'
@@ -75,7 +75,7 @@ fixture = config(fixture_environment)
 assert fixture['services']['intake']['environment']['INTAKE_DISCOVERY_MODE'] == 'fixture'
 assert fixture['services']['intake']['environment']['INTAKE_SOURCE_INTERVAL_MILLIS'] == '60000'
 assert fixture['services']['intake']['environment']['INTAKE_VOTING_WINDOW'] == '2h'
-for agent in ('reviewer', 'intake'):
+for agent in ('reviewer', 'intake', 'resolver', 'executor'):
     service = model['services'][agent]
     assert service['read_only'] is True
     assert service['restart'] == 'no'
@@ -113,12 +113,22 @@ with tempfile.TemporaryDirectory() as tmp:
     assert llm_model['secrets']['llm_api_key']['file'] == str(synthetic)
     combined = config(dict(environment, INTAKE_GITHUB_TOKEN_FILE=str(synthetic), LLM_API_KEY_FILE=str(synthetic), BABYCDF_LLM_ENABLED='1'), auth=True, llm=True)
     for variant in (model, fixture, budget_model, mode_model, authenticated, llm_model, combined):
-        assert set(variant['services']) == {'canton','intake','reviewer'}
-print("Compose config names, Intake-only and LLM agent-only file secrets passed")
+        assert set(variant['services']) == {'canton','intake','reviewer','resolver','executor'}
+for role in ('resolver', 'executor'):
+    service = model['services'][role]
+    assert service['command'] == [role]
+    assert service['healthcheck']['test'] == ['CMD', 'sh', '/app/entrypoint.sh', role + '-health']
+    journal = [v for v in service['volumes'] if v['target'] == '/journal']
+    assert len(journal) == 1 and model['volumes'][journal[0]['source']]['name'] == 'babycdf-live_' + role + '-journal'
+    for variant in (model, authenticated, llm_model, combined):
+        configured = variant['services'][role]
+        assert not configured.get('secrets')
+        assert not any(key.startswith(('LLM_', 'BABYCDF_LLM', 'INTAKE_GITHUB')) for key in configured.get('environment', {}))
+print("Compose five-service wiring, separate journals and secret isolation passed")
 
 # Integrated startup has exactly the existing two processes; source rounds add no voter.
 entrypoint=(Path(__file__).resolve().parent/'compose/agents/entrypoint.sh').read_text()
 assert 'Intake --integrated-demo' in entrypoint
 assert "EVIDENCE_FLAGS='--integrated-agenda'" in entrypoint
 assert 'Intake --offline-fixture' not in entrypoint
-assert set(model['services']) == {'canton','intake','reviewer'}
+assert set(model['services']) == {'canton','intake','reviewer','resolver','executor'}

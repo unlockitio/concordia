@@ -1,5 +1,27 @@
 # Java Intake: steps 3/4, packaging and inventory narration; live acceptance pending
 
+## Separate resolution and execution services
+
+Intake keeps its existing opening and delegated-cast actions. Resolver and Executor
+run independently in separate containers, with dedicated opener users and journal
+volumes. Credential validity is checked at cast time by the protocol; Resolver does
+not require still-live voting rights at resolution. It counts exactly five distinct
+primary ballots and resolves at three YES votes or after closesAt, without early
+rejection. A BlockedPin decision creates no executable approval.
+
+Executor independently discovers active source-backed affirmative executions and
+checks the actual ResolveAgenda result and creation history before executing the
+returned CID. It never allocates a coupon. Both services persist exact command
+intent before RPC and refuse to retransmit an existing intent, including after the
+deduplication window. Missing contracts alone are not success evidence. Missing or
+pruned exercise history stays blocked. Process restarts preserve separate journals.
+
+Manual steps 2/3/4 quiesce both services and confirm termination before mutation;
+only previously running services resume after successful completion. Uncertain
+manual submissions leave them stopped for reconciliation. Shutdown checks all
+writer journals before volume deletion. No live acceptance is claimed. Rebuild
+DARs and images for migration; active old-protocol rounds are incompatible.
+
 ## Discovery inventory (advisory client report, not ledger evidence)
 
 Compose and Java default to `INTAKE_DISCOVERY_MODE=live`: token-authenticated read-only

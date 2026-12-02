@@ -157,6 +157,41 @@ agent_log_summary() {
   )
 }
 
+run_manual_step() {
+  case "${1:-}" in 2|3|4) ;; *) run_step "$@"; return $? ;; esac
+  resume_writers=''
+  for writer in resolver executor; do
+    writer_state=$(compose ps --all --format json "$writer") || return 2
+    state=$(printf '%s\n' "$writer_state" | python3 -c 'import json,sys; raw=sys.stdin.read().strip(); rows=[] if not raw else json.loads(raw) if raw.startswith("[") else [json.loads(line) for line in raw.splitlines()]; states={r.get("State") for r in rows}; print("running" if states=={"running"} else "stopped" if states and states<={"exited","dead"} else "unknown")') || return 2
+    case "$state" in
+      running) resume_writers="$resume_writers $writer" ;;
+      stopped) ;;
+      *) echo "Refused manual step: $writer state uncertain; no submission." >&2; return 2 ;;
+    esac
+  done
+  if ! compose stop resolver executor < /dev/null; then
+    echo 'Refused manual step: service stop failed; no submission or automatic resume.' >&2
+    return 2
+  fi
+  for writer in resolver executor; do
+    writer_state=$(compose ps --all --format json "$writer") || return 2
+    if ! printf '%s\n' "$writer_state" | python3 -c 'import json,sys; raw=sys.stdin.read().strip(); rows=[] if not raw else json.loads(raw) if raw.startswith("[") else [json.loads(line) for line in raw.splitlines()]; sys.exit(0 if rows and all(r.get("State") in ("exited","dead") for r in rows) else 2)'; then
+      echo "Refused manual step: $writer termination unconfirmed; no submission or resume." >&2
+      return 2
+    fi
+  done
+  (set -e; run_step "$@") &
+  manual_child=$!
+  status=0
+  wait "$manual_child" || status=$?
+  if [ "$status" -eq 0 ]; then
+    for writer in $resume_writers; do compose start "$writer" < /dev/null || return 2; done
+  else
+    echo 'Manual step did not complete successfully; Resolver and Executor remain stopped with journals intact. Reconcile before deliberate restart.' >&2
+    return "$status"
+  fi
+}
+
 run_step() {
   # Retired entry points refuse before anything is prepared or submitted, so a
   # retired step cannot create a build root, a marker or a log.
@@ -680,10 +715,12 @@ case "${1:-help}" in
       echo 'Already running: down first before a second up (dedicated user creation is not idempotent).' >&2
       exit 2
     fi
-    if docker volume inspect babycdf-live_intake-journal >/dev/null 2>&1; then
-      echo 'Existing Intake journal volume: run dedicated demo down first; never delete individual markers.' >&2
-      exit 2
-    fi
+    for writer in intake resolver executor; do
+      if docker volume inspect "babycdf-live_${writer}-journal" >/dev/null 2>&1; then
+        echo "Existing $writer journal volume: run dedicated demo down first; never delete individual markers." >&2
+        exit 2
+      fi
+    done
     rm -f -- "$HERE/compose/state/readback" "$STATE/readback-intake" "$STATE/intake-demo-package" "$STATE/impl-package.json" "$HERE/compose/state/bootstrap.json" "$STATE/step-2.json" "$STATE/step-3.json" "$STATE/step-4.json" "$STATE/step-5.json" "$STATE/step-6.json" "$STATE/step-2.attempted" "$STATE/step-3.attempted" "$STATE/step-4.attempted" "$STATE/step-5.attempted" "$STATE/step-6.attempted" "$STATE/demo-dar.json" "$STATE/demo-inspect.json" "$STATE/run-id.json" "$STATE/bootstrap-input.json" "$STATE/opt-step-1.json" "$STATE/opt-step-1.attempted" "$STATE/opt-step-2.json" "$STATE/opt-step-2.attempted" "$STATE/opt-step-3.json" "$STATE/opt-step-3.attempted" "$STATE/opt-step-4.json" "$STATE/opt-step-4.attempted" "$STATE/opt-step-5.json" "$STATE/opt-step-5.attempted"
     # Interrupted steps can leave their atomic temp file behind; these are exact
     # fixed-prefix demo paths, never a recursive delete.
@@ -766,7 +803,10 @@ if intake_user != user_name + '-intake':
 opener=bootstrap.get('opener')
 if not isinstance(opener,str) or not opener or any(c.isspace() for c in opener):
     raise SystemExit('Invalid bootstrap.json: opener must be a nonblank party ID')
-for field,tag in (('verifiedRights','CanReadAs'),('intakeVerifiedRights','CanActAs')):
+for role in ('resolver', 'executor'):
+    if bootstrap.get(role + 'UserName') != user_name + '-' + role:
+        raise SystemExit(f'Invalid bootstrap.json: dedicated {role} user required')
+for field,tag in (('verifiedRights','CanReadAs'),('intakeVerifiedRights','CanActAs'),('resolverVerifiedRights','CanActAs'),('executorVerifiedRights','CanActAs')):
     if bootstrap.get(field) != [{'tag':tag,'value':opener}]:
         raise SystemExit(f'Invalid bootstrap.json: {field} must contain exactly {tag} opener')
 (s/'run-id.json').write_text(json.dumps(user_name))
@@ -776,10 +816,48 @@ PY
     }
     up_stage impl-inspection 'Checking implementation package' up_inspect_impl
     up_stage readback-publication 'Publishing verified reader and Intake metadata' python3 "$HERE/publish-readback.py" "$STATE" "$LEDGER_PORT" "$STATE/impl-package.json" "$STATE/demo-inspect.json"
-    up_stage agents 'Starting Intake opener and merged read-only Reviewer' compose up -d --build --wait --wait-timeout 60 intake reviewer
+    up_inspect_executable() {
+      dpm inspect-dar "$HERE/../../../../cap-governance/interfaces/executable/.daml/dist/cap-governance-executable-v1-0.1.0.dar" --json > "$STATE/executable-inspect.json"
+    }
+    up_stage executable-inspection 'Publishing Executable interface package' up_inspect_executable
+    python3 - "$STATE" <<'PY'
+import json,re,sys
+from pathlib import Path
+state=Path(sys.argv[1])
+package=json.loads((state/'executable-inspect.json').read_text()).get('main_package_id')
+if not isinstance(package,str) or not re.fullmatch('[0-9a-f]{64}',package):
+    raise SystemExit('Invalid deployed Executable package')
+(state/'executable-package').write_text(package+'\n')
+PY
+    up_stage agents 'Starting Intake, Reviewer, Resolver and Executor' compose up -d --build --wait --wait-timeout 60 intake reviewer resolver executor
     ;;
   logs) compose logs -f --timestamps ;;
   down)
+    # Stop every writer before inspecting any journal or deleting project volumes.
+    if ! compose stop intake resolver executor < /dev/null; then
+      echo 'Refused down: writer stop failed; all journals retained.' >&2
+      exit 2
+    fi
+    for writer in intake resolver executor; do
+      writer_state=$(compose ps --all --format json "$writer") || exit 2
+      if ! printf '%s\n' "$writer_state" | python3 -c 'import json,sys; raw=sys.stdin.read().strip(); rows=[] if not raw else json.loads(raw) if raw.startswith("[") else [json.loads(line) for line in raw.splitlines()]; sys.exit(0 if rows and all(row.get("State") in ("exited","dead") for row in rows) else 2)'; then
+        echo "Refused down: $writer termination unconfirmed; all journals retained." >&2
+        exit 2
+      fi
+    done
+    for writer in resolver executor; do
+      BABYCDF_JOURNAL_VOLUME="babycdf-live_${writer}-journal"
+      docker volume inspect "$BABYCDF_JOURNAL_VOLUME" >/dev/null 2>&1 || exit 2
+      BABYCDF_JOURNAL_IMAGE=$(compose images -q "$writer") || exit 2
+      case "$BABYCDF_JOURNAL_IMAGE" in ''|*[!0-9a-f:]*) exit 2 ;; esac
+      export BABYCDF_JOURNAL_IMAGE BABYCDF_JOURNAL_VOLUME
+      journal_check=$(cat "$HERE/compose/check-journal.sh") || exit 2
+      if ! docker compose -p babycdf-live -f "$HERE/compose/journal-reader.yaml" run --rm --no-deps --pull never -T journal-reader -c "$journal_check" < /dev/null; then
+        echo "Refused down: unresolved or unreadable $writer journal; all volumes retained." >&2
+        exit 2
+      fi
+    done
+    unset BABYCDF_JOURNAL_VOLUME
     # Dedicated Compose project volume only; never discard uncertain delegated casts.
     if docker volume inspect babycdf-live_intake-journal >/dev/null 2>&1; then
       journal_check=$(cat "$HERE/compose/check-journal.sh") || exit 2
@@ -815,7 +893,7 @@ PY
     rmdir "$STATE/step-4.lock" 2>/dev/null || :
     rmdir "$STATE/step-5.lock" 2>/dev/null || :
     ;;
-  step) run_step "${2:-}" "${3:-}" ;;
+  step) run_manual_step "${2:-}" "${3:-}" ;;
   opt-step) run_opt_step "${2:-}" ;;
   recover-step4-marker) recover_step4_marker ;;
   all)
@@ -835,7 +913,7 @@ PY
     if [ ! -f "$STATE/bootstrap.json" ]; then
       echo 'Refused all: no bootstrap.json; run up first.' >&2; exit 2
     fi
-    run_step 2
+    run_manual_step 2
     exit $?
     ;;
   help)

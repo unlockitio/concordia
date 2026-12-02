@@ -1,5 +1,32 @@
 # Source runtime slice (candidate; not live accepted)
 
+## Resolver and Executor runtime
+
+Separate Java main classes and Compose containers consume the published primary-ballot
+protocol. Resolver discovers source Grant/Milestone proposals, validates their copied
+snapshot and exact five-primary ballot set, and resolves on three YES votes or closure.
+It neither casts nor executes. Executor discovers active affirmative pinned executions,
+requires ResolveAgenda exercise-result lineage and executes only the returned CID.
+It never resolves, casts or allocates coupons. Both act only as opener with no added
+readAs parties, provider requests or secret mounts.
+
+Each role has a stable operation identity and separate exclusive fsynced intent/receipt
+journal. Exact command bytes are durable before transmission. Existing intents never
+permit another RPC, even after deduplication expiry. Restart reconciliation scans
+persisted intents and actual exercise results, including consumed-contract history;
+contract disappearance is not proof. History reads use verbose ledger effects, 15-second
+RPC deadlines, 1000-offset continuation pages, and 10000-event/20MB retained bounds.
+A history gap or pruning blocks proof. ACS remains bounded at 10000 rows/20MB.
+These are explicit limits, not completeness claims for an arbitrary participant.
+
+Dedicated service users are provisioned and rights read back at bootstrap. Health
+entrypoints read only. Manual steps 2/3/4 stop and confirm both services, resume only
+previously running services after success, and preserve stopped state on uncertainty.
+Shutdown stops every writer before checking each journal and deleting volumes.
+Fresh DARs and rebuilt images are required; old active rounds are incompatible.
+The opener remains the trust anchor, including the existing issuer-forgery limitation.
+Live participant acceptance remains pending.
+
 ## S2 evidence enrichment (no S3 opener queue)
 
 R3: executable delivery requires combined complete issue/comments/events capture;

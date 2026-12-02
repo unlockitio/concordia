@@ -18,7 +18,14 @@ with tempfile.TemporaryDirectory() as directory:
     configured = json.loads((state / 'bootstrap-input.json').read_text())
     user = configured['input']['userName']
     output = dict(userName=user, intakeUserName=user + '-intake', opener='opener::synthetic', verifiedRights=[dict(tag='CanReadAs', value='opener::synthetic')], intakeVerifiedRights=[dict(tag='CanActAs', value='opener::synthetic')])
+    for role in ('resolver', 'executor'):
+        output[role+'UserName']=user+'-'+role
+        output[role+'VerifiedRights']=[dict(tag='CanActAs',value=output['opener'])]
     cases = [('producer-output', configured, output, True)]
+    for role in ('resolver','executor'):
+        for field,value in ((role+'UserName',user+'-intake'),(role+'VerifiedRights',[]),(role+'VerifiedRights',[dict(tag='CanReadAs',value=output['opener'])])):
+            changed=copy.deepcopy(output); changed[field]=value
+            cases.append((field+repr(value),configured,changed,False))
     for name, value in [('missing-input', {}), ('null-input', {'input': None}), ('old-flat', {'userName': user}), ('missing-user', {'input': {}}), ('blank-user', {'input': {'userName': ' '}}), ('nonstring-user', {'input': {'userName': 1}}), ('padded-user', {'input': {'userName': ' ' + user}})]:
         cases.append((name, value, output, False))
     for field, value in [('userName', 'wrong-user'), ('intakeUserName', user), ('intakeUserName', ''), ('verifiedRights', []), ('intakeVerifiedRights', None), ('verifiedRights', [{}])]:
@@ -44,6 +51,8 @@ with tempfile.TemporaryDirectory() as directory:
     spec.loader.exec_module(publisher)
     for index in range(20):
         response = dict(output, opener=f'opener{index}::synthetic', governor=f'governor{index}::synthetic', verifiedRights=[dict(tag='CanReadAs', value=f'opener{index}::synthetic')], intakeVerifiedRights=[dict(tag='CanActAs', value=f'opener{index}::synthetic')])
+        for role in ('resolver','executor'):
+            response[role+'VerifiedRights']=[dict(tag='CanActAs',value=response['opener'])]
         (state / 'bootstrap-input.json').write_text(json.dumps(configured))
         (state / 'bootstrap.json').write_text(json.dumps(response))
         subprocess.run([sys.executable, '-', str(state)], input=consumer, text=True, check=True)

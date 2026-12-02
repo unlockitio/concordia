@@ -27,6 +27,11 @@ class IntakePackaging(unittest.TestCase):
             (root/'bootstrap.json').write_text(json.dumps(dict(opener='opener',governor='gov',userName='babycdf-agent',verifiedRights=['read'],intakeUserName='babycdf-agent-intake',intakeVerifiedRights=['act'])))
             (root/'impl.json').write_text(json.dumps(dict(main_package_id='a'*64)))
             (root/'demo.json').write_text(json.dumps(dict(main_package_id='b'*64)))
+            bootstrap=json.loads((root/'bootstrap.json').read_text())
+            for role in ('resolver','executor'):
+                bootstrap[role+'UserName']=bootstrap['userName']+'-'+role
+                bootstrap[role+'VerifiedRights']=[dict(tag='CanActAs',value=bootstrap['opener'])]
+            (root/'bootstrap.json').write_text(json.dumps(bootstrap))
             publish.publish(root,'41000',root/'impl.json',root/'demo.json')
             self.assertEqual(5,len((root/'readback').read_text().split()))
             self.assertEqual('b'*64+'\n',(root/'intake-demo-package').read_text())
@@ -129,7 +134,7 @@ class IntakePackaging(unittest.TestCase):
             self.assertIn(required,compose)
         self.assertNotIn('LLM_API_KEY',compose)
         self.assertIn('compose down --volumes',runner)
-        self.assertLess(runner.index('docker volume inspect babycdf-live_intake-journal'),runner.index('up_stage canton'))
+        self.assertLess(runner.index('docker volume inspect "babycdf-live_${writer}-journal"'),runner.index('up_stage canton'))
         self.assertIn('"$STATE/readback-intake" "$STATE/intake-demo-package"',runner)
         self.assertNotIn('rm -rf',runner)
         dockerfile=(HERE/'../java/Dockerfile').read_text()

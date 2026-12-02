@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.concordia.babycdf;
+
+import java.io.IOException;
+import java.time.Instant;
+import java.util.List;
+
+public final class Resolver {
+    public record Candidate(String proposalCid, String governorCid, String opener,
+            int primaryYes, Instant closesAt, byte[] command) {
+        public Candidate {
+            command = command.clone();
+        }
+        @Override public byte[] command() { return command.clone(); }
+    }
+    public record Resolution(String verdict, List<String> executions, String exerciseProof) {
+        public Resolution { executions = List.copyOf(executions); }
+    }
+    public interface Transport {
+        List<Candidate> discover() throws IOException;
+        Instant now() throws IOException;
+        Resolution reconcile(Candidate candidate) throws IOException;
+        void submit(Candidate candidate) throws IOException;
+    }
+    private final Transport transport;
+    private final ServiceOperationJournal journal;
+
+    public Resolver(Transport transport, java.nio.file.Path journal) {
+        this.transport = java.util.Objects.requireNonNull(transport);
+        this.journal = new ServiceOperationJournal(journal);
+    }
+
+    public static void main(String[] args) throws Exception {
+        boolean health = args.length == 9 && args[0].equals("health");
+        if (args.length == 9) args = java.util.Arrays.copyOfRange(args, 1, args.length);
+        if (args.length != 8) throw new IllegalArgumentException("usage: Resolver PORT OPENER IMPL GOVERNOR USER JOURNAL ATTEMPTS INTERVAL_MILLIS");
+        int port = Integer.parseInt(args[0]);
+        if (!args[4].endsWith("-resolver")) throw new IllegalArgumentException("dedicated Resolver user required");
+        try (var rpc = new ServiceLedgerRpc(port, args[1], args[2])) {
+            var ledger = new ResolverLedger(rpc, args[1], args[2], args[3], args[4]);
+            if (health) { ledger.discover(); return; }
+            var service = new Resolver(ledger, java.nio.file.Path.of(args[5]));
+            ServiceLoop.run(Integer.parseInt(args[6]), Long.parseLong(args[7]), service::step);
+        }
+    }
+
+    static boolean ready(int primaryYes, Instant now, Instant closesAt) {
+        if (primaryYes < 0 || primaryYes > 5) throw new IllegalArgumentException("invalid primary YES count");
+        return primaryYes >= 3 || !now.isBefore(closesAt);
+    }
+
+    public Resolution resolve(Candidate candidate) throws IOException {
+        String id = ServiceOperationJournal.resolveIdentity(candidate.proposalCid(), candidate.governorCid(), candidate.opener());
+        var observed = transport.reconcile(candidate);
+        if (observed != null) return observed;
+        if (!ready(candidate.primaryYes(), transport.now(), candidate.closesAt())) return null;
+        if (!journal.recordIntent(id, candidate.command())) {
+            observed = transport.reconcile(candidate);
+            if (observed == null) throw new IOException("BLOCKED: existing resolve intent without exercise-result proof; no replay");
+            journal.recordReceipt(id, observed.exerciseProof());
+            return observed;
+        }
+        IOException submission = null;
+        try { transport.submit(candidate); }
+        catch (IOException uncertain) { submission = uncertain; }
+        observed = transport.reconcile(candidate);
+        if (observed == null) throw new IOException("BLOCKED: resolution lacks exercise-result proof; no replay", submission);
+        journal.recordReceipt(id, observed.exerciseProof());
+        return observed;
+    }
+
+    public int step() throws IOException {
+        for (byte[] intent : journal.intents("resolve")) {
+            var request = com.daml.ledger.api.v2.CommandServiceOuterClass.SubmitAndWaitRequest.parseFrom(intent);
+            var commands = request.getCommands();
+            if (commands.getCommandsCount() != 1 || !commands.getCommands(0).hasExercise() || commands.getActAsCount() != 1)
+                throw new IOException("BLOCKED: malformed persisted resolve command");
+            var exercise = commands.getCommands(0).getExercise();
+            if (!exercise.getChoice().equals("ResolveAgenda") || !exercise.getChoiceArgument().hasRecord())
+                throw new IOException("BLOCKED: unsupported persisted resolve command");
+            String proposal = ServiceLedgerValues.contract(exercise.getChoiceArgument().getRecord(), "proposalCid");
+            var pending = new Candidate(proposal, exercise.getContractId(), commands.getActAs(0), 0, Instant.MAX, intent);
+            var proof = transport.reconcile(pending);
+            if (proof == null) throw new IOException("BLOCKED: persisted resolve intent unresolved; no replay");
+            journal.recordReceipt(commands.getCommandId(), proof.exerciseProof());
+        }
+        var candidates = transport.discover();
+        if (candidates.size() > 10000) throw new IOException("BLOCKED: resolver candidate bound exceeded");
+        int resolved = 0;
+        for (var candidate : candidates) if (resolve(candidate) != null) resolved++;
+        return resolved;
+    }
+}

@@ -15,7 +15,9 @@ class ReadbackTest(unittest.TestCase):
             root = Path(directory)
             state = dict(member="member", opener="opener", governor="cid", userName="babycdf-agent",
                          verifiedRights=["right"], intakeUserName="babycdf-agent-intake",
-                         intakeVerifiedRights=["actAs opener"])
+                         intakeVerifiedRights=["actAs opener"],
+                         resolverUserName="babycdf-agent-resolver", resolverVerifiedRights=[dict(tag="CanActAs", value="opener")],
+                         executorUserName="babycdf-agent-executor", executorVerifiedRights=[dict(tag="CanActAs", value="opener")])
             (root / "bootstrap.json").write_text(json.dumps(state))
             (root / "pkg.json").write_text(json.dumps(dict(main_package_id="a" * 64)))
             module.publish(root, "41010", root / "pkg.json")
