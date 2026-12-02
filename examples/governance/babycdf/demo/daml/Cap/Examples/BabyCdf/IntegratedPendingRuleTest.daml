@@ -27,5 +27,5 @@ sourcePendingAcrossExistingStep2 = script do
  Some selected <- queryContractId state.opener advanced.rule
  selected.draft.version === 2
  ballots <- query @AgendaBallot state.opener
- assert (null [b | (_,b) <- ballots, b.roundId == before.roundId])
+ length [b | (_,b) <- ballots, b.roundId == before.roundId] === 5
  pure ()

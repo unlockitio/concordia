@@ -41,8 +41,9 @@ manualBallotPrevalidation milestone invalid = script do
   Some ballot <- queryContractId state.opener first
   if invalid == 0 then submit state.opener $ archiveCmd first
   else if invalid == 1 then do
-    _ <- submit state.opener $ exerciseCmd proposal InviteBallots
-    pure ()
+    repeated <- submit state.opener $ exerciseCmd proposal InviteBallots
+    assert (repeated == refs)
+    submit state.opener $ archiveCmd first
   else if invalid == 2 then do
     submit state.opener $ archiveCmd first
     _ <- submit state.opener $ createCmd (ballot with closesAt = addRelTime ballot.closesAt (seconds 1))

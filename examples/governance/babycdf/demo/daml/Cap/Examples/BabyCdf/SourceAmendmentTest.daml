@@ -31,7 +31,15 @@ crossPrAmendments = script do
      [(relation with repo = "wrong/repo"), (relation with originalNumber = number), (relation with originalRound = "missing"),
       (relation with manifestDigest = ""), (relation with amendingNumber = 999),
       (relation with originalPin = ProposalPin "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" [FilePin "wrong" "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"])]
-   _ <- submit opener $ exerciseCmd governor ProposeAmendment with proposer = opener; roundId = "amendment-" <> show number; agenda; baseVersion = 0; closesAt = addRelTime now (hours 1); source; relation; primaryRights
+   proposal <- submit opener $ exerciseCmd governor ProposeAmendment with proposer = opener; roundId = "amendment-" <> show number; agenda; baseVersion = 0; closesAt = addRelTime now (hours 1); source; relation; primaryRights
+   prepared <- query @AgendaBallot opener
+   length [() | (_, ballot) <- prepared, ballot.roundId == "amendment-" <> show number] === 5
+   ballots <- submit opener $ exerciseCmd proposal InviteBallots
+   recovered <- submit opener $ exerciseCmd proposal InviteBallots
+   recovered === ballots
+   submitMustFail opener $ exerciseCmd governor ProposeAmendment with proposer = opener; roundId = "amendment-" <> show number; agenda; baseVersion = 0; closesAt = addRelTime now (hours 1); source; relation; primaryRights
+   afterRetry <- query @AgendaBallot opener
+   length afterRetry === length prepared
    pure ()) [473,475]
  rounds <- query @SourceAmendmentRound opener
  length rounds === 2

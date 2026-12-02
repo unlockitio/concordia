@@ -72,5 +72,5 @@ manualIdentityRejectsWrongSubjectAndPin = script do
     source = Some (source with pin = BlockedPin "missing executable pin"); primaryRights = presentedRights state.core state.credentials
   manualRefuses (proposalVote runId)
   ballots <- query @AgendaBallot state.opener
-  assert (null [b | (_,b) <- ballots, b.roundId == proposal.roundId])
+  length [b | (_,b) <- ballots, b.roundId == proposal.roundId] === 5
   pure ()

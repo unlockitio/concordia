@@ -312,9 +312,8 @@ inviteBallotsFor step opener proposalRef = do
 --     turnout than the narration claims;
 --   * the full electorate's ballots are returned, cast and uncast alike,
 --     because ResolveAgenda requires records covering exactly the electorate;
---   * only the voters who were present are returned in the credential
---     projection, because ResolveAgenda requires exactly one presented
---     credential per participating voter.
+--   * each consuming cast validates its opening-bound credential; resolution
+--     counts the durable vote without fetching that credential again.
 --
 -- The uncast ballots are returned as they are. An AgendaBallot created by
 -- InviteBallots already carries vote = Absent, so an untouched ballot is a
@@ -345,9 +344,8 @@ castYesBy step opener voters ballots label = do
 
 -- | The credentials of exactly the members who took part.
 --
--- ResolveAgenda demands one presented credential per participating eligible
--- voter and no more, so presenting all seven in a three-voter round is itself
--- a refusal. The projection is derived from the voter list, never hard-coded.
+-- Opening requires all five primary references; this projection is derived
+-- from the requested member list, never from ballot ordering.
 presentedRights : [Party] -> [(Party, RightRef)] -> [(Party, RightRef)]
 presentedRights voters credentials = [(m, r) | (m, r) <- credentials, m `elem` voters]
 
@@ -777,16 +775,14 @@ ruleVoteWith closeWindow runId = do
   debug ("[TIMING] resolve " <> show resolving)
   phase 2 "RESOLUTION"
   business 2 "Window closed. Counting is a separate act from applying the result."
-  business 2 "All 7 ballots presented (exact electorate); credentials only for the 3 who voted."
-  let rights = presentedRights voters state.credentials
-      resolve label proposalRef votes = do
+  business 2 "All five primary ballots are counted; credential authority was checked at cast time."
+  let resolve label proposalRef votes = do
         outcome@(Resolution verdict executions) <- submit state.opener $ exerciseCmd state.governor ResolveAgenda with
-          proposalCid = proposalRef; ballotCids = votes; rights
+          proposalCid = proposalRef; ballotCids = votes
         action 2 (who state.opener <> " exercises AgendaGovernor.ResolveAgenda (" <> label <> ", "
-          <> show (length votes) <> " ballots, " <> show (length rights) <> " credentials)")
+          <> show (length votes) <> " durable ballots)")
           (show verdict <> "; " <> show (length executions) <> " execution(s)")
         pure outcome
-  assert (length rights == quorumSize)
   Resolution verdict [execution] <- resolve "rule-v2" proposal ballots
   assert (verdict == Count.Decided Yes)
   decision 2 ("APPROVED - " <> show quorumSize <> " YES, 0 NO, " <> show absentSize
@@ -941,9 +937,9 @@ staleRuleChange runId = do
       phase 0 "RESOLUTION"
       business 0 "The window has closed. The count runs exactly as it does in a main round."
       Resolution verdict executions <- submit state.opener $ exerciseCmd state.governor ResolveAgenda with
-        proposalCid = proposal; ballotCids = voted; rights
+        proposalCid = proposal; ballotCids = voted
       action 0 (who state.opener <> " exercises AgendaGovernor.ResolveAgenda ("
-        <> show (length voted) <> " ballots, " <> show (length rights) <> " credentials)")
+        <> show (length voted) <> " durable ballots)")
         (show verdict <> "; " <> show (length executions) <> " execution(s)")
       assert (verdict == Count.Decided Yes)
       decision 0 ("APPROVED - " <> show quorumSize <> " YES, 0 NO, " <> show absentSize
@@ -1054,7 +1050,9 @@ validateManualRoundBallots proposal ballots = do
     (length voters == Set.size proposal.members && Set.fromList voters == proposal.members)
   assertMsg "Existing ballots must match the selected opener, round, action and deadline exactly."
     (all (\(_,b) -> b.opener == proposal.opener && b.roundId == proposal.roundId
-      && b.actionCid == proposal.actionCid && b.closesAt == proposal.closesAt) ballots)
+      && b.actionCid == proposal.actionCid && b.closesAt == proposal.closesAt
+      && b.consortiumId == proposal.consortiumId
+      && Map.lookup b.voter proposal.primaryRights == Some b.right) ballots)
   pure ballots
 
 
@@ -1453,7 +1451,7 @@ manualExistingRoundFor runId step milestone selector = do
     decision 3 (if milestone then "" else (show quorumSize <> " primary YES votes satisfy the " <> show quorumSize <> "-of-" <> show (Set.size proposal.members) <> " approval threshold. Approval need not wait for the voting deadline; ABSENT ballots are not YES votes."))
     decision 4 (if not milestone then "" else (show quorumSize <> " primary YES votes satisfy the " <> show quorumSize <> "-of-" <> show (Set.size proposal.members) <> " approval threshold. Approval need not wait for the voting deadline; ABSENT ballots are not YES votes."))
     Resolution verdict executions <- submit opener $ exerciseCmd state.governor ResolveAgenda with
-      proposalCid; ballotCids = voted; rights
+      proposalCid; ballotCids = voted
     assertMsg "Existing round was not approved." (verdict == Count.Decided Yes)
     case (milestone, snapshot.pin, executions) of
       (True, BlockedPin _, []) -> do
@@ -1608,10 +1606,10 @@ couponTick = seconds 20
 -- resolved on the first attempt.
 resolveWhenClosed : Int -> Party -> ContractId AgendaGovernor
   -> ContractId AgendaProposal -> [ContractId AgendaBallot]
-  -> [(Party, RightRef)] -> Script Resolution
-resolveWhenClosed attempt opener governor proposalCid ballotCids rights = do
+  -> Script Resolution
+resolveWhenClosed attempt opener governor proposalCid ballotCids = do
   outcome <- trySubmit opener $ exerciseCmd governor ResolveAgenda with
-    proposalCid; ballotCids; rights
+    proposalCid; ballotCids
   case outcome of
     Right resolution -> pure resolution
     Left err
@@ -1621,7 +1619,7 @@ resolveWhenClosed attempt opener governor proposalCid ballotCids rights = do
       | otherwise -> do
           debug ("[TIMING] ledger time still inside the window, retrying: " <> show err)
           sleep (seconds 5)
-          resolveWhenClosed (attempt + 1) opener governor proposalCid ballotCids rights
+          resolveWhenClosed (attempt + 1) opener governor proposalCid ballotCids
 
 -- Read-only binding of the step-4 handoff to live ledger state.
 --
@@ -1857,21 +1855,20 @@ credentialRefusals = credentialRefusalsWith waitUntilClosed
 credentialRefusalsWith : (Time -> Script ()) -> Text -> Script Text
 credentialRefusalsWith closeWindow runId = do
   (_,state) <- findAnchorAtLeast runId 1
-  (blockedSource,blockedSubject) <- fixtureSource state.opener False
+  (source,blockedSubject) <- fixtureSource state.opener False
+  let blockedSource = source with pin = BlockedPin "credential-boundary fixture does not authorize execution"
   stepHeading 6 "OPTIONAL 2: CREDENTIAL BOUNDARIES"
   phase 6 "INDEPENDENT FIXTURE (BOOTSTRAP SUFFICIENT)"
-  business 6 "Wrong consortium reaches validation; foreign issuer hits lookup privacy."
-  business 6 "Lookup privacy is NOT proof of issuer-authority enforcement."
+  business 6 "Opening binds five primary rights to the trusted consortium; casts recheck those rights."
+  business 6 "Resolution counts validated ballots without fetching credentials again."
   debug "[OPTIONAL 2] independent credential fixture; no main anchor mutation"
   let witnesses = [state.opener, state.member]
       members = map fst state.credentials
       quorateVoters = coreQuorum quorumSize state.core
       shortVoters = coreQuorum belowQuorumSize state.core
   assert (length quorateVoters == quorumSize && length shortVoters == belowQuorumSize)
-  -- Case 1: two invalid credentials, both resolved against the same closed
-  -- proposal. ResolveAgenda is nonconsuming and only archives the proposal on
-  -- success, so a refused attempt leaves the round reusable for the next one.
-  debug "[STEP 6] case 1: invalid and foreign credentials presented at resolution"
+  -- Invalid opening references cannot become cast authority.
+  debug "[STEP 6] case 1: invalid and foreign credentials refused at opening"
   phase 6 "CASE 1: WRONG CREDENTIALS"
   business 6 "Somebody tries to get a vote counted with the wrong paperwork."
   business 6 "Two variants: a wrong-consortium credential, and a foreign issuer's."
@@ -1902,6 +1899,13 @@ credentialRefusalsWith closeWindow runId = do
   action 6 (who voter <> " exercises VotingRightInvitation.AcceptDirect on " <> cid wrongInvite
     <> " (consortium wrong-consortium)") ("DirectVotingRight " <> cid wrongRight)
   let closes1 = now0 `addRelTime` seconds state.windowSeconds
+      substitute right = [if m == voter then (m, right) else (m, r) | (m, r) <- presentedRights state.core state.credentials]
+      invalidOpening round right = exerciseCmd state.governor ProposeAgenda with
+        proposer = state.member; roundId = runId <> round
+        agenda = Grant blockedSubject; baseVersion = 0; source = Some blockedSource
+        closesAt = closes1; primaryRights = substitute right
+  submitMultiMustFail [state.member] [state.opener] $ invalidOpening ":wrong-consortium" (DirectRight wrongRight)
+  submitMultiMustFail [state.member] [state.opener, foreignCdf] $ invalidOpening ":foreign-issuer" (DirectRight foreignRight)
   p1 <- submit (actAs state.member <> readAs state.opener) $ exerciseCmd state.governor ProposeAgenda with
     proposer = state.member; roundId = runId <> ":blocked-foreign"
     agenda = Grant blockedSubject; baseVersion = 0; source = Some blockedSource; closesAt = closes1
@@ -1914,45 +1918,9 @@ credentialRefusalsWith closeWindow runId = do
   v1 <- castYesBy 6 state.opener quorateVoters b1 "grant round used for the bad-credential test"
   closeWindow closes1
   sleep (seconds 3)
-  let validRights = presentedRights quorateVoters state.credentials
-      substitute right = [if m == voter then (m, right) else (m, r) | (m, r) <- validRights]
-  -- Guard: if the window were still open, ResolveAgenda would refuse for that
-  -- reason alone and these two cases would prove nothing about credentials.
-  beforeCase1 <- getTime
-  assert (beforeCase1 >= closes1)
-  business 6 "Window confirmed closed first, so a refusal cannot just mean 'too early'."
-  expectedRefusal 6 ("Expected 1: a different consortium's credential substituted for "
-    <> name voter <> ". Membership of one group is not membership of another.")
-  r1a <- trySubmit state.opener $ exerciseCmd state.governor ResolveAgenda with
-    proposalCid = p1; ballotCids = v1; rights = substitute (DirectRight wrongRight)
-  case r1a of
-    Left err -> do
-      rejected 6 (who state.opener <> " exercises AgendaGovernor.ResolveAgenda (wrong-consortium credential for "
-        <> who voter <> ")") (show err)
-      -- Stable: the credential is fetched through HasCheckedFetch against a
-      -- RightKey carrying the consortium, so a mismatch is reported by name.
-      assert (isInfixOf "Contract group identifier mismatch" (show err))
-      debug "[STEP 6] BLOCKED as expected: wrong-consortium credential, mismatch asserted from the participant message"
-      expectedRefusal 6 "Actual: REJECTED by the credential check - group identifier mismatch (asserted)."
-    Right _ -> abort "wrong-consortium credential accepted"
-  hiddenRight <- queryContractId state.opener foreignRight
-  assert (hiddenRight == None)
-  expectedRefusal 6 "Expected 2: a foreign issuer's credential substituted instead; not visible to opener (queried)."
-  r1b <- trySubmit state.opener $ exerciseCmd state.governor ResolveAgenda with
-    proposalCid = p1; ballotCids = v1; rights = substitute (DirectRight foreignRight)
-  case r1b of
-    Left err -> do
-      rejected 6 (who state.opener <> " exercises AgendaGovernor.ResolveAgenda (foreign-issuer credential for "
-        <> who voter <> ")") (show err)
-      -- A foreign issuer's credential is not visible to this opener, so the
-      -- refusal arrives as a lookup failure rather than the credential check.
-      -- Only the window reason is excluded; the exact text is not asserted.
-      assert (not (isInfixOf "voting still open" (show err)))
-      debug "[STEP 6] BLOCKED as expected: foreign-issuer credential unusable here, and not refused for the window; reason unverified by code"
-      expectedRefusal 6 "Actual: REJECTED by a DIFFERENT boundary - privacy, not governance."
-      expectedRefusal 6 "The foreign credential is invisible here, so it failed as a lookup."
-      expectedRefusal 6 "Proven positively: the refusal was not 'voting still open'. Wording not asserted."
-    Right _ -> abort "foreign credential accepted"
+  Resolution blockedVerdict blockedExecutions <- submit state.opener $
+    exerciseCmd state.governor ResolveAgenda with proposalCid = p1; ballotCids = v1
+  assert (blockedVerdict == Count.Decided Yes && null blockedExecutions)
   outcomeEvidence 6 witnesses "After case 1 (no new approval or execution)"
   -- Case 2: quorum is atLeastPresent 3, so two casts cannot decide. The engine
   -- returns Lapsed rather than failing, so this reason IS asserted in code.
@@ -1998,15 +1966,13 @@ noQuorumWith closeWindow runId = do
   votingEvidence 6 witnesses "Case 2: after casting (one vote short of quorum)"
   closeWindow closes2
   sleep (seconds 3)
-  let present2 = presentedRights shortVoters state.credentials
-  assert (length present2 == belowQuorumSize)
   -- Only this resolve is routed through the protected helper. The other
   -- resolves in steps 2-4 and case 1 use a plain submit, so a clock-lag
   -- refusal there still fails the run loudly rather than being retried.
   Resolution verdict2 executions2 <-
-    resolveWhenClosed 0 state.opener state.governor p2 v2 present2
+    resolveWhenClosed 0 state.opener state.governor p2 v2
   action 6 (who state.opener <> " exercises AgendaGovernor.ResolveAgenda (" <> show (length v2)
-    <> " ballots, only " <> show (length present2) <> " credentials presented)")
+    <> " durable ballots)")
     (show verdict2 <> "; " <> show (length executions2) <> " execution(s)")
   assert (verdict2 == Count.Lapsed && null executions2)
   debug ("[STEP 6] verdict " <> show verdict2 <> " with no executions")

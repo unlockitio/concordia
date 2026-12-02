@@ -12,6 +12,7 @@ import Daml.Script
 import qualified Cap.Governance.Utils.Count as Count
 import Cap.Examples.BabyCdf.RuleVote
 import Cap.Examples.BabyCdf.DelegatedVote
+import Cap.Examples.BabyCdf.Rights
 import Cap.Examples.BabyCdf.PrimaryRightsFixture
 import Cap.Examples.BabyCdf.SourceAgendaFixtures
 
@@ -110,7 +111,11 @@ recording otherDelegate = do
         proposer = opener; roundId = round; agenda = Grant subject
         baseVersion = 0; source = Some source; closesAt = now `addRelTime` hours 1; primaryRights = rights
   proposal <- open "delegated-round"
+  prepared <- query @AgendaBallot opener
+  length prepared === 5
   ballots <- submit opener $ exerciseCmd proposal InviteBallots
+  repeated <- submit opener $ exerciseCmd proposal InviteBallots
+  repeated === ballots
   Some topic <- queryContractId opener proposal
   let voter = head (Set.toList topic.members)
       consent = head [cid | (party,cid) <- zip voters consents, party == voter]
@@ -148,7 +153,8 @@ recording otherDelegate = do
   let alternate = voters !! 5
   alternateBallot <- submit opener $ createCmd AgendaBallot with
     opener; voter = alternate; roundId = topic.roundId; actionCid = topic.actionCid
-    closesAt = topic.closesAt; vote = Count.Absent
+    closesAt = topic.closesAt; consortiumId = topic.consortiumId
+    right = snd (head rights); vote = Count.Absent
   submitMustFail (actAs delegate <> readAs opener) $ exerciseCmd active RecordDelegatedVote with
     consentCid = consents !! 5; proposalCid = proposal; ballotCid = alternateBallot
     ownerId = partyToText alternate; option = Count.Voted Yes; evidence
@@ -162,6 +168,16 @@ recording otherDelegate = do
   submitMustFail (actAs delegate <> readAs opener) $ record active ballot proposal owner
   submitMustFail (actAs delegate <> readAs opener) $ record active voted proposal owner
   (_, secondReceipt) <- submit (actAs delegate <> readAs opener) $ record active (head otherBallots) other owner
+  revokedProposal <- open "revoked-right-delegated"
+  revokedBallots <- submit opener $ exerciseCmd revokedProposal InviteBallots
+  let right = head [reference | (member, reference) <- rights, member == voter]
+  case right of
+    RegisteredRight cid -> submit opener $ exerciseCmd cid RegisteredVotingRight_Revoke
+    DirectRight cid -> submit opener $ exerciseCmd cid DirectVotingRight_Revoke
+  forA_ [Count.Voted Yes, Count.Voted No, Count.Abstained] $ \option ->
+    submitMustFail (actAs delegate <> readAs opener) $ exerciseCmd active RecordDelegatedVote with
+      consentCid = consent; proposalCid = revokedProposal; ballotCid = head revokedBallots
+      ownerId = owner; option; evidence
   -- Ordinary stakeholder voting still uses its existing choice without delegation.
   Some normalBallot <- queryContractId opener (ballots !! 1)
   normal <- submit normalBallot.voter $ exerciseCmd (ballots !! 1) CastAgendaVote with option = Count.Voted Yes
@@ -177,10 +193,12 @@ recording otherDelegate = do
   durable.evidence === evidence
   durable.authorizedDelegate === delegate
   durable.configDigest === digest
+  forA_ [reference | (member, reference) <- rights, member /= voter] $ \right -> case right of
+    RegisteredRight cid -> submit opener $ exerciseCmd cid RegisteredVotingRight_Revoke
+    DirectRight cid -> submit opener $ exerciseCmd cid DirectVotingRight_Revoke
   setTime (now `addRelTime` hours 4)
   _ <- submit opener $ exerciseCmd governor ResolveAgenda with
     proposalCid = proposal; ballotCids = voted :: normal :: drop 2 ballots
-    rights = [r | r <- rights, fst r == voter || fst r == normalBallot.voter]
   None <- queryContractId opener voted
   Some afterResolution <- queryContractId voter receipt
   afterResolution.evidence === evidence

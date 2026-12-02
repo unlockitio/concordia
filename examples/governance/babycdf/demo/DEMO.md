@@ -254,11 +254,11 @@ dedups so the choice is deterministic across runs. The permanent membership is
 read from the ledger at bootstrap and carried on the signed `DemoAnchor`, so
 every later step selects from the real membership.
 
-**Credentials are projected onto the participants.** `ResolveAgenda` requires
-exactly one presented credential per *participating* eligible voter. Presenting
-all seven in a three-voter round is itself a refusal, and so is omitting a
-participant's. The demo derives the presented set from the voter list with
-`presentedRights`, and the offline test asserts both refusals.
+**Credentials authorize casts.** Opening validates one right for each of the
+five primaries through the deadline and atomically creates five ABSENT ballots.
+Each consuming cast rechecks its bound right at ledger time, for YES, NO and
+abstention. Resolution takes only the proposal and ballots, never fetches a
+credential, and continues counting valid votes after credential expiry or archive.
 
 ### Offline assertions behind these claims
 
@@ -274,18 +274,17 @@ to be rejected.
 | **No alternate** can be selected | `forA_ three $ \v -> assert (not (v `elem` alternateList))` |
 | Selection is deterministic and the no-quorum round is the same round one voter lighter | `two === take 2 three`; `length two === 2` |
 | Selection never invents a voter, and a non-positive count selects nobody | `coreQuorum 9 permanentList === sort permanentList`; `coreQuorum 0 permanentList === []` |
-| **All seven** vote records exist, one per member of the electorate | `length quorateBallots === 7`; `Set.fromList (map ((.voter) . snd) loadedQuorate) === Set.fromList (permanentList ++ alternateList)` |
-| **Exactly four Absent**, as real on-ledger records | `length absentVotes === 4`; `forA_ absentVotes (=== Count.Absent)` |
-| **Exactly three** credentials are presented | `length (presentedFor three) === 3` (and `length (presentedFor two) === 2`) |
-| Presenting **all seven** credentials in a three-voter round is **rejected** | `submitMustFail opener $ exerciseCmd governor ResolveAgenda with … rights = allCredentials` |
-| Presenting **two** (omitting a participant) is **rejected** | `submitMustFail opener $ exerciseCmd governor ResolveAgenda with … rights = presentedFor two` |
+| **Five primary** vote records exist, one per voting seat | `length quorateBallots === 5`; `Set.fromList (map ((.voter) . snd) loadedQuorate) === Set.fromList permanentList` |
+| **Exactly two Absent**, as real on-ledger records | `length absentVotes === 2`; `forA_ absentVotes (=== Count.Absent)` |
+| Invalid credentials cannot cast YES, NO or ABSTAIN | `PrimaryProtocolTest.castChecksBoundCredential` and `castRevokedRightIsRejected` |
+| Valid votes survive expiry and archive before resolution | `PrimaryProtocolTest.threeYesExecutesAfterDeadline` |
+| Opening prepares ballots once, including amendments | `PrimaryProtocolTest` and `SourceAmendmentTest.crossPrAmendments` |
 | **Positive:** three core Yes → `Decided Yes`, one execution | `quorateVerdict === Count.Decided Yes`; `length quorateExecutions === 1` |
-| **Negative:** two core Yes + five Absent → `Lapsed`, no executions | `shortVerdict === Count.Lapsed`; `shortExecutions === []` |
+| **Negative:** two core Yes + three Absent → `Lapsed`, no executions | `shortVerdict === Count.Lapsed`; `shortExecutions === []` |
 | The impl `Count` rule is **unchanged** | asserted by the narration guard, not the script: `Count.decide (Count.atLeastPresent 3) (Count.shareOfVotes 1 2)` must still appear verbatim in `impl/daml/Cap/Examples/BabyCdf/RuleVote.daml` |
 
-The live journey uses the same selector and projection (`coreQuorum`,
-`presentedRights`) and additionally asserts, per step,
-`length voters == quorumSize` and `length rights == quorumSize`, so a
+The live journey uses the same primary selector (`coreQuorum`)
+and asserts `length voters == quorumSize`, so a
 mis-specified voter aborts the step rather than quietly producing a different
 turnout from the one the narration claims.
 

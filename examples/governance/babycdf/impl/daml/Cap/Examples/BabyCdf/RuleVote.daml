@@ -395,15 +395,17 @@ template AgendaExecution
             None -> abort "blocked_pin: approval requires a copied source snapshot"
         pure Executable_ExecuteResult with created; meta = emptyMetadata
 
--- One signed, keyed ballot per voter. Resolution checks the group, action,
--- windows, and full electorate before consuming each ballot exactly once.
+-- Casts validate the opening-bound right; resolution consumes durable votes.
 template AgendaBallot
   with opener : Party; voter : Party; roundId : Text
        actionCid : ContractId Action; closesAt : Time
+       consortiumId : Text; right : RightRef
        vote : Count.Vote RuleVote
   where
     signatory opener
     observer voter
+    key (opener, roundId, voter) : (Party, Text, Party)
+    maintainer key._1
     choice CastAgendaVote : ContractId AgendaBallot
       with option : Count.Vote RuleVote
       controller voter
@@ -412,6 +414,7 @@ template AgendaBallot
         assertMsg "voting closed" (now < closesAt)
         assertMsg "already cast" (vote == Count.Absent)
         assertMsg "absence is not a cast" (option /= Count.Absent)
+        checkRight opener consortiumId voter now right
         create this with vote = option
     interface instance VoteRecord for AgendaBallot where
       view = VoteRecordView with
@@ -441,6 +444,7 @@ template AgendaProposal
        actionCid : ContractId Action; closesAt : Time
        proposer : Party; subject : Reason
        sourceSnapshot : Optional SourceAgendaSnapshot
+       consortiumId : Text; primaryRights : Map Party RightRef
   where
     signatory opener
     observer Set.toList members
@@ -469,7 +473,8 @@ template AgendaProposal
         assertMsg "invitation matches this topic and caster"
           (invited.opener == opener && invited.voter == arg.caster
             && invited.roundId == roundId && invited.actionCid == actionCid
-            && invited.closesAt == closesAt)
+            && invited.closesAt == closesAt && invited.consortiumId == consortiumId
+            && Map.lookup arg.caster primaryRights == Some invited.right)
         -- Exercise the existing consuming single-shot choice, as BabyDso's
         -- topic adapter does, rather than issuing a second independent record.
         cid <- exercise invitedCid CastAgendaVote with option
@@ -480,8 +485,13 @@ template AgendaProposal
       do
         now <- getTime
         assertMsg "voting closed" (now < closesAt)
-        forA (Set.toList members) $ \voter -> create AgendaBallot with
-          opener; voter; roundId; actionCid; closesAt; vote = Count.Absent
+        forA (Set.toList members) $ \voter -> do
+          (cid, ballot) <- fetchByKey @AgendaBallot (opener, roundId, voter)
+          assertMsg "prepared ballot matches this topic"
+            (ballot.actionCid == actionCid && ballot.closesAt == closesAt
+              && ballot.consortiumId == consortiumId
+              && Map.lookup voter primaryRights == Some ballot.right)
+          pure cid
 
 -- Explicit adapter input, not an inventory of issued rights. The signed
 -- request transports typed CIDs through the generic interface's ExtraArgs.
@@ -489,7 +499,6 @@ template AgendaResolverRequest
   with
     opener : Party
     proposalCid : ContractId AgendaProposal
-    rights : [(Party, RightRef)]
   where
     signatory opener
 
@@ -520,7 +529,8 @@ template AgendaGovernor
         proposal <- fetch proposalCid
         assertMsg "resolution belongs to this resolver and proposal"
           (arg.resolution == agendaResolution opener proposal.roundId
-            && proposal.opener == opener && proposal.members == eligible permanent alternates)
+            && proposal.opener == opener && proposal.members == eligible permanent alternates
+            && proposal.consortiumId == consortiumId)
         assertMsg "cast action matches proposal" (arg.action == Some proposal.actionCid)
         result <- exercise (toInterfaceContractId @VoteTopic proposalCid) VoteTopic_CastVote with
           caster = arg.caster; ownerId = arg.ownerId; vote = arg.vote
@@ -533,12 +543,11 @@ template AgendaGovernor
         proposal <- fetch request.proposalCid
         assertMsg "request belongs to this resolver and proposal"
           (request.opener == opener && arg.resolution == agendaResolution opener proposal.roundId)
-        -- The typed choice rechecks exact electorate, window, all records and
-        -- every presented credential. Interface casts cannot bypass it.
+        -- The typed choice checks exact electorate, window and durable records.
+        -- Credential authority was checked by each consuming cast.
         result <- exercise (fromInterfaceContractId @AgendaGovernor self) ResolveAgenda with
           proposalCid = request.proposalCid
           ballotCids = map (fromInterfaceContractId @AgendaBallot) arg.voteRecordCids
-          rights = request.rights
         archive requestCid
         pure Resolver_ResolveResult with
           status = case result.verdict of
@@ -615,8 +624,14 @@ template AgendaGovernor
         _ <- create AgendaRoundReceipt with
           opener; proposer; roundId; baseVersion; agenda
           actionCid = toInterfaceContractId action; sourceSnapshot = snapshot
+        forA_ primaryRights $ \(voter, right) -> do
+          _ <- create AgendaBallot with
+            opener; voter; roundId; actionCid = toInterfaceContractId action
+            closesAt; consortiumId; right; vote = Count.Absent
+          pure ()
         create AgendaProposal with
           opener; members = eligible permanent alternates; roundId
+          consortiumId; primaryRights = Map.fromList primaryRights
           actionCid = toInterfaceContractId action; closesAt; proposer; sourceSnapshot = snapshot
           subject = case agenda of
             Architecture draft -> Reason with url = proposalSubject.url; body = draft.designText <> " proposal-blob:" <> proposalBlob
@@ -656,12 +671,14 @@ template AgendaGovernor
     nonconsuming choice ResolveAgenda : Resolution
       with proposalCid : ContractId AgendaProposal
            ballotCids : [ContractId AgendaBallot]
-           rights : [(Party, RightRef)]
       controller opener
       do
         proposal <- fetch proposalCid
         let members = eligible permanent alternates
-        assertMsg "proposal belongs to this governor" (proposal.opener == opener && proposal.members == members)
+        assertMsg "proposal belongs to this governor"
+          (proposal.opener == opener && proposal.members == members
+            && proposal.consortiumId == consortiumId
+            && Set.fromList (Map.keys proposal.primaryRights) == members)
         now <- getTime
         presented <- fetchGroup (agendaResolution opener proposal.roundId) ballotCids
         let (cids, ballots) = unzip presented
@@ -669,7 +686,9 @@ template AgendaGovernor
           (Set.fromList (map (.voter) ballots) == members
             && unique (map (.voter) ballots) && length ballots == Set.size members)
         forA_ ballots $ \b ->
-          assertMsg "ballot from different round or window" (b.closesAt == proposal.closesAt)
+          assertMsg "ballot from different round, window or authority"
+            (b.closesAt == proposal.closesAt && b.consortiumId == consortiumId
+              && Map.lookup b.voter proposal.primaryRights == Some b.right)
         let interfaceBallots = map (toInterface @VoteRecord) ballots
             action = expectUniformAction interfaceBallots
             snapshots = expectUniformSnapshots interfaceBallots
@@ -681,14 +700,6 @@ template AgendaGovernor
             <> validVotes decodeRuleVote (const []) ballot)
         let casts = Cap.Governance.Utils.casts decodeRuleVote
               (Map.fromList [(partyAsOwnerId member, 1.0) | member <- Set.toList members]) interfaceBallots
-        let participants = Set.fromList [voter | (voter, vote) <- Map.toList casts, Count.isPresent vote.vote]
-            presentedMembers = map fst rights
-        assertMsg "one presented credential per participating eligible voter"
-          (unique presentedMembers && Set.fromList (map partyAsOwnerId presentedMembers) == participants
-            && length rights == Set.size participants)
-        forA_ rights $ \(member, right) -> do
-          checkRight opener consortiumId member now right
-          checkRight opener consortiumId member proposal.closesAt right
         let yesCount = length [() | cast <- Map.values casts, cast.vote == Count.Voted Yes]
         assertMsg "voting still open without three primary YES votes"
           (now >= proposal.closesAt || yesCount >= 3)

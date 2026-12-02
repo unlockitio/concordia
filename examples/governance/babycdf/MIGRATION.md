@@ -20,13 +20,18 @@ Foundation authority is implied; Java CouponAllocation stays BLOCKED.
   consuming typed cast choice rather than creating an independent record.
 - VotingRightsV1 exposes unit VotingRight values with the holder as sole
   caster, without weakening credential issuer/holder/consortium/validity,
-  registration or one-presented-right-per-participant checks.
+  registration checks. Opening binds one checked right per primary; each
+  consuming cast checks that bound right at ledger time.
 - ResolverV1 adapts generic casts through `babycdf/proposal` and the invited
   ballot context. Generic resolve receives a signed AgendaResolverRequest CID
-  under `babycdf/request`, containing typed proposal and credential references.
+  under `babycdf/request`, containing only the typed proposal reference.
   It delegates to strict ResolveAgenda and archives the request on success.
-  Resolution/proposal/action, actors, full electorate, windows and every
-  credential remain checked. A request is input transport, not a rights registry.
+  Resolution/proposal/action, actors, full electorate and windows remain checked.
+  Credentials are checked at opening and cast, never fetched at resolution.
+  Expiry or revocation after a valid cast does not invalidate its durable vote.
+- Ordinary and amendment opening atomically create five keyed ABSENT ballots.
+  `InviteBallots` returns those existing ballots, including replacement cast CIDs,
+  without creating another set. No Resolver or Executor service is added here.
 
 Helper mapping: consumeBallots -> consumeVoteRecords; votersEligible ->
 validVoteRecordVoters; distinctVotersAmongBallots -> distinctVotersAmongVoteRecords;
@@ -42,7 +47,7 @@ Quorum is unchanged:
 `Count.decide (Count.atLeastPresent 3) (Count.shareOfVotes 1 2)`.
 Proposal blob remains `f591787a772848e4537aba5d8ba02be1764647da`.
 Advisers remain excluded. Duplicate contract issuance is not globally prevented:
-the typed ledger choices and presented electorate are checked at resolution;
+opening binds one right per primary and resolution checks the exact ballot electorate;
 this is not a global uniqueness or completeness registry.
 
 ## Dependencies and commands

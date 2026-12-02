@@ -171,13 +171,13 @@ template VotingRightFactory
         pure CredentialRegistryFactory_IssueResult with issuedCredential = toInterfaceContractId @RegisteredCredential right
       credentialRegistryFactory_anchorImpl _ _ = abort "external issuer not supported"
 
--- The right is presented by CID and rechecked here, at the moment of
--- resolution. `fetchChecked` binds the contract to the claimed issuer,
+-- Opening checks coverage through the deadline; each cast rechecks its bound
+-- right at ledger time. `fetchChecked` binds the contract to the claimed issuer,
 -- consortium and holder, so a foreign issuer, another consortium's claim or
 -- another member's credential cannot be passed off as this one. The fetch is
 -- also what makes revocation effective: a revoked right has no contract left.
 checkRight : Party -> Text -> Party -> Time -> RightRef -> Update ()
-checkRight cdf consortiumId member resolutionTime reference = do
+checkRight cdf consortiumId member checkedAt reference = do
   let key = RightKey cdf consortiumId member
   (weight, credential, registrationValid) <- case reference of
     RegisteredRight cid -> do
@@ -185,8 +185,8 @@ checkRight cdf consortiumId member resolutionTime reference = do
       right <- fetchChecked key cid
       pure ( Map.lookup (partyAsOwnerId member) weights
            , rightView right.cdf right.consortiumId right.member right.issuedAt right.expiresAt
-           , right.registryAdmin == cdf && right.registeredAt <= resolutionTime
-               && right.registrationExpiresAt > Some resolutionTime )
+           , right.registryAdmin == cdf && right.registeredAt <= checkedAt
+               && right.registrationExpiresAt > Some checkedAt )
     DirectRight cid -> do
       weights <- fetchVotingRightsFromOneContract key cid
       right <- fetchChecked key cid
@@ -196,6 +196,6 @@ checkRight cdf consortiumId member resolutionTime reference = do
   assertMsg "one voting credential with unit weight required" (weight == Some (VotingRight with weight = 1.0; casters = Set.singleton member))
   assertMsg "voting credential has another issuer or holder"
     (credential.issuer == W3C_VC_Identifier_Party cdf && credential.holders == [member])
-  assertMsg "voting credential not valid at resolution"
-    (credential.validFrom <= Some resolutionTime && credential.validUntil > Some resolutionTime
+  assertMsg "voting credential not valid at checked ledger time"
+    (credential.validFrom <= Some checkedAt && credential.validUntil > Some checkedAt
       && registrationValid)
