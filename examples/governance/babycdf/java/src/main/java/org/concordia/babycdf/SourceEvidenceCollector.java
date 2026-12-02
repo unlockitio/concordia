@@ -31,6 +31,33 @@ public final class SourceEvidenceCollector {
    var ready=new Ready(number,entry.roundId(),"",pin,SourceObservation.hash(issue.data().path("body").asText()),entry.at());ready.kind="milestone";ready.sourceId=entry.numericId();out.add(ready);
   }return new MilestoneCollection(batch,out);
  }
+ public record VoteCapture(Batch batch,JsonNode comments,boolean complete) {}
+ public VoteCapture voteCapture(AttributedVoteInputs.Subject subject,String round,Instant asOf)throws IOException {
+  if(!subject.repository().equals(REPO))throw new IOException("unsupported vote repository");
+  var issue=object("/issues/"+positive(subject.number()));
+  var comments=array("/issues/"+subject.number()+"/comments?per_page=100");
+  var events=array("/issues/"+subject.number()+"/events?per_page=100");
+  return voteCapture(subject,round,asOf,issue,comments,events);
+ }
+ VoteCapture voteCapture(AttributedVoteInputs.Subject subject,String round,Instant asOf,Capture issue,Capture comments,Capture events) {
+  var batch=milestone(subject.number(),asOf,issue,comments,events,Map.of(),Map.of());
+  boolean complete=issue.complete()&&comments.complete()&&events.complete()&&batch.gaps().isEmpty();
+  if(subject.kind().equals("proposal")) {
+   // Proposal opening identity does not contain a command ID. Only a unique captured
+   // command interval can bind it; multiple historical commands are ambiguous.
+   if(!round.equals(subject.repository()+"/pull/"+subject.number())||batch.entries().size()!=1)
+    return new VoteCapture(new Batch(List.of(),List.of("ambiguous proposal vote interval"),asOf,batch.retrievedAt()),comments.data(),false);
+   var entry=batch.entries().getFirst();
+   var rebound=new SourceEvidence.Entry(entry.at(),entry.type(),entry.repo(),entry.number(),entry.numericId(),round,entry.supersedes(),entry.payload());
+   batch=new Batch(List.of(rebound),batch.gaps(),batch.replayAsOf(),batch.retrievedAt());
+  }
+  return new VoteCapture(batch,comments.data(),complete);
+ }
+ /** Actual captured issue comments for a subject; GitVote closure tables are parsed from these. */
+ public JsonNode voteComments(long number)throws IOException {
+  var comments=array("/issues/"+positive(number)+"/comments?per_page=100");
+  return comments.complete()?comments.data():null;
+ }
  public Set<Long> observedSourceIds(long number)throws IOException {
   var comments=array("/issues/"+positive(number)+"/comments?per_page=100");if(!comments.complete())throw new IOException("amendment source comments incomplete");var ids=new HashSet<Long>();for(var c:comments.data())if(commentSource(c,number)&&time(c,"created_at").equals(time(c,"updated_at"))&&c.path("body").asText().matches("(?s).*\\bamends:[1-9][0-9]*\\b.*"))ids.add(c.path("id").asLong());return Set.copyOf(ids);
  }

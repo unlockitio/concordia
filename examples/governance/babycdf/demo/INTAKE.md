@@ -93,15 +93,15 @@ DARs before use. The read-only reviewer identity is never a write gateway.
 
 ## Callable delegated-vote adapter preparation
 
-The callable Java adapter is not wired to either Intake action below. Its caller supplies an immutable `DelegatedIdentityConfig` with an externally configured expected governor contract ID; the mapping digest intentionally retains its existing hash format and does not prove governor origin. Every read checks the grant and all seven credentials against that separate pin, exact mapping, digest, delegate and validity interval.
+The callable Java adapter is now wired to Action 2 through `DelegatedVoteScanner`, which the production `IntakeComposition` seam constructs for both supported entry points. Its caller supplies an immutable `DelegatedIdentityConfig` whose mapping is validated against the actual pinned governor electorate before the service is constructed. Its caller supplies an immutable `DelegatedIdentityConfig` with an externally configured expected governor contract ID; the mapping digest intentionally retains its existing hash format and does not prove governor origin. Every read checks the grant and all seven credentials against that separate pin, exact mapping, digest, delegate and validity interval.
 
-BabyCDF defaults to submitting as its opener. A different configured delegate submits only as itself and requires explicitly granted opener `readAs` visibility. The RPC implementation must use the delegate and supplied authorized read scope for its authenticated ACS query; the adapter neither grants rights nor impersonates the opener. Missing visibility fails closed. `Rpc.now()` must supply a trusted ledger-time observation, not an unchecked host clock. Daml independently checks `getTime` within each cast transaction. No production delegated RPC or scheduler is wired here.
+BabyCDF defaults to submitting as its opener. A different configured delegate submits only as itself and requires explicitly granted opener `readAs` visibility. The RPC implementation must use the delegate and supplied authorized read scope for its authenticated ACS query; the adapter neither grants rights nor impersonates the opener. Missing visibility fails closed. `Rpc.now()` must supply a trusted ledger-time observation, not an unchecked host clock. Daml independently checks `getTime` within each cast transaction. `DelegatedVoteRpc` is the production implementation: it prefers synchronizer record time from an offset checkpoint, then the static time service where exposed, and otherwise reports an explicit `HOST_PREFLIGHT` observation that is not claimed to be ledger time.
 
-Matching durable ballot/evidence state is reused across passes and service restarts without a run ID. Evidence is not removed with authority expiry or closure. The process-local uncertainty latch prevents blind retries within one service instance; durable recovery of uncertain submissions across restarts remains Stage 5 work.
+Matching durable ballot/evidence state is reused across passes and service restarts without a run ID. Evidence is not removed with authority expiry or closure. The process-local uncertainty latch prevents blind retries within one service instance. Durable recovery of uncertain submissions across restarts is now implemented: `DelegatedVoteJournal` persists exact command bytes before transmission under a command identity scoped to authorization, round, ballot owner, choice and evidence, and a recorded intent without a matching durable receipt stays uncertain after restart instead of resubmitting.
 
-## PROPOSED delegated GitHub vote intake: independent opener actions (NOT IMPLEMENTED)
+## Delegated GitHub vote intake: independent opener actions (Java wired; live acceptance pending)
 
-This revised user-authorized specification supersedes the published run-scoped Stage-1 proposal where inconsistent. It is **not implemented**: existing stage outputs and partial preparation need revision, not retrospective claims of completion. No Java, Daml, DAR, packaging, runtime or configuration change accompanies this documentation. Current-behaviour sections remain authoritative for the existing implementation.
+This revised user-authorized specification supersedes the published run-scoped Stage-1 proposal where inconsistent. The Java path below is now **implemented, wired into both supported Intake entry points, and unit-tested against a loopback transport**: `IntakeComposition` (invoked by `--integrated-demo` and `--automatic-source`), `IntakeActions`, `DelegatedVoteScanner`, `DelegatedVoteTopics`, `DelegatedVoteEvidence`, `DelegatedVoteCommand`, `DelegatedVoteJournal`, `DelegatedVoteRpc` and `DelegatedIdentityFile`. No Daml, DAR or packaging change accompanies it, and no live run has been performed: participant acceptance and full-flow integration remain pending, and Stage 8 Brani/KB alignment is a separate pending obligation before feature acceptance. See `../java/SOURCE-OPENER.md` for the exact wiring and its stated limits.
 
 **Action 1: catalogue and open.** The opener discovers and ingests proposals and milestones and opens eligible vote topics under existing conditions. This action is independent of delegation: missing collective consent or expired credentials must not gate cataloguing or topic opening. No fixed or curated list limits needed discovery; pinned `proposal-184`, `milestone-540` and demo subject blobs describe the existing static demo only.
 
@@ -113,9 +113,11 @@ This revised user-authorized specification supersedes the published run-scoped S
 
 **Reconciliation and idempotency.** Identify a delegated vote by round, ballot owner, actual choice and source evidence, not Intake run ID. Read ledger vote and evidence state: skip an existing matching vote with matching evidence; atomically cast a missing vote and record its evidence; report conflicts without overwriting. After an uncertain submission, read and reconcile authoritative ledger state before any retry, never blindly resubmit. Existing duplicates are reported, not automatically archived; this proposal invents no reset policy.
 
-## PROPOSED durable vote evidence (NOT IMPLEMENTED)
+## Durable vote evidence (Daml atomic path unchanged; Java wired, live acceptance pending)
 
-Also **proposed and not implemented**.
+The atomic vote-plus-evidence recording is the existing Daml `RecordDelegatedVote`
+path and is unchanged by this slice. The Java service now records and reconciles
+against it durably; no live run is claimed.
 
 Each recorded vote carries durable, verifiable GitHub evidence: the GitHub URL or comment reference, or the Git vote ID, plus the SHA where a SHA applies to that subject. That evidence is **verifiable after the fact**, not a transient in-memory detail of the run that produced it.
 

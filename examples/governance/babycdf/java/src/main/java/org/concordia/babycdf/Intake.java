@@ -173,9 +173,20 @@ public final class Intake {
                 var sweep=new SourceSweepScheduler(new JavaSourceIngestion(sources,pages,System.out::println),System::nanoTime,sourceInterval(System.getenv()));var automatic=new SourceOpenerScheduler(collector,opener,queue,java.time.Clock.systemUTC(),SourceOpenerScheduler.callerScope(args[0]));
                 java.util.concurrent.Future<SourceSweepScheduler.TickOutcome> worker=null;
                 var automaticLog=new IntakeLogState();
-                for(int i=0;i<attempts;i++){
-                    if(worker==null||worker.isDone()) {if(worker!=null)try{worker.get();}catch(java.util.concurrent.ExecutionException failure){System.err.println("Catalogue paused: "+(failure.getCause() instanceof CredentialDecodeFailure decoded?"credential_decode_"+decoded.reason.name():"source_unavailable"));}worker=executor.submit(sweep::tick);}
-                    try{automaticLog.observed(automatic.automaticCycle(null),System.out::println);}catch(CredentialDecodeFailure blocked){automaticLog.decodeFailed(blocked,System.err::println);}catch(IntegrationStageFailure blocked){automaticLog.paused(IntakeLogState.Pause.valueOf(blocked.stage.name()),System.err::println);}catch(IOException blocked){automaticLog.paused(IntakeLogState.Pause.unavailable_evidence,System.err::println);}catch(IllegalArgumentException blocked){automaticLog.paused(IntakeLogState.Pause.malformed_evidence,System.err::println);}if(i+1<attempts)Thread.sleep(interval);
+                // Both independent opener actions are composed here. A delegation problem withholds
+                // only Action 2; cataloguing and opening continue unchanged.
+                try(var composition=IntakeComposition.configured(System.getenv(),port,party,impl,governor,user,journal,automatic,null)) {
+                    System.out.println("Delegated vote registration: "+composition.voteStatus());
+                    var voteLog=new IntakeLogState();
+                    for(int i=0;i<attempts;i++){
+                        if(worker==null||worker.isDone()) {if(worker!=null)try{worker.get();}catch(java.util.concurrent.ExecutionException failure){System.err.println("Catalogue paused: "+(failure.getCause() instanceof CredentialDecodeFailure decoded?"credential_decode_"+decoded.reason.name():"source_unavailable"));}worker=executor.submit(sweep::tick);}
+                        var cycle=composition.cycle();
+                        if(cycle.catalogueFailed())automaticLog.observed("Automatic source rounds paused: "+cycle.catalogueFailure(),System.err::println);
+                        else automaticLog.observed(cycle.catalogue(),System.out::println);
+                        voteLog.observed(cycle.votesFailed()?"Delegated vote registration paused: "+cycle.votesFailure():cycle.votes(),
+                                cycle.votesFailed()?System.err::println:System.out::println);
+                        if(i+1<attempts)Thread.sleep(interval);
+                    }
                 }
             }
             return;
@@ -191,7 +202,16 @@ public final class Intake {
                     var scheduler=new SourceOpenerScheduler(collector,opener,queue,java.time.Clock.systemUTC(),SourceOpenerScheduler.callerScope(args[0]));
                     int attempts=args.length==11?Integer.parseInt(args[9]):1;long interval=args.length==11?Long.parseLong(args[10]):30000;
                     if(attempts<1||attempts>10000||interval<30000||interval>3600000)throw new IllegalArgumentException("bounded automatic polling required");
-                    for(int i=0;i<attempts;i++){System.out.println(scheduler.automaticCycle(amendmentManifest));if(i+1<attempts)Thread.sleep(interval);}
+                    // Same composition seam as the integrated path; Action 2 stays optional.
+                    try(var composition=IntakeComposition.configured(System.getenv(),port,party,impl,governor,user,journal,scheduler,amendmentManifest)) {
+                        System.out.println("Delegated vote registration: "+composition.voteStatus());
+                        for(int i=0;i<attempts;i++){
+                            var cycle=composition.cycle();
+                            System.out.println(cycle.catalogueFailed()?"catalogue paused: "+cycle.catalogueFailure():cycle.catalogue());
+                            System.out.println(cycle.votesFailed()?"votes paused: "+cycle.votesFailure():cycle.votes());
+                            if(i+1<attempts)Thread.sleep(interval);
+                        }
+                    }
                 }
             }
             return;

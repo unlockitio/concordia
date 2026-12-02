@@ -20,16 +20,21 @@ public final class DelegatedVoteLedger implements DelegatedVoteService.Ledger {
     private final String opener, delegate, impl, user;
     private final Set<String> authorizedReadAs;
     private final Rpc rpc;
+    private final DelegatedVoteJournal journal;
     public DelegatedVoteLedger(String opener, String impl, String user, Rpc rpc) {
         this(opener, opener, Set.of(), impl, user, rpc);
     }
     /** readAs parties must already be granted to the ledger user; this adapter grants no access. */
     public DelegatedVoteLedger(String opener, String delegate, Set<String> authorizedReadAs, String impl, String user, Rpc rpc) {
+        this(opener, delegate, authorizedReadAs, impl, user, rpc, null);
+    }
+    /** Durable variant: the journal records cast intent before transmission. */
+    public DelegatedVoteLedger(String opener, String delegate, Set<String> authorizedReadAs, String impl, String user, Rpc rpc, DelegatedVoteJournal journal) {
         if (opener.isBlank() || delegate.isBlank() || impl.isBlank()) throw new IllegalArgumentException("explicit ledger identity required");
         this.opener = opener; this.delegate = delegate; this.authorizedReadAs = Set.copyOf(authorizedReadAs);
         if (!delegate.equals(opener) && !this.authorizedReadAs.contains(opener))
             throw new IllegalArgumentException("non-opener delegate requires explicitly authorized opener readAs visibility");
-        this.impl = impl; this.user = user; this.rpc = Objects.requireNonNull(rpc);
+        this.impl = impl; this.user = user; this.rpc = Objects.requireNonNull(rpc); this.journal = journal;
     }
     private List<EventOuterClass.CreatedEvent> active(String module, String entity) throws IOException {
         var rows = rpc.active(module, entity, delegate, authorizedReadAs);
@@ -95,6 +100,8 @@ public final class DelegatedVoteLedger implements DelegatedVoteService.Ledger {
             default -> throw new IOException("invalid vote");
         };
     }
+    /** Reuses the exact pinned-snapshot decoder so a scanned subject is never a separate shape. */
+    AttributedVoteInputs.Subject subjectOf(ValueOuterClass.Record proposal) throws IOException { return subject(proposal); }
     private AttributedVoteInputs.Subject subject(ValueOuterClass.Record proposal) throws IOException {
         var optional = field(proposal,"sourceSnapshot");
         if (!optional.hasOptional() || !optional.getOptional().hasValue() || !optional.getOptional().getValue().hasRecord())
@@ -178,6 +185,13 @@ public final class DelegatedVoteLedger implements DelegatedVoteService.Ledger {
     }
     private static ValueOuterClass.Value contract(String cid) { return ValueOuterClass.Value.newBuilder().setContractId(cid).build(); }
     @Override public void cast(String actor, String authorizationCid, String consentCid, String proposalCid, String ballotCid, AttributedVoteInputs.Ballot vote) throws IOException {
+        cast(actor,authorizationCid,consentCid,proposalCid,ballotCid,vote,"");
+    }
+    /**
+     * Round-scoped cast. The round supplies the stable command identity; an empty round keeps the
+     * legacy per-attempt identity for callers that have not been migrated.
+     */
+    @Override public void cast(String actor, String authorizationCid, String consentCid, String proposalCid, String ballotCid, AttributedVoteInputs.Ballot vote, String roundId) throws IOException {
         if (!delegate.equals(actor)) throw new IOException("configured delegate submission required");
         DelegatedVoteService.evidence(vote.subject(),vote.evidence());
         var sha = ValueOuterClass.Optional.newBuilder(); if (!vote.evidence().sha().isEmpty()) sha.setValue(txt(vote.evidence().sha()));
@@ -185,6 +199,32 @@ public final class DelegatedVoteLedger implements DelegatedVoteService.Ledger {
         var owner = txt(vote.party());
         var args = ValueOuterClass.Record.newBuilder().addFields(f("consentCid",contract(consentCid))).addFields(f("proposalCid",contract(proposalCid))).addFields(f("ballotCid",contract(ballotCid))).addFields(f("ownerId",owner)).addFields(f("option",option(vote.choice()))).addFields(f("evidence",evidence));
         var exercise = CommandsOuterClass.ExerciseCommand.newBuilder().setTemplateId(id(impl,MODULE,"ActiveIntakeAuthorization")).setContractId(authorizationCid).setChoice("RecordDelegatedVote").setChoiceArgument(ValueOuterClass.Value.newBuilder().setRecord(args));
-        rpc.submit(CommandServiceOuterClass.SubmitAndWaitRequest.newBuilder().setCommands(CommandsOuterClass.Commands.newBuilder().setUserId(user).setCommandId(UUID.randomUUID().toString()).addActAs(delegate).addAllReadAs(authorizedReadAs).addCommands(CommandsOuterClass.Command.newBuilder().setExercise(exercise))).build());
+        // Identity binds authorization, round, owner, choice and evidence, never an Intake run,
+        // so a later pass or a restart reuses it without new consents.
+        String commandId = roundId == null || roundId.isBlank()
+                ? UUID.randomUUID().toString()
+                : DelegatedVoteCommand.commandId(authorizationCid,roundId,vote);
+        var request = CommandServiceOuterClass.SubmitAndWaitRequest.newBuilder().setCommands(CommandsOuterClass.Commands.newBuilder().setUserId(user).setCommandId(commandId).addActAs(delegate).addAllReadAs(authorizedReadAs).addCommands(CommandsOuterClass.Command.newBuilder().setExercise(exercise))).build();
+        // Durable intent precedes transmission: an absent contract after a restart never proves
+        // that no submission was in flight. A persistence failure means no RPC happened.
+        if (journal != null) {
+            DelegatedVoteJournal.Outcome intent;
+            try { intent = journal.recordIntent(commandId,request.toByteArray()); }
+            catch (IOException failure) { throw new PreTransmission("delegated vote intent not durable; no submission attempted",failure); }
+            // Only a newly created intent authorizes transmission. An existing intent means a
+            // previous attempt may already be in flight or landed: reconcile by reading durable
+            // ledger state. Command-ID deduplication is not a licence to send a second time.
+            if (intent != DelegatedVoteJournal.Outcome.RECORDED)
+                throw new OutstandingIntent("existing durable intent for this vote; reconcile ledger state, no resubmission");
+        }
+        rpc.submit(request);
+    }
+    /** Persistence failed before any RPC, so the caller may fail without uncertainty. */
+    public static final class PreTransmission extends IOException {
+        PreTransmission(String message, Throwable cause) { super(message,cause); }
+    }
+    /** A durable intent already exists, so this attempt must not transmit again. */
+    public static final class OutstandingIntent extends IOException {
+        OutstandingIntent(String message) { super(message); }
     }
 }

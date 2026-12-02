@@ -30,60 +30,137 @@ public final class DelegatedVoteService {
         Snapshot read(String authorizationCid, String proposalCid) throws IOException;
         void cast(String delegate, String authorizationCid, String consentCid, String proposalCid,
                   String ballotCid, AttributedVoteInputs.Ballot vote) throws IOException;
+        /**
+         * Round-scoped cast. The round participates in the stable command identity so a repeat
+         * pass or a restart reuses it. Defaults to the unscoped cast for existing callers.
+         */
+        default void cast(String delegate, String authorizationCid, String consentCid, String proposalCid,
+                          String ballotCid, AttributedVoteInputs.Ballot vote, String roundId) throws IOException {
+            cast(delegate, authorizationCid, consentCid, proposalCid, ballotCid, vote);
+        }
     }
     public enum Status { RECORDED, ALREADY_RECORDED, NO_PARTICIPANTS, BLOCKED, UNCERTAIN }
     public record Outcome(Status status, List<String> recordedVoters, String reason) {
         public Outcome { recordedVoters = List.copyOf(recordedVoters); }
     }
     private final Ledger ledger;
-    private boolean uncertain;
-    private List<Object> uncertainIdentity;
-    public DelegatedVoteService(Ledger ledger) { this.ledger = Objects.requireNonNull(ledger); }
+    private final DelegatedVoteJournal journal;
+    /**
+     * Uncertain submissions, keyed by individual vote identity. Scoping per vote keeps an
+     * uncertain vote blocked while leaving every independent vote and topic free to proceed; a
+     * single process-global latch would let one uncertain subject starve unrelated ones.
+     */
+    private final Set<List<Object>> uncertainVotes = new LinkedHashSet<>();
+    public DelegatedVoteService(Ledger ledger) { this(ledger, null); }
+    /**
+     * Durable variant. The journal makes an uncertain submission survive a restart: a recorded
+     * intent without a matching durable receipt blocks blind resubmission of that one vote, while
+     * independent votes and the catalogue action keep running.
+     */
+    public DelegatedVoteService(Ledger ledger, DelegatedVoteJournal journal) {
+        this.ledger = Objects.requireNonNull(ledger);
+        this.journal = journal;
+    }
 
     public synchronized Outcome record(String delegate, String authorizationCid, String proposalCid,
                           DelegatedIdentityConfig config, GitVoteTableInputs.RoundInputs round) {
         var completed = new ArrayList<String>();
+        // Per-vote uncertainty is collected rather than returned immediately, so one uncertain
+        // vote cannot abandon the independent votes remaining in the same round.
+        var uncertainOutcomes = new ArrayList<Outcome>();
         try {
             var inputs = round.inputs();
             var snapshot = ledger.read(authorizationCid, proposalCid);
             validate(delegate, authorizationCid, proposalCid, config, round, snapshot);
-            if (uncertain && !inputs.ballots().stream().anyMatch(v -> identity(authorizationCid, proposalCid, inputs, v).equals(uncertainIdentity)))
+            // Without a durable journal, an outstanding uncertain vote for a different subject has
+            // no recovery evidence of its own, so the whole pass conservatively stops.
+            if (journal == null && !uncertainVotes.isEmpty()
+                    && inputs.ballots().stream().noneMatch(v -> uncertainVotes.contains(identity(authorizationCid, proposalCid, inputs, v))))
                 return new Outcome(Status.UNCERTAIN, completed, "outstanding uncertain vote requires reconciliation");
             if (inputs.ballots().isEmpty()) return new Outcome(Status.NO_PARTICIPANTS, completed, "");
             // Check every participant before any write, including existing receipt conflicts.
             for (var vote : inputs.ballots()) reconcile(snapshot, vote);
+            // Per-topic service instances are supported; uncertainty is keyed by vote identity so
+            // an uncertain vote in another topic never blocks this one.
             boolean submitted = false;
             for (var vote : inputs.ballots()) {
                 snapshot = ledger.read(authorizationCid, proposalCid);
                 validate(delegate, authorizationCid, proposalCid, config, round, snapshot);
+                String commandId = journal == null ? null
+                        : DelegatedVoteCommand.commandId(authorizationCid, round.roundId(), vote);
+                var voteIdentity = identity(authorizationCid, proposalCid, inputs, vote);
                 if (reconcile(snapshot, vote)) {
-                    if (identity(authorizationCid, proposalCid, inputs, vote).equals(uncertainIdentity)) {
-                        uncertain = false;
-                        uncertainIdentity = null;
+                    uncertainVotes.remove(voteIdentity);
+                    // A durable receipt records an actual matching ledger cast. Failing to record
+                    // it cannot retract that cast, so it is reported, never retried as a cast.
+                    if (commandId != null && !journal.hasReceipt(commandId)) {
+                        try { journal.recordReceipt(commandId, ballot(snapshot, vote.party()).cid()); }
+                        catch (IOException durability) {
+                            return new Outcome(Status.BLOCKED, completed,
+                                    "vote recorded on ledger but receipt not durable: " + durability.getMessage());
+                        }
                     }
                     completed.add(vote.party()); continue;
                 }
-                if (uncertain) return new Outcome(Status.UNCERTAIN, completed, "read-only reconciliation required; no resubmission");
+                // Durable uncertainty survives restart: an intent without a matching receipt means
+                // a submission may have been in flight. Absence never proves it failed.
+                if (commandId != null && journal.hasIntent(commandId) && !journal.hasReceipt(commandId)) {
+                    uncertainVotes.add(voteIdentity);
+                    uncertainOutcomes.add(new Outcome(Status.UNCERTAIN, List.of(),
+                            "durable intent without matching ledger receipt; reconciliation required, no resubmission"));
+                    continue;
+                }
+                // With a durable journal each vote carries its own recovery evidence, so only this
+                // vote's own uncertainty blocks it and independent votes and topics proceed.
+                // Without a journal the in-memory latch is the ONLY protection, so any outstanding
+                // uncertainty conservatively blocks: it must not be cleared by a different subject.
+                boolean blocked = journal == null ? !uncertainVotes.isEmpty() : uncertainVotes.contains(voteIdentity);
+                if (blocked) {
+                    uncertainOutcomes.add(new Outcome(Status.UNCERTAIN, List.of(),
+                            "read-only reconciliation required; no resubmission"));
+                    continue;
+                }
                 var consent = snapshot.consents().stream().filter(c -> c.voter().equals(vote.party())).findFirst().orElseThrow();
                 var ballot = ballot(snapshot, vote.party());
-                uncertain = true;
-                uncertainIdentity = identity(authorizationCid, proposalCid, inputs, vote);
+                uncertainVotes.add(voteIdentity);
                 try {
-                    ledger.cast(delegate, authorizationCid, consent.cid(), proposalCid, ballot.cid(), vote);
+                    ledger.cast(delegate, authorizationCid, consent.cid(), proposalCid, ballot.cid(), vote, round.roundId());
+                } catch (DelegatedVoteLedger.PreTransmission durability) {
+                    // Persistence failed before any RPC, so this vote is definitely not in flight.
+                    uncertainVotes.remove(voteIdentity);
+                    return new Outcome(Status.BLOCKED, completed, durability.getMessage());
+                } catch (DelegatedVoteLedger.OutstandingIntent outstanding) {
+                    // A prior attempt may be in flight; nothing was transmitted now.
+                    uncertainOutcomes.add(new Outcome(Status.UNCERTAIN, List.of(), outstanding.getMessage()));
+                    continue;
                 } catch (IOException | RuntimeException failure) {
-                    return new Outcome(Status.UNCERTAIN, completed, "submission outcome uncertain: " + failure.getMessage());
+                    uncertainOutcomes.add(new Outcome(Status.UNCERTAIN, List.of(),
+                            "submission outcome uncertain: " + failure.getMessage()));
+                    continue;
                 }
                 snapshot = ledger.read(authorizationCid, proposalCid);
                 validate(delegate, authorizationCid, proposalCid, config, round, snapshot);
                 if (!reconcile(snapshot, vote)) return new Outcome(Status.UNCERTAIN, completed, "submission lacks matching durable receipt");
-                uncertain = false;
+                if (commandId != null && !journal.hasReceipt(commandId)) {
+                    try { journal.recordReceipt(commandId, ballot(snapshot, vote.party()).cid()); }
+                    catch (IOException durability) {
+                        // The cast actually succeeded. A failed receipt write must not resubmit it.
+                        uncertainVotes.remove(voteIdentity);
+                        return new Outcome(Status.BLOCKED, completed,
+                                "vote recorded on ledger but receipt not durable: " + durability.getMessage());
+                    }
+                }
+                uncertainVotes.remove(voteIdentity);
                 submitted = true;
                 completed.add(vote.party());
             }
-            uncertain = false;
+            // Votes that actually landed are reported as completed even when a sibling vote in the
+            // same round stayed uncertain; the uncertain one keeps its own no-resubmit protection.
+            if (!uncertainOutcomes.isEmpty())
+                return new Outcome(Status.UNCERTAIN, completed, uncertainOutcomes.getFirst().reason());
             return new Outcome(submitted ? Status.RECORDED : Status.ALREADY_RECORDED, completed, "");
         } catch (IOException | RuntimeException failure) {
-            return new Outcome(uncertain ? Status.UNCERTAIN : Status.BLOCKED, completed, failure.getMessage());
+            return new Outcome(uncertainOutcomes.isEmpty() ? Status.BLOCKED : Status.UNCERTAIN, completed, failure.getMessage());
         }
     }
     private static List<Object> identity(String authorization, String proposal, AttributedVoteInputs.Result input, AttributedVoteInputs.Ballot vote) {

@@ -61,6 +61,12 @@ public final class IntakeLedger implements Intake.Transport, AutoCloseable {
             throw new IOException("BLOCKED: invalid source journal marker");
         persist(journal,name,payload);
     }
+    /** Delegated vote adapter uses the same exclusive durability primitive; it carries no retry authority. */
+    static void recordDelegatedVoteMarker(java.nio.file.Path journal,String name,byte[] payload) throws IOException {
+        if(!name.matches("babycdf-vote-v1-[0-9a-f]{64}[.](intent|receipt)"))
+            throw new IOException("BLOCKED: invalid delegated vote journal marker");
+        persist(journal,name,payload);
+    }
     private static void persist(java.nio.file.Path journal,String name,byte[] payload) throws IOException {
         try { journal=validateJournal(journal); }
         catch(IllegalArgumentException e) { throw new IOException(e.getMessage(),e); }
