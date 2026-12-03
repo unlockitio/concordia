@@ -1,0 +1,232 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Setup-time delegation provisioning: self-acceptance, idempotent rerun,
+-- recovery after partial acceptance, and the fail-closed refusals.
+module Cap.Examples.BabyCdf.DelegationSetupTest where
+
+import DA.Assert ((===))
+import DA.Optional (fromSome)
+import qualified DA.List.Total as List
+import qualified DA.Set as Set
+import qualified DA.Text as Text
+import DA.Time (addRelTime, hours, seconds)
+import Daml.Script
+
+import Cap.Examples.BabyCdf.DelegatedVote
+import Cap.Examples.BabyCdf.DelegationSetup
+import Cap.Examples.BabyCdf.RuleVote
+
+head xs = fromSome (List.head xs)
+tail xs = fromSome (List.tail xs)
+(!!) xs index = fromSome (xs List.!! index)
+
+dayValidity : Int
+dayValidity = 24 * 60 * 60
+
+-- Allocates the electorate with GitHub logins as party hints, the way the demo
+-- bootstrap allocates its synthetic stakeholders.
+committee : Script (Party, Set.Set Party, Set.Set Party, ContractId AgendaGovernor)
+committee = do
+  opener <- allocateParty "setup-opener"
+  members <- forA ["setup-a","setup-b","setup-c","setup-d","setup-e","setup-f","setup-g"] $ \hint ->
+    allocatePartyWithHint hint (PartyIdHint hint)
+  let permanent = Set.fromList (take 5 members)
+      alternates = Set.fromList (drop 5 members)
+  governor <- submit opener $ createCmd AgendaGovernor with
+    opener; consortiumId = "setup-example"; permanent; alternates
+  pure (opener, permanent, alternates, governor)
+
+-- A successful first setup: seven self-accepted credentials, one collective
+-- grant, configured validity, and a published mapping the consumer can check.
+firstSetupPublishesConsentedConfig : Script ()
+firstSetupPublishesConsentedConfig = script do
+  (opener, permanent, alternates, governor) <- committee
+  now <- getTime
+  result <- setupDelegation opener opener governor dayValidity
+  result.createdAuthorization === True
+  result.createdConsents === 7
+  result.reusedConsents === 0
+  result.credentialValiditySeconds === dayValidity
+  result.validFrom === now
+  result.expiresAt === addRelTime now (seconds dayValidity)
+  length result.identities === 7
+  length result.consentCids === 7
+  -- Seven distinct parties, seven distinct handles, exactly the electorate.
+  let parties = map (\identity -> identity.party) result.identities
+      handles = map (\identity -> identity.handle) result.identities
+  Set.size (Set.fromList parties) === 7
+  Set.size (Set.fromList (map normalizeHandle handles)) === 7
+  Set.fromList parties === Set.union permanent alternates
+  assertMsg "published handles are non-empty" (all (/= "") handles)
+  -- The digest binds the published mapping, and the governor pin is the actual
+  -- governor the grant was formed against.
+  result.configDigest === delegatedConfigDigest (delegationConfig governor result.identities)
+  result.configDigest === Text.sha256 (canonicalIdentityPayload result.identities)
+  result.governor === governor
+  -- Every individual credential is signed by stakeholder and delegate and is
+  -- the stakeholder's own acceptance.
+  signed <- forA result.consentCids (queryContractId opener)
+  Set.fromList [consent.voter | Some consent <- signed] === Set.fromList parties
+  assertMsg "individual credentials carry the configured delegate and scope"
+    (all (\consent -> consent.authorizedDelegate == opener && consent.opener == opener
+        && consent.configDigest == result.configDigest
+        && consent.validFrom == result.validFrom && consent.expiresAt == result.expiresAt)
+      [consent | Some consent <- signed])
+  -- Validity and the complete electorate are checked on the ledger.
+  submit (actAs opener) $ exerciseCmd result.authorization CheckIntakeAuthorization
+  Some grant <- queryContractId opener result.authorization
+  grant.configDigest === result.configDigest
+  grant.config.governorCid === governor
+  length grant.consentCids === 7
+  pure ()
+
+-- A rerun with matching state creates no second grant and no second credential.
+rerunCreatesNoDuplicates : Script ()
+rerunCreatesNoDuplicates = script do
+  (opener, _, _, governor) <- committee
+  first <- setupDelegation opener opener governor dayValidity
+  second <- setupDelegation opener opener governor dayValidity
+  second.createdAuthorization === False
+  second.createdConsents === 0
+  second.reusedConsents === 7
+  second.authorization === first.authorization
+  second.consentCids === first.consentCids
+  second.configDigest === first.configDigest
+  second.validFrom === first.validFrom
+  second.expiresAt === first.expiresAt
+  grants <- query @ActiveIntakeAuthorization opener
+  length grants === 1
+  consents <- query @DelegatedVoteConsent opener
+  length consents === 7
+  pending <- query @CollectiveDelegationProposal opener
+  length pending === 0
+  pure ()
+
+-- A rerun after partial acceptance completes the existing collective instead of
+-- starting a second one, and reuses the already self-accepted credentials.
+rerunAfterPartialAcceptanceRecovers : Script ()
+rerunAfterPartialAcceptanceRecovers = script do
+  (opener, permanent, alternates, governor) <- committee
+  now <- getTime
+  let identities = electorateIdentities (Set.union permanent alternates)
+      config = delegationConfig governor identities
+      digest = delegatedConfigDigest config
+      stakeholders = map (\identity -> identity.party) identities
+      expiresAt = addRelTime now (seconds dayValidity)
+  -- Each stakeholder self-accepts its own credential, as setup does.
+  consents <- forA stakeholders $ \voter -> do
+    proposal <- submit opener $ createCmd DelegatedVoteProposal with
+      opener; voter; authorizedDelegate = opener; config; configDigest = digest
+      validFrom = now; expiresAt
+    invitation <- submit opener $ exerciseCmd proposal OfferDelegation
+    submit voter $ exerciseCmd invitation AcceptDelegatedVote
+  pending <- submit opener $ createCmd CollectiveDelegationProposal with
+    opener; config; authorizedDelegate = opener; configDigest = digest; consentCids = consents
+    validFrom = now; expiresAt; accepted = []
+  -- Three of the seven accept, then the run is interrupted.
+  Left partial <- submit (head stakeholders) $ exerciseCmd pending AcceptCollectiveDelegation
+    with stakeholder = head stakeholders
+  Left partial2 <- submit (stakeholders !! 1) $ exerciseCmd partial AcceptCollectiveDelegation
+    with stakeholder = stakeholders !! 1
+  Left _ <- submit (stakeholders !! 2) $ exerciseCmd partial2 AcceptCollectiveDelegation
+    with stakeholder = stakeholders !! 2
+  recovered <- setupDelegation opener opener governor dayValidity
+  recovered.createdAuthorization === True
+  recovered.createdConsents === 0
+  recovered.reusedConsents === 7
+  recovered.consentCids === consents
+  recovered.configDigest === digest
+  recovered.validFrom === now
+  recovered.expiresAt === expiresAt
+  grants <- query @ActiveIntakeAuthorization opener
+  length grants === 1
+  consentRows <- query @DelegatedVoteConsent opener
+  length consentRows === 7
+  stillPending <- query @CollectiveDelegationProposal opener
+  length stillPending === 0
+  submit (actAs opener) $ exerciseCmd recovered.authorization CheckIntakeAuthorization
+  -- And the recovered run is itself idempotent.
+  again <- setupDelegation opener opener governor dayValidity
+  again.authorization === recovered.authorization
+  again.createdAuthorization === False
+  pure ()
+
+-- An expired grant is not reused and is not silently duplicated.
+expiredGrantRefusesInsteadOfDuplicating : Script ()
+expiredGrantRefusesInsteadOfDuplicating = script do
+  (opener, _, _, governor) <- committee
+  now <- getTime
+  first <- setupDelegation opener opener governor 3600
+  setTime (now `addRelTime` hours 2)
+  submitMustFail opener $ exerciseCmd first.authorization CheckIntakeAuthorization
+  grants <- query @ActiveIntakeAuthorization opener
+  length grants === 1
+  assertMsg "the expired grant is left untouched for inspection"
+    (map fst grants == [first.authorization])
+  pure ()
+
+-- Duplicate parties, duplicate handles, a short electorate and an electorate
+-- mismatch are all refused by the pure configuration check.
+duplicateAndMismatchedConfigRefuses : Script ()
+duplicateAndMismatchedConfigRefuses = script do
+  (opener, permanent, alternates, _) <- committee
+  outsider <- allocatePartyWithHint "setup-outsider" (PartyIdHint "setup-outsider")
+  let electorate = Set.union permanent alternates
+      identities = electorateIdentities electorate
+      parties = map (\identity -> identity.party) identities
+  identityIssues electorate identities === []
+  -- A duplicated party is both a duplicate and an electorate mismatch.
+  let duplicatedParty = DelegationIdentity ((head (tail identities)).party) "setup-dup" :: tail identities
+  assertMsg "duplicate parties are refused"
+    ("delegated parties must be distinct" `elem` identityIssues electorate duplicatedParty)
+  let duplicatedHandle =
+        DelegationIdentity (head parties) (normalizeHandle ((head (tail identities)).handle))
+          :: tail identities
+  assertMsg "duplicate handles are refused"
+    ("delegated GitHub handles must be distinct" `elem` identityIssues electorate duplicatedHandle)
+  let emptyHandle = DelegationIdentity (head parties) "" :: tail identities
+  assertMsg "empty handles are refused"
+    ("delegated GitHub handles must be non-empty" `elem` identityIssues electorate emptyHandle)
+  identityIssues electorate (tail identities) ===
+    ["exactly seven delegated identities required", "delegated identities must match the governor electorate"]
+  let substituted = DelegationIdentity outsider "setup-outsider" :: tail identities
+  identityIssues electorate substituted ===
+    ["delegated identities must match the governor electorate"]
+  pure ()
+
+-- A governor that is not the opener's own, or not active, is refused: the pin
+-- is never inferred from whatever happens to be on the ledger.
+governorMismatchRefuses : Script ()
+governorMismatchRefuses = script do
+  (opener, permanent, alternates, governor) <- committee
+  foreignOpener <- allocateParty "setup-foreign-opener"
+  foreign <- submit foreignOpener $ createCmd AgendaGovernor with
+    opener = foreignOpener; consortiumId = "foreign"; permanent; alternates
+  let config = delegationConfig foreign (electorateIdentities (Set.union permanent alternates))
+  now <- getTime
+  bad <- submit opener $ createCmd DelegatedVoteProposal with
+    opener; voter = head (Set.toList permanent); authorizedDelegate = opener; config
+    configDigest = delegatedConfigDigest config
+    validFrom = now; expiresAt = addRelTime now (seconds dayValidity)
+  submitMustFail (actAs opener <> readAs foreignOpener) $ exerciseCmd bad OfferDelegation
+  -- The mapping digest does not include the governor. The separate governor
+  -- pin must therefore be checked independently.
+  let identities = electorateIdentities (Set.union permanent alternates)
+  delegatedConfigDigest (delegationConfig governor identities) ===
+    delegatedConfigDigest (delegationConfig foreign identities)
+  grants <- query @ActiveIntakeAuthorization opener
+  length grants === 0
+  pure ()
+
+-- The published mapping is readable by the consumer only as the exact seven
+-- party/handle pairs the grant was formed from.
+publishedConfigMatchesLedgerGrant : Script ()
+publishedConfigMatchesLedgerGrant = script do
+  (opener, _, _, governor) <- committee
+  result <- setupDelegation opener opener governor dayValidity
+  Some grant <- queryContractId opener result.authorization
+  grant.config.handles ===
+    map (\identity -> (identity.party, identity.handle)) result.identities
+  grant.configDigest === delegatedConfigDigest grant.config
+  grant.validFrom === result.validFrom
+  grant.expiresAt === result.expiresAt
+  pure ()

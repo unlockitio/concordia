@@ -1,0 +1,74 @@
+-- SPDX-License-Identifier: Apache-2.0
+module Cap.Examples.BabyCdf.DelegationSetupNegative where
+
+import Daml.Script
+import DA.Time (addRelTime, hours)
+import qualified DA.Set as Set
+import qualified DA.Text as Text
+import Cap.Examples.BabyCdf.DelegationSetup
+import Cap.Examples.BabyCdf.DelegationSetupTest (committee, dayValidity)
+import Cap.Examples.BabyCdf.DelegatedVote
+import Cap.Examples.BabyCdf.RuleVote
+
+-- Parameterized expected failures are exercised by the offline harness.
+refusedSetup : Text -> Script ()
+refusedSetup scenario = do
+  (opener, permanent, alternates, governor) <- committee
+  now <- getTime
+  let identities = electorateIdentities (Set.union permanent alternates)
+      config = delegationConfig governor identities
+      digest = delegatedConfigDigest config
+      stakeholders = map (\identity -> identity.party) identities
+      pending consents = submit opener $ createCmd CollectiveDelegationProposal with
+        opener; config; authorizedDelegate = opener; configDigest = digest
+        consentCids = consents; validFrom = now; expiresAt = now `addRelTime` hours 24; accepted = []
+  if scenario == "validity" then do
+    _ <- setupDelegation opener opener governor 1800
+    abort "UNEXPECTED SETUP SUCCESS"
+  else if scenario == "governor" then do
+    foreignOpener <- allocateParty "negative-foreign-opener"
+    foreign <- submit foreignOpener $ createCmd AgendaGovernor with
+      opener = foreignOpener; consortiumId = "foreign"; permanent; alternates
+    _ <- setupDelegation opener opener foreign dayValidity
+    abort "UNEXPECTED SETUP SUCCESS"
+  else if scenario == "expiry" then do
+    _ <- setupDelegation opener opener governor 3600
+    setTime (now `addRelTime` hours 2)
+    _ <- setupDelegation opener opener governor 3600
+    abort "UNEXPECTED SETUP SUCCESS"
+  else if scenario == "partial-withdrawn" then do
+    (consents, _, _) <- ensureConsents opener opener config digest identities now dayValidity
+    cid <- pending consents
+    case stakeholders of
+      (voter :: _) -> do
+        Left _ <- submit voter $ exerciseCmd cid AcceptCollectiveDelegation with stakeholder = voter
+        case consents of
+          (consent :: _) -> submit (actAs voter <> actAs opener) $ archiveCmd consent
+          [] -> abort "negative fixture missing credentials"
+      [] -> abort "negative fixture missing electorate"
+    _ <- setupDelegation opener opener governor dayValidity
+    abort "UNEXPECTED SETUP SUCCESS"
+  else if scenario == "two-grants" then do
+    result <- setupDelegation opener opener governor dayValidity
+    _ <- submitMulti (opener :: stakeholders) [] $ createCmd ActiveIntakeAuthorization with
+      opener; config; authorizedDelegate = opener; configDigest = digest
+      consentCids = result.consentCids; validFrom = result.validFrom; expiresAt = result.expiresAt
+    _ <- setupDelegation opener opener governor dayValidity
+    abort "UNEXPECTED SETUP SUCCESS"
+  else if scenario == "two-proposals" then do
+    _ <- pending []
+    _ <- pending []
+    _ <- setupDelegation opener opener governor dayValidity
+    abort "UNEXPECTED SETUP SUCCESS"
+  else if scenario == "digest" then do
+    _ <- submit opener $ createCmd CollectiveDelegationProposal with
+      opener; config; authorizedDelegate = opener; configDigest = Text.sha256 "wrong"
+      consentCids = []; validFrom = now; expiresAt = now `addRelTime` hours 1; accepted = []
+    _ <- setupDelegation opener opener governor dayValidity
+    abort "UNEXPECTED SETUP SUCCESS"
+  else abort "unknown negative setup scenario"
+
+captureSetup : Text -> Script DelegationSetupOutput
+captureSetup _ = do
+  (opener, _, _, governor) <- committee
+  setupDelegation opener opener governor dayValidity

@@ -192,6 +192,27 @@ for target in 'opt-step-1.json' 'opt-step-1.attempted' 'opt-step-1-next-' 'opt-s
   else no "cleanup covers $target in both up and down (found $COUNT)"; fi
 done
 
+# Delegation publications must not survive either fresh-network cleanup.
+for target in delegation-input.json delegation.json delegated-identities.json delegated-governor delegation-next-; do
+  COUNT=$(grep -c -- "$target" "$HERE/run-demo.sh" || true)
+  if [ "$COUNT" -ge 2 ]; then ok "cleanup covers $target in both up and down"
+  else no "cleanup covers $target in both up and down"; fi
+done
+if python3 - "$HERE/run-demo.sh" <<'PY'
+import sys
+from pathlib import Path
+source = Path(sys.argv[1]).read_text()
+up = source.split('  up)', 1)[1].split('  down)', 1)[0]
+assert up.index('up_stage delegation-setup ') < up.index('up_stage delegation-publication ') < up.index('up_stage agents ')
+for section in (up, source.split('  down)', 1)[1]):
+    cleanups = '\n'.join(line for line in section.splitlines() if 'rm -f --' in line)
+    for target in ('delegation-input.json', 'delegation.json', 'delegated-identities.json', 'delegated-governor', 'delegation-next-'):
+        assert target in cleanups, target
+assert up.index('"$STATE/delegated-identities.json"') < up.index('up_stage delegation-setup ')
+PY
+then ok 'delegation cleanup and setup-publication-agents order'
+else no 'delegation cleanup and setup-publication-agents order'; fi
+
 # --- 9. dispatcher exposes the command --------------------------------
 if grep -qE '^  opt-step\) run_opt_step' "$HERE/run-demo.sh"; then ok 'opt-step is dispatched'
 else no 'opt-step is dispatched'; fi
