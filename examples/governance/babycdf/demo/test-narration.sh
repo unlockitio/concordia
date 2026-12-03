@@ -177,11 +177,11 @@ REPO_REL="examples/governance/babycdf/demo/daml/Cap/Examples/BabyCdf/Live.daml"
 # refusals, and the no-mint/no-payment caveats. The anchor requirement moved
 # from an exact step 4 (which no step ever set, so step 5 could not run) to
 # "step 2 or later and not yet 5", which is the real run state.
-# v28 adds dedicated Resolver/Executor user creation and exact opener-only rights
-# readback, plus their LiveState fields. The normalized delta contains no vote,
-# resolve, execute or coupon behavior changes. Private complete Daml tests pass.
-SPEC_VERSION='v28-separate-resolver-executor-identities'
-SPEC_DIGEST='de9e0bf5deffec3997d0af3105bc6ffaaed62d8cf2fb64989af32845e9fd6245'
+# v29 corrects two raw debug text statements about the adoption-terms clause.
+# Raw debug remains in the normalized digest: this pin intentionally records
+# those text changes, not a vote, resolve, execute or coupon behavior change.
+SPEC_VERSION='v29-adoption-terms-narration'
+SPEC_DIGEST='038fa85f7358d4e40ed8dfc1c25b2c3edde1dedc90e813e7f0a1c3cd003532d7'
 
 for required in "$LIVE" "$SELECTOR" "$RULE"; do
   if [ ! -f "$required" ]; then

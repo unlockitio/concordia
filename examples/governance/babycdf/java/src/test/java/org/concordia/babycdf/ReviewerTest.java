@@ -13,6 +13,32 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ReviewerTest {
+    @Test void fundedRulesShareBaselineAndVersionOnlyChangesAdoptionTerms() throws Exception {
+        var root=java.nio.file.Path.of("../rules");
+        var v1=RuleDocument.parse(java.nio.file.Files.readAllBytes(root.resolve("rule-v1.json")));
+        var v2=RuleDocument.parse(java.nio.file.Files.readAllBytes(root.resolve("rule-v2.json")));
+        assertTrue(v1.verified());assertTrue(v2.verified());
+        assertEquals(4,v1.clauses().size());assertEquals(4,v2.clauses().size());
+        for(int i=0;i<3;i++)assertEquals(v1.clauses().get(i),v2.clauses().get(i));
+        assertTrue(v1.clauses().get(2).criterion().contains("TOTAL award"));
+        assertTrue(v1.clauses().get(1).criterion().contains("organization alone is not double funding"));
+        String terms="Each customer counts once per milestone, whether it uses the software directly or through an integration.";
+        assertEquals("fail",ClauseCheck.evaluate(v1.clauses().get(3),terms,true,false).path("status").asText());
+        assertEquals("pass",Advisory.finding(terms,true,v2.clauses().get(3)).path("status").asText());
+        assertEquals("insufficient_evidence",Advisory.finding("delivery and interest",true,v2.clauses().get(3)).path("status").asText());
+        for(int i=0;i<3;i++)assertEquals("insufficient_evidence",Advisory.finding(terms,true,v2.clauses().get(i)).path("status").asText());
+        assertEquals(68.42,6_500_000d/9_500_000d*100,0.01);
+        assertTrue(v1.clauses().get(2).criterion().contains("49% fails and 50% passes"));
+        assertTrue(v1.clauses().get(2).criterion().contains("Missing or ambiguous amounts or conditions are INCONCLUSIVE"));
+        assertTrue(v1.clauses().get(1).criterion().contains("overlapping funded work or costs for FAIL"));
+        assertTrue(v2.clauses().get(3).criterion().contains("component-version identification and real-usage verification"));
+        var settings=LlmSettings.fromEnvironment(java.util.Map.of("LLM_API_KEY","synthetic-offline"));
+        var client=new LlmClient(settings,r->{throw new AssertionError("offline prompt contract must not call provider");},System::nanoTime,false);
+        String prompt=new String(client.requestBody(Advisory.JSON.writeValueAsString(v2.clauses())),StandardCharsets.UTF_8);
+        assertTrue(prompt.contains("49% fails and 50% passes"));assertTrue(prompt.contains("TOTAL award"));
+        assertTrue(prompt.contains("organization alone is not double funding"));assertTrue(prompt.contains("Missing or ambiguous amounts or conditions are INCONCLUSIVE"));
+    }
+
     String proposal = "CAP is designed to sit above existing Canton asset and settlement infrastructure\n"
             + "downstream execution hooks for approved proposals";
     String issue = "downstream execution hooks for approved proposals";
@@ -124,7 +150,7 @@ class ReviewerTest {
         assertEquals(2, rule.version());
         assertEquals("rules/rule-v2.json",rule.ruleRef().location());
         assertNull(rule.ruleFailure());
-        assertEquals("compose-with-asset-layer",rule.clauses().get(0).id());
+        assertEquals("public-good",rule.clauses().get(0).id());
         assertThrows(IOException.class, () -> Reviewer.LocalSandboxGateway.decode(
                 event.toBuilder().setCreateArguments(ValueOuterClass.Record.getDefaultInstance()).build()));
     }

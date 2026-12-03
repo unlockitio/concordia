@@ -512,7 +512,9 @@ terminal can be followed from the back of a room:
 
 ########## PROPOSAL ##########
 Rule architecture-review: v1 -> v2.
-v2 requires: composes-with-asset-layer + execution hooks + auditable state and acceptance criteria.
+Both versions retain public-good, same-cost duplicate-funding and >=50%-of-total conditional-adoption requirements.
+v2 also admits verified provider/integration end-customer adoption; the voted RuleRef selects the exact JSON clauses.
+A clause-level terms change does not establish overall grant approval.
 
 ########## VOTING ##########
 member-a: YES (core)
@@ -1037,13 +1039,33 @@ rule ID, version and contract, the criterion it checked, and the phrases
 involved. The result is `pass`, `fail` naming the missing or forbidden text, or
 `insufficient_evidence` when there is no verified pinned text.
 
-#### Rule v1 fails, rule v2 passes, on the same text
+#### Versioned adoption policy on the same proposed terms
 
-| | v1 (unvoted seed) | v2 (voted in step 2) |
+The current rule documents supersede the historical audit/composition example
+below. Both versions require a shared reusable ecosystem public good, no duplicate
+funding of the same work/deliverable/cost, and at least 50% of the full award
+conditional on qualifying adoption, including engineering and maintenance in the
+denominator. V1 admits only direct customer operation with real usage, an explicit
+demo policy choice rather than an official Canton rule. V2 additionally admits
+verified end-customer workflows through providers/integrations, counted once with
+component-version and real-usage verification. Delivery, CI, deployment alone,
+LOIs and interest do not qualify. Missing evidence is INCONCLUSIVE.
+
+Proposal #970 at `154de6262b994aadabf02afa951e15610277c255` proposes
+6.5M adoption / 9.5M total (68.42%) and says: "Each customer counts once per
+milestone, whether it uses the software directly or through an integration."
+That terms clause is incompatible with v1 and admissible under v2; this is not
+proof of fulfilled milestones, funding-overlap clearance or overall approval.
+See `../rules/README.md` for the pinned path and bounded-source limitations.
+Step 2 remains the normal vote activating the predefined v2 reference.
+
+The following audit example is historical, not the current JSON policy:
+
+| | historical v1 | historical v2 |
 | --- | --- | --- |
-| `compose-with-asset-layer` | requires "CAP is designed to sit above existing Canton asset and settlement infrastructure" | unchanged |
-| `independent-security-audit` | requires "independent security audit" | **removed** |
-| `auditable-state-and-acceptance` | — | requires "auditable contract state" and "Acceptance Criteria" |
+| `compose-with-asset-layer` | required composition | unchanged |
+| `independent-security-audit` | required independent audit | removed |
+| `auditable-state-and-acceptance` | absent | required auditability and acceptance |
 
 The v1 audit clause is grounded in the real document. PR #184 does discuss
 auditability, at `#### Architectural Notes`:
@@ -1346,7 +1368,7 @@ match the slide to the output without reading ahead.
 
 This supersedes earlier demo clause examples. Bootstrap script input supplies `initialRuleRef` and `proposedRuleRef`; the runner hashes exact JSON bytes at runtime. The signed demo anchor carries the proposed reference into the v2 vote. No rule text hash is compiled into the live Daml flow; fixed Daml references are synthetic test data only. Rule-document edits after this migration do not require a new Daml package.
 
-Pinned PR #184 (one complete verified file): v1 fails the three-proving-domain requirement using “Both reference flows (auction and governance) run end-to-end on a Canton sandbox.” and fails the independent audit presence requirement as `absent`. V2 passes composition, auditable deterministic state, and the acceptance-criteria heading. Issue #540 remains INCONCLUSIVE: it has none of those v2 support phrases and is not eligible for absence. Downstream execution hooks are deliberately not a v2 criterion because that phrase also occurs in #540.
+The current JSON baseline and version difference are described in `../rules/README.md`. The previous PR #184 audit/composition verdict flip is historical, not a claim about the current rule set. The proposal #970 bounded terms extract demonstrates direct-only versus provider/integration admissibility without changing the 50% threshold or duplicate-funding protection. It does not establish fulfilled milestones or overall grant approval.
 
 Verified unsafe model quotes are represented in cache by normalized-file offsets and SHA-256, not plaintext; text is reconstructed against current evidence and displayed only redacted. A verified unsafe contradiction can retain FAIL; presence without an indicator remains `semantic_support_unconfirmed`.
 

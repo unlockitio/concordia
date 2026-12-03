@@ -147,7 +147,7 @@ Daml-side commit-reference validation remains deferred because adding it changes
 
 This supersedes earlier demo clause examples. Bootstrap script input supplies `initialRuleRef` and `proposedRuleRef`; the runner hashes exact JSON bytes at runtime. The signed demo anchor carries the proposed reference into the v2 vote. No rule text hash is compiled into the live Daml flow; fixed Daml references are synthetic test data only. Rule-document edits after this migration do not require a new Daml package.
 
-Pinned PR #184 (one complete verified file): v1 fails the three-proving-domain requirement using “Both reference flows (auction and governance) run end-to-end on a Canton sandbox.” and fails the independent audit presence requirement as `absent`. V2 passes composition, auditable deterministic state, and the acceptance-criteria heading. Issue #540 remains INCONCLUSIVE: it has none of those v2 support phrases and is not eligible for absence. Downstream execution hooks are deliberately not a v2 criterion because that phrase also occurs in #540.
+The current JSON rules share the public-good, same-work/cost duplicate-funding and at-least-50%-of-total conditional-adoption baseline. V1's direct-customer-only restriction is an explicit demo policy, not an official Canton rule; v2 also admits verified end-customer workflows through providers/integrations, counted once with component-version and real-usage verification. Delivery, CI, deployment alone, LOIs and interest are not qualifying adoption. Missing evidence remains INCONCLUSIVE. The bounded proposal #970 terms example is pinned to `154de6262b994aadabf02afa951e15610277c255` at `rfps/security-assurance-incident-readiness/2026-11-Noves-open-source-canton-subledger.md`; 6.5M adoption / 9.5M total is 68.42%. Terms admissibility is not evidence of fulfilled milestones, funding-overlap clearance or overall grant approval. See `../rules/README.md` for source limits.
 
 Verified unsafe model quotes are represented in cache by normalized-file offsets and SHA-256, not plaintext; text is reconstructed against current evidence and displayed only redacted. A verified unsafe contradiction can retain FAIL; presence without an indicator remains `semantic_support_unconfirmed`.
 
@@ -170,6 +170,24 @@ With the shared PAT overlay (`INTAKE_GITHUB_TOKEN_FILE` set), Reviewer use live 
 ### Supplemental scheduling and cost
 
 Within each cycle, budget is consumed by pinned proposals first (#184), explicit ledger/default milestones next (#540), then other searched milestones by issue number. Deterministic findings and output ordering do not change. `BABYCDF_LLM_MAX_ASSESSMENTS` defaults to 4; empty means default, otherwise only integers 1–32 are accepted and invalid configuration fails startup. Compose forwards it only to Reviewer. For the demo, `BABYCDF_LLM_MAX_ASSESSMENTS=6` allows the main subjects and a few others. Increasing it increases potential paid calls and proportional attempt/token reservations (2 attempts and 500,000 reserved-token units per assessment); per-input byte limits remain fixed. Cache hits consume no run budget. This remains a per-process run budget, not a fresh allowance each poll.
+
+## Ledger decision gating
+
+Reviewer applies or reapplies a rule only to a canonically active pending ledger
+round. GitHub open/closed state is not a decision. A terminal ResolveAgenda result
+(DecidedYes, DecidedNo, Undecided or Lapsed) excludes that round independently of
+execution or coupon state. Missing ACS is not proof of resolution. Unavailable,
+pruned, malformed or ambiguous historical proof is UNKNOWN/INCONCLUSIVE, not
+permission to reevaluate. Rule-version and evidence identities remain in review
+history; a newly activated version does not rewrite a closed round's assessment.
+Historical lookup is bounded and read-only; no command adapter is added. Known
+immutable round snapshots and append-only version-keyed assessments are restored
+from the existing local output state (schema 2), so empty ACS discovery reconciles
+known rounds rather than treating absence as a decision. GetUpdates progresses in
+bounded pages against a fixed target offset; incomplete progress remains UNKNOWN.
+Schema-1 identity-only state migrates without inventing missing assessments and
+logs that historical round data is unavailable. Malformed schema-2 state blocks
+loading without replacement. State writes use the existing private atomic helper.
 
 ## Single reviewer runtime
 

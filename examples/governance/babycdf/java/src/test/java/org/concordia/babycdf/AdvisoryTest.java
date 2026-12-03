@@ -56,8 +56,8 @@ class AdvisoryTest {
         assertEquals("proposal_pr", pr.path("kind").asText());
         assertEquals(blobSha(), pr.path("revision").asText());
         assertNotEquals(pr.path("revision").asText(), pr.path("head_commit").asText());
-        assertEquals("pass", pr.path("findings").get(0).path("status").asText());
-        assertEquals("Architectural Notes / composition", pr.path("findings").get(0).path("source_anchor").asText());
+        assertEquals("insufficient_evidence", pr.path("findings").get(0).path("status").asText());
+        assertEquals("no matching pinned excerpt", pr.path("findings").get(0).path("source_anchor").asText());
         assertEquals("insufficient_evidence", pr.path("findings").get(1).path("status").asText());
         assertEquals(Advisory.AUTHORITY, pr.path("rule_authority").asText());
         assertFalse(milestone.path("pinned").asBoolean());
@@ -234,7 +234,7 @@ class AdvisoryTest {
     @Test void fixturePinAndConflictPrecedence() throws Exception {
         assertThrows(IllegalArgumentException.class, () -> Advisory.fixture(Advisory.RULE, "bad", 2));
         assertThrows(IllegalArgumentException.class, () -> Advisory.fixture(Advisory.RULE, Advisory.RULE_SHA256, 3));
-        assertEquals(2, Advisory.fixture(Advisory.RULE, RuleDocument.sha(Files.readAllBytes(Path.of("../rules/rule-v1.json"))), 1).clauses().size());
+        assertEquals(4, Advisory.fixture(Advisory.RULE, RuleDocument.sha(Files.readAllBytes(Path.of("../rules/rule-v1.json"))), 1).clauses().size());
         assertEquals("rule_unverified", assertThrows(IOException.class, () -> Advisory.fixture(Advisory.RULE, "0".repeat(64), 2)).getMessage());
         Path changed = directory.resolve("rule.daml");
         Files.writeString(changed, "changed");

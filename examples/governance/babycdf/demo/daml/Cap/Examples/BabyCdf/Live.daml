@@ -827,11 +827,11 @@ ruleVoteWith closeWindow runId = do
   assert (after.version == 2)
   debug "[STEP 2] EffectiveRule now v2; outcome Decided Yes"
   outcomeLine 2 "Rule v2 active. Reviews from here are judged against the voted rule."
-  outcomeLine 2 ("Same proposal: expected Reviewer REJECT (v1) -> APPROVE (v2). "
-    <> "Expected, not observed: this script does not read the agent's output.")
+  outcomeLine 2 ("Same proposed adoption terms: expected clause FAIL (direct-only v1) -> PASS (provider/integration v2). "
+    <> "Expected, not observed: overall approval still requires all baseline evidence; this script does not read agent output.")
   outcomeEvidence 2 witnesses "After EXECUTION"
-  debug "[STEP 2] the voted rule changed, so the agent re-evaluates the SAME pinned proposal and its verdict flips to APPROVE"
-  debug "[STEP 2] watch terminal 1: the reviewer prints fail/REJECT under v1, then all-pass/APPROVE under v2"
+  debug "[STEP 2] the voted adoption policy changed; unresolved rounds may be re-evaluated against the same pinned evidence"
+  debug "[STEP 2] expected adoption-terms clause change only; overall approval depends on all baseline evidence, not an observed LLM result"
   outcomeLine 2 "The stale-decision safety check is now a separate optional round:"
   outcomeLine 2 "  ./run-demo.sh opt-step 1   (proposes a v1-based change after v2 is active)"
   _ <- submit state.opener $ archiveCmd anchorCid

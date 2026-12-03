@@ -652,6 +652,9 @@ public final class Advisory {
         ObjectNode data = JSON.createObjectNode().put("schema", 1);
         ArrayNode identities = data.putArray("identities");
         state.stream().sorted().forEach(identities::add);
+        saveStateDocument(path,data);
+    }
+    static void saveStateDocument(Path path,ObjectNode data)throws IOException {
         Path temp = Files.createTempFile(path.getParent(), ".poll-state-", ".tmp");
         try { Files.setPosixFilePermissions(temp, Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)); }
         catch (UnsupportedOperationException ignored) { /* Non-POSIX filesystem. */ }
