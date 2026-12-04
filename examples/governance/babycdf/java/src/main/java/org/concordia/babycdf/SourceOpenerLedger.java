@@ -91,7 +91,28 @@ public final class SourceOpenerLedger implements SourceOpenerQueue.Ledger,AutoCl
   }
  }
  public Optional<SourceOpenerQueue.Proof> proof(SourceOpenerQueue.Binding b)throws IOException {
-   return proof(b,Optional.empty());
+   return proof(b,Optional.empty());}
+   /** True when the pinned governor FULL was bound to is active and visible to this opener. */
+   public boolean governorActive()throws IOException {
+    var rows=rpc.active(RULE,"AgendaGovernor").stream().filter(e->e.getContractId().equals(governor)).toList();
+    if(rows.size()>1)throw new IOException("ambiguous pinned governor");
+    if(rows.isEmpty())return false;
+    var found=rows.getFirst();
+    if(!found.getSignatoriesList().equals(List.of(party)))throw new IOException("foreign governor signatories");
+    return IntakeLedger.field(found.getCreateArguments(),"opener").getParty().equals(party);
+   }
+   public boolean receiptExists(SourceOpenerQueue.Binding b)throws IOException {return receiptExists(b,Optional.empty());}
+   /**
+    * Existence of the authoritative round receipt. When the caller supplies the persisted closing
+    * deadline, the full {@link #proof} path runs, which also verifies an active proposal's subject
+    * and authoritative deadline. Without one, only receipt presence is checked, because an active
+    * proposal carries no deadline provenance here and {@code proof} would refuse by design.
+    */
+   public boolean receiptExists(SourceOpenerQueue.Binding b,Optional<java.time.Instant> persistedDeadline)throws IOException {
+    if(persistedDeadline.isPresent())return proof(b,persistedDeadline).isPresent();
+    var found=rpc.active(RULE,"AgendaRoundReceipt").stream().filter(e->b.roundId().equals(safe(e,"roundId"))).toList();
+    if(found.size()>1)throw new IOException("duplicate opener receipt");
+    return !found.isEmpty();
   }
   public Optional<SourceOpenerQueue.Proof> proof(SourceOpenerQueue.Binding b,Optional<java.time.Instant> expectedDeadline)throws IOException {
   var receipts=rpc.active(RULE,"AgendaRoundReceipt").stream().filter(e->b.roundId().equals(safe(e,"roundId"))).toList();if(receipts.size()>1)throw new IOException("duplicate opener receipt");

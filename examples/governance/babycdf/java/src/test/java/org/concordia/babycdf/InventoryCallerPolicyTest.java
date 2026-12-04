@@ -12,6 +12,16 @@ class InventoryCallerPolicyTest {
    try(var ledger=new SourceOpenerLedger("opener",pkg,"gov","user",rpc,proof);var queue=new SourceOpenerQueue(journal,ledger)){assertEquals("idle",new SourceOpenerScheduler(collector,ledger,queue,Clock.fixed(Instant.parse("2026-11-23T00:00:00Z"),ZoneOffset.UTC),SourceOpenerScheduler.callerScope(caller)).automaticCycle(null));}
    assertEquals(caller.equals("--automatic-source")?4:0,calls.get());
   }
-  String intake=Files.readString(Path.of("src/main/java/org/concordia/babycdf/Intake.java"));assertEquals(2,intake.split("SourceOpenerScheduler.callerScope\\(args\\[0\\]\\)",-1).length-1);
+  String intake=Files.readString(Path.of("src/main/java/org/concordia/babycdf/Intake.java"));
+  // Every scheduler caller must derive its scope from the actual invocation, never a hardcoded Scope.
+  int constructions=intake.split("new SourceOpenerScheduler\\(",-1).length-1;
+  // Scope is derived either straight from the invocation argument or from the lifecycle config
+  // that carries it; a hardcoded Scope constant would leave a construction unaccounted for.
+  int derived=intake.split("SourceOpenerScheduler.callerScope\\(args\\[0\\]\\)",-1).length-1
+          +intake.split("SourceOpenerScheduler.callerScope\\(config.caller\\(\\)\\)",-1).length-1;
+  assertEquals(constructions,derived);
+  assertEquals(3,constructions);
+  // The config field itself must come from the invocation, never a literal.
+  assertTrue(intake.contains("Path.of(args[7]),manifest,args[0],environment"));
  }
 }

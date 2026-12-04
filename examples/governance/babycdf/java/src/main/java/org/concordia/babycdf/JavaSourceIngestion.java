@@ -44,6 +44,9 @@ public final class JavaSourceIngestion {
     public JavaSourceIngestion(Ledger ledger,Discovery discovery,Consumer<String> log) {
         this.ledger=Objects.requireNonNull(ledger); this.discovery=Objects.requireNonNull(discovery); this.log=Objects.requireNonNull(log);
     }
+    public synchronized void completeSweep() throws IOException {
+        do { cycle(); } while (ledger.checkpoint().inProgress());
+    }
     private boolean confirmed(Batch batch) throws IOException {
         return ledger.proof(batch).filter(proof->proof.matches(batch)).isPresent();
     }

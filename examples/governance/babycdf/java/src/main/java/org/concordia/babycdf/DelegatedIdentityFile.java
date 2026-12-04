@@ -35,9 +35,31 @@ public final class DelegatedIdentityFile {
         if (path == null || path.isBlank())
             throw new IOException("explicit " + PATH + " required; no ambient identity configuration is used");
         String governor = environment.get(GOVERNOR);
+        String governorFile = environment.get("INTAKE_GOVERNOR_CID_FILE");
+        if (governorFile != null) {
+            Path pin = Path.of(governorFile);
+            if (!pin.isAbsolute() || Files.isSymbolicLink(pin)
+                    || !Files.isRegularFile(pin, LinkOption.NOFOLLOW_LINKS) || Files.size(pin) > 65536)
+                throw new IOException("governor pin file must be an absolute regular non-symlink file within size bound");
+            String published = Files.readString(pin).strip();
+            if (published.isBlank() || published.chars().anyMatch(Character::isWhitespace))
+                throw new IOException("governor pin file requires one contract ID");
+            if (governor != null && !governor.equals(published))
+                throw new IOException("published governor pin differs from " + GOVERNOR);
+            governor = published;
+        }
         if (governor == null || governor.isBlank())
-            throw new IOException("explicit " + GOVERNOR + " required; the governor pin is never inferred");
-        return new DelegatedIdentityConfig(identities(read(Path.of(path))), governor);
+            throw new IOException("explicit " + GOVERNOR + " or INTAKE_GOVERNOR_CID_FILE required; the governor pin is never inferred");
+        JsonNode document = read(Path.of(path));
+        var config = new DelegatedIdentityConfig(identities(document), governor);
+        if (document.isObject() && document.has("configDigest")) {
+            if (!document.path("configDigest").isTextual()
+                    || !config.digest().equals(document.path("configDigest").asText()))
+                throw new IOException("published delegated identity digest mismatch");
+        } else if (governorFile != null) {
+            throw new IOException("published delegation requires configDigest; republish delegation files");
+        }
+        return config;
     }
 
     private static JsonNode read(Path file) throws IOException {

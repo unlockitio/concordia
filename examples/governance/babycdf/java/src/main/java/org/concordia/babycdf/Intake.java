@@ -162,7 +162,246 @@ public final class Intake {
         if(!"live".equals(mode)) throw new IllegalArgumentException("invalid source mode");
         return factory.open(port,opener,demoPackage,user,sourceJournal(journal));
     }
+    /** Explicit-lifecycle configuration, so the production entry point and tests share one shape. */
+    record LifecycleConfig(int port,String party,String impl,String demo,String governor,String user,
+                           Path journal,Path amendmentManifest,String caller,
+                           java.util.Map<String,String> environment,java.time.Clock clock) {}
+    /**
+     * The real adapter set for one explicit lifecycle run. Production builds ledger, GitHub and
+     * queue adapters; tests substitute fakes so the actual lifecycle wiring stays under test
+     * without a live stack. Delegated adapters are built only when {@link #composition} is called,
+     * which FULL never does.
+     */
+    interface LifecycleAdapters extends AutoCloseable {
+        void sweep() throws IOException;
+        String openCycle() throws IOException;
+        /** Authoritative ledger-derived anchor: catalogue state the FULL run actually created. */
+        IntakeLifecycleState.LedgerAnchor anchor();
+        IntakeComposition composition(IntakeActions.Catalogue catalogue) throws IOException;
+    }
+    @FunctionalInterface interface LifecycleWiring { LifecycleAdapters open(LifecycleConfig config) throws IOException; }
+
+    static boolean explicitLifecycle(String[] args, java.util.Map<String,String> environment) throws Exception {
+        return explicitLifecycle(args,environment,Intake::liveAdapters,Thread::sleep);
+    }
+    static boolean explicitLifecycle(String[] args, java.util.Map<String,String> environment,
+            LifecycleWiring wiring, Pause pause) throws Exception {
+        var lifecycle = IntakeLifecycle.configured(environment);
+        if (lifecycle == IntakeLifecycle.DEFAULT) return false;
+        if (args.length < 8 || !(args[0].equals("--integrated-demo") || args[0].equals("--automatic-source")))
+            throw new IllegalArgumentException("explicit Intake lifecycle requires --integrated-demo or --automatic-source");
+        if (!discoveryMode(environment).equals("live"))
+            throw new IllegalArgumentException("explicit lifecycle requires a real source catalogue; fixture source selection remains available with the legacy invocation");
+        Path manifest=args[0].equals("--automatic-source") && args.length>8 && !args[8].equals("-")?Path.of(args[8]):null;
+        var config=new LifecycleConfig(Integer.parseInt(args[1]),args[2],args[3],args[4],args[5],args[6],
+                Path.of(args[7]),manifest,args[0],environment,java.time.Clock.systemUTC());
+        try (var adapters=wiring.open(config)) {
+            // State is bound to the connected ledger, so it is created after the adapters exist and
+            // checked before the catalogue performs any mutation.
+            var state=new IntakeLifecycleState(config.journal(),
+                    config.party()+"\n"+config.impl()+"\n"+config.demo()+"\n"+config.governor(),adapters.anchor());
+            if (lifecycle == IntakeLifecycle.INCREMENTAL) state.requireCompleted();
+            else state.beginFull();
+            IntakeActions.Catalogue catalogue=()->{
+                adapters.sweep();
+                String result;
+                do {
+                    result=adapters.openCycle();
+                    if (result.equals("proof-pending") || result.equals("blocked"))
+                        throw new IOException("catalogue opening incomplete: "+result+"; reconcile existing queue before FULL completion");
+                } while (result.equals("opened"));
+                return result;
+            };
+            if (lifecycle == IntakeLifecycle.FULL) {
+                IntakeComposition.runLifecycle(lifecycle,state,catalogue,pause,sourceInterval(environment),System.out::println);
+            } else try (var composition=adapters.composition(catalogue)) {
+                IntakeComposition.runLifecycle(lifecycle,state,()->{
+                    var cycle=composition.cycle();
+                    if (cycle.catalogueFailed()) throw new IOException(cycle.catalogueFailure());
+                    return cycle.summary();
+                },pause,sourceInterval(environment),System.out::println);
+            }
+        }
+        return true;
+    }
+
+    /** Production wiring: the real ledger, GitHub and queue adapters. */
+    static LifecycleAdapters liveAdapters(LifecycleConfig config) throws IOException {
+        var pages=liveSourcePages(IntakeGitHub.configured(config.environment()).transport());
+        var collector=SourceEvidenceCollector.configured(config.environment(),config.clock());
+        var sources=new SourceCatalogueLedger(config.port(),config.party(),config.impl(),config.demo(),
+                config.user(),sourceJournal(config.journal()));
+        SourceOpenerLedger opener=null; SourceOpenerQueue queue=null;
+        try {
+            opener=new SourceOpenerLedger(config.port(),config.party(),config.impl(),config.demo(),
+                    config.governor(),config.user(),config.journal());
+            queue=new SourceOpenerQueue(config.journal(),opener,SourceOpenerQueue.votingWindow(config.environment()),config.clock());
+            // The queue has loaded its validated amendment commitments from the journal; the fresh
+            // opener has none. Restore them now, before the anchor is exposed, because proof()
+            // needs the commitment to verify an amended round. automaticCycle restores them too,
+            // but anchor verification runs first on a restart or a repeat FULL.
+            for (var commitment : queue.commitments().entrySet())
+                opener.restoreCommitment(commitment.getKey(),commitment.getValue());
+            var ingestion=new JavaSourceIngestion(sources,pages,System.out::println);
+            var scheduler=new SourceOpenerScheduler(collector,opener,queue,config.clock(),SourceOpenerScheduler.callerScope(config.caller()));
+            return adapters(config,sources,opener,queue,ingestion,scheduler);
+        } catch (IOException | RuntimeException failure) {
+            closeQuietly(queue); closeQuietly(opener); closeQuietly(sources);
+            throw failure;
+        }
+    }
+
+    private static LifecycleAdapters adapters(LifecycleConfig config,SourceCatalogueLedger sources,
+            SourceOpenerLedger opener,SourceOpenerQueue queue,JavaSourceIngestion ingestion,
+            SourceOpenerScheduler scheduler) {
+        return new LifecycleAdapters() {
+            public void sweep() throws IOException { ingestion.completeSweep(); }
+            public String openCycle() throws IOException { return scheduler.automaticCycle(config.amendmentManifest()); }
+            public IntakeLifecycleState.LedgerAnchor anchor() { return ledgerAnchor(catalogueState(opener,queue)); }
+            public IntakeComposition composition(IntakeActions.Catalogue catalogue) {
+                return IntakeComposition.configured(config.environment(),config.port(),config.party(),
+                        config.impl(),config.governor(),config.user(),config.journal(),catalogue);
+            }
+            public void close() { closeQuietly(queue); closeQuietly(opener); closeQuietly(sources); }
+        };
+    }
+
+    /**
+     * Narrow read-only view of the catalogue state used to derive the ledger anchor.
+     *
+     * <p>Deliberately excludes the catalogued inventory: {@code inventory()} grows as cataloguing
+     * proceeds and throws above 50 entries, so an anchor depending on it would both drift and fail
+     * on a healthy large catalogue.
+     */
+    interface CatalogueState {
+        List<SourceOpenerQueue.Row> rows();
+        /** True when the connected ledger still attests a receipt for this round. */
+        boolean attested(SourceOpenerQueue.Binding binding) throws IOException;
+        /** True when the governor FULL was bound to is active for this opener on this ledger. */
+        boolean governorActive() throws IOException;
+    }
+
+    /**
+     * Ledger-derived anchor over the rounds FULL actually opened, each identified by its
+     * {@code roundId} and the queue's {@code bindingDigest}. Both are stable facts: the digest is a
+     * pure function of immutable binding evidence, and a round that was opened stays opened.
+     *
+     * <p>Chosen over refreshing the receipt after each INCREMENTAL cycle because it needs no extra
+     * durable write on the hot path and no second crash window: the receipt stays write-once per
+     * FULL run, while the check is recomputed from the ledger on every use.
+     *
+     * <p>Excluded on purpose: the inventory (grows, and throws above 50), {@code proposalCid}
+     * (cleared when a round completes), and rounds opened after FULL (growth is expected). Those
+     * are why the previous digest refused a restart after any INCREMENTAL progress.
+     */
+    static String catalogueAnchor(CatalogueState state) throws IOException {
+        var opened=new java.util.TreeSet<String>();
+        for (var row : state.rows()) {
+            if (row.state()!=SourceOpenerQueue.State.proven_open && row.state()!=SourceOpenerQueue.State.completed) continue;
+            opened.add(row.binding().roundId()+"="+SourceOpenerQueue.digest(row.binding()));
+        }
+        // Recorded verbatim, not hashed: verification needs the individual rounds back in order to
+        // re-attest them, and the token stays small because it covers only FULL-time rounds.
+        return opened.isEmpty()?"babycdf-anchor-v2:none":"babycdf-anchor-v2:"+String.join(",",opened);
+    }
+
+    /** Anchor over the rounds FULL opened: recorded once, re-attested on every later use. */
+    static IntakeLifecycleState.LedgerAnchor ledgerAnchor(CatalogueState state) {
+        return new IntakeLifecycleState.LedgerAnchor() {
+            public String snapshot() throws IOException {
+                requireOpenedRoundsStillAttested(state);
+                String token=catalogueAnchor(state);
+                // An empty anchor records nothing to re-attest later, so it is only sound when the
+                // bound governor is actually present on this ledger at FULL completion.
+                if (token.endsWith(":none") && !state.governorActive())
+                    throw new IOException("cannot complete FULL: no rounds were opened and the bound governor"
+                            + " is not active for this opener on the connected ledger");
+                return token;
+            }
+            public void verify(String recorded) throws IOException {
+                if (!recorded.startsWith("babycdf-anchor-v2:"))
+                    throw new IOException("unrecognized FULL checkpoint anchor format; run INTAKE_LIFECYCLE=full"
+                            + " against this ledger; existing state was not reset");
+                String body=recorded.substring("babycdf-anchor-v2:".length());
+                if (body.equals("none")) {
+                    // FULL opened no rounds, so there are no receipts to re-attest. The bound
+                    // governor is the stable fact FULL still depended on: a different, restored or
+                    // reset ledger that does not expose it to this opener is refused.
+                    if (!state.governorActive())
+                        throw new IOException("FULL checkpoint recorded no opened rounds and the bound governor"
+                                + " is not active for this opener on the connected ledger."
+                                + " The journal was produced against different ledger state (restored, cloned or reset stack)."
+                                + " Run INTAKE_LIFECYCLE=full against this ledger, or point INCREMENTAL at the matching journal;"
+                                + " existing state was not reset");
+                    return;
+                }
+                var current=new java.util.HashMap<String,SourceOpenerQueue.Binding>();
+                for (var row : state.rows()) {
+                    if (row.state()!=SourceOpenerQueue.State.proven_open && row.state()!=SourceOpenerQueue.State.completed) continue;
+                    current.put(row.binding().roundId()+"="+SourceOpenerQueue.digest(row.binding()),row.binding());
+                }
+                for (String entry : body.split(",",-1)) {
+                    var binding=current.get(entry);
+                    // Growth since FULL is fine; losing a round FULL opened is not.
+                    if (binding==null || !state.attested(binding))
+                        throw new IOException("FULL checkpoint does not match the connected ledger: round "
+                                + entry.split("=",2)[0] + " recorded as opened by FULL is absent or unattested here."
+                                + " The journal was produced against different ledger state (restored, cloned or reset stack)."
+                                + " Run INTAKE_LIFECYCLE=full against this ledger, or point INCREMENTAL at the matching journal;"
+                                + " existing state was not reset");
+                }
+            }
+        };
+    }
+
+    /**
+     * Re-verifies, against the connected ledger, that every round recorded as opened still has a
+     * receipt. Existence only: an open voting window carries no deadline provenance here, so the
+     * active-proposal proof path is never entered.
+     */
+    static void requireOpenedRoundsStillAttested(CatalogueState state) throws IOException {
+        for (var row : state.rows()) {
+            if (row.state()!=SourceOpenerQueue.State.proven_open && row.state()!=SourceOpenerQueue.State.completed) continue;
+            if (!state.attested(row.binding()))
+                throw new IOException("round "+row.binding().roundId()
+                        +" recorded as opened is not attested by the connected ledger;"
+                        + " this journal was produced against different ledger state");
+        }
+    }
+
+    /**
+     * Production catalogue view.
+     *
+     * <p>Attestation prefers the deadline-bound full-proof path: when the queue still holds the
+     * round's persisted closing deadline, {@code receiptExists} delegates to
+     * {@code SourceOpenerLedger.proof(binding, deadline)}, which verifies the linked action and,
+     * for a round whose voting window is still open, the active proposal's subject and its
+     * authoritative deadline. Amended rounds additionally need the restored amendment commitment,
+     * which {@link #liveAdapters} installs before this view is exposed.
+     *
+     * <p>Only when no deadline is persisted does it fall back to receipt presence alone, because an
+     * active proposal carries no deadline provenance outside the queue and the full path would
+     * refuse by design. Either way an {@code IOException} propagates rather than being read as
+     * absence: only a genuinely missing receipt means unattested.
+     */
+    static CatalogueState catalogueState(SourceOpenerLedger opener,SourceOpenerQueue queue) {
+        return new CatalogueState() {
+            public List<SourceOpenerQueue.Row> rows() { return queue.snapshot(); }
+            public boolean attested(SourceOpenerQueue.Binding binding) throws IOException {
+                // With the persisted deadline the full proof path runs, including the active
+                // proposal's subject and authoritative deadline checks.
+                return opener.receiptExists(binding,queue.persistedDeadline(binding.roundId()));
+            }
+            public boolean governorActive() throws IOException { return opener.governorActive(); }
+        };
+    }
+
+    private static void closeQuietly(AutoCloseable resource) {
+        if (resource==null) return;
+        try { resource.close(); } catch (Exception ignored) { /* adapter close failures must not mask the original fault */ }
+    }
     public static void main(String[] args) throws Exception {
+        if (explicitLifecycle(args,System.getenv())) return;
         if(args.length==10 && args[0].equals("--integrated-demo")) {
             int port=Integer.parseInt(args[1]);String party=args[2],impl=args[3],demo=args[4],governor=args[5],user=args[6];Path journal=Path.of(args[7]);
             int attempts=Integer.parseInt(args[8]);long interval=Long.parseLong(args[9]);if(attempts<1||attempts>86400||interval<1000||interval>60000)throw new IllegalArgumentException("bounded integrated polling required");

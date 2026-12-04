@@ -35,6 +35,19 @@ public final class IntakeComposition implements AutoCloseable {
     public IntakeActions actions() { return actions; }
     public IntakeActions.Cycle cycle() { return actions.cycle(); }
 
+    static void runLifecycle(IntakeLifecycle lifecycle, IntakeLifecycleState state,
+            IntakeActions.Catalogue catalogue, Intake.Pause pause, long interval,
+            java.util.function.Consumer<String> log) throws IOException, InterruptedException {
+        if (lifecycle == IntakeLifecycle.DEFAULT) throw new IllegalArgumentException("explicit lifecycle required");
+        if (lifecycle == IntakeLifecycle.INCREMENTAL) state.requireCompleted();
+        else state.beginFull();
+        do {
+            log.accept(catalogue.cycle());
+            if (lifecycle == IntakeLifecycle.FULL) { state.complete(); return; }
+            pause.sleep(interval);
+        } while (!Thread.currentThread().isInterrupted());
+    }
+
     /**
      * Composes both actions. Action 1 is always wired. Action 2 is wired only when an explicit
      * identity configuration is present AND its mapping validates against the actual pinned
@@ -63,6 +76,10 @@ public final class IntakeComposition implements AutoCloseable {
             String impl, String governorCid, String user, Path journal, IntakeActions.Catalogue catalogue,
             RpcFactory rpcFactory, CollectorFactory collectorFactory, Clock clock) {
         Objects.requireNonNull(catalogue, "catalogue action required");
+        if (IntakeLifecycle.configured(environment) == IntakeLifecycle.FULL) {
+            String reason = "disabled during FULL catalogue lifecycle";
+            return new IntakeComposition(new IntakeActions(catalogue, disabled(reason)), null, reason);
+        }
         if (environment.get(DelegatedIdentityFile.PATH) == null) {
             String reason = "not configured (" + DelegatedIdentityFile.PATH + " unset)";
             return new IntakeComposition(new IntakeActions(catalogue, disabled(reason)), null, reason);
