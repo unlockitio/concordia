@@ -75,8 +75,14 @@ public final class SourceOpenerLedger implements SourceOpenerQueue.Ledger,AutoCl
   if(selected.size()>50)throw new IntegrationStageFailure(IntegrationStageFailure.Stage.inventory_scope_limit);return List.copyOf(selected);
  }
  public List<Long> inventory(String kind)throws IOException {
-  var numbers=new TreeSet<Long>();for(var e:rpc.active(CREDENTIAL,"SourceObservationCredential")){var o=CanonicalSourceCredential.decode(e,party).observation();if(o.kind()==(kind.equals("proposal")?SourceObservation.Kind.PROPOSAL:SourceObservation.Kind.MILESTONE))numbers.add(o.number());}
-  if(numbers.size()>50)throw new IOException("automatic inventory batch bound; reconcile inventory partition");return List.copyOf(numbers);
+  if(!Set.of("proposal","milestone").contains(kind))throw new IOException("invalid inventory kind");
+  var numbers=new TreeSet<Long>();long bytes=0;int seen=0;
+  for(var e:rpc.active(CREDENTIAL,"SourceObservationCredential")){bytes+=e.getSerializedSize();
+   if(++seen>10000||bytes>20_000_000)throw new IOException("bounded opener ACS unavailable");
+   var o=CanonicalSourceCredential.decode(e,party).observation();if(o.kind()==(kind.equals("proposal")?SourceObservation.Kind.PROPOSAL:SourceObservation.Kind.MILESTONE))numbers.add(o.number());}
+  // Every eligible catalogued source is returned; the bound is a safety ceiling aligned with the
+  // opener queue bound, not a curated scope.
+  if(numbers.size()>SourceOpenerScheduler.INVENTORY_HARD_BOUND)throw new IOException("automatic inventory batch bound; reconcile inventory partition");return List.copyOf(numbers);
  }
  public void retainMilestoneEvidence(SourceEvidenceCollector.Batch batch)throws IOException {
   for(var e:batch.entries())if(!e.type().equals("command")&&!e.type().equals("label"))throw new IOException("unexpected milestone evidence type");

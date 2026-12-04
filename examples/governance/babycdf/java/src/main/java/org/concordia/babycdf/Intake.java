@@ -215,8 +215,15 @@ public final class Intake {
             if (lifecycle == IntakeLifecycle.FULL) {
                 IntakeComposition.runLifecycle(lifecycle,state,catalogue,pause,sourceInterval(environment),System.out::println);
             } else try (var composition=adapters.composition(catalogue)) {
+                // Plain startup narration: the live INCREMENTAL path previously never said whether
+                // delegated vote registration was active, so a delegation problem stayed silent.
+                System.out.println("Delegated vote registration: "+composition.voteStatus());
+                var voteVisibility=new IntakeLogState();
                 IntakeComposition.runLifecycle(lifecycle,state,()->{
                     var cycle=composition.cycle();
+                    // Additive, separate from the terse summary tokens, logged only when changed.
+                    if (cycle.votesVisibility()!=null) voteVisibility.observed(cycle.votesVisibility(),System.out::println);
+                    else if (cycle.votesFailed()) voteVisibility.observed("[Intake] delegated votes paused: "+cycle.votesFailure(),System.err::println);
                     if (cycle.catalogueFailed()) throw new IOException(cycle.catalogueFailure());
                     return cycle.summary();
                 },pause,sourceInterval(environment),System.out::println);
@@ -416,7 +423,7 @@ public final class Intake {
                 // only Action 2; cataloguing and opening continue unchanged.
                 try(var composition=IntakeComposition.configured(System.getenv(),port,party,impl,governor,user,journal,automatic,null)) {
                     System.out.println("Delegated vote registration: "+composition.voteStatus());
-                    var voteLog=new IntakeLogState();
+                    var voteLog=new IntakeLogState();var voteVisibility=new IntakeLogState();
                     for(int i=0;i<attempts;i++){
                         if(worker==null||worker.isDone()) {if(worker!=null)try{worker.get();}catch(java.util.concurrent.ExecutionException failure){System.err.println("Catalogue paused: "+(failure.getCause() instanceof CredentialDecodeFailure decoded?"credential_decode_"+decoded.reason.name():"source_unavailable"));}worker=executor.submit(sweep::tick);}
                         var cycle=composition.cycle();
@@ -424,6 +431,7 @@ public final class Intake {
                         else automaticLog.observed(cycle.catalogue(),System.out::println);
                         voteLog.observed(cycle.votesFailed()?"Delegated vote registration paused: "+cycle.votesFailure():cycle.votes(),
                                 cycle.votesFailed()?System.err::println:System.out::println);
+                        if(cycle.votesVisibility()!=null)voteVisibility.observed(cycle.votesVisibility(),System.out::println);
                         if(i+1<attempts)Thread.sleep(interval);
                     }
                 }

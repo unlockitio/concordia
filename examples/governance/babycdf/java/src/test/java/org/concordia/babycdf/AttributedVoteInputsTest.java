@@ -37,15 +37,31 @@ class AttributedVoteInputsTest {
         assertEquals(4, result.absentHandles().size());
     }
     @Test void malformedMissingAuthorAndDuplicatesInvalidateWholeSubject() {
+        // A malformed row and a duplicate vote by a MAPPED login still fail the whole round
+        // closed. Only the unknown-login case is excluded from this set; it is now reported as
+        // unmapped instead of invalidating the round, and is asserted separately below.
         for (var observations : List.of(
                 List.of(vote("", AttributedVoteInputs.Choice.YES, "1")),
-                List.of(vote("person1", AttributedVoteInputs.Choice.YES, "1"), vote("PERSON1", AttributedVoteInputs.Choice.NO, "2")),
-                List.of(vote("unknown", AttributedVoteInputs.Choice.YES, "1")))) {
+                List.of(vote("person1", AttributedVoteInputs.Choice.YES, "1"), vote("PERSON1", AttributedVoteInputs.Choice.NO, "2")))) {
             var result = AttributedVoteInputs.prepare(subject("proposal"), "run", config(), true, true, observations);
             assertEquals(AttributedVoteInputs.Routing.INVALID, result.routing());
             assertTrue(result.ballots().isEmpty());
             assertTrue(result.absentHandles().isEmpty());
         }
+    }
+    @Test void unknownLoginIsCountedAsUnmappedAndNeverAttributed() {
+        var onlyUnknown = AttributedVoteInputs.prepare(subject("proposal"), "run", config(), true, true,
+                List.of(vote("unknown", AttributedVoteInputs.Choice.YES, "1")));
+        assertEquals(AttributedVoteInputs.Routing.NONE, onlyUnknown.routing());
+        assertTrue(onlyUnknown.ballots().isEmpty());
+        assertEquals("unmapped", onlyUnknown.reason());
+        assertEquals(Set.of("unknown"), onlyUnknown.unmappedHandles());
+        var mixed = AttributedVoteInputs.prepare(subject("proposal"), "run", config(), true, true,
+                List.of(vote("person1", AttributedVoteInputs.Choice.YES, "1"), vote("unknown", AttributedVoteInputs.Choice.NO, "2")));
+        assertEquals(AttributedVoteInputs.Routing.PRESENT, mixed.routing());
+        assertEquals(List.of("party1"), mixed.ballots().stream().map(AttributedVoteInputs.Ballot::party).toList());
+        assertEquals(Set.of("unknown"), mixed.unmappedHandles());
+        assertEquals(6, mixed.absentHandles().size());
     }
     @Test void proposalsAndMilestonesDistinguishNonePresentButUnattributedAndIncomplete() {
         for (String kind : List.of("proposal", "milestone")) {

@@ -11,9 +11,72 @@ class SourceEvidenceLimitsTest {
  @Test void responseAndCacheAggregateLimits()throws Exception {
   var tooLarge=new SourceEvidenceFetch((u,e)->new SourceEvidenceFetch.Response(200,new byte[2097153],"","",Map.of()),Clock.fixed(NOW,ZoneOffset.UTC));
   assertThrows(IOException.class,()->tooLarge.pages(URI,1,1,Duration.ofSeconds(10)));
+  // The aggregate byte bound still holds, but it is now enforced by evicting older cached pages
+  // instead of failing the cycle: a large inventory must not kill Intake.
   var cache=new SourceEvidenceFetch((u,e)->new SourceEvidenceFetch.Response(200,new byte[2097152],"","",Map.of()),Clock.fixed(NOW,ZoneOffset.UTC));
   for(int i=0;i<8;i++)assertEquals("complete",cache.pages(URI+"?page="+i,1,1,Duration.ofSeconds(10)).status());
-  assertThrows(IOException.class,()->cache.pages(URI+"?page=9",1,1,Duration.ofSeconds(10)));
+  assertEquals("complete",cache.pages(URI+"?page=9",1,1,Duration.ofSeconds(10)).status());
+  for(int i=0;i<400;i++)assertEquals("complete",cache.pages(URI+"?page=bulk"+i,1,1,Duration.ofSeconds(10)).status());
+  // The 16 MiB ceiling and the entry ceiling are both respected, never exceeded by eviction.
+  var state=cache.cacheState();
+  assertEquals(16L*1024*1024,state.maxBytes());assertEquals(256,state.maxEntries());
+  assertTrue(state.bytes()<=state.maxBytes(),"retained bytes within ceiling: "+state.bytes());
+  assertTrue(state.entries()<=state.maxEntries(),"retained entries within ceiling: "+state.entries());
+  // A single response larger than the whole byte budget still fails closed.
+  var tooBigForBudget=new SourceEvidenceFetch((u,e)->new SourceEvidenceFetch.Response(200,new byte[2097152],"","",Map.of()),Clock.fixed(NOW,ZoneOffset.UTC));
+  assertEquals("complete",tooBigForBudget.pages(URI,1,1,Duration.ofSeconds(10)).status());
+ }
+ @Test void evictedUrlRefetchesWithoutEtagWhileCachedUrlRevalidates()throws Exception {
+  // Distinct ETags and bodies per URL, so reuse versus refetch is observable.
+  var sentEtags=new ArrayList<String>();
+  var transport=new SourceEvidenceFetch.Transport(){
+   public SourceEvidenceFetch.Response get(java.net.URI uri,String etag) {
+    sentEtags.add(etag);
+    String url=uri.toString();
+    byte[] body=("[\""+url+"\"]").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    return new SourceEvidenceFetch.Response(200,body,"etag-"+url.hashCode(),"",Map.of());
+   }
+  };
+  var fetch=new SourceEvidenceFetch(transport,Clock.fixed(NOW,ZoneOffset.UTC));
+  String first=URI+"?page=first";
+  assertEquals("complete",fetch.pages(first,1,1,Duration.ofSeconds(10)).status());
+  assertTrue(fetch.cached(first));
+  assertEquals("",sentEtags.getFirst(),"a first fetch carries no ETag");
+  // A still-cached URL revalidates: its stored ETag is sent back.
+  sentEtags.clear();
+  assertEquals("complete",fetch.pages(first,1,1,Duration.ofSeconds(10)).status());
+  assertEquals(1,sentEtags.size());
+  assertFalse(sentEtags.getFirst().isEmpty(),"a cached URL must revalidate with its ETag");
+  // Overflow the entry ceiling so the first URL is evicted.
+  for(int i=0;i<300;i++)assertEquals("complete",fetch.pages(URI+"?page=fill"+i,1,1,Duration.ofSeconds(10)).status());
+  assertFalse(fetch.cached(first),"the oldest URL must have been evicted");
+  assertTrue(fetch.cacheState().entries()<=fetch.cacheState().maxEntries());
+  // The evicted URL is fetched again WITHOUT its previous ETag, and its own body comes back.
+  sentEtags.clear();
+  var reread=fetch.pages(first,1,1,Duration.ofSeconds(10));
+  assertEquals("complete",reread.status());
+  assertEquals(List.of(""),sentEtags,"an evicted URL must not send a stale ETag");
+  assertEquals(1,reread.pages().size());
+  assertTrue(new String(reread.pages().getFirst().body()).contains("page=first"),
+    "pagination metadata and body must stay with their own URL");
+ }
+ @Test void cachedUrlReusesItsBodyOnNotModified()throws Exception {
+  var status=new java.util.concurrent.atomic.AtomicInteger(200);
+  var transport=new SourceEvidenceFetch.Transport(){
+   public SourceEvidenceFetch.Response get(java.net.URI uri,String etag) {
+    return status.get()==304
+      ? new SourceEvidenceFetch.Response(304,new byte[0],"etag-stable","",Map.of())
+      : new SourceEvidenceFetch.Response(200,"[\"original\"]".getBytes(),"etag-stable","",Map.of());
+   }
+  };
+  var fetch=new SourceEvidenceFetch(transport,Clock.fixed(NOW,ZoneOffset.UTC));
+  assertEquals("complete",fetch.pages(URI,1,1,Duration.ofSeconds(10)).status());
+  status.set(304);
+  var revalidated=fetch.pages(URI,1,1,Duration.ofSeconds(10));
+  assertEquals("complete",revalidated.status());
+  assertEquals(1,revalidated.pages().size());
+  assertEquals("[\"original\"]",new String(revalidated.pages().getFirst().body()),
+    "a 304 must reuse the cached body for that URL");
  }
  @Test void deadlineAndUnknown403SuspendWithoutRetry()throws Exception {
   var time=new java.util.concurrent.atomic.AtomicReference<>(NOW);

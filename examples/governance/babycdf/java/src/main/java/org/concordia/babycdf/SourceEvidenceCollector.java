@@ -26,7 +26,9 @@ public final class SourceEvidenceCollector {
   var issue=object("/issues/"+positive(number));var comments=array("/issues/"+number+"/comments?per_page=100");var events=array("/issues/"+number+"/events?per_page=100");
   var proofs=Map.<String,SourceEvidence.CommitProof>of();
   var batch=milestone(number,asOf,issue,comments,events,proofs,Map.of());var out=new ArrayList<Ready>();
-  for(var entry:batch.entries())if(number>=538&&number<=545&&entry.type().equals("command")&&java.util.stream.StreamSupport.stream(comments.data().spliterator(),false).anyMatch(c->c.path("id").asLong()==entry.numericId()&&commentSource(c,number)&&SourceEvidence.milestoneVoteCommand(c.path("body").asText()))){
+  // Eligibility is a recognized milestone vote command on the observed issue, not an issue-number
+  // range. The commentSource lineage check and the BlockedPin policy below are unchanged.
+  for(var entry:batch.entries())if(entry.type().equals("command")&&java.util.stream.StreamSupport.stream(comments.data().spliterator(),false).anyMatch(c->c.path("id").asLong()==entry.numericId()&&commentSource(c,number)&&SourceEvidence.milestoneVoteCommand(c.path("body").asText()))){
    String pin;try{pin="pinned".equals(entry.payload().get("pin_status"))?json.writeValueAsString(List.of(entry.payload().get("delivery_commit"),entry.payload().get("issue_digest"),entry.numericId(),entry.at().toString())):json.writeValueAsString(Map.of("version",1,"constructor","BlockedPin","reason","Delivery evidence incomplete; opening based on current observed milestone comment only"));}catch(Exception invalid){throw new IOException("invalid milestone pin");}
    var ready=new Ready(number,entry.roundId(),"",pin,SourceObservation.hash(issue.data().path("body").asText()),entry.at());ready.kind="milestone";ready.sourceId=entry.numericId();out.add(ready);
   }return new MilestoneCollection(batch,out);

@@ -40,11 +40,27 @@ public final class DelegatedVoteScanner {
         GitVoteTableInputs.RoundInputs round(Topic topic) throws IOException;
     }
     public record TopicOutcome(String roundId, DelegatedVoteService.Status status, String reason,
-                               List<String> recordedVoters) {
-        public TopicOutcome { recordedVoters = List.copyOf(recordedVoters); }
+                               List<String> recordedVoters, int votesFoundOnGitHub, List<String> unmappedHandles,
+                               List<String> newlyRegisteredVoters, List<String> previouslyRecordedVoters) {
+        public TopicOutcome {
+            recordedVoters = List.copyOf(recordedVoters);
+            unmappedHandles = List.copyOf(unmappedHandles);
+            newlyRegisteredVoters = List.copyOf(newlyRegisteredVoters);
+            previouslyRecordedVoters = List.copyOf(previouslyRecordedVoters);
+        }
+        public TopicOutcome(String roundId, DelegatedVoteService.Status status, String reason,
+                            List<String> recordedVoters) {
+            this(roundId, status, reason, recordedVoters, 0, List.of(), List.of(), List.copyOf(recordedVoters));
+        }
+        public TopicOutcome(String roundId, DelegatedVoteService.Status status, String reason,
+                            List<String> recordedVoters, int votesFoundOnGitHub, List<String> unmappedHandles) {
+            this(roundId, status, reason, recordedVoters, votesFoundOnGitHub, unmappedHandles,
+                    List.of(), List.copyOf(recordedVoters));
+        }
     }
     public record Result(List<TopicOutcome> outcomes) {
         public Result { outcomes = List.copyOf(outcomes); }
+        /** Existing terse status tally. The token format is relied upon by callers and tests. */
         public String summary() {
             if (outcomes.isEmpty()) return "votes idle";
             var counts = new LinkedHashMap<DelegatedVoteService.Status, Integer>();
@@ -54,6 +70,36 @@ public final class DelegatedVoteScanner {
                 text.append(' ').append(entry.getKey().name().toLowerCase(java.util.Locale.ROOT))
                         .append('=').append(entry.getValue());
             return text.toString();
+        }
+        /**
+         * Additive per-cycle visibility, separate from {@link #summary()} so the terse status
+         * tokens stay unchanged. Reports what was actually checked, what GitHub evidence was
+         * found, what was registered, and why rounds did not register, including unmapped voters.
+         */
+        public String visibility() {
+            int found = 0, registeredNow = 0, alreadyRecorded = 0;
+            var skips = new LinkedHashMap<String, Integer>();
+            for (var outcome : outcomes) {
+                found += outcome.votesFoundOnGitHub();
+                // Per-voter observation from the service, never inferred from the round status: a
+                // RECORDED round can contain reconciled votes, and an UNCERTAIN round can contain
+                // a vote that actually landed.
+                registeredNow += outcome.newlyRegisteredVoters().size();
+                alreadyRecorded += outcome.previouslyRecordedVoters().size();
+                if (!outcome.unmappedHandles().isEmpty())
+                    skips.merge("unmapped", outcome.unmappedHandles().size(), Integer::sum);
+                switch (outcome.status()) {
+                    case NO_PARTICIPANTS -> skips.merge("no_evidence", 1, Integer::sum);
+                    case ALREADY_RECORDED -> skips.merge("already_voted", 1, Integer::sum);
+                    case BLOCKED -> skips.merge("blocked", 1, Integer::sum);
+                    case UNCERTAIN -> skips.merge("uncertain", 1, Integer::sum);
+                    case RECORDED -> { }
+                }
+            }
+            return "[Intake] delegated votes rounds_checked=" + outcomes.size()
+                    + " votes_found_on_github=" + found + " votes_registered_now=" + registeredNow
+                    + " votes_already_recorded=" + alreadyRecorded
+                    + " skipped=" + (skips.isEmpty() ? "none" : skips.toString());
         }
     }
     private final Topics topics;
@@ -102,15 +148,19 @@ public final class DelegatedVoteScanner {
                             "invalid GitHub vote capture; nothing registered for this round", List.of()));
                     continue;
                 }
-                // NONE means no GitHub votes exist: absence stays absence, never an abstention.
+                var unmapped = List.copyOf(round.inputs().unmappedHandles());
+                // NONE means no attributable GitHub votes exist: absence stays absence, never an
+                // abstention. It also covers a round where only unmapped logins voted, which is
+                // reported with reason "unmapped" rather than invalidating the round.
                 if (round.inputs().routing() == AttributedVoteInputs.Routing.NONE) {
                     outcomes.add(new TopicOutcome(topic.roundId(), DelegatedVoteService.Status.NO_PARTICIPANTS,
-                            "", List.of()));
+                            round.inputs().reason(), List.of(), unmapped.size(), unmapped));
                     continue;
                 }
                 var outcome = service.record(delegate, topic.authorizationCid(), topic.proposalCid(), config, round);
                 outcomes.add(new TopicOutcome(topic.roundId(), outcome.status(), outcome.reason(),
-                        outcome.recordedVoters()));
+                        outcome.recordedVoters(), round.inputs().ballots().size() + unmapped.size(), unmapped,
+                        outcome.newlyRegisteredVoters(), outcome.previouslyRecordedVoters()));
             } catch (IOException | RuntimeException failure) {
                 // Per-topic isolation: one unavailable or malformed subject cannot starve the rest.
                 outcomes.add(new TopicOutcome(topic.roundId(), DelegatedVoteService.Status.BLOCKED,

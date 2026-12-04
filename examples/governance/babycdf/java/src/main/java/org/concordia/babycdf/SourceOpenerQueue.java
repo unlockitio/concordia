@@ -119,7 +119,9 @@ public final class SourceOpenerQueue implements AutoCloseable {
    ||b.previousRound()==null||b.amendmentOriginal()==null)throw new IllegalArgumentException("invalid opener binding");
   try{var pin=JSON.readTree(b.pinJson());
    if(b.kind().equals("milestone")){if(pin.isObject()){
-     if(b.number()<538||b.number()>545||pin.size()!=3||!pin.path("version").isIntegralNumber()||pin.path("version").asInt()!=1||!pin.path("constructor").asText().equals("BlockedPin")||!pin.path("reason").isTextual()||pin.path("reason").asText().isBlank()||pin.path("reason").asText().length()>512||!b.roundId().equals(b.repo()+"/issues/"+b.number()+"/comments/"+b.sourceId()))throw new IOException();return;
+     // The BlockedPin opening policy is available to every milestone, not a fixed issue-number
+     // range: the policy itself, the round identity and the lineage below remain enforced.
+     if(pin.size()!=3||!pin.path("version").isIntegralNumber()||pin.path("version").asInt()!=1||!pin.path("constructor").asText().equals("BlockedPin")||!pin.path("reason").isTextual()||pin.path("reason").asText().isBlank()||pin.path("reason").asText().length()>512||!b.roundId().equals(b.repo()+"/issues/"+b.number()+"/comments/"+b.sourceId()))throw new IOException();return;
     }if(!pin.isArray()||pin.size()!=4||!pin.get(0).asText().matches("[0-9a-f]{40}")||!pin.get(1).asText().equals(b.evidenceDigest())||!pin.get(2).isIntegralNumber()||pin.get(2).asLong()!=b.sourceId()||!Instant.parse(pin.get(3).asText()).equals(b.eventAt()))throw new IOException();return;}
    if(!pin.isArray()||pin.size()!=2||!pin.get(0).isTextual()||!pin.get(0).textValue().matches("[0-9a-f]{40}")||!pin.get(1).isArray()||pin.get(1).isEmpty())throw new IOException();
    var paths=new HashSet<String>();for(var file:pin.get(1)){if(!file.isArray()||file.size()!=4)throw new IOException();for(var value:file)if(!value.isTextual())throw new IOException();String path=file.get(0).textValue();

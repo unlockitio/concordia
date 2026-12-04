@@ -19,7 +19,11 @@ import java.util.Objects;
 public final class IntakeActions {
     @FunctionalInterface public interface Catalogue { String cycle() throws IOException; }
     @FunctionalInterface public interface Votes { DelegatedVoteScanner.Result cycle() throws IOException; }
-    public record Cycle(String catalogue, String catalogueFailure, String votes, String votesFailure) {
+    public record Cycle(String catalogue, String catalogueFailure, String votes, String votesFailure,
+                        String votesVisibility) {
+        public Cycle(String catalogue, String catalogueFailure, String votes, String votesFailure) {
+            this(catalogue, catalogueFailure, votes, votesFailure, null);
+        }
         public boolean catalogueFailed() { return catalogueFailure != null; }
         public boolean votesFailed() { return votesFailure != null; }
         public String summary() {
@@ -40,10 +44,14 @@ public final class IntakeActions {
         String catalogueResult = null, catalogueFailure = null;
         try { catalogueResult = catalogue.cycle(); }
         catch (IOException | RuntimeException failure) { catalogueFailure = describe(failure); }
-        String votesResult = null, votesFailure = null;
-        try { votesResult = votes.cycle().summary(); }
+        String votesResult = null, votesFailure = null, votesVisibility = null;
+        try {
+            var result = votes.cycle();
+            votesResult = result.summary();
+            votesVisibility = result.visibility();
+        }
         catch (IOException | RuntimeException failure) { votesFailure = describe(failure); }
-        return new Cycle(catalogueResult, catalogueFailure, votesResult, votesFailure);
+        return new Cycle(catalogueResult, catalogueFailure, votesResult, votesFailure, votesVisibility);
     }
 
     private static String describe(Throwable failure) {

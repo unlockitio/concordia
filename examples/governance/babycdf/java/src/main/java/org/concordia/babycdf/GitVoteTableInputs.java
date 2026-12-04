@@ -72,7 +72,11 @@ public final class GitVoteTableInputs {
                 String choice = cells[2].strip();
                 if (handle.equals("User") && choice.equals("Vote")) { header = true; continue; }
                 if (handle.matches("[-: ]+") && choice.matches("[-: ]+")) continue;
-                if (!header || !handle.startsWith("@") || handle.length() == 1)
+                // Exactly one leading marker, then a syntactically valid GitHub login. A row like
+                // "@@h1" or "@h1 extra" is a malformed capture and fails the whole round closed;
+                // it must not reach attribution and be mistaken for an outside voter.
+                if (!header || !handle.startsWith("@") || handle.length() == 1
+                        || !AttributedVoteInputs.validLogin(handle.substring(1)))
                     return invalid(subject, runContext, config);
                 AttributedVoteInputs.Choice parsed = switch (choice) {
                     case "In favor" -> AttributedVoteInputs.Choice.YES;

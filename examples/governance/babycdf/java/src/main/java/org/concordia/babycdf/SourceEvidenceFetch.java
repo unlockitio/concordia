@@ -13,8 +13,15 @@ public final class SourceEvidenceFetch {
  @FunctionalInterface public interface Transport {Response get(URI uri,String etag)throws IOException;}
  public record Page(String source,Instant retrievedAt,byte[] body,String etag) {public Page {body=body.clone();}}
  public record Partial(List<Page> pages,String resume,String status) {public Partial {pages=List.copyOf(pages);}}
- private final Transport transport;private final Clock clock;private final Map<String,Page> cache=new HashMap<>();
+ // Insertion-ordered so the eviction above is deterministic and oldest-first.
+ private final Transport transport;private final Clock clock;private final Map<String,Page> cache=new LinkedHashMap<>();
  private final Map<String,String> cachedNext=new HashMap<>();
+ private static final int MAX_CACHE_ENTRIES=256;
+ /** Bounded read-only view of what the revalidation cache retains; never affects fetching. */
+ public record CacheState(int entries,long bytes,int maxEntries,long maxBytes) {}
+ public synchronized CacheState cacheState(){return new CacheState(cache.size(),cachedBytes,MAX_CACHE_ENTRIES,MAX_CACHE_BYTES);}
+ /** True when this exact URL still has a cached body that an ETag revalidation could reuse. */
+ public synchronized boolean cached(String url){return cache.containsKey(url);}
  private long cachedBytes;
  private static final long MAX_CACHE_BYTES=16L*1024*1024;
  private Instant blockedUntil=Instant.EPOCH;private boolean suspended;
@@ -50,7 +57,23 @@ public final class SourceEvidenceFetch {
     GitHubFetchFailure categorical=GitHubFetchFailure.http(response.status(),java.net.http.HttpHeaders.of(response.headers(),(a,b)->true),new byte[0]);
     return new Partial(pages,next,categorical.code.name());}
    if(response.status()==304){if(previous==null)throw new IOException("cacheless evidence304");pages.add(previous);}
-   else if(response.status()==200){if(response.body().length>2*1024*1024)throw new IOException("evidence response bound");var page=new Page(next,clock.instant(),response.body(),response.etag());if(cache.size()>=256&&!cache.containsKey(next))throw new IOException("evidence cache bound");long replacement=cachedBytes-(previous==null?0:previous.body().length)+page.body().length;if(replacement>MAX_CACHE_BYTES)throw new IOException("evidence cache byte bound");cache.put(next,page);cachedBytes=replacement;cachedNext.put(next,response.next());pages.add(page);}
+   else if(response.status()==200){if(response.body().length>2*1024*1024)throw new IOException("evidence response bound");var page=new Page(next,clock.instant(),response.body(),response.etag());
+    // The cache is a revalidation optimization, not a scope limit: a larger inventory must not
+    // kill the cycle. Entries are evicted in insertion order to stay within the entry and byte
+    // bounds; an evicted URL is simply refetched without an ETag next time. A single response
+    // larger than the whole byte budget still fails closed above.
+    if(page.body().length>MAX_CACHE_BYTES)throw new IOException("evidence cache byte bound");
+    long replacement=cachedBytes-(previous==null?0:previous.body().length)+page.body().length;
+    final String current=next;
+    while((cache.size()>=MAX_CACHE_ENTRIES&&!cache.containsKey(current))||replacement>MAX_CACHE_BYTES){
+     var oldest=cache.keySet().stream().filter(key->!key.equals(current)).findFirst();
+     if(oldest.isEmpty())break;
+     var evicted=cache.remove(oldest.get());cachedNext.remove(oldest.get());
+     cachedBytes-=evicted.body().length;
+     replacement=cachedBytes-(cache.containsKey(current)?cache.get(current).body().length:0)+page.body().length;
+    }
+    if(replacement>MAX_CACHE_BYTES)throw new IOException("evidence cache byte bound");
+    cache.put(next,page);cachedBytes=replacement;cachedNext.put(next,response.next());pages.add(page);}
    else return new Partial(pages,next,"http_"+response.status());
    next=response.status()==304?cachedNext.getOrDefault(next,""):response.next();if(!next.isEmpty())safe(next);
   }return new Partial(pages,"","complete");

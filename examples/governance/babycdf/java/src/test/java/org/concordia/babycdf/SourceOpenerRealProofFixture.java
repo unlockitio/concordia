@@ -319,9 +319,14 @@ final class SourceOpenerRealProofFixture {
             if(votes.get()!=1)throw new AssertionError("delegated action did not run");
             if(!queue.snapshot().stream().filter(r->r.binding().roundId().equals(opened.roundId())).findFirst().orElseThrow().equals(original))throw new AssertionError("opened row replaced");
             if(queue.snapshot().stream().noneMatch(r->r.binding().number()==185&&r.state()==SourceOpenerQueue.State.proven_open))throw new AssertionError("independent round did not open");
+            // The catalogue now also reports inventory size, chunk progress and a skip summary on
+            // the same log consumer. Those lines are progress, not conflicts, so the conflict
+            // assertions below select the diagnostics only; their semantics are unchanged: exactly
+            // one conflict diagnostic when the credential was renewed, and none otherwise.
+            var conflicts=logs.stream().filter(line->!line.startsWith("[Intake] catalogue ")).toList();
             if(renew) {
-                if(logs.size()!=1||!logs.getFirst().contains("round="+opened.roundId())||!logs.getFirst().contains("fields=[credentialCid]"))throw new AssertionError("missing conflict diagnostic: "+logs);
-            } else if(!logs.isEmpty())throw new AssertionError("unchanged source conflicted: "+logs);
+                if(conflicts.size()!=1||!conflicts.getFirst().contains("round="+opened.roundId())||!conflicts.getFirst().contains("fields=[credentialCid]"))throw new AssertionError("missing conflict diagnostic: "+conflicts);
+            } else if(!conflicts.isEmpty())throw new AssertionError("unchanged source conflicted: "+conflicts);
             return rebound;
         }
     }
