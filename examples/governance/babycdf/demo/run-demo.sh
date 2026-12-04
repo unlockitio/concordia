@@ -158,38 +158,7 @@ agent_log_summary() {
 }
 
 run_manual_step() {
-  case "${1:-}" in 2|3|4) ;; *) run_step "$@"; return $? ;; esac
-  resume_writers=''
-  for writer in resolver executor; do
-    writer_state=$(compose ps --all --format json "$writer") || return 2
-    state=$(printf '%s\n' "$writer_state" | python3 -c 'import json,sys; raw=sys.stdin.read().strip(); rows=[] if not raw else json.loads(raw) if raw.startswith("[") else [json.loads(line) for line in raw.splitlines()]; states={r.get("State") for r in rows}; print("running" if states=={"running"} else "stopped" if states and states<={"exited","dead"} else "unknown")') || return 2
-    case "$state" in
-      running) resume_writers="$resume_writers $writer" ;;
-      stopped) ;;
-      *) echo "Refused manual step: $writer state uncertain; no submission." >&2; return 2 ;;
-    esac
-  done
-  if ! compose stop resolver executor < /dev/null; then
-    echo 'Refused manual step: service stop failed; no submission or automatic resume.' >&2
-    return 2
-  fi
-  for writer in resolver executor; do
-    writer_state=$(compose ps --all --format json "$writer") || return 2
-    if ! printf '%s\n' "$writer_state" | python3 -c 'import json,sys; raw=sys.stdin.read().strip(); rows=[] if not raw else json.loads(raw) if raw.startswith("[") else [json.loads(line) for line in raw.splitlines()]; sys.exit(0 if rows and all(r.get("State") in ("exited","dead") for r in rows) else 2)'; then
-      echo "Refused manual step: $writer termination unconfirmed; no submission or resume." >&2
-      return 2
-    fi
-  done
-  (set -e; run_step "$@") &
-  manual_child=$!
-  status=0
-  wait "$manual_child" || status=$?
-  if [ "$status" -eq 0 ]; then
-    for writer in $resume_writers; do compose start "$writer" < /dev/null || return 2; done
-  else
-    echo 'Manual step did not complete successfully; Resolver and Executor remain stopped with journals intact. Reconcile before deliberate restart.' >&2
-    return "$status"
-  fi
+  run_step "$@"
 }
 
 run_step() {
@@ -219,7 +188,7 @@ run_step() {
        else
          SCRIPT=milestoneVoteHandoff
        fi ;;
-    5) NUMBER=5; INPUT="$STATE/step-4.json"; SCRIPT=couponAllocate ;;
+    5) NUMBER=5; INPUT="$STATE/step-4-selection.json"; SCRIPT=couponAllocate ;;
     *) echo 'Steps 2-5 are implemented; pass a step number in that range.' >&2; return 2 ;;
   esac
   echo "EXPERIMENTAL step $NUMBER: host submits as synthetic opener/voters, not agent user." >&2
@@ -235,9 +204,8 @@ run_step() {
   fi
   if [ "$NUMBER" = 5 ]; then
     echo 'Step 5 allocates a sandbox Development Fund coupon citing ONLY the approval step 4 actually produced. It is not a mint and not a payment, and it never substitutes an illustrative milestone.' >&2
-    # The step-4 result IS the step-5 input: it carries the approval identity
-    # that step 5 binds. A step 4 that recorded votes without an executable
-    # approval carries none, and step 5 refuses on it rather than choosing.
+    # Step 4 persists only the selected round and run. Step 5 queries its
+    # live Executor-created approval; an inline approval handoff is not input.
     #
     # run-id.json is passed so the handoff is bound to THIS network's run.
     # The Daml side cannot do this: findAnchorAtLeast matches on demoRunId
@@ -246,7 +214,7 @@ run_step() {
     # prevalidation script and before any marker or lock exists, so a
     # mismatch, a missing run-id.json or a malformed one refuses without
     # leaking a marker, a lock, or a submission.
-    if ! python3 "$HERE/step5-handoff.py" "$INPUT" "$STATE/run-id.json" >/dev/null; then
+    if ! python3 -c 'import json,sys; selected=json.load(open(sys.argv[1])); local=json.load(open(sys.argv[2])); assert isinstance(local,str) and local; assert selected.get("runId")==local, "selected run %r differs from local run %r" % (selected.get("runId"),local); assert isinstance(selected.get("round"),str) and selected["round"] and not any(c.isspace() for c in selected["round"])' "$INPUT" "$STATE/run-id.json"; then
       echo "Refused step 5: $INPUT is not a usable step-4 handoff for this network's run." >&2
       echo 'Nothing was run and no marker was written.' >&2
       return 2
@@ -263,7 +231,7 @@ run_step() {
     echo 'Prevalidating the step-4 handoff read-only before any marker is written.' >&2
     if ! render_step "step-5-prevalidation" \
       dpm script --dar "$HERE/.daml/dist/cap-example-babycdf-demo-0.1.0.dar" \
-      --script-name Cap.Examples.BabyCdf.Live:couponAllocatePrevalidate \
+      --script-name Cap.Examples.BabyCdf.Live:couponAllocateLookupPrevalidate \
       --input-file "$INPUT" \
       --ledger-host 127.0.0.1 --ledger-port "$LEDGER_PORT" --wall-clock-time \
       --upload-dar true; then
@@ -386,8 +354,7 @@ run_step() {
   # The selector variant takes a record, so it needs its own input file. It is
   # built next to the state it describes and is never a template expansion.
   STEP_INPUT="$STATE/run-id.json"
-  # Step 5's input is the step-4 handoff itself, not the bare run id: the
-  # approval identity it must bind is in that file and nowhere else.
+  # Step 5 takes this run's selected milestone round, not an inline approval.
   if [ "$NUMBER" = 5 ]; then
     STEP_INPUT=$INPUT
   fi
@@ -428,6 +395,9 @@ run_step() {
       --script-name "Cap.Examples.BabyCdf.Live:$SCRIPT" --input-file "$STEP_INPUT" \
       --ledger-host 127.0.0.1 --ledger-port "$LEDGER_PORT" --wall-clock-time \
       --upload-dar true --output-file "$NEXT"
+  fi
+  if [ "$NUMBER" = 4 ]; then
+    cp "$STEP_INPUT" "$STATE/step-4-selection.json"
   fi
   mv "$NEXT" "$STATE/step-$NUMBER.json"
   if [ -n "${VERDICT_SNAPSHOT:-}" ]; then
@@ -721,7 +691,7 @@ case "${1:-help}" in
         exit 2
       fi
     done
-    rm -f -- "$HERE/compose/state/readback" "$STATE/readback-intake" "$STATE/intake-demo-package" "$STATE/impl-package.json" "$HERE/compose/state/bootstrap.json" "$STATE/step-2.json" "$STATE/step-3.json" "$STATE/step-4.json" "$STATE/step-5.json" "$STATE/step-6.json" "$STATE/step-2.attempted" "$STATE/step-3.attempted" "$STATE/step-4.attempted" "$STATE/step-5.attempted" "$STATE/step-6.attempted" "$STATE/demo-dar.json" "$STATE/demo-inspect.json" "$STATE/run-id.json" "$STATE/bootstrap-input.json" "$STATE/delegation-input.json" "$STATE/delegation.json" "$STATE/delegated-identities.json" "$STATE/delegated-governor" "$STATE/opt-step-1.json" "$STATE/opt-step-1.attempted" "$STATE/opt-step-2.json" "$STATE/opt-step-2.attempted" "$STATE/opt-step-3.json" "$STATE/opt-step-3.attempted" "$STATE/opt-step-4.json" "$STATE/opt-step-4.attempted" "$STATE/opt-step-5.json" "$STATE/opt-step-5.attempted"
+    rm -f -- "$HERE/compose/state/readback" "$STATE/readback-intake" "$STATE/intake-demo-package" "$STATE/impl-package.json" "$HERE/compose/state/bootstrap.json" "$STATE/step-2.json" "$STATE/step-3.json" "$STATE/step-4.json" "$STATE/step-4-selection.json" "$STATE/step-5.json" "$STATE/step-6.json" "$STATE/step-2.attempted" "$STATE/step-3.attempted" "$STATE/step-4.attempted" "$STATE/step-5.attempted" "$STATE/step-6.attempted" "$STATE/demo-dar.json" "$STATE/demo-inspect.json" "$STATE/run-id.json" "$STATE/bootstrap-input.json" "$STATE/delegation-input.json" "$STATE/delegation.json" "$STATE/delegated-identities.json" "$STATE/delegated-governor" "$STATE/opt-step-1.json" "$STATE/opt-step-1.attempted" "$STATE/opt-step-2.json" "$STATE/opt-step-2.attempted" "$STATE/opt-step-3.json" "$STATE/opt-step-3.attempted" "$STATE/opt-step-4.json" "$STATE/opt-step-4.attempted" "$STATE/opt-step-5.json" "$STATE/opt-step-5.attempted"
     # Interrupted steps can leave their atomic temp file behind; these are exact
     # fixed-prefix demo paths, never a recursive delete.
     rm -f -- "$STATE"/step-2-next-* "$STATE"/step-3-next-* "$STATE"/step-4-next-* "$STATE"/step-5-next-* "$STATE"/step-6-next-* "$STATE"/bootstrap-next-* "$STATE"/delegation-next-* "$STATE"/proposal-next-* "$STATE"/opt-step-1-next-* "$STATE"/opt-step-2-next-* "$STATE"/opt-step-3-next-* "$STATE"/opt-step-4-next-* "$STATE"/opt-step-5-next-* "$STATE"/step-3-selector-* "$STATE"/step-4-selector-* "$STATE"/manual-selection-input-* "$STATE"/manual-selection-output-* "$STATE"/step-3.lock/pid "$STATE"/step-3.lock/uncertain "$STATE"/step-4.lock/pid "$STATE"/step-4.lock/uncertain "$STATE"/step-5.lock/pid "$STATE"/step-5.lock/uncertain "$STATE"/step-2.attempted.attempt "$STATE"/step-3.attempted.attempt "$STATE"/step-4.attempted.attempt "$STATE"/step-5.attempted.attempt "$STATE"/step-6.attempted.attempt
@@ -899,7 +869,7 @@ PY
       exit 2
     fi
     compose down --volumes
-    rm -f -- "$HERE/compose/state/readback" "$STATE/readback-intake" "$STATE/intake-demo-package" "$STATE/impl-package.json" "$HERE/compose/state/bootstrap.json" "$STATE/step-2.json" "$STATE/step-3.json" "$STATE/step-4.json" "$STATE/step-5.json" "$STATE/step-6.json" "$STATE/step-2.attempted" "$STATE/step-3.attempted" "$STATE/step-4.attempted" "$STATE/step-5.attempted" "$STATE/step-6.attempted" "$STATE/demo-dar.json" "$STATE/demo-inspect.json" "$STATE/run-id.json" "$STATE/bootstrap-input.json" "$STATE/delegation-input.json" "$STATE/delegation.json" "$STATE/delegated-identities.json" "$STATE/delegated-governor" "$STATE/opt-step-1.json" "$STATE/opt-step-1.attempted" "$STATE/opt-step-2.json" "$STATE/opt-step-2.attempted" "$STATE/opt-step-3.json" "$STATE/opt-step-3.attempted" "$STATE/opt-step-4.json" "$STATE/opt-step-4.attempted" "$STATE/opt-step-5.json" "$STATE/opt-step-5.attempted"
+    rm -f -- "$HERE/compose/state/readback" "$STATE/readback-intake" "$STATE/intake-demo-package" "$STATE/impl-package.json" "$HERE/compose/state/bootstrap.json" "$STATE/step-2.json" "$STATE/step-3.json" "$STATE/step-4.json" "$STATE/step-4-selection.json" "$STATE/step-5.json" "$STATE/step-6.json" "$STATE/step-2.attempted" "$STATE/step-3.attempted" "$STATE/step-4.attempted" "$STATE/step-5.attempted" "$STATE/step-6.attempted" "$STATE/demo-dar.json" "$STATE/demo-inspect.json" "$STATE/run-id.json" "$STATE/bootstrap-input.json" "$STATE/delegation-input.json" "$STATE/delegation.json" "$STATE/delegated-identities.json" "$STATE/delegated-governor" "$STATE/opt-step-1.json" "$STATE/opt-step-1.attempted" "$STATE/opt-step-2.json" "$STATE/opt-step-2.attempted" "$STATE/opt-step-3.json" "$STATE/opt-step-3.attempted" "$STATE/opt-step-4.json" "$STATE/opt-step-4.attempted" "$STATE/opt-step-5.json" "$STATE/opt-step-5.attempted"
     # Interrupted steps can leave their atomic temp file behind; these are exact
     # fixed-prefix demo paths, never a recursive delete.
     rm -f -- "$STATE"/step-2-next-* "$STATE"/step-3-next-* "$STATE"/step-4-next-* "$STATE"/step-5-next-* "$STATE"/step-6-next-* "$STATE"/bootstrap-next-* "$STATE"/delegation-next-* "$STATE"/proposal-next-* "$STATE"/opt-step-1-next-* "$STATE"/opt-step-2-next-* "$STATE"/opt-step-3-next-* "$STATE"/opt-step-4-next-* "$STATE"/opt-step-5-next-* "$STATE"/step-3-selector-* "$STATE"/step-4-selector-* "$STATE"/manual-selection-input-* "$STATE"/manual-selection-output-* "$STATE"/step-3.lock/pid "$STATE"/step-3.lock/uncertain "$STATE"/step-4.lock/pid "$STATE"/step-4.lock/uncertain "$STATE"/step-5.lock/pid "$STATE"/step-5.lock/uncertain "$STATE"/step-2.attempted.attempt "$STATE"/step-3.attempted.attempt "$STATE"/step-4.attempted.attempt "$STATE"/step-5.attempted.attempt "$STATE"/step-6.attempted.attempt

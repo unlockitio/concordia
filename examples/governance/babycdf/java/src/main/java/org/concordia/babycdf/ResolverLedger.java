@@ -31,8 +31,12 @@ final class ResolverLedger implements Resolver.Transport {
             if (matching.size() != 1) continue;
             var action = matching.getFirst().getCreateArguments();
             var agenda = value(action, "agenda");
-            if (!agenda.hasVariant() || !Set.of("Grant", "Milestone").contains(agenda.getVariant().getConstructor())) continue;
-            ServiceSourceSnapshot.validate(opener, agenda, value(action, "sourceSnapshot"), round);
+            if (!agenda.hasVariant() || !Set.of("Architecture", "Grant", "Milestone").contains(agenda.getVariant().getConstructor())) continue;
+            if (agenda.getVariant().getConstructor().equals("Architecture")) {
+                var source = value(action, "sourceSnapshot");
+                if (!source.hasOptional() || source.getOptional().hasValue())
+                    throw new IOException("BLOCKED: unexpected rules source snapshot");
+            } else ServiceSourceSnapshot.validate(opener, agenda, value(action, "sourceSnapshot"), round);
             if (!value(action, "sourceSnapshot").equals(value(proposal, "sourceSnapshot"))
                     || !parties(proposal, "members").equals(members)
                     || !parties(action, "members").equals(members)

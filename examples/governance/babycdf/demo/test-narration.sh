@@ -180,8 +180,8 @@ REPO_REL="examples/governance/babycdf/demo/daml/Cap/Examples/BabyCdf/Live.daml"
 # v29 corrects two raw debug text statements about the adoption-terms clause.
 # Raw debug remains in the normalized digest: this pin intentionally records
 # those text changes, not a vote, resolve, execute or coupon behavior change.
-SPEC_VERSION='v29-adoption-terms-narration'
-SPEC_DIGEST='038fa85f7358d4e40ed8dfc1c25b2c3edde1dedc90e813e7f0a1c3cd003532d7'
+SPEC_VERSION='v30-vote-only-service-resolution-execution'
+SPEC_DIGEST='1c4b8823ae787aeb891fdee8284aa80294b4137f48355b15ff04f92641145527'
 
 for required in "$LIVE" "$SELECTOR" "$RULE"; do
   if [ ! -f "$required" ]; then

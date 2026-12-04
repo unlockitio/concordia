@@ -81,13 +81,13 @@ for guess in ('DA.List.head', 'DA.List.last eligible', 'DA.List.sortOn', 'Source
     if guess in selector_body:
         errors.append('manualExistingRoundFor: must not pick a round implicitly: ' + guess)
 manual = '\n'.join(body(name) for name in ['manualExistingRound', 'manualIdentityValid', 'manualProposalPin', 'validateManualRoundBallots', 'proposalVote', 'milestoneVote'])
-for forbidden in ['requestIntake', 'ProposeAgenda', 'IntakeRequest', 'fixtureSource', 'sourceForAgenda', 'waitUntilClosed', 'sleep (', 'createCmd']:
+for forbidden in ['requestIntake', 'ProposeAgenda', 'IntakeRequest', 'fixtureSource', 'sourceForAgenda', 'waitUntilClosed', 'sleep (', 'createCmd', 'ResolveAgenda', 'Executable_Execute']:
     if forbidden in manual:
         errors.append('manual existing-round path must not contain ' + forbidden)
 for removed in ['ManualRoundPending', 'ManualRoundResolved', 'ManualRoundCompleted', 'manualCanResume', 'castManualMissing']:
     if removed in manual:
         errors.append('manual existing-round path must not restore ' + removed)
-for required in ['query @AgendaProposal', 'queryInterface @VoteTopic', 'toInterfaceContractId @VoteTopic ref', 'query @AgendaAction', 'query @AgendaRoundReceipt', 'beforeMutation < proposal.closesAt', 'coreQuorum quorumSize state.core', 'manualProposalPin s', 'exerciseCmd state.governor ResolveAgenda', 'exerciseCmd execution Executable_Execute']:
+for required in ['query @AgendaProposal', 'queryInterface @VoteTopic', 'toInterfaceContractId @VoteTopic ref', 'query @AgendaAction', 'query @AgendaRoundReceipt', 'beforeMutation < proposal.closesAt', 'coreQuorum quorumSize state.core', 'manualProposalPin s', 'Resolver owns resolution and Executor owns execution']:
     if required not in manual:
         errors.append('manual existing-round path missing ' + required)
 manual_phase = body('manualExistingRound')

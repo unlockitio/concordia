@@ -30,12 +30,12 @@ manualExistingProposalPending = script do
   assert (not (Text.isInfixOf "PENDING" first))
   afterVote <- getTime
   afterVote === now
-  None <- queryContractId state.opener proposal
+  Some unchanged <- queryContractId state.opener proposal
+  unchanged === selected
   topicsAfter <- queryInterface @VoteTopic state.opener
-  assert (all (\(ref,_) -> ref /= toInterfaceContractId @VoteTopic proposal) topicsAfter)
+  assert (any (\(ref,_) -> ref == toInterfaceContractId @VoteTopic proposal) topicsAfter)
   approvals <- query @ApprovedGrantProposal state.opener
-  let [approved] = [a | (_,a) <- approvals, a.sourceSnapshot.roundId == selected.roundId]
-  selected.sourceSnapshot === Some approved.sourceSnapshot
+  length approvals === 0
   manualRefuses (proposalVote runId)
   approvalsAfter <- query @ApprovedGrantProposal state.opener
   approvalsAfter === approvals
@@ -46,6 +46,8 @@ manualExistingProposalPending = script do
   actionsAfter <- query @AgendaAction state.opener
   assert (all (\(ref,_) -> ref `elem` map fst actionsBefore) actionsAfter)
   proposalsAfter <- query @AgendaProposal state.opener
-  assert (null proposalsAfter)
+  length proposalsAfter === 1
   ballots <- query @AgendaBallot state.opener
-  assert (null [b | (_,b) <- ballots, b.roundId == selected.roundId])
+  length [b | (_,b) <- ballots, b.roundId == selected.roundId] === 5
+  executions <- query @AgendaExecution state.opener
+  length executions === 0

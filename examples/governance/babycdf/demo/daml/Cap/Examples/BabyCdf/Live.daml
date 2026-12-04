@@ -787,45 +787,14 @@ ruleVoteWith closeWindow runId = do
     <> show absentSize <> " absent; waiting for close plus 3s margin")
   votingEvidence 2 witnesses "After casting"
   business 2 ("Tally: " <> show quorumSize <> " YES, 0 NO, " <> show absentSize
-    <> " ABSENT. Nothing is decided until the window closes.")
+    <> " ABSENT. Resolver may approve at three primary YES votes, otherwise it waits for the deadline.")
   pure ()
-  resolving <- getTime
-  debug ("[TIMING] resolve " <> show resolving)
   phase 2 "RESOLUTION"
-  business 2 "Window closed. Counting is a separate act from applying the result."
-  business 2 "All five primary ballots are counted; credential authority was checked at cast time."
-  let resolve label proposalRef votes = do
-        outcome@(Resolution verdict executions) <- submit state.opener $ exerciseCmd state.governor ResolveAgenda with
-          proposalCid = proposalRef; ballotCids = votes
-        action 2 (who state.opener <> " exercises AgendaGovernor.ResolveAgenda (" <> label <> ", "
-          <> show (length votes) <> " durable ballots)")
-          (show verdict <> "; " <> show (length executions) <> " execution(s)")
-        pure outcome
-  Resolution verdict [execution] <- resolve "rule-v2" proposal ballots
-  assert (verdict == Count.Decided Yes)
-  decision 2 ("APPROVED - " <> show quorumSize <> " YES, 0 NO, " <> show absentSize
-    <> " ABSENT. Quorum " <> show quorumSize <> "/" <> show quorumSize <> "; majority "
-    <> show quorumSize <> "/" <> show quorumSize <> ".")
-  decision 2 ("Caveat: " <> show quorumSize <> " YES carried because nobody voted NO. "
-    <> "It is not a rule that " <> show quorumSize <> " YES always wins.")
-  decision 2 "This authorises execution; the rule book has not moved yet."
-  resolutionEvidence 2 witnesses "After RESOLUTION"
-  let targets cid = Map.singleton (registryKey state.opener) (coerceContractId cid)
-  Some before <- queryContractId state.opener state.registry
-  assert (before.version == 1)
+  business 2 "Votes cast. Resolver owns resolution; Executor owns rule activation."
   phase 2 "EXECUTION"
-  business 2 "Rule book confirmed still at v1. Applying the decision now."
-  result <- submit state.opener $ exerciseCmd execution Executable_Execute with
-    actors = [state.opener]; targetCids = targets state.registry; extraArgs = extra
-  action 2 (who state.opener <> " exercises Executable_Execute on " <> cid execution
-    <> " (target RuleRegistry " <> cid state.registry <> ")")
-    (show (length result.created) <> " contracts created")
-  let [registryRaw,ruleRaw] = result.created
-      registry = coerceContractId registryRaw : ContractId RuleRegistry
-      rule = coerceContractId ruleRaw : ContractId EffectiveRule
-  Some after <- queryContractId state.opener registry
-  assert (after.version == 2)
-  debug "[STEP 2] EffectiveRule now v2; outcome Decided Yes"
+  closeWindow closesAt
+  (registry,rule) <- awaitRuleActivation state.opener state.proposedRuleRef maxWaitTicks
+  debug "[STEP 2] observed EffectiveRule and RuleRegistry at v2 after service execution"
   outcomeLine 2 "Rule v2 active. Reviews from here are judged against the voted rule."
   outcomeLine 2 ("Same proposed adoption terms: expected clause FAIL (direct-only v1) -> PASS (provider/integration v2). "
     <> "Expected, not observed: overall approval still requires all baseline evidence; this script does not read agent output.")
@@ -845,6 +814,22 @@ ruleVoteWith closeWindow runId = do
   finalState 2 witnesses
     "architecture-review advanced v1 -> v2 by 3 core YES / 4 ABSENT; one round, resolved and executed."
   pure "step 2 complete"
+
+awaitRuleActivation : Party -> RuleRef -> Int -> Script (ContractId RuleRegistry, ContractId EffectiveRule)
+awaitRuleActivation opener expected remaining = do
+  registries <- query @RuleRegistry opener
+  rules <- query @EffectiveRule opener
+  let matches = [(registry,rule) | (registry,r) <- registries, r.opener == opener, r.version == 2,
+        (rule,e) <- rules, e.opener == opener, e.draft.version == 2, e.draft.ruleRef == expected]
+  case matches of
+    [result] -> pure result
+    [] -> do
+      assertMsg "Executor has not activated rule v2 within the bounded wait; reconcile service journals." (remaining > 0)
+      sleep (seconds 1)
+      awaitRuleActivation opener expected (remaining - 1)
+    _ -> do
+      assertMsg "Ambiguous Executor-created rule activation." False
+      abort "unreachable"
 
 -- `expected` is the step that must already be recorded; the query is labelled
 -- with the step now starting (expected + 1) so the line reads in context.
@@ -1451,8 +1436,8 @@ manualExistingRoundFor runId step milestone selector = do
     business 3 (if milestone then "" else (if null existingRound then "No ballots exist for this round: invite the primary electorate." else "Reuse the existing validated ballots: all are ABSENT; no retry or recast is permitted."))
     business 4 (if not milestone then "" else (if null existingRound then "No ballots exist for this round: invite the primary electorate." else "Reuse the existing validated ballots: all are ABSENT; no retry or recast is permitted."))
     -- LAST LINE BEFORE THE LEDGER IS TOUCHED. inviteBallotsFor and castYesBy
-    -- both submit internally, so this signal must precede them, not the
-    -- visible ResolveAgenda submit further down. Once this is logged, the
+    -- both submit internally, so this signal must precede them.
+    -- Once this is logged, the
     -- attempt marker must never be cleared by any automated path.
     debug manualSubmittingSignal
     ballots <- if null existingRound then inviteBallotsFor step opener proposalCid
@@ -1464,32 +1449,14 @@ manualExistingRoundFor runId step milestone selector = do
     voteNarration 4 (if not milestone then "" else (Text.intercalate "; " (map (\v -> name v <> ": YES confirmed after successful cast") voters)))
     business 3 (if milestone then "" else ("Ballots retained for this round: " <> show (length voted) <> ". Tally: " <> show quorumSize <> " YES, " <> show absentSize <> " ABSENT, out of " <> show (Set.size proposal.members) <> " primary members. Reserves are not additional votes."))
     business 4 (if not milestone then "" else ("Ballots retained for this round: " <> show (length voted) <> ". Tally: " <> show quorumSize <> " YES, " <> show absentSize <> " ABSENT, out of " <> show (Set.size proposal.members) <> " primary members. Reserves are not additional votes."))
-    business 3 (if milestone then "" else ("########## " <> "RESOLVE THE ACTUAL TOPIC" <> " ##########"))
-    business 4 (if not milestone then "" else ("########## " <> "RESOLVE THE ACTUAL TOPIC" <> " ##########"))
+    business 3 (if milestone then "" else ("########## " <> "SERVICE-OWNED OUTCOME" <> " ##########"))
+    business 4 (if not milestone then "" else ("########## " <> "SERVICE-OWNED OUTCOME" <> " ##########"))
     decision 3 (if milestone then "" else (show quorumSize <> " primary YES votes satisfy the " <> show quorumSize <> "-of-" <> show (Set.size proposal.members) <> " approval threshold. Approval need not wait for the voting deadline; ABSENT ballots are not YES votes."))
     decision 4 (if not milestone then "" else (show quorumSize <> " primary YES votes satisfy the " <> show quorumSize <> "-of-" <> show (Set.size proposal.members) <> " approval threshold. Approval need not wait for the voting deadline; ABSENT ballots are not YES votes."))
-    Resolution verdict executions <- submit opener $ exerciseCmd state.governor ResolveAgenda with
-      proposalCid; ballotCids = voted
-    assertMsg "Existing round was not approved." (verdict == Count.Decided Yes)
-    case (milestone, snapshot.pin, executions) of
-      (True, BlockedPin _, []) -> do
-        outcomeLine 4 ("Votes recorded for " <> proposal.subject.url <> "; round: " <> proposal.roundId <> ". Immutable delivery evidence remains incomplete. No executable approval was returned; no approval or payment was created.")
-        pure "votes recorded; review incomplete; no executable approval"
-      (_, _, [execution]) -> do
-        assertMsg "Blocked milestone must not return an executable." (executablePin snapshot.pin)
-        decision 3 (if milestone then "" else ("Approved the existing topic: " <> proposal.subject.url <> ". ResolveAgenda returned its executable approval action."))
-        decision 4 (if not milestone then "" else ("Approved the existing topic: " <> proposal.subject.url <> ". ResolveAgenda returned its executable approval action."))
-        business 3 (if milestone then "" else ("########## " <> "EXECUTE THE RETURNED APPROVAL" <> " ##########"))
-        business 4 (if not milestone then "" else ("########## " <> "EXECUTE THE RETURNED APPROVAL" <> " ##########"))
-        result <- submit opener $ exerciseCmd execution Executable_Execute with
-          actors = [opener]; targetCids = Map.empty; extraArgs = extra
-        assertMsg "Existing round execution must create exactly one approval." (length result.created == 1)
-        outcomeLine 3 (if milestone then "" else "Grant proposal approval created for the existing pinned PR topic. This approval is not a cash payment or proof of delivery.")
-        outcomeLine 4 (if not milestone then "" else "Milestone approval created for the existing pinned milestone topic. This approval is not a cash payment or proof of delivery.")
-        outcomeLine 3 (if milestone then "" else ("Resolved topic: " <> proposal.subject.url <> "; round: " <> proposal.roundId <> ". " <> show quorumSize <> " YES casts succeeded; " <> show absentSize <> " ballots remained ABSENT. Exactly one approval was created by the returned action."))
-        outcomeLine 4 (if not milestone then "" else ("Resolved topic: " <> proposal.subject.url <> "; round: " <> proposal.roundId <> ". " <> show quorumSize <> " YES casts succeeded; " <> show absentSize <> " ballots remained ABSENT. Exactly one approval was created by the returned action."))
-        pure "complete: existing round resolved and approval executed"
-      _ -> abort "Unexpected executable resolution for existing round."
+    outcomeLine step ("Votes recorded for " <> proposal.subject.url <> "; round: " <> proposal.roundId
+      <> ". Resolver owns resolution and Executor owns execution; this step never resolves or executes.")
+    if executablePin snapshot.pin then pure "votes recorded; awaiting Resolver and Executor"
+    else pure "votes recorded; review incomplete; no executable approval"
 
 proposalVote : Text -> Script Text
 proposalVote runId = do
@@ -1709,8 +1676,36 @@ couponAllocatePrevalidate handoff = do
     <> " for round " <> approval.roundId <> " is bound and allocatable")
   pure ("prevalidated: " <> approval.roundId)
 
-couponAllocate : Step4Handoff -> Script Text
-couponAllocate handoff = do
+lookupStep5Approval : ManualRoundInput -> Script Step4Handoff
+lookupStep5Approval input = do
+  assertMsg "Step 5 requires this run and the selected milestone round." (input.runId /= "" && input.round /= "")
+  (_,state) <- findAnchorAtLeast input.runId 2
+  Some governor <- queryContractId state.opener state.governor
+  approvals <- query @ApprovedMilestone state.opener
+  receipts <- query @AgendaRoundReceipt state.opener
+  let matches = [(ref,a) | (ref,a) <- approvals, a.opener == state.opener,
+        a.members == governor.permanent, a.sourceSnapshot.roundId == input.round,
+        validSnapshot a.sourceSnapshot, executablePin a.sourceSnapshot.pin,
+        a.milestone.url == a.sourceSnapshot.observation.sourceUrl,
+        a.milestone.contentVersion == a.sourceSnapshot.fingerprint,
+        length [() | (_,r) <- receipts, r.opener == state.opener, r.proposer == state.opener,
+          r.roundId == input.round, r.sourceSnapshot == Some a.sourceSnapshot,
+          r.agenda == Milestone a.milestone] == 1]
+  assertMsg "Step 5 refuses: selected round has no unique live Executor-created milestone approval for this run." (length matches == 1)
+  let [(ref,a)] = matches
+  pure Step4Handoff with
+    runId = input.runId; opener = state.opener; electorate = Set.toList governor.permanent
+    outcome = "Executor-created approval observed on ledger"
+    approval = Some (Step4Approval ref a.milestone.url a.milestone.contentVersion a.sourceSnapshot.roundId)
+
+couponAllocateLookupPrevalidate : ManualRoundInput -> Script Text
+couponAllocateLookupPrevalidate input = do
+  handoff <- lookupStep5Approval input
+  couponAllocatePrevalidate handoff
+
+couponAllocate : ManualRoundInput -> Script Text
+couponAllocate input = do
+  handoff <- lookupStep5Approval input
   -- Validated again here, inside the allocating entry point: the runner's
   -- prevalidation proved the state at ITS time of check, not this one.
   (anchorCid,state,approval,approvedMilestone) <- bindStep5Approval handoff

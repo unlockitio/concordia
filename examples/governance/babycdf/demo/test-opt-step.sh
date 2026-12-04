@@ -159,6 +159,16 @@ CODE=0; run_h run_opt_step 1 >"$WORK/after-fail.out" 2>&1 || CODE=$?
 if [ "$CODE" -eq 2 ]; then ok 'after a failed attempt it refuses until down/up'
 else no "after a failed attempt it refuses (got $CODE)"; fi
 
+python3 - "$HERE/daml/Cap/Examples/BabyCdf/Live.daml" <<'PY'
+import pathlib,re,sys
+source=pathlib.Path(sys.argv[1]).read_text()
+for name in ('ruleVoteWith', 'manualExistingRoundFor'):
+    match=re.search(r'(?ms)^'+name+r' .*? = do\n(.*?)(?=^[A-Za-z][A-Za-z0-9_]*\s*:)',source)
+    assert match, name
+    assert not re.search(r'exerciseCmd[^\n]*(ResolveAgenda|Executable_Execute)',match.group(1)), name
+PY
+ok 'manual steps only cast votes; services own resolve and execute'
+
 # --- 7. `all` ignores the optional rounds ------------------------------
 if grep -q 'Optional rounds are not part of all' "$HERE/run-demo.sh"; then
   ok 'all announces that optional rounds are excluded'

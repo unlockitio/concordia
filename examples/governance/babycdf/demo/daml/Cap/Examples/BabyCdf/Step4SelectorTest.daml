@@ -10,6 +10,7 @@ import DA.Time
 import qualified DA.Text as Text
 import qualified DA.Set as Set
 import qualified Cap.Governance.Utils.Count as Count
+import Cap.Examples.BabyCdf.ServiceFixture
 import Cap.Examples.BabyCdf.Live
 import Cap.Examples.BabyCdf.RuleVote
 import Cap.Examples.BabyCdf.SourceAgendaFixtures
@@ -37,6 +38,7 @@ twoRoundSetup runId = do
     closesAt = addRelTime now (seconds 60); source = Some grantSource
     primaryRights = presentedRights state.core state.credentials
   _ <- proposalVote runId
+  resolveAndExecuteFixture state
   grants <- query @ApprovedGrantProposal state.opener
   length grants === 1
   (blocked,subject) <- fixtureSource state.opener True
@@ -117,12 +119,16 @@ step4SelectorIsPerRound = script do
   state <- twoRoundSetup runId
   first <- milestoneVoteFor (ManualRoundInput runId firstRound)
   assert (Text.isInfixOf "votes recorded" first)
-  -- The voted round is resolved, so repeating it refuses rather than recasting.
+  -- Voting leaves both rounds open; repeating the selected round cannot recast.
   manualRefuses (milestoneVoteFor (ManualRoundInput runId firstRound))
-  -- The other round was untouched and is now the only eligible one, so it
-  -- proceeds even without a selector.
-  second <- milestoneVote runId
+  proposals <- query @AgendaProposal state.opener
+  length [p | (_,p) <- proposals, p.roundId `elem` [firstRound, secondRound]] === 2
+  candidates <- manualRoundCandidates (ManualSelectionInput runId True)
+  length [c | c <- candidates, c.roundId `elem` [firstRound, secondRound], c.reason == "ELIGIBLE"] === 2
+  manualRefuses (milestoneVote runId)
+  second <- milestoneVoteFor (ManualRoundInput runId secondRound)
   assert (Text.isInfixOf "votes recorded" second)
+  manualRefuses (milestoneVoteFor (ManualRoundInput runId secondRound))
 
 -- An existing round whose ballots are already cast must block, not recast,
 -- and the selector must not bypass that.
@@ -161,6 +167,7 @@ step4SingleRoundNeedsNoSelector = script do
     closesAt = addRelTime now (seconds 60); source = Some grantSource
     primaryRights = presentedRights state.core state.credentials
   _ <- proposalVote runId
+  resolveAndExecuteFixture state
   (blocked,subject) <- fixtureSource state.opener True
   _ <- submit state.opener $ exerciseCmd state.governor ProposeAgenda with
     proposer = state.opener; roundId = firstRound; agenda = Milestone subject

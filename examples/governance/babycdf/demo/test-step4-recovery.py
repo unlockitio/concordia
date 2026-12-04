@@ -539,7 +539,7 @@ def runner_cases():
     tail = text.split("recover_step4_marker()")[-1]
     return [
         ("step 4 accepts a third argument",
-         'step) run_step "${2:-}" "${3:-}" ;;' in text),
+         'step) run_manual_step "${2:-}" "${3:-}" ;;' in text),
         # The selector still routes to the selector-taking entry point. It is
         # now the handoff form, which runs the same vote and additionally
         # returns the approval identity step 5 must bind.
@@ -1185,6 +1185,7 @@ def step5_lock_cases():
         (work / "package-gate.py").write_text("pass\n")
         shutil.copy(DEMO / "step5-handoff.py", work / "step5-handoff.py")
         (state / "run-id.json").write_text('"r"\n')
+        (state / "step-4-selection.json").write_text(json.dumps({"runId": "r", "round": "rr"}))
         (state / "step-4.json").write_text(json.dumps({
             "runId": "r", "opener": "o", "electorate": ["a"],
             "outcome": "complete",
@@ -1213,7 +1214,7 @@ def step5_lock_cases():
     slow_dpm = (
         "#!/bin/sh\n"
         'printf "%s\\n" "$*" >> "$STUBLOG"\n'
-        'case "$*" in *couponAllocatePrevalidate*) exit 0;; esac\n'
+        'case "$*" in *couponAllocateLookupPrevalidate*) exit 0;; esac\n'
         "sleep 2\n"
         "PREV=''\n"
         'for a in "$@"; do case "$PREV" in --output-file) printf \'"ok"\\n\' > "$a";; esac; PREV=$a; done\n'
@@ -1280,7 +1281,7 @@ def step5_lock_cases():
         work = Path(tmp)
         hang = ("#!/bin/sh\n"
                 'printf "%s\\n" "$*" >> "$STUBLOG"\n'
-                'case "$*" in *couponAllocatePrevalidate*) exit 0;; esac\n'
+                'case "$*" in *couponAllocateLookupPrevalidate*) exit 0;; esac\n'
                 "sleep 30\n")
         state, harness = build(work, hang)
         stublog = work / "calls.txt"
@@ -1313,7 +1314,7 @@ def step5_lock_cases():
         work = Path(tmp)
         refuse = ("#!/bin/sh\n"
                   'printf "%s\\n" "$*" >> "$STUBLOG"\n'
-                  'case "$*" in *couponAllocatePrevalidate*) exit 3;; esac\n'
+                  'case "$*" in *couponAllocateLookupPrevalidate*) exit 3;; esac\n'
                   "exit 0\n")
         state, harness = build(work, refuse)
         stublog = work / "calls.txt"
@@ -1346,17 +1347,12 @@ def step5_lock_cases():
                    STUBLOG=str(stublog))
 
         def handoff_for(run):
-            return json.dumps({
-                "runId": run, "opener": "o", "electorate": ["a"],
-                "outcome": "complete: existing round resolved and approval executed",
-                "approval": {"approvalCid": "00ab",
-                             "milestoneUrl": "https://x/issues/540",
-                             "contentVersion": "v", "roundId": "rr"}})
+            return json.dumps({"runId": run, "round": "rr"})
 
         # This network bootstrapped "local-run"; "other-valid-run" is a real
         # run elsewhere whose step 4 completed and which awaits its own step 5.
         (state / "run-id.json").write_text(json.dumps("local-run"))
-        (state / "step-4.json").write_text(handoff_for("other-valid-run"))
+        (state / "step-4-selection.json").write_text(handoff_for("other-valid-run"))
         stublog.write_text("")
         foreign = subprocess.run(["sh", str(harness), "run_step", "5"],
                                  env=env, capture_output=True, text=True)
@@ -1367,7 +1363,7 @@ def step5_lock_cases():
                         "other-valid-run" in text and "local-run" in text))
         results.append(("foreign run never reaches prevalidation or allocation",
                         allocations(stublog) == 0
-                        and "couponAllocatePrevalidate" not in stublog.read_text()))
+                        and "couponAllocateLookupPrevalidate" not in stublog.read_text()))
         results.append(("foreign run leaves no marker",
                         not (state / "step-5.attempted").exists()))
         results.append(("foreign run leaves no lock",
@@ -1375,7 +1371,7 @@ def step5_lock_cases():
 
         # The same network, given ITS own handoff, proceeds: the binding
         # refuses a foreign run without blocking the legitimate one.
-        (state / "step-4.json").write_text(handoff_for("local-run"))
+        (state / "step-4-selection.json").write_text(handoff_for("local-run"))
         stublog.write_text("")
         own = subprocess.run(["sh", str(harness), "run_step", "5"],
                              env=env, capture_output=True, text=True)
@@ -1411,7 +1407,7 @@ def step5_lock_cases():
                             not (state / "step-5.attempted").exists()
                             and not (state / "step-5.lock").exists()))
         results.append(("the runner passes run-id.json to the handoff gate",
-                        '"$HERE/step5-handoff.py" "$INPUT" "$STATE/run-id.json"' in runner))
+                        '"$INPUT" "$STATE/run-id.json"' in runner and 'selected.get("runId")==local' in runner))
 
     # 5. The step-4 recovery helper stays step-4 only.
     recovery = re.search(r"(?ms)^recover_step4_marker\(\) \{.*?^\}\n", runner)

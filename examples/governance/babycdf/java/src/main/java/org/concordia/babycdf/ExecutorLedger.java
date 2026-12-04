@@ -22,16 +22,20 @@ final class ExecutorLedger implements Executor.Transport {
         for (var event : rpc.active("AgendaExecution")) {
             var args = event.getCreateArguments();
             var agenda = value(args, "agenda");
-            if (!agenda.hasVariant() || !Set.of("Grant", "Milestone").contains(agenda.getVariant().getConstructor())) continue;
-            if (!ServiceSourceSnapshot.validate(opener, agenda, value(args, "sourceSnapshot"), null)) continue;
+            if (!agenda.hasVariant() || !Set.of("Architecture", "Grant", "Milestone").contains(agenda.getVariant().getConstructor())) continue;
+            boolean rules = agenda.getVariant().getConstructor().equals("Architecture");
+            if (rules) validateRules(args);
+            else if (!ServiceSourceSnapshot.validate(opener, agenda, value(args, "sourceSnapshot"), null)) continue;
             var outcome = value(args, "outcome");
             if (!outcome.hasOptional() || !outcome.getOptional().hasValue()) continue;
             var affirmative = outcome.getOptional().getValue();
             if (!affirmative.hasVariant() || !affirmative.getVariant().getConstructor().equals("AV_Bool")
                     || !affirmative.getVariant().getValue().hasBool() || !affirmative.getVariant().getValue().getBool()) continue;
             var snapshots = value(args, "snapshots");
-            if (!snapshots.hasGenMap() || snapshots.getGenMap().getEntriesCount() != 0)
+            if (!snapshots.hasGenMap() || (!rules && snapshots.getGenMap().getEntriesCount() != 0))
                 throw new IOException("BLOCKED: unexpected source execution targets");
+            var targets = rules ? ruleTargets(args) : ValueOuterClass.Value.newBuilder()
+                    .setGenMap(ValueOuterClass.GenMap.getDefaultInstance()).build();
             var core = record(args, "core");
             if (!parties(core, "authorities").equals(Set.of(opener))) throw new IOException("BLOCKED: foreign execution authority");
             if (rpc.now().isBefore(time(core, "opensAt"))) continue;
@@ -50,7 +54,7 @@ final class ExecutorLedger implements Executor.Transport {
             var actors = ValueOuterClass.Value.newBuilder().setList(ValueOuterClass.List.newBuilder()
                     .addElements(ValueOuterClass.Value.newBuilder().setParty(opener))).build();
             var argument = recordValue(ValueOuterClass.Record.newBuilder().addFields(IntakeLedger.f("actors", actors))
-                    .addFields(IntakeLedger.f("targetCids", ValueOuterClass.Value.newBuilder().setGenMap(ValueOuterClass.GenMap.getDefaultInstance()).build()))
+                    .addFields(IntakeLedger.f("targetCids", targets))
                     .addFields(IntakeLedger.f("extraArgs", extra)));
             var exercise = CommandsOuterClass.ExerciseCommand.newBuilder().setTemplateId(IntakeLedger.id(executablePackage,
                     "Cap.Governance.ExecutableV1", "Executable")).setContractId(event.getContractId())
@@ -62,6 +66,82 @@ final class ExecutorLedger implements Executor.Transport {
             result.add(new Executor.Candidate(event.getContractId(), opener, command.toByteArray()));
         }
         return List.copyOf(result);
+    }
+
+    private void validateRules(ValueOuterClass.Record args) throws IOException {
+        var source = value(args, "sourceSnapshot");
+        var draft = value(args, "agenda").getVariant().getValue().getRecord();
+        long base = IntakeLedger.number(args, "baseVersion");
+        if (!source.hasOptional() || source.getOptional().hasValue()
+                || !IntakeLedger.text(draft, "ruleId").equals("architecture-review")
+                || base != 1 || IntakeLedger.number(draft, "version") != 2)
+            throw new IOException("BLOCKED: invalid rules execution");
+        var snapshots = value(args, "snapshots");
+        if (!snapshots.hasGenMap() || snapshots.getGenMap().getEntriesCount() != 1)
+            throw new IOException("BLOCKED: rules registry snapshot required");
+        var entry = snapshots.getGenMap().getEntries(0);
+        if (!entry.getKey().hasRecord() || !entry.getValue().hasRecord()
+                || !parties(entry.getKey().getRecord(), "authorities").equals(Set.of(opener))
+                || !IntakeLedger.text(entry.getKey().getRecord(), "id").equals("babycdf-architecture-registry"))
+            throw new IOException("BLOCKED: foreign rules registry key");
+        var state = value(entry.getValue().getRecord(), "state");
+        var cid = value(entry.getValue().getRecord(), "cid");
+        if (!state.hasOptional() || !state.getOptional().hasValue()
+                || !state.getOptional().getValue().hasVariant()
+                || !state.getOptional().getValue().getVariant().getConstructor().equals("AV_Int")
+                || !state.getOptional().getValue().getVariant().getValue().hasInt64()
+                || state.getOptional().getValue().getVariant().getValue().getInt64() != base
+                || !cid.hasOptional() || cid.getOptional().hasValue())
+            throw new IOException("BLOCKED: rules registry version pin mismatch");
+    }
+
+    private ValueOuterClass.Value ruleTargets(ValueOuterClass.Record args) throws IOException {
+        validateRules(args);
+        var registries = rpc.active("RuleRegistry");
+        if (registries.size() != 1) throw new IOException("BLOCKED: rules registry missing or ambiguous");
+        var registry = registries.getFirst();
+        var fields = registry.getCreateArguments();
+        if (!registry.getSignatoriesList().equals(List.of(opener)) || !party(fields, "opener").equals(opener)
+                || !value(fields, "members").equals(value(args, "members"))
+                || IntakeLedger.number(fields, "version") != IntakeLedger.number(args, "baseVersion"))
+            throw new IOException("BLOCKED: stale or foreign rules registry");
+        var key = value(args, "snapshots").getGenMap().getEntries(0).getKey();
+        return ValueOuterClass.Value.newBuilder().setGenMap(ValueOuterClass.GenMap.newBuilder().addEntries(
+                ValueOuterClass.GenMap.Entry.newBuilder().setKey(key).setValue(cid(registry.getContractId())))).build();
+    }
+
+    private Executor.Execution reconcileRules(Executor.Candidate candidate, ValueOuterClass.Record args) throws IOException {
+        validateRules(args);
+        Executor.Execution found = null;
+        for (var tx : rpc.history()) for (var event : tx.getEventsList()) {
+            if (!event.hasExercised()) continue;
+            var exercised = event.getExercised();
+            if (!exercised.getContractId().equals(candidate.executableCid())
+                    || !exercised.getChoice().equals("Executable_Execute")) continue;
+            if (found != null || !exercised.getConsuming() || !exercised.getActingPartiesList().equals(List.of(opener))
+                    || !exercised.hasExerciseResult() || !exercised.getExerciseResult().hasRecord())
+                throw new IOException("BLOCKED: rules execution result unavailable or ambiguous");
+            var returned = value(exercised.getExerciseResult().getRecord(), "created");
+            if (!returned.hasList() || returned.getList().getElementsCount() != 2
+                    || returned.getList().getElementsList().stream().anyMatch(v -> !v.hasContractId()))
+                throw new IOException("BLOCKED: expected returned registry and effective rule");
+            var ids = returned.getList().getElementsList().stream().map(ValueOuterClass.Value::getContractId).toList();
+            for (int i = 0; i < 2; i++) {
+                String id = ids.get(i), type = i == 0 ? "RuleRegistry" : "EffectiveRule";
+                var created = tx.getEventsList().stream().filter(e -> e.hasCreated() && e.getCreated().getContractId().equals(id)).toList();
+                if (created.size() != 1 || !created.getFirst().getCreated().getTemplateId().equals(IntakeLedger.id(impl, ServiceLedgerRpc.RULE, type))
+                        || !created.getFirst().getCreated().getSignatoriesList().equals(List.of(opener)))
+                    throw new IOException("BLOCKED: returned rules effect creation unavailable");
+                var effect = created.getFirst().getCreated().getCreateArguments();
+                if (!party(effect, "opener").equals(opener) || !value(effect, "members").equals(value(args, "members"))
+                        || (i == 0 ? IntakeLedger.number(effect, "version") != 2
+                        : !value(effect, "draft").equals(value(args, "agenda").getVariant().getValue())))
+                    throw new IOException("BLOCKED: returned rules effects mismatch");
+            }
+            found = new Executor.Execution(ids, tx.getUpdateId() + ":" + tx.getOffset() + ":"
+                    + Base64.getEncoder().encodeToString(exercised.toByteArray()));
+        }
+        return found;
     }
 
     private EventOuterClass.CreatedEvent snapshot(Executor.Candidate candidate) throws IOException {
@@ -77,7 +157,9 @@ final class ExecutorLedger implements Executor.Transport {
                 || !found.getSignatoriesList().equals(List.of(opener))
                 || !party(found.getCreateArguments(), "opener").equals(opener))
             throw new IOException("BLOCKED: historical execution snapshot unavailable");
-        if (!ServiceSourceSnapshot.validate(opener, value(found.getCreateArguments(), "agenda"),
+        if (value(found.getCreateArguments(), "agenda").getVariant().getConstructor().equals("Architecture"))
+            validateRules(found.getCreateArguments());
+        else if (!ServiceSourceSnapshot.validate(opener, value(found.getCreateArguments(), "agenda"),
                 value(found.getCreateArguments(), "sourceSnapshot"), null))
             throw new IOException("BLOCKED: historical execution has blocked pin");
         return found;
@@ -120,6 +202,8 @@ final class ExecutorLedger implements Executor.Transport {
     @Override public Executor.Execution reconcile(Executor.Candidate candidate) throws IOException {
         var active = snapshot(candidate);
         var args = active.getCreateArguments();
+        if (value(args, "agenda").getVariant().getConstructor().equals("Architecture"))
+            return reconcileRules(candidate, args);
         String approvalType = value(args, "agenda").getVariant().getConstructor().equals("Grant") ? "ApprovedGrantProposal" : "ApprovedMilestone";
         String subjectName = approvalType.equals("ApprovedGrantProposal") ? "proposal" : "milestone";
         var snapshot = value(args, "sourceSnapshot").getOptional().getValue();

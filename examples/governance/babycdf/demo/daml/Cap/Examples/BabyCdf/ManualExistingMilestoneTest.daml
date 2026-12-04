@@ -4,6 +4,7 @@ import DA.Assert
 import DA.Time
 import qualified DA.List
 import qualified DA.Text as Text
+import Cap.Examples.BabyCdf.ServiceFixture
 import Cap.Examples.BabyCdf.Live
 import Cap.Examples.BabyCdf.RuleVote
 import Cap.Examples.BabyCdf.SourceAgenda
@@ -29,6 +30,7 @@ manualExistingMilestonePending = script do
     baseVersion = 0; closesAt = addRelTime now (seconds 60); source = Some grantSource
     primaryRights = presentedRights state.core state.credentials
   _ <- proposalVote runId
+  resolveAndExecuteFixture state
   None <- queryContractId state.opener grant
   grantApprovals <- query @ApprovedGrantProposal state.opener
   length grantApprovals === 1
@@ -51,12 +53,12 @@ manualExistingMilestonePending = script do
   assert (not (Text.isInfixOf "PENDING" first))
   afterVote <- getTime
   afterVote === now
-  None <- queryContractId state.opener milestone
+  Some unchanged <- queryContractId state.opener milestone
+  unchanged === selected
   topicsAfter <- queryInterface @VoteTopic state.opener
-  assert (all (\(ref,_) -> ref /= toInterfaceContractId @VoteTopic milestone) topicsAfter)
+  assert (any (\(ref,_) -> ref == toInterfaceContractId @VoteTopic milestone) topicsAfter)
   approvals <- query @ApprovedMilestone state.opener
-  let [approved] = [a | (_,a) <- approvals, a.sourceSnapshot.roundId == selected.roundId]
-  selected.sourceSnapshot === Some approved.sourceSnapshot
+  length approvals === 0
   manualRefuses (milestoneVote runId)
   approvalsAfter <- query @ApprovedMilestone state.opener
   approvalsAfter === approvals
@@ -71,4 +73,6 @@ manualExistingMilestonePending = script do
   actionsAfter <- query @AgendaAction state.opener
   assert (all (\(ref,_) -> ref `elem` map fst actionsBefore) actionsAfter)
   proposalsAfter <- query @AgendaProposal state.opener
-  assert (null proposalsAfter)
+  length proposalsAfter === 1
+  executions <- query @AgendaExecution state.opener
+  length executions === 0

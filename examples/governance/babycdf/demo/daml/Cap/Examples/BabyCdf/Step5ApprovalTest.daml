@@ -11,6 +11,7 @@ import Daml.Script
 import DA.Assert
 import DA.Time
 import qualified DA.Text as Text
+import Cap.Examples.BabyCdf.ServiceFixture
 import Cap.Examples.BabyCdf.Live
 import Cap.Examples.BabyCdf.RuleVote
 import Cap.Examples.BabyCdf.SourceAgenda
@@ -41,6 +42,7 @@ approvedPrerequisite runId = do
     closesAt = addRelTime now (seconds 60); source = Some grantSource
     primaryRights = presentedRights state.core state.credentials
   _ <- proposalVote runId
+  resolveAndExecuteFixture state
   grants <- query @ApprovedGrantProposal state.opener
   length grants === 1
   pure state
@@ -82,7 +84,9 @@ step5BindsActualStep4Approval = script do
   let runId = "step5-actual-approval"
   state <- approvedPrerequisite runId
   deliveryRound state milestoneRound
-  handoff <- milestoneVoteHandoff runId
+  _ <- milestoneVoteHandoff runId
+  resolveAndExecuteFixture state
+  handoff <- lookupStep5Approval (ManualRoundInput runId milestoneRound)
   -- The handoff is machine-produced by the step-4 run, not reconstructed.
   handoff.runId === runId
   handoff.opener === state.opener
@@ -114,6 +118,8 @@ step5RefusesWhenStep4ProducedNoApproval = script do
   state <- approvedPrerequisite runId
   blockedRound state milestoneRound
   handoff <- milestoneVoteHandoff runId
+  resolveAndExecuteFixture state
+  manualRefuses (couponAllocateLookupPrevalidate (ManualRoundInput runId milestoneRound))
   -- Step 4's own result says votes recorded, review incomplete.
   assert (Text.isInfixOf "votes recorded" handoff.outcome)
   handoff.approval === None
@@ -150,11 +156,14 @@ step5RefusesStaleApproval = script do
   let runId = "step5-stale-approval"
   state <- approvedPrerequisite runId
   deliveryRound state milestoneRound
-  handoff <- milestoneVoteHandoff runId
+  _ <- milestoneVoteHandoff runId
+  resolveAndExecuteFixture state
+  handoff <- lookupStep5Approval (ManualRoundInput runId milestoneRound)
   Some approval <- pure handoff.approval
   -- The approval the handoff names is archived out from under it.
   _ <- submit state.opener $ archiveCmd approval.approvalCid
   None <- queryContractId state.opener approval.approvalCid
+  manualRefuses (couponAllocateLookupPrevalidate (ManualRoundInput runId milestoneRound))
   manualRefuses (couponAllocatePrevalidate handoff)
 
 -- 5. A handoff naming a run that does not exist, and one naming the wrong
@@ -164,7 +173,9 @@ step5RefusesWrongRun = script do
   let runId = "step5-wrong-run"
   state <- approvedPrerequisite runId
   deliveryRound state milestoneRound
-  handoff <- milestoneVoteHandoff runId
+  _ <- milestoneVoteHandoff runId
+  resolveAndExecuteFixture state
+  handoff <- lookupStep5Approval (ManualRoundInput runId milestoneRound)
   -- A different run id: no anchor answers to it.
   manualRefuses (couponAllocatePrevalidate (handoff with runId = "step5-not-this-run"))
   -- An empty run id is refused outright.
@@ -174,6 +185,8 @@ step5RefusesWrongRun = script do
   manualRefuses (couponAllocatePrevalidate (handoff with opener = outsider))
   -- An electorate that is not the governor's primary seats is refused.
   manualRefuses (couponAllocatePrevalidate (handoff with electorate = []))
+  manualRefuses (couponAllocateLookupPrevalidate (ManualRoundInput runId "wrong-round"))
+  manualRefuses (couponAllocateLookupPrevalidate (ManualRoundInput "step5-not-this-run" milestoneRound))
   -- The genuine handoff still works, so none of those refusals was fatal.
   outcome <- couponAllocatePrevalidate handoff
   assert (Text.isInfixOf milestoneRound outcome)
@@ -185,7 +198,9 @@ step5RefusesAmbiguousApproval = script do
   let runId = "step5-ambiguous-approval"
   state <- approvedPrerequisite runId
   deliveryRound state milestoneRound
-  handoff <- milestoneVoteHandoff runId
+  _ <- milestoneVoteHandoff runId
+  resolveAndExecuteFixture state
+  handoff <- lookupStep5Approval (ManualRoundInput runId milestoneRound)
   Some approval <- pure handoff.approval
   Some live <- queryContractId state.opener approval.approvalCid
   -- A second approval for the same round, which must not be silently chosen
@@ -206,7 +221,9 @@ step5RefusesWhenAlreadyRun = script do
   let runId = "step5-already-run"
   state <- approvedPrerequisite runId
   deliveryRound state milestoneRound
-  handoff <- milestoneVoteHandoff runId
+  _ <- milestoneVoteHandoff runId
+  resolveAndExecuteFixture state
+  handoff <- lookupStep5Approval (ManualRoundInput runId milestoneRound)
   outcome <- couponAllocatePrevalidate handoff
   assert (Text.isInfixOf milestoneRound outcome)
   -- Simulate a completed step 5 by advancing the anchor the way it does.
@@ -223,8 +240,11 @@ step5HandoffPreservesStep4Behaviour = script do
   deliveryRound state milestoneRound
   -- The selector form and the bare form agree, and the bare trigger comment
   -- id is still accepted.
-  handoff <- milestoneVoteHandoffFor (ManualRoundInput runId "6038684918")
-  assert (Text.isInfixOf "complete" handoff.outcome)
+  cast <- milestoneVoteHandoffFor (ManualRoundInput runId "6038684918")
+  assert (Text.isInfixOf "votes recorded" cast.outcome)
+  cast.approval === None
+  resolveAndExecuteFixture state
+  handoff <- lookupStep5Approval (ManualRoundInput runId milestoneRound)
   Some approval <- pure handoff.approval
   approval.roundId === milestoneRound
   -- Repeating step 4 still refuses; the handoff did not make it repeatable.

@@ -3,6 +3,7 @@ module Cap.Examples.BabyCdf.ManualPrevalidationTest where
 import Daml.Script
 import DA.Assert
 import DA.Time
+import Cap.Examples.BabyCdf.ServiceFixture
 import Cap.Examples.BabyCdf.Live
 import Cap.Examples.BabyCdf.RuleVote
 import Cap.Examples.BabyCdf.SourceAgenda
@@ -15,7 +16,7 @@ manualBallotPrevalidation : Bool -> Int -> Script ()
 manualBallotPrevalidation milestone invalid = script do
   let runId = "manual-prevalidation-" <> show milestone <> "-" <> show invalid
   state <- bootstrap (BootstrapInput runId 5 ruleRefV1 ruleRefV2)
-  _ <- ruleVoteWith setTime runId
+  _ <- ruleVoteWith (activateRuleFixture state) runId
   (grantSource,grantSubject) <- fixtureSource state.opener False
   now <- getTime
   grant <- submit state.opener $ exerciseCmd state.governor ProposeAgenda with

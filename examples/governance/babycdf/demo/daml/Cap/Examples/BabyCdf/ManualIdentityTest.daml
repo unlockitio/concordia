@@ -4,6 +4,7 @@ import Daml.Script
 import DA.Assert
 import DA.Time
 import qualified DA.Set as Set
+import Cap.Examples.BabyCdf.ServiceFixture
 import Cap.Examples.BabyCdf.Live
 import Cap.Examples.BabyCdf.RuleVote
 import Cap.Examples.BabyCdf.SourceAgenda
@@ -22,7 +23,7 @@ manualIdentityRejectsWrongSubjectAndPin : Script ()
 manualIdentityRejectsWrongSubjectAndPin = script do
   let runId = "manual-identity-negative"
   state <- bootstrap (BootstrapInput runId 5 ruleRefV1 ruleRefV2)
-  _ <- ruleVoteWith setTime runId
+  _ <- ruleVoteWith (activateRuleFixture state) runId
   manualRefuses (proposalVote runId)
   manualRefuses (milestoneVote runId)
   (source,subject) <- fixtureSource state.opener False

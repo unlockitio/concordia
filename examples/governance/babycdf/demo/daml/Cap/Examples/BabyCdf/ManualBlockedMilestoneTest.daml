@@ -5,6 +5,7 @@ import DA.Assert
 import DA.Time
 import qualified DA.List
 import qualified DA.Text as Text
+import Cap.Examples.BabyCdf.ServiceFixture
 import Cap.Examples.BabyCdf.Live
 import Cap.Examples.BabyCdf.RuleVote
 import Cap.Examples.BabyCdf.SourceAgendaFixtures
@@ -25,6 +26,7 @@ manualBlockedMilestone = script do
     baseVersion = 0; closesAt = addRelTime now (seconds 60); source = Some grantSource
     primaryRights = presentedRights state.core state.credentials
   _ <- proposalVote runId
+  resolveAndExecuteFixture state
   None <- queryContractId state.opener grant
   grants <- query @ApprovedGrantProposal state.opener
   length grants === 1
@@ -39,9 +41,11 @@ manualBlockedMilestone = script do
   assert (Text.isInfixOf "votes recorded" result)
   assert (Text.isInfixOf "review incomplete" result)
   assert (Text.isInfixOf "no executable approval" result)
-  None <- queryContractId state.opener milestone
+  Some _ <- queryContractId state.opener milestone
   topics <- queryInterface @VoteTopic state.opener
-  assert (all (\(ref,_) -> ref /= toInterfaceContractId @VoteTopic milestone) topics)
+  assert (any (\(ref,_) -> ref == toInterfaceContractId @VoteTopic milestone) topics)
+  resolveAndExecuteFixture state
+  None <- queryContractId state.opener milestone
   approvals <- query @ApprovedMilestone state.opener
   length approvals === 0
   receiptsAfter <- query @AgendaRoundReceipt state.opener

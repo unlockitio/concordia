@@ -33,7 +33,7 @@ class ServiceWiring(unittest.TestCase):
                 self.assertEqual(2,refused.returncode)
                 self.assertEqual('',refused.stdout)
 
-    def test_manual_stops_confirms_and_resumes_only_prior_running_on_success(self):
+    def test_manual_votes_leave_services_running_and_preserve_exit_status(self):
         source = (HERE/'run-demo.sh').read_text()
         start = source.index('run_manual_step() {')
         function = source[start:source.index('\n}',start)+2]
@@ -57,11 +57,11 @@ STOPPED=0
 '''+function+'\nrun_manual_step 3\n'
                 result=subprocess.run(['sh','-c',script],env=dict(os.environ,MODE=mode,LOG=str(root/'calls')),text=True,capture_output=True)
                 calls=(root/'calls').read_text()
-                self.assertEqual(result.returncode==0,mode in ('success','previously-stopped'),result.stderr)
-                if mode=='uncertain-stop': self.assertNotIn('SUBMIT',calls)
-                else: self.assertLess(calls.index('stop resolver executor'),calls.index('SUBMIT'))
-                self.assertEqual('start resolver' in calls,mode=='success')
-                self.assertEqual('start executor' in calls,mode=='success')
+                self.assertEqual(result.returncode==0,mode!='failed-step',result.stderr)
+                self.assertEqual(calls, 'SUBMIT\n')
+                self.assertNotIn('stop resolver executor',calls)
+                self.assertNotIn('start resolver',calls)
+                self.assertNotIn('start executor',calls)
 
     def test_service_journals_refuse_unresolved_and_preserve_distinct_stems(self):
         for role in ('resolve', 'execute'):

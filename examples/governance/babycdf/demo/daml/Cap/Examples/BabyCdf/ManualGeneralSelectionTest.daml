@@ -9,6 +9,7 @@ import Cap.Examples.BabyCdf.ManualIdentityTest (manualRefuses)
 import DA.Assert
 import DA.Time
 import qualified DA.Text as Text
+import Cap.Examples.BabyCdf.ServiceFixture
 import Cap.Examples.BabyCdf.Live
 import Cap.Examples.BabyCdf.RuleVote
 import Cap.Examples.BabyCdf.SourceAgenda
@@ -45,6 +46,8 @@ manualGeneralSelection = script do
   candidates <- manualRoundCandidates (ManualSelectionInput runId False)
   length [c | c <- candidates, c.reason == "ELIGIBLE"] === 1
   _ <- proposalVoteFor (ManualRoundInput runId "general/proposal/817")
+  Some _ <- queryContractId state.opener proposal
+  resolveAndExecuteFixture state
   None <- queryContractId state.opener proposal
   (milestoneSource,milestoneSubject) <- sourceFor state.opener 918 True 817
   milestone <- submit state.opener $ exerciseCmd state.governor ProposeAgenda with
@@ -54,7 +57,11 @@ manualGeneralSelection = script do
   ready <- manualRoundCandidates (ManualSelectionInput runId True)
   length [c | c <- ready, c.roundId == "general/milestone/918", c.reason == "ELIGIBLE"] === 1
   handoff <- milestoneVoteHandoffFor (ManualRoundInput runId "general/milestone/918")
-  assert (case handoff.approval of Some _ -> True; None -> False)
+  handoff.approval === None
+  Some _ <- queryContractId state.opener milestone
+  resolveAndExecuteFixture state
+  approvals <- query @ApprovedMilestone state.opener
+  length [a | (_,a) <- approvals, a.sourceSnapshot.roundId == "general/milestone/918"] === 1
   None <- queryContractId state.opener milestone
   pure ()
 

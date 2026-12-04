@@ -9,17 +9,19 @@ not require still-live voting rights at resolution. It counts exactly five disti
 primary ballots and resolves at three YES votes or after closesAt, without early
 rejection. A BlockedPin decision creates no executable approval.
 
-Executor independently discovers active source-backed affirmative executions and
+Resolver handles the Architecture rules round as well as source-backed Grant/Milestone
+rounds. Executor independently discovers their active affirmative executions and
 checks the actual ResolveAgenda result and creation history before executing the
-returned CID. It never allocates a coupon. Both services persist exact command
+returned CID. Rules execution updates EffectiveRule and RuleRegistry to v2. It never allocates a coupon. Both services persist exact command
 intent before RPC and refuse to retransmit an existing intent, including after the
 deduplication window. Missing contracts alone are not success evidence. Missing or
 pruned exercise history stays blocked. Process restarts preserve separate journals.
 
-Manual steps 2/3/4 quiesce both services and confirm termination before mutation;
-only previously running services resume after successful completion. Uncertain
-manual submissions leave them stopped for reconciliation. Shutdown checks all
-writer journals before volume deletion. No live acceptance is claimed. Rebuild
+Manual steps 2/3/4 cast votes only while Resolver and Executor remain running.
+The existing manual cast locks and uncertainty markers still prevent unsafe
+concurrent casts or retries. Step 5 queries the Executor-created milestone approval
+for this run and the selected round; it never substitutes an unrelated approval.
+Shutdown checks all writer journals before volume deletion. No live acceptance is claimed. Rebuild
 DARs and images for migration; active old-protocol rounds are incompatible.
 
 ## Discovery inventory (advisory client report, not ledger evidence)
