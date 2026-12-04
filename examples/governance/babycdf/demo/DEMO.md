@@ -236,12 +236,9 @@ Every voting step waits for its wall-clock window with a bounded poll that
 prints a `[TIMING] waiting tick` line every ten seconds and aborts after 600
 ticks, so a stopped clock fails loudly instead of hanging. If the Docker host is
 suspended mid-run, Canton can resume with a ledger time behind the script's
-clock and refuse a resolution with `voting still open`. The quorum resolve in
-step 6 retries **only that one condition**, up to ten times; any other refusal
-aborts at once, so a genuine rejection is never retried into a pass. That retry
-path has **not been exercised in a live run** — every recorded run resolved on
-the first attempt — and it protects only the quorum resolve. The resolves in
-steps 2-4 and in case 1 use a plain submit and still fail loudly.
+clock. The demo steps cast votes only; the Resolver and Executor services
+resolve rounds and execute their effects. Step 2 waits, with a bound, for v2
+activation and fails loudly if the services do not activate it in time.
 
 ## Attendance, quorum and majority
 
@@ -351,11 +348,12 @@ unchanged since bootstrap**. It is not a participant package inventory.
 
 ### Step 2: one rule-change round
 
-Opens one `baseVersion` 1 agenda, issues all seven ballots, casts exactly
-3 core Yes votes and leaves 4 Absent. After the 60-second window plus a
-3-second margin it resolves and executes v2. The round is quorate at exactly
-3 of 7 and carries by 3 of 3 votes cast. No stale round is interleaved here
-or included in `all`.
+Opens one `baseVersion` 1 agenda, issues five primary ballots, casts exactly
+3 primary Yes votes and leaves 2 Absent. The step only votes; the Resolver
+and Executor services resolve the round and activate v2. Step 2 waits, with
+a bound, for v2 activation. The round is quorate at exactly 3 of 5 and
+carries by 3 of 3 votes cast. No stale round is interleaved here or included
+in `all`.
 
 ### Optional round 1: approved vote, refused execution
 

@@ -831,13 +831,15 @@ PY
     fi
     for writer in intake-full intake resolver executor; do
       writer_state=$(compose ps --all --format json "$writer") || exit 2
-      if ! printf '%s\n' "$writer_state" | python3 -c 'import json,sys; raw=sys.stdin.read().strip(); rows=[] if not raw else json.loads(raw) if raw.startswith("[") else [json.loads(line) for line in raw.splitlines()]; sys.exit(0 if rows and all(row.get("State") in ("exited","dead") for row in rows) else 2)'; then
+      if ! printf '%s\n' "$writer_state" | python3 -c 'import json,sys; raw=sys.stdin.read().strip(); rows=[] if not raw else json.loads(raw) if raw.startswith("[") else [json.loads(line) for line in raw.splitlines()]; sys.exit(0 if all(row.get("State") in ("exited","dead") for row in rows) else 2)'; then
         echo "Refused down: $writer termination unconfirmed; all journals retained." >&2
         exit 2
       fi
     done
+    journal_volumes=$(docker volume ls --format '{{.Name}}') || exit 2
     for writer in resolver executor; do
       BABYCDF_JOURNAL_VOLUME="babycdf-live_${writer}-journal"
+      if ! printf '%s\n' "$journal_volumes" | grep -Fxq "$BABYCDF_JOURNAL_VOLUME"; then continue; fi
       docker volume inspect "$BABYCDF_JOURNAL_VOLUME" >/dev/null 2>&1 || exit 2
       BABYCDF_JOURNAL_IMAGE=$(compose images -q "$writer") || exit 2
       case "$BABYCDF_JOURNAL_IMAGE" in ''|*[!0-9a-f:]*) exit 2 ;; esac
@@ -850,14 +852,15 @@ PY
     done
     unset BABYCDF_JOURNAL_VOLUME
     # Dedicated Compose project volume only; never discard uncertain delegated casts.
-    if docker volume inspect babycdf-live_intake-journal >/dev/null 2>&1; then
+    if printf '%s\n' "$journal_volumes" | grep -Fxq babycdf-live_intake-journal; then
+      docker volume inspect babycdf-live_intake-journal >/dev/null 2>&1 || exit 2
       journal_check=$(cat "$HERE/compose/check-journal.sh") || exit 2
       if ! compose stop intake < /dev/null; then
         echo 'Refused down: Intake stop failed; journal volume retained.' >&2
         exit 2
       fi
       writer_state=$(compose ps --all --format json intake) || exit 2
-      if ! printf '%s\n' "$writer_state" | python3 -c 'import json,sys; raw=sys.stdin.read().strip(); rows=[] if not raw else json.loads(raw) if raw.startswith("[") else [json.loads(line) for line in raw.splitlines()]; sys.exit(0 if rows and all(row.get("State") in ("exited","dead") for row in rows) else 2)'; then
+      if ! printf '%s\n' "$writer_state" | python3 -c 'import json,sys; raw=sys.stdin.read().strip(); rows=[] if not raw else json.loads(raw) if raw.startswith("[") else [json.loads(line) for line in raw.splitlines()]; sys.exit(0 if all(row.get("State") in ("exited","dead") for row in rows) else 2)'; then
         echo 'Refused down: Intake termination is unconfirmed; journal volume retained.' >&2
         exit 2
       fi
@@ -870,9 +873,6 @@ PY
         echo 'Refused down: delegated vote journal is unavailable or has unresolved intents; reconcile before shutdown.' >&2
         exit 2
       fi
-    else
-      echo 'Refused down: existing journal volume missing or inspection failed; no reader volume will be created.' >&2
-      exit 2
     fi
     compose down --volumes
     rm -f -- "$HERE/compose/state/readback" "$STATE/readback-intake" "$STATE/intake-demo-package" "$STATE/impl-package.json" "$HERE/compose/state/bootstrap.json" "$STATE/step-2.json" "$STATE/step-3.json" "$STATE/step-4.json" "$STATE/step-4-selection.json" "$STATE/step-5.json" "$STATE/step-6.json" "$STATE/step-2.attempted" "$STATE/step-3.attempted" "$STATE/step-4.attempted" "$STATE/step-5.attempted" "$STATE/step-6.attempted" "$STATE/demo-dar.json" "$STATE/demo-inspect.json" "$STATE/run-id.json" "$STATE/bootstrap-input.json" "$STATE/delegation-input.json" "$STATE/delegation.json" "$STATE/delegated-identities.json" "$STATE/delegated-governor" "$STATE/opt-step-1.json" "$STATE/opt-step-1.attempted" "$STATE/opt-step-2.json" "$STATE/opt-step-2.attempted" "$STATE/opt-step-3.json" "$STATE/opt-step-3.attempted" "$STATE/opt-step-4.json" "$STATE/opt-step-4.attempted" "$STATE/opt-step-5.json" "$STATE/opt-step-5.attempted"

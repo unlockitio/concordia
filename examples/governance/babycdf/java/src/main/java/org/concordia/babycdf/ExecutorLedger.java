@@ -197,6 +197,16 @@ final class ExecutorLedger implements Executor.Transport {
         if (matches != 1) throw new IOException("BLOCKED: missing, pruned or ambiguous ResolveAgenda lineage");
     }
 
+    @Override public String effect(Executor.Candidate candidate, Executor.Execution execution) throws IOException {
+        var event = candidates.get(candidate.executableCid());
+        if (event == null) throw new IOException("BLOCKED: execution effect unavailable");
+        return switch (value(event.getCreateArguments(), "agenda").getVariant().getConstructor()) {
+            case "Architecture" -> "rule v2 activated";
+            case "Grant" -> "ApprovedGrantProposal";
+            case "Milestone" -> "ApprovedMilestone";
+            default -> throw new IOException("BLOCKED: unknown execution effect");
+        };
+    }
     @Override public void submit(Executor.Candidate candidate) throws IOException { rpc.submit(candidate.command()); }
 
     @Override public Executor.Execution reconcile(Executor.Candidate candidate) throws IOException {

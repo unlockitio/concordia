@@ -87,6 +87,11 @@ final class ResolverLedger implements Resolver.Transport {
         return List.copyOf(result);
     }
 
+    @Override public String roundId(Resolver.Candidate candidate) throws IOException {
+        var proposals = rpc.active("AgendaProposal").stream().filter(e -> e.getContractId().equals(candidate.proposalCid())).toList();
+        if (proposals.size() != 1) throw new IOException("BLOCKED: resolution round unavailable");
+        return IntakeLedger.text(proposals.getFirst().getCreateArguments(), "roundId");
+    }
     @Override public java.time.Instant now() { return rpc.now(); }
     @Override public void submit(Resolver.Candidate candidate) throws IOException { rpc.submit(candidate.command()); }
     @Override public Resolver.Resolution reconcile(Resolver.Candidate candidate) throws IOException {

@@ -6,6 +6,12 @@ public final class SourceOpenerScheduler {
  private final SourceEvidenceCollector collector;private final SourceOpenerLedger ledger;private final SourceOpenerQueue queue;private final Clock clock;
  public enum Scope { GENERIC,STATIC_DEMO }
  private final Scope scope;
+ private java.util.function.Consumer<String> log=System.out::println;
+ SourceOpenerScheduler(SourceEvidenceCollector collector,SourceOpenerLedger ledger,SourceOpenerQueue queue,Clock clock,java.util.function.Consumer<String> log){this(collector,ledger,queue,clock);this.log=Objects.requireNonNull(log);}
+ private void enqueueObserved(SourceEvidenceCollector.Ready ready,SourceOpenerQueue.Binding binding)throws IOException {
+  try{queue.enqueue(ready,binding);}
+  catch(SourceOpenerQueue.RoundEvidenceConflict conflict){log.accept("[Intake] "+conflict.getMessage());}
+ }
  public SourceOpenerScheduler(SourceEvidenceCollector collector,SourceOpenerLedger ledger,SourceOpenerQueue queue,Clock clock){this(collector,ledger,queue,clock,Scope.GENERIC);}
  public SourceOpenerScheduler(SourceEvidenceCollector collector,SourceOpenerLedger ledger,SourceOpenerQueue queue,Clock clock,Scope scope){this.collector=collector;this.ledger=ledger;this.queue=queue;this.clock=clock;this.scope=Objects.requireNonNull(scope);}
  static Scope callerScope(String command){return switch(command){case "--integrated-demo"->Scope.STATIC_DEMO;case "--automatic-source"->Scope.GENERIC;default->throw new IllegalArgumentException("unknown automatic caller");};}
@@ -21,9 +27,9 @@ public final class SourceOpenerScheduler {
   var scopeJson=new com.fasterxml.jackson.databind.ObjectMapper();
   if(scope==Scope.STATIC_DEMO)ready.entrySet().removeIf(e->{try{return !ConcordiaDemoScope.proposal(e.getKey(),SourceEvidenceCollector.REPO,scopeJson.readTree(e.getValue().pinJson()));}catch(IOException invalid){return true;}});
   var amended=amendments.stream().map(VerifiedAmendment::amending).collect(java.util.stream.Collectors.toSet());
-  for(var amendment:amendments){if(!ready.containsKey(amendment.amending()))continue;var capability=collector.readyAmendment(amendment,clock.instant());var batch=collector.lastProposalBatch(amendment.amending());if(batch!=null)queue.retainEvidence(batch);if(capability.isPresent()){var binding=ledger.bindAmendment(capability.get(),amendment);queue.commitAmendment(binding.roundId(),ledger.commitment(binding.roundId()));queue.enqueue(capability.get(),binding);}}
-  for(var r:ready.values())if(!amended.contains(r.number()))queue.enqueue(r,ledger.bind(r));
-  for(long number:milestones){var collection=collector.collectMilestones(number,clock.instant());queue.retainEvidence(collection.batch());ledger.retainMilestoneEvidence(collection.batch());for(var capability:collection.ready()){var binding=ledger.bind(capability);if(scope==Scope.GENERIC||ConcordiaDemoScope.milestone(binding.repo(),Long.parseLong(binding.amendmentOriginal())))queue.enqueue(capability,binding);}}
+  for(var amendment:amendments){if(!ready.containsKey(amendment.amending()))continue;var capability=collector.readyAmendment(amendment,clock.instant());var batch=collector.lastProposalBatch(amendment.amending());if(batch!=null)queue.retainEvidence(batch);if(capability.isPresent()){var binding=ledger.bindAmendment(capability.get(),amendment);queue.commitAmendment(binding.roundId(),ledger.commitment(binding.roundId()));enqueueObserved(capability.get(),binding);}}
+  for(var r:ready.values())if(!amended.contains(r.number()))enqueueObserved(r,ledger.bind(r));
+  for(long number:milestones){var collection=collector.collectMilestones(number,clock.instant());queue.retainEvidence(collection.batch());ledger.retainMilestoneEvidence(collection.batch());for(var capability:collection.ready()){var binding=ledger.bind(capability);if(scope==Scope.GENERIC||ConcordiaDemoScope.milestone(binding.repo(),Long.parseLong(binding.amendmentOriginal())))enqueueObserved(capability,binding);}}
   return queue.tick();
  }
  public String cycleAmendments(List<VerifiedAmendment> inventory)throws IOException {

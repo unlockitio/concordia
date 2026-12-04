@@ -17,13 +17,21 @@ public final class Executor {
         void verifyResolutionLineage(Candidate candidate) throws IOException;
         Execution reconcile(Candidate candidate) throws IOException;
         void submit(Candidate candidate) throws IOException;
+        default String effect(Candidate candidate, Execution execution) throws IOException { return "created=" + execution.created().size(); }
     }
     private final Transport transport;
     private final ServiceOperationJournal journal;
+    private final java.util.function.Consumer<String> log;
+    private String heartbeat;
 
     public Executor(Transport transport, java.nio.file.Path journal) {
+        this(transport, journal, System.out::println);
+    }
+
+    public Executor(Transport transport, java.nio.file.Path journal, java.util.function.Consumer<String> log) {
         this.transport = java.util.Objects.requireNonNull(transport);
         this.journal = new ServiceOperationJournal(journal);
+        this.log = java.util.Objects.requireNonNull(log);
     }
 
     public static void main(String[] args) throws Exception {
@@ -78,8 +86,16 @@ public final class Executor {
         }
         var candidates = transport.discover();
         if (candidates.size() > 10000) throw new IOException("BLOCKED: executor candidate bound exceeded");
+        String status = "[Executor] pending=" + candidates.size();
+        if (!status.equals(heartbeat)) { log.accept(status); heartbeat = status; }
         int executed = 0;
-        for (var candidate : candidates) if (execute(candidate) != null) executed++;
+        for (var candidate : candidates) {
+            var execution = execute(candidate);
+            if (execution != null) {
+                log.accept("[Executor] executable=" + candidate.executableCid() + " effect=" + transport.effect(candidate, execution));
+                executed++;
+            }
+        }
         return executed;
     }
 }

@@ -84,7 +84,11 @@ compose() {
  case "$1" in ps) return 0 ;; images) printf '%064d\\n' 0 ;; down) echo DOWN >> "$LOG" ;; *) return 99 ;; esac
 }
 docker() {
- if [ "$1" = volume ]; then [ "$MODE" != missing-volume ]; return; fi
+ if [ "$1" = volume ]; then
+   [ "$MODE" != missing-volume ] || return 1
+   if [ "$2" = ls ]; then printf '%s\\n' babycdf-live_resolver-journal babycdf-live_executor-journal babycdf-live_intake-journal; fi
+   return 0
+ fi
  printf '%s\\n' "$*" >> "$LOG"
  case "$*" in *journal-reader*) sh "$CHECK" "$JOURNAL" ;; *) return 99 ;; esac
 }

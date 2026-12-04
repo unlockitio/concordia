@@ -58,16 +58,18 @@ final class SourceOpenerRealProofFixture {
                     var source=IntakeLedger.field(args,"source").getOptional().getValue().getRecord();
                     pin=IntakeLedger.field(source,"pin");
                     previousRound=IntakeLedger.field(source,"previousRound");
-                    number=184;
+                    number=round.endsWith("/185")?185:184;
                 } else {
                     throw new IOException("unexpected choice: "+exercise.getChoice());
                 }
                 // The submitted source record carries no observation field, so the snapshot reuses
                 // the codec-encoded observation this fixture registered, as the milestone restart
                 // test does. Hand-building the observation record is what failed before.
-                var snapshot=record("sourceCid",cid("credential"),"opener",party(),
-                        "observation",wire,
-                        "fingerprint",text(fingerprint),
+                var sourceCredential=rows.get("SourceObservationCredential").stream().filter(e->{try{return IntakeLedger.number(IntakeLedger.field(e.getCreateArguments(),"observation").getRecord(),"number")==number;}catch(IOException invalid){return false;}}).findFirst().orElseThrow();
+                var sourceArguments=sourceCredential.getCreateArguments();
+                var snapshot=record("sourceCid",cid(sourceCredential.getContractId()),"opener",party(),
+                        "observation",IntakeLedger.field(sourceArguments,"observation"),
+                        "fingerprint",IntakeLedger.field(sourceArguments,"fingerprint"),
                         "version",integer(1),"previousDigest",SourceOpenerLedger.none(),
                         "evidenceDigest",text(bodyDigest),
                         "pin",pin,"roundId",text(round),
@@ -82,7 +84,7 @@ final class SourceOpenerRealProofFixture {
                 // Active proposal with the authoritative closesAt the opener submitted.
                 add("AgendaProposal",event("proposal-"+sent.size(),record("opener",party(),
                         "proposer",IntakeLedger.field(args,"proposer"),"actionCid",cid(action),
-                        "subject",record("url",text("https://github.com/"+SourceEvidenceCollector.REPO+"/pull/"+number),"body",text(fingerprint)),
+                        "subject",record("url",text("https://github.com/"+SourceEvidenceCollector.REPO+"/pull/"+number),"body",IntakeLedger.field(sourceArguments,"fingerprint")),
                         "sourceSnapshot",some(snapshot),"roundId",text(round),
                         "closesAt",IntakeLedger.field(args,"closesAt"))));
             }
@@ -98,6 +100,7 @@ final class SourceOpenerRealProofFixture {
     private static String url() { return "https://github.com/"+SourceEvidenceCollector.REPO+"/pull/184"; }
 
     private SourceEvidenceCollector.Ready ready;
+    private SourceEvidenceCollector collector;
 
     private SourceEvidenceCollector.Ready ready() throws Exception {
         if (ready!=null) return ready;
@@ -110,7 +113,8 @@ final class SourceOpenerRealProofFixture {
                     : "{\"created_at\":\"2026-01-01T00:00:00Z\",\"head\":{\"sha\":\""+sha+"\"}}";
             return new SourceEvidenceFetch.Response(200,body.getBytes(java.nio.charset.StandardCharsets.UTF_8),"","",Map.of());
         },Clock.fixed(NOW,ZoneOffset.UTC));
-        ready=new SourceEvidenceCollector(fetch).readyProposal(184,NOW).orElseThrow();
+        collector=new SourceEvidenceCollector(fetch);
+        ready=collector.readyProposal(184,NOW).orElseThrow();
         return ready;
     }
 
@@ -278,6 +282,48 @@ final class SourceOpenerRealProofFixture {
         var classFile=directory.resolve("org/concordia/babycdf/"+name+".class");
         var type=java.lang.invoke.MethodHandles.lookup().defineHiddenClass(java.nio.file.Files.readAllBytes(classFile),true).lookupClass();
         type.getDeclaredMethod("apply",SourceOpenerLedger.class,SourceOpenerQueue.class).invoke(null,opener,queue);
+    }
+
+    SourceOpenerQueue.Binding reobserveAfterFull(boolean renew) throws Exception {
+        open();
+        var anchor=Intake.ledgerAnchor(restartedCatalogueState(true));
+        var lifecycle=new IntakeLifecycleState(root,"restart-test",anchor);
+        IntakeComposition.runLifecycle(IntakeLifecycle.FULL,lifecycle,()->"proven-open",millis->{},30000,line->{});
+        var observation=SourceCatalogueCodec.observation(wire.getRecord());
+        var ingestionLedger=new JavaSourceIngestionTest.Ledger();
+        new JavaSourceIngestion(ingestionLedger,checkpoint->new JavaSourceIngestion.Page(List.of(observation),"",true),line->{}).completeSweep();
+        var proofs=new IntakeLedger("opener",PKG,PKG,"gov","user",root,r->{},(p,m,e)->rows.getOrDefault(e,List.of()),false);
+        try(var ledger=new SourceOpenerLedger("opener",PKG,"gov","user",rpc(),proofs);
+            var queue=new SourceOpenerQueue(root,ledger,WINDOW,Clock.fixed(NOW,ZoneOffset.UTC))) {
+            lifecycle.requireCompleted();
+            new JavaSourceIngestion(ingestionLedger,checkpoint->new JavaSourceIngestion.Page(List.of(observation),"",true),line->{}).completeSweep();
+            var credential=rows.get("SourceObservationCredential").getFirst();
+            rows.put("SourceObservationCredential",List.of(renew?credential.toBuilder().setContractId("renewed-credential").build():credential));
+            var rebound=ledger.bind(ready());
+            if(!SourceOpenerQueue.differingFields(opened,rebound).equals(renew?List.of("credentialCid"):List.of()))
+                throw new AssertionError("unexpected restart binding fields");
+            var other=new SourceObservation(185,observation.kind(),"https://github.com/"+SourceEvidenceCollector.REPO+"/pull/185",
+                observation.title(),observation.bodySha256(),observation.state(),observation.updatedAt(),observation.observedAt(),null,"",false,bodyDigest,false);
+            var otherWire=SourceCatalogueCodec.observation(other);
+            add("SourceObservationCredential",event("other-credential",record("opener",party(),"repo",text(SourceEvidenceCollector.REPO),
+                "observation",otherWire,"version",integer(1),"fingerprint",text(SourceCatalogueDigest.digest(otherWire.getRecord())),"previousDigest",SourceOpenerLedger.none())));
+            var logs=new ArrayList<String>();
+            var scheduler=new SourceOpenerScheduler(collector,ledger,queue,Clock.fixed(NOW,ZoneOffset.UTC),logs::add);
+            var votes=new java.util.concurrent.atomic.AtomicInteger();
+            var actions=new IntakeActions(()->scheduler.automaticCycle(null),()->{
+                votes.incrementAndGet();return new DelegatedVoteScanner.Result(List.of());
+            });
+            var original=queue.snapshot().getFirst();
+            var cycle=actions.cycle();
+            if(cycle.catalogueFailed())throw new IOException(cycle.catalogueFailure());
+            if(votes.get()!=1)throw new AssertionError("delegated action did not run");
+            if(!queue.snapshot().stream().filter(r->r.binding().roundId().equals(opened.roundId())).findFirst().orElseThrow().equals(original))throw new AssertionError("opened row replaced");
+            if(queue.snapshot().stream().noneMatch(r->r.binding().number()==185&&r.state()==SourceOpenerQueue.State.proven_open))throw new AssertionError("independent round did not open");
+            if(renew) {
+                if(logs.size()!=1||!logs.getFirst().contains("round="+opened.roundId())||!logs.getFirst().contains("fields=[credentialCid]"))throw new AssertionError("missing conflict diagnostic: "+logs);
+            } else if(!logs.isEmpty())throw new AssertionError("unchanged source conflicted: "+logs);
+            return rebound;
+        }
     }
 
     private static ValueOuterClass.Value party() { return ValueOuterClass.Value.newBuilder().setParty("opener").build(); }

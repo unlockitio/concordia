@@ -115,6 +115,15 @@ class ServiceLifecycleTest {
         assertEquals(0,new Executor(new ExecutorLedger(ledger,OPENER,PKG,"governor","user-executor",EXEC),executorJournal).step());
         assertEquals(1,ledger.resolves); assertEquals(1,ledger.executes); assertEquals(1,ledger.active("ApprovedMilestone").size());
     }
+    @Test void productionAdaptersLogRoundAndVerifiedMilestoneEffect() throws Exception {
+        var ledger=new Ledger(3,false);
+        var logs=new ArrayList<String>();
+        var resolver=new Resolver(new ResolverLedger(ledger,OPENER,PKG,"governor","user-resolver"),root,logs::add);
+        var executor=new Executor(new ExecutorLedger(ledger,OPENER,PKG,"governor","user-executor",EXEC),root,logs::add);
+        resolver.step();executor.step();
+        assertTrue(logs.contains("[Resolver] round=round outcome=DecidedYes"));
+        assertTrue(logs.contains("[Executor] executable=execution effect=ApprovedMilestone"));
+    }
     @Test void noEarlyRejectionAndBlockedPinReturnsNoExecution() throws Exception {
         var ledger = new Ledger(2,false);
         assertEquals(0,new Resolver(new ResolverLedger(ledger,OPENER,PKG,"governor","user-resolver"),root).step());

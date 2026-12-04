@@ -21,13 +21,21 @@ public final class Resolver {
         Instant now() throws IOException;
         Resolution reconcile(Candidate candidate) throws IOException;
         void submit(Candidate candidate) throws IOException;
+        default String roundId(Candidate candidate) throws IOException { return candidate.proposalCid(); }
     }
     private final Transport transport;
     private final ServiceOperationJournal journal;
+    private final java.util.function.Consumer<String> log;
+    private String heartbeat;
 
     public Resolver(Transport transport, java.nio.file.Path journal) {
+        this(transport, journal, System.out::println);
+    }
+
+    public Resolver(Transport transport, java.nio.file.Path journal, java.util.function.Consumer<String> log) {
         this.transport = java.util.Objects.requireNonNull(transport);
         this.journal = new ServiceOperationJournal(journal);
+        this.log = java.util.Objects.requireNonNull(log);
     }
 
     public static void main(String[] args) throws Exception {
@@ -88,8 +96,19 @@ public final class Resolver {
         }
         var candidates = transport.discover();
         if (candidates.size() > 10000) throw new IOException("BLOCKED: resolver candidate bound exceeded");
+        var now = transport.now();
+        long ready = candidates.stream().filter(c -> ready(c.primaryYes(), now, c.closesAt())).count();
+        String status = "[Resolver] open=" + candidates.size() + " ready=" + ready;
+        if (!status.equals(heartbeat)) { log.accept(status); heartbeat = status; }
         int resolved = 0;
-        for (var candidate : candidates) if (resolve(candidate) != null) resolved++;
+        for (var candidate : candidates) {
+            String round = transport.roundId(candidate);
+            var resolution = resolve(candidate);
+            if (resolution != null) {
+                log.accept("[Resolver] round=" + round + " outcome=" + resolution.verdict());
+                resolved++;
+            }
+        }
         return resolved;
     }
 }

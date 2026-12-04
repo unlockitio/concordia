@@ -46,6 +46,58 @@ up_stage() { shift 2; "$@"; }
         self.assertLess(stop, confirm)
         self.assertLess(confirm, check)
 
+    def run_down(self, state='', volumes='', inspect_failure=False):
+        source = (HERE / 'run-demo.sh').read_text().split('  down)', 1)[1].split('    compose down --volumes', 1)[0]
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / 'calls'
+            script = '''set -eu
+compose() {
+  printf 'compose %s\\n' "$*" >> "$LOG"
+  case "$1" in
+    ps) printf '%s\\n' "$WRITER_STATE" ;;
+    images) printf 'abc123\\n' ;;
+  esac
+}
+docker() {
+  printf 'docker %s\\n' "$*" >> "$LOG"
+  if [ "$1" = volume ]; then
+    [ "$INSPECT_FAILURE" = 0 ] || return 9
+    case "$2" in
+      ls) printf '%s\\n' "$VOLUMES" ;;
+      inspect) case "$VOLUMES" in *"$3"*) return 0 ;; *) return 1 ;; esac ;;
+    esac
+  fi
+}
+'''+source+'\nprintf "down permitted\\n"\n'
+            result = subprocess.run(['sh', '-c', script], text=True, capture_output=True,
+                env=dict(os.environ, LOG=str(log), HERE=str(HERE), WRITER_STATE=state,
+                         VOLUMES=volumes, INSPECT_FAILURE=str(int(inspect_failure))))
+            return result, log.read_text()
+
+    def test_down_accepts_never_created_without_creating_reader_volume(self):
+        result, calls = self.run_down()
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn('down permitted', result.stdout)
+        self.assertNotIn('journal-reader.yaml', calls)
+
+    def test_down_checks_existing_journals_even_without_writer_containers(self):
+        volumes = '\n'.join('babycdf-live_'+writer+'-journal' for writer in ('resolver','executor','intake'))
+        result, calls = self.run_down(volumes=volumes)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(3, calls.count('journal-reader.yaml'))
+
+    def test_down_refuses_running_unknown_or_unreadable_state(self):
+        for state in ('[{"State":"running"}]', '[{"State":"created"}]', '[{}]', 'invalid'):
+            with self.subTest(state=state):
+                result, calls = self.run_down(state=state)
+                self.assertNotEqual(0, result.returncode)
+                self.assertNotIn('journal-reader.yaml', calls)
+
+    def test_down_refuses_volume_listing_failure(self):
+        result, calls = self.run_down(inspect_failure=True)
+        self.assertNotEqual(0, result.returncode)
+        self.assertNotIn('journal-reader.yaml', calls)
+
     def test_full_failure_stops_startup(self):
         result, calls = self.run_startup('full')
         self.assertEqual(17, result.returncode, result.stderr)

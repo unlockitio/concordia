@@ -412,6 +412,23 @@ class IntakeLifecycleTest {
         assertEquals(0,moved.compositions);
         assertTrue(moved.closed);
     }
+    @Test void incrementalUnhandledCatalogueFailuresRemainFatal() throws Exception {
+        productionState().complete();
+        for(String failure:java.util.List.of("round evidence conflict round=round fields=pinJson","uncertain source commit; proof required","corrupt opener journal")) {
+            var adapters=new Intake.LifecycleAdapters() {
+                public void sweep() throws IOException { throw new IOException(failure); }
+                public String openCycle() { return "idle"; }
+                public IntakeLifecycleState.LedgerAnchor anchor() { return instanceAnchor(); }
+                public IntakeComposition composition(IntakeActions.Catalogue catalogue) {
+                    return IntakeComposition.configured(Map.of(),6865,"opener","impl","governor","user",journal,catalogue);
+                }
+                public void close() { }
+            };
+            var error=assertThrows(IOException.class,()->Intake.explicitLifecycle(lifecycleArgs(),lifecycleEnv("incremental"),config->adapters,
+                millis->fail("unhandled catalogue failure must stop")));
+            assertEquals(failure,error.getMessage());
+        }
+    }
     @Test void mainFactoryKeepsUnsetInvocationAndRejectsMissingCheckpointBeforeAdapters() throws Exception {
         assertFalse(Intake.explicitLifecycle(new String[0],Map.of()));
         String[] args={"--integrated-demo","6865","opener","impl","demo","governor","user",journal.toRealPath().toString()};

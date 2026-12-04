@@ -163,6 +163,16 @@ public final class SourceOpenerQueue implements AutoCloseable {
  private static boolean sameEvidence(Binding a,Binding b){return new Binding(a.repo(),a.number(),a.kind(),a.credentialCid(),a.version(),a.fingerprint(),a.evidenceDigest(),a.roundId(),a.eventAt(),a.sourceId(),a.pinJson(),b.previousRound(),a.amendmentOriginal()).equals(b);}
  private List<Row> ordered(){return rows.values().stream().sorted(Comparator.comparing((Row r)->r.binding().eventAt()).thenComparingInt(r->r.binding().kind().equals("proposal")?0:1).thenComparing(r->r.binding().repo()).thenComparingLong(r->r.binding().number()).thenComparingLong(r->r.binding().sourceId()).thenComparing(r->r.binding().roundId())).toList();}
  /** Only collector-private Ready capability enters executable queue; public Entry/status cannot. */
+ public static final class RoundEvidenceConflict extends IOException {
+  RoundEvidenceConflict(String message){super(message);}
+ }
+ static List<String> differingFields(Binding a,Binding b) {
+  var fields=new ArrayList<String>();
+  for(var component:Binding.class.getRecordComponents())try {
+   if(!Objects.equals(component.getAccessor().invoke(a),component.getAccessor().invoke(b)))fields.add(component.getName());
+  }catch(ReflectiveOperationException impossible){throw new IllegalStateException(impossible);}
+  return fields;
+ }
  public synchronized void enqueue(SourceEvidenceCollector.Ready ready,Binding binding)throws IOException {
   valid(binding);if(!ready.matches(binding))throw new IOException("collector capability/binding mismatch");verifiedThisProcess.add(binding.roundId());
   var old=rows.get(binding.roundId());if(old!=null){
@@ -178,7 +188,9 @@ public final class SourceOpenerQueue implements AutoCloseable {
       rows.put(binding.roundId(),new Row(binding,State.queued,"opening_policy:recognized-milestone-comment/v1"));persist();return;
      }
     }
-    if(!old.binding().equals(binding)&&!(binding.kind().equals("milestone")&&sameEvidence(old.binding(),binding)))throw new IOException("round evidence conflict");return;}
+    if(!old.binding().equals(binding)&&!(binding.kind().equals("milestone")&&sameEvidence(old.binding(),binding)))
+     throw new RoundEvidenceConflict("round evidence conflict: round="+binding.roundId()+" fields="+differingFields(old.binding(),binding));
+    return;}
   if(rows.size()>=1000)throw new IOException("opener queue bound");rows.put(binding.roundId(),new Row(binding,State.queued,""));persist();
  }
  public synchronized void retainEvidence(SourceEvidenceCollector.Batch batch)throws IOException {
