@@ -1,5 +1,24 @@
 # Java Intake: steps 3/4, packaging and inventory narration; live acceptance pending
 
+## Startup lifecycles
+
+After bootstrap, synthetic delegation setup and publication, `up` runs Intake FULL
+once with live discovery. FULL never votes; it exits zero only after completing
+the catalogue cycle and writing its ledger-bound `full-catalogue-v1.receipt`.
+Failure stops `up`. Resolver and Executor then start; bounded health readiness
+requires their first successful cycle, even with no rounds, before the remaining
+agents start. Reviewer and Intake INCREMENTAL then start together, side by side;
+INCREMENTAL never waits for a review pass.
+INCREMENTAL requires the completed FULL checkpoint and continuously catalogues
+and registers authorized delegated votes. Both use the same image, Intake journal
+and dedicated user, with `/state/delegated-identities.json` and
+`/state/delegated-governor` mounted read-only. Discovery remains live.
+
+There is no per-round review gate. Resolver may resolve before Reviewer sees a
+round; Reviewer only reviews rounds without a conclusive ledger decision.
+Startup fails closed on FULL failure or bounded service-readiness failure.
+No live acceptance has been performed.
+
 ## Separate resolution and execution services
 
 Intake keeps its existing opening and delegated-cast actions. Resolver and Executor
@@ -55,6 +74,11 @@ unknown, and no sweep completion is awaited. Recent Intake logs remain separatel
 labeled client reports, not ledger-derived counts. These persisted observations
 carry observed/updated provenance, not a complete or verified GitHub snapshot. Neither inventory nor catalogue observations confer governance authority.
 Counts must be computed from their stated evidence; no hundreds are invented.
+**Historical bridge description, not current steps 3/4.** The following pinned
+subject and IntakeRequest paragraphs describe the retired curated demonstration
+bridge. Current manual steps select existing eligible source rounds without fixed
+subject numbers and cast votes only; Resolver and Executor own the outcome.
+
 Exactly two curated demonstration subjects remain selected independently of the
 inventory, and each step creates only its own request. The pinned grant-byte check
 is separate; milestone selection remains illustrative/unverified.
@@ -192,7 +216,11 @@ success means completed, never replay. Missing/pruned history remains UNKNOWN.
 Escalate with evidence for a separately reviewed recovery; never remove markers,
 change command IDs or create another run just to bypass uncertainty.
 
-## Remaining integration
+## Historical bridge integration notes (superseded)
+
+This section records the earlier two-curated-topic request bridge, not current
+startup or manual selection. The startup lifecycles and service ownership above
+supersede its runtime instructions. Do not follow its fixed-subject instructions.
 
 Clock compatibility is resolved by the ledger-native bridge; no optional testing
 clock service is needed. Main steps 3/4 now create one request and wait at most

@@ -34,9 +34,11 @@ public final class Executor {
         if (!args[4].endsWith("-executor")) throw new IllegalArgumentException("dedicated Executor user required");
         try (var rpc = new ServiceLedgerRpc(port, args[1], args[2])) {
             var ledger = new ExecutorLedger(rpc, args[1], args[2], args[3], args[4], args[6]);
-            if (health) { ledger.discover(); return; }
+            var readiness = new ServiceReadiness(java.nio.file.Path.of(args[5]), args[1] + ":" + args[2] + ":" + args[3] + ":" + args[4]);
+            if (health) { readiness.requireCompleted(); ledger.discover(); return; }
+            readiness.reset();
             var service = new Executor(ledger, java.nio.file.Path.of(args[5]));
-            ServiceLoop.run(Integer.parseInt(args[7]), Long.parseLong(args[8]), service::step);
+            ServiceLoop.run(Integer.parseInt(args[7]), Long.parseLong(args[8]), () -> readiness.cycle(service::step));
         }
     }
 

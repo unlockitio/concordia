@@ -53,7 +53,7 @@ ports=model['services']['canton']['ports']
 assert {(p['target'],str(p['published']),p['host_ip']) for p in ports} == {(6865,'41000','127.0.0.1'),(7575,'41001','127.0.0.1')}
 http_override=config(dict(environment,LEDGER_HTTP_PORT='42001'))
 assert any(p['target']==7575 and str(p['published'])=='42001' and p['host_ip']=='127.0.0.1' for p in http_override['services']['canton']['ports'])
-assert set(model["services"]) == {"canton", "reviewer", "intake", "resolver", "executor"}
+assert set(model["services"]) == {"canton", "reviewer", "intake-full", "intake", "resolver", "executor"}
 assert set(model["networks"]) == {"canton"}, model["networks"]
 assert model["networks"]["canton"]["name"] == "babycdf-live_canton"
 assert set(model["services"]["canton"]["networks"]) == {"canton"}
@@ -72,7 +72,7 @@ assert model['services']['intake']['environment']['INTAKE_SOURCE_INTERVAL_MILLIS
 assert model['services']['intake']['environment']['INTAKE_VOTING_WINDOW'] == '21d'
 fixture_environment = dict(environment, INTAKE_DISCOVERY_MODE='fixture', INTAKE_SOURCE_INTERVAL_MILLIS='60000', INTAKE_VOTING_WINDOW='2h')
 fixture = config(fixture_environment)
-assert fixture['services']['intake']['environment']['INTAKE_DISCOVERY_MODE'] == 'fixture'
+assert fixture['services']['intake']['environment']['INTAKE_DISCOVERY_MODE'] == 'live'
 assert fixture['services']['intake']['environment']['INTAKE_SOURCE_INTERVAL_MILLIS'] == '60000'
 assert fixture['services']['intake']['environment']['INTAKE_VOTING_WINDOW'] == '2h'
 for agent in ('reviewer', 'intake', 'resolver', 'executor'):
@@ -113,7 +113,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert llm_model['secrets']['llm_api_key']['file'] == str(synthetic)
     combined = config(dict(environment, INTAKE_GITHUB_TOKEN_FILE=str(synthetic), LLM_API_KEY_FILE=str(synthetic), BABYCDF_LLM_ENABLED='1'), auth=True, llm=True)
     for variant in (model, fixture, budget_model, mode_model, authenticated, llm_model, combined):
-        assert set(variant['services']) == {'canton','intake','reviewer','resolver','executor'}
+        assert set(variant['services']) == {'canton','intake-full','intake','reviewer','resolver','executor'}
 for role in ('resolver', 'executor'):
     service = model['services'][role]
     assert service['command'] == [role]
@@ -124,11 +124,26 @@ for role in ('resolver', 'executor'):
         configured = variant['services'][role]
         assert not configured.get('secrets')
         assert not any(key.startswith(('LLM_', 'BABYCDF_LLM', 'INTAKE_GITHUB')) for key in configured.get('environment', {}))
-print("Compose five-service wiring, separate journals and secret isolation passed")
+for role, lifecycle in (('intake-full', 'full'), ('intake', 'incremental')):
+    configured = model['services'][role]
+    assert configured['command'] == ['intake']
+    assert configured['restart'] == 'no'
+    assert configured['environment']['INTAKE_LIFECYCLE'] == lifecycle
+    assert configured['environment']['INTAKE_DISCOVERY_MODE'] == 'live'
+    assert configured['environment']['INTAKE_DELEGATED_IDENTITY_FILE'] == '/state/delegated-identities.json'
+    assert configured['environment']['INTAKE_GOVERNOR_CID_FILE'] == '/state/delegated-governor'
+    assert any(v['target'] == '/state' and v['read_only'] for v in configured['volumes'])
+    assert not configured.get('secrets')
+    assert authenticated['services'][role]['secrets'] == authenticated['services']['intake']['secrets']
+for side_by_side, other in (('reviewer', 'intake'), ('intake', 'reviewer')):
+    assert other not in (model['services'][side_by_side].get('depends_on') or {})
+assert model['services']['intake-full']['build'] == model['services']['intake']['build']
+assert model['services']['intake-full']['volumes'] == model['services']['intake']['volumes']
+print("Compose lifecycle wiring, separate journals and secret isolation passed")
 
 # Integrated startup has exactly the existing two processes; source rounds add no voter.
 entrypoint=(Path(__file__).resolve().parent/'compose/agents/entrypoint.sh').read_text()
 assert 'Intake --integrated-demo' in entrypoint
 assert "EVIDENCE_FLAGS='--integrated-agenda'" in entrypoint
 assert 'Intake --offline-fixture' not in entrypoint
-assert set(model['services']) == {'canton','intake','reviewer','resolver','executor'}
+assert set(model['services']) == {'canton','intake-full','intake','reviewer','resolver','executor'}

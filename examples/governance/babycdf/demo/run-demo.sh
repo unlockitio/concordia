@@ -644,6 +644,12 @@ run_opt_step() {
   mv "$NEXT" "$STATE/opt-step-$OPT.json"
   trap - EXIT HUP INT TERM
 }
+start_agents() {
+  up_stage intake-full 'Completing Intake FULL catalogue and checkpoint' compose up --no-deps --build --abort-on-container-exit --exit-code-from intake-full intake-full || return $?
+  up_stage services 'Waiting for Resolver and Executor first-cycle readiness' compose up -d --no-deps --build --wait --wait-timeout "${BABYCDF_STARTUP_TIMEOUT:-600}" resolver executor || return $?
+  up_stage agents 'Starting Reviewer and Intake INCREMENTAL together (no per-round review gate)' compose up -d --no-deps --build reviewer intake
+}
+
 case "${1:-help}" in
   up)
     credential_validity_seconds=$(python3 "$HERE/credential_validity.py" "${BABYCDF_CREDENTIAL_VALIDITY:-30d}") || exit $?
@@ -814,16 +820,16 @@ if not isinstance(package,str) or not re.fullmatch('[0-9a-f]{64}',package):
     raise SystemExit('Invalid deployed Executable package')
 (state/'executable-package').write_text(package+'\n')
 PY
-    up_stage agents 'Starting Intake, Reviewer, Resolver and Executor' compose up -d --build --wait --wait-timeout 60 intake reviewer resolver executor
+    start_agents
     ;;
   logs) compose logs -f --timestamps ;;
   down)
     # Stop every writer before inspecting any journal or deleting project volumes.
-    if ! compose stop intake resolver executor < /dev/null; then
+    if ! compose stop intake-full intake resolver executor < /dev/null; then
       echo 'Refused down: writer stop failed; all journals retained.' >&2
       exit 2
     fi
-    for writer in intake resolver executor; do
+    for writer in intake-full intake resolver executor; do
       writer_state=$(compose ps --all --format json "$writer") || exit 2
       if ! printf '%s\n' "$writer_state" | python3 -c 'import json,sys; raw=sys.stdin.read().strip(); rows=[] if not raw else json.loads(raw) if raw.startswith("[") else [json.loads(line) for line in raw.splitlines()]; sys.exit(0 if rows and all(row.get("State") in ("exited","dead") for row in rows) else 2)'; then
         echo "Refused down: $writer termination unconfirmed; all journals retained." >&2

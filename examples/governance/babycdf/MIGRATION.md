@@ -1,6 +1,13 @@
 # BabyCDF gov-interfaces baseline
 
-Live-demo continuation is partial: pinned-CIPS Compose and parameterized host bootstrap with verified dedicated-user rights and atomic readback are implemented/tested; agent services, Reviewer interval mode and steps 2–6 remain. See demo/DEMO.md. No governance Daml or Java behavior was changed for this foundation.
+The foundation notes below are historical. Current runtime has separate Intake,
+Reviewer, Resolver and Executor services. Startup runs bootstrap, delegation setup
+and publication, one-shot Intake FULL with a checkpoint, then bounded first-cycle
+readiness for Resolver and Executor, then Reviewer and Intake INCREMENTAL together.
+There is no per-round review gate: resolution may precede review. Reviewer only
+reviews rounds without a conclusive ledger decision. Manual steps vote only;
+Resolver and Executor include Architecture. See demo/DEMO.md and demo/INTAKE.md.
+No live acceptance of this revision has been performed.
 
 Target branch source: `f516b8dfd2f5bd48662302d6d87c26a9ddc2b739`.
 SDK 3.5.11, LF 2.3, existing dpm 1.0.22. BabyCDF stays outside root

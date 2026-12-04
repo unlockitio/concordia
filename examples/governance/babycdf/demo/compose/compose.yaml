@@ -22,6 +22,11 @@ services:
     mem_limit: ${CREDENTIAL_CANTON_MEM_LIMIT:-4g}
     environment:
       JAVA_TOOL_OPTIONS: "-Xms512m -Xmx2g"
+  intake-full:
+    extends:
+      service: intake
+    environment:
+      INTAKE_LIFECYCLE: full
   intake:
     profiles: [agents]
     build:
@@ -34,7 +39,10 @@ services:
       - intake-journal:/journal
     environment:
       # Real catalogue ingestion by default; fixture is explicit offline test data only.
-      INTAKE_DISCOVERY_MODE: ${INTAKE_DISCOVERY_MODE:-live}
+      INTAKE_DISCOVERY_MODE: live
+      INTAKE_LIFECYCLE: incremental
+      INTAKE_DELEGATED_IDENTITY_FILE: /state/delegated-identities.json
+      INTAKE_GOVERNOR_CID_FILE: /state/delegated-governor
       INTAKE_SOURCE_INTERVAL_MILLIS: ${INTAKE_SOURCE_INTERVAL_MILLIS:-30000}
       INTAKE_VOTING_WINDOW: ${INTAKE_VOTING_WINDOW:-21d}
       INTAKE_POLL_ATTEMPTS: ${INTAKE_POLL_ATTEMPTS:-86400}

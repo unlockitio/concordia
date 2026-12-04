@@ -1,5 +1,12 @@
 # Demo identity provisioning
 
+Intake FULL and INCREMENTAL share the dedicated Intake user and journal, but run
+sequentially. FULL exits after its durable checkpoint; INCREMENTAL starts only
+after Resolver/Executor first-cycle readiness, alongside Reviewer. The published
+identity mapping and governor pin are read-only configuration, not new secrets.
+Resolver/Executor keep independent users and journals. No per-round review gate
+or live acceptance is claimed.
+
 Bootstrap provisions four distinct participant-local users and checks the complete
 rights returned by `listUserRights`, including cardinality:
 

@@ -110,7 +110,28 @@ Both unauthenticated demo APIs are published on host loopback only: gRPC `127.0.
 
 Use `BABYCDF_HTTP_VIA=host ./ledger.sh http contracts` or `BABYCDF_HTTP_VIA=host ./ledger.sh rule` for host curl without container exec; exec remains the compatibility default. The read-only allowlists apply equally. Rule output shows the ledger reference, not nonexistent embedded clauses. See `demo/postman/grpc-requests.md` (from repo example root) / `postman/grpc-requests.md` (from demo) for Postman HTTP collection import, gRPC reflection, request bodies, curl and pinned grpcurl client commands. This supersedes older text describing HTTP as unpublished.
 
-## Delegated GitHub vote preparation status
+## Current startup and delegation
+
+`up` bootstraps, runs synthetic stakeholder delegation setup and publishes the
+checked identity mapping and governor pin. Intake FULL then catalogues once,
+writes its ledger-bound checkpoint and exits successfully. A failure stops startup.
+Resolver and Executor start next; bounded health checks require a durable first
+successful cycle in each service's own journal, including when there are no rounds.
+Reviewer and Intake INCREMENTAL start together next. Both Intake lifecycles use
+live discovery and the same image, dedicated user and persistent Intake journal.
+
+There is no per-round review gate. A round can resolve before Reviewer sees it;
+Reviewer only reviews rounds without a conclusive ledger decision. Resolver owns
+resolution and Executor owns execution, including Architecture. Manual steps only
+vote. Five primary ballots are distinct from seven stakeholders consenting to
+delegation. No live acceptance of this revision has been performed.
+
+## Historical delegated GitHub vote preparation status
+
+The preparation notes and proposed design below are historical, not current
+implementation status. Delegation setup, publication and Intake delegated casts
+are implemented; see [demo/INTAKE.md](demo/INTAKE.md) and
+[demo/DELEGATION-SETUP.md](demo/DELEGATION-SETUP.md).
 
 Stage 3 currently provides `DelegatedIdentityConfig` and the pure
 `AttributedVoteInputs` contract, with illustrative attributed-input tests and a
@@ -140,7 +161,11 @@ not perform that authorization or ledger check. Existing v1 evidence manifests a
 unchanged. Submission, authorization lifecycle and scheduler wiring remain
 future work.
 
-## PROPOSED delegated GitHub votes (FULL PATH NOT IMPLEMENTED)
+## Historical delegated GitHub vote proposal (superseded status)
+
+All implementation-status and future-work statements in this historical section
+are retained as design history only; the current startup and delegation section
+above supersedes them.
 
 The following Stage-1 specification describes the full **proposed** path. The preparation status above records the partial Java input seam; the full path is not implemented, wired or acceptance-tested. No current runtime behaviour in [demo/DEMO.md](demo/DEMO.md) or [demo/INTAKE.md](demo/INTAKE.md) changes. Current-behaviour statements remain authoritative for the running system.
 

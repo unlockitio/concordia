@@ -38,9 +38,11 @@ public final class Resolver {
         if (!args[4].endsWith("-resolver")) throw new IllegalArgumentException("dedicated Resolver user required");
         try (var rpc = new ServiceLedgerRpc(port, args[1], args[2])) {
             var ledger = new ResolverLedger(rpc, args[1], args[2], args[3], args[4]);
-            if (health) { ledger.discover(); return; }
+            var readiness = new ServiceReadiness(java.nio.file.Path.of(args[5]), args[1] + ":" + args[2] + ":" + args[3] + ":" + args[4]);
+            if (health) { readiness.requireCompleted(); ledger.discover(); return; }
+            readiness.reset();
             var service = new Resolver(ledger, java.nio.file.Path.of(args[5]));
-            ServiceLoop.run(Integer.parseInt(args[6]), Long.parseLong(args[7]), service::step);
+            ServiceLoop.run(Integer.parseInt(args[6]), Long.parseLong(args[7]), () -> readiness.cycle(service::step));
         }
     }
 

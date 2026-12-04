@@ -213,7 +213,9 @@ import sys
 from pathlib import Path
 source = Path(sys.argv[1]).read_text()
 up = source.split('  up)', 1)[1].split('  down)', 1)[0]
-assert up.index('up_stage delegation-setup ') < up.index('up_stage delegation-publication ') < up.index('up_stage agents ')
+assert up.index('up_stage delegation-setup ') < up.index('up_stage delegation-publication ') < up.index('    start_agents')
+agents = source.split('start_agents() {', 1)[1].split('\n}', 1)[0]
+assert agents.index('intake-full') < agents.index('resolver executor') < agents.index('reviewer intake')
 for section in (up, source.split('  down)', 1)[1]):
     cleanups = '\n'.join(line for line in section.splitlines() if 'rm -f --' in line)
     for target in ('delegation-input.json', 'delegation.json', 'delegated-identities.json', 'delegated-governor', 'delegation-next-'):

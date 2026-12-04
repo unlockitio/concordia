@@ -1,5 +1,12 @@
 # Synthetic delegation setup
 
+`up` runs this setup after bootstrap, then publishes `delegated-identities.json`
+and `delegated-governor` before one-shot Intake FULL. Both FULL and INCREMENTAL
+read those files from the read-only state mount. Seven stakeholders authorize
+delegation; ordinary rounds still have five primary ballots. Resolver and Executor
+complete a first cycle, then Reviewer and INCREMENTAL start together. There is
+no per-round review gate. No live acceptance has been performed.
+
 The host setup script acts as the synthetic stakeholders. Intake does not accept
 credentials for them. Matching setup reruns reuse the collective authorization;
 partially accepted collective proposals retain their original scope and interval.

@@ -5,7 +5,24 @@ specified in [GITHUB-TOKEN.md](GITHUB-TOKEN.md), including the exact agent-only
 recreate command preserving the ledger. Reads are anonymous without that overlay;
 legacy ambient GITHUB_TOKEN is ignored. The same Intake validator is reused.
 
-**Status of this revision: OFFLINE VALIDATED, LIVE ACCEPTANCE PENDING.**
+**Status of this revision: OFFLINE VALIDATION ONLY, LIVE ACCEPTANCE PENDING.**
+
+### Startup sequencing
+
+`up` runs bootstrap, delegation setup and checked publication before Intake FULL.
+FULL is a one-shot live catalogue run: it must exit zero after writing the
+ledger-bound checkpoint. Resolver and Executor then start with a bounded wait
+(`BABYCDF_STARTUP_TIMEOUT`) for each first successful cycle. Their health commands
+require a durable identity-bound marker in their separate journals and a fresh
+read-only discovery. Empty discovery is a completed cycle, so no-round startup
+cannot deadlock. Missing readiness fails startup closed with the stage log.
+Each service clears its readiness marker on process startup before its first cycle.
+
+Reviewer and Intake INCREMENTAL start together next, side by side. INCREMENTAL
+requires the FULL checkpoint, not a Reviewer pass.
+There is no wait for Reviewer's first v1 pass and no per-round review gate:
+a round can resolve before Reviewer sees it. Reviewer only reviews rounds without
+a conclusive ledger decision. This order does not claim live acceptance.
 
 Current runtime: four separate Java processes, Intake, Reviewer, Resolver and Executor, alongside Canton.
 Reviewer retains CanReadAs opener only. Intake, Resolver and Executor each have a dedicated
@@ -242,7 +259,14 @@ The governance rule itself is unchanged by this demo:
 it does not edit it, and the narration guard asserts the rule text is still
 exactly that.
 
-**The positive story: 3 core Yes, 4 absent.** Steps 2, 3 and 4 each issue all
+**Historical seven-ballot narration (not current behavior).** The following
+paragraphs through the voter-selection explanation describe an obsolete protocol.
+Current rounds have five primary ballots: three YES and two ABSENT in the
+positive synthetic example. Seven stakeholders consent to delegation, not seven
+ordinary ballots. Steps 3/4 select eligible existing source rounds, rather than
+opening fixed subjects. Resolver and Executor, not manual steps, own outcomes.
+
+**Historical positive story: 3 core Yes, 4 absent.** Steps 2, 3 and 4 each issue all
 seven ballots, have exactly three permanent members cast Yes, and leave the
 other four ballots uncast. So:
 
@@ -372,18 +396,17 @@ blocked-case steps retain their distinct business purposes.
 
 ### Step 3: proposal review and vote
 
-Votes on the compile-time pinned proposal subject and logs the pinned blob SHA
-`f591787a772848e4537aba5d8ba02be1764647da`. The agents verify that digest
-separately. Three core Yes votes, with four members absent, produce an
-`ApprovedGrantProposal`.
+Selects an existing eligible open proposal round from published source evidence,
+with an explicit round selector when needed. It is not pinned to PR #184.
+The manual action casts votes only; Resolver resolves and Executor executes any
+approved pinned action. Five primary ballots determine the outcome.
 
-### Step 4: missing delivery pin is blocked
+### Step 4: milestone vote
 
-S1b supersedes the historical illustrative approval described below: current
-step4 records `blocked_pin` for #540 because delivery commit/issue digest/vote
-comment evidence is missing. No executable approval or ApprovedMilestone is
-created. Step3 uses a credential-bound immutable copy and the real PR184 head/file
-blob pin. See [source agenda contract](../SOURCE-AGENDAS.md).
+Selects an existing eligible open milestone round, not a fixed issue #540.
+The milestone must reference its own actual proposal approval. Missing delivery
+pins remain blocked and cannot yield an executable approval. Manual steps do
+not resolve or execute inline. See [source agenda contract](../SOURCE-AGENDAS.md).
 
 #### Historical pre-S1b behavior (not current acceptance)
 
