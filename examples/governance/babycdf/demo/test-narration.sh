@@ -177,9 +177,9 @@ REPO_REL="examples/governance/babycdf/demo/daml/Cap/Examples/BabyCdf/Live.daml"
 # refusals, and the no-mint/no-payment caveats. The anchor requirement moved
 # from an exact step 4 (which no step ever set, so step 5 could not run) to
 # "step 2 or later and not yet 5", which is the real run state.
-# v29 corrects two raw debug text statements about the adoption-terms clause.
-# Raw debug remains in the normalized digest: this pin intentionally records
-# those text changes, not a vote, resolve, execute or coupon behavior change.
+# v30 pins vote-only steps with service-owned resolution and execution.
+# Raw debug remains in the normalized digest, including the v29 corrections
+# to the adoption-terms clause narration.
 SPEC_VERSION='v30-vote-only-service-resolution-execution'
 SPEC_DIGEST='1c4b8823ae787aeb891fdee8284aa80294b4137f48355b15ff04f92641145527'
 

@@ -48,8 +48,36 @@ up_stage() { shift 2; "$@"; }
 
     def test_full_failure_stops_startup(self):
         result, calls = self.run_startup('full')
-        self.assertNotEqual(0, result.returncode)
+        self.assertEqual(17, result.returncode, result.stderr)
         self.assertEqual(1, len(calls))
+
+    def test_real_stage_wrapper_renders_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / 'up-intake-full.log'
+            script = '''set -eu
+raw_log_path() { printf '%s\\n' "$STAGE_LOG"; }
+. "$STAGE_WRAPPER"
+fail_full() {
+  i=0
+  while [ "$i" -lt 35 ]; do
+    printf 'full-line-%s\\n' "$i"
+    i=$((i + 1))
+  done
+  return 17
+}
+up_stage intake-full 'Completing Intake FULL catalogue and checkpoint' fail_full
+'''
+            result = subprocess.run(['sh', '-c', script], text=True, capture_output=True,
+                                    env=dict(os.environ, STAGE_LOG=str(log),
+                                             STAGE_WRAPPER=str(HERE / 'up-stage.sh'), VERBOSE='0'))
+            self.assertEqual(17, result.returncode, result.stderr)
+            self.assertIn('[up] Completing Intake FULL catalogue and checkpoint ... FAILED (exit 17)',
+                          result.stderr)
+            self.assertIn('full-line-5\n', result.stderr)
+            self.assertIn('full-line-34\n', result.stderr)
+            self.assertNotIn('full-line-4\n', result.stderr)
+            self.assertIn(f'Full stage log: {log}', result.stderr)
+            self.assertEqual([f'full-line-{i}' for i in range(35)], log.read_text().splitlines())
 
     def test_first_cycle_timeout_stops_before_reviewer_and_incremental(self):
         result, calls = self.run_startup('readiness')

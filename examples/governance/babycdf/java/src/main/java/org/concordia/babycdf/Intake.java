@@ -356,8 +356,8 @@ public final class Intake {
 
     /**
      * Re-verifies, against the connected ledger, that every round recorded as opened still has a
-     * receipt. Existence only: an open voting window carries no deadline provenance here, so the
-     * active-proposal proof path is never entered.
+     * receipt, invoking the supplied catalogue attestation. It prefers deadline-bound proof
+     * using the persisted deadline and falls back to receipt presence.
      */
     static void requireOpenedRoundsStillAttested(CatalogueState state) throws IOException {
         for (var row : state.rows()) {

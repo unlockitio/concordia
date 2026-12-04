@@ -101,6 +101,26 @@ rerunCreatesNoDuplicates = script do
   length pending === 0
   pure ()
 
+laterSetupRequiresConsentsCoveringNewExpiry : Script ()
+laterSetupRequiresConsentsCoveringNewExpiry = script do
+  (opener, permanent, alternates, governor) <- committee
+  first <- setupDelegation opener opener governor dayValidity
+  submitMulti (opener :: Set.toList (Set.union permanent alternates)) [] $
+    archiveCmd first.authorization
+  now <- getTime
+  setTime (addRelTime now (hours 1))
+  second <- setupDelegation opener opener governor dayValidity
+  second.createdAuthorization === True
+  second.createdConsents === 7
+  second.reusedConsents === 0
+  second.expiresAt === addRelTime first.expiresAt (hours 1)
+  assertMsg "new collective does not reuse shorter-lived consents"
+    (all (\cid -> not (cid `elem` first.consentCids)) second.consentCids)
+  consents <- query @DelegatedVoteConsent opener
+  length consents === 14
+  submit (actAs opener) $ exerciseCmd second.authorization CheckIntakeAuthorization
+  pure ()
+
 -- A rerun after partial acceptance completes the existing collective instead of
 -- starting a second one, and reuses the already self-accepted credentials.
 rerunAfterPartialAcceptanceRecovers : Script ()

@@ -48,6 +48,19 @@ refusedSetup scenario = do
       [] -> abort "negative fixture missing electorate"
     _ <- setupDelegation opener opener governor dayValidity
     abort "UNEXPECTED SETUP SUCCESS"
+  else if scenario == "two-consents" then do
+    _ <- ensureConsents opener opener config digest identities now dayValidity
+    case stakeholders of
+      (voter :: _) -> do
+        proposal <- submit opener $ createCmd DelegatedVoteProposal with
+          opener; voter; authorizedDelegate = opener; config; configDigest = digest
+          validFrom = now; expiresAt = now `addRelTime` hours 24
+        invitation <- submit opener $ exerciseCmd proposal OfferDelegation
+        _ <- submit voter $ exerciseCmd invitation AcceptDelegatedVote
+        pure ()
+      [] -> abort "negative fixture missing electorate"
+    _ <- setupDelegation opener opener governor dayValidity
+    abort "UNEXPECTED SETUP SUCCESS"
   else if scenario == "two-grants" then do
     result <- setupDelegation opener opener governor dayValidity
     _ <- submitMulti (opener :: stakeholders) [] $ createCmd ActiveIntakeAuthorization with
