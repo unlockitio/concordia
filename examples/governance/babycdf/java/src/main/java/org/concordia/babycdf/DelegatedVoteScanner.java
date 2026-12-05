@@ -38,6 +38,11 @@ public final class DelegatedVoteScanner {
     /** Actual captured GitHub vote evidence for one round; no synthetic fallback is permitted. */
     @FunctionalInterface public interface Evidence {
         GitVoteTableInputs.RoundInputs round(Topic topic) throws IOException;
+        default void beginCycle()throws IOException{}
+        default List<Topic> ordered(List<Topic> topics)throws IOException{return topics;}
+        default void endCycle(){}
+        default boolean shouldCollect(Topic topic)throws IOException{return true;}
+        default void collected(Topic topic)throws IOException{}
     }
     public record TopicOutcome(String roundId, DelegatedVoteService.Status status, String reason,
                                List<String> recordedVoters, int votesFoundOnGitHub, List<String> unmappedHandles,
@@ -130,12 +135,14 @@ public final class DelegatedVoteScanner {
      */
     public Result cycle() throws IOException {
         var open = topics.open();
+        evidence.beginCycle();
         if (open.size() > maxTopics) throw new IOException("bounded open topic scan exceeded");
         var outcomes = new ArrayList<TopicOutcome>();
         var seen = new java.util.HashSet<String>();
-        for (var topic : open) {
+        for (var topic : evidence.ordered(open)) {
             if (!seen.add(topic.roundId())) throw new IOException("duplicate open round in scan");
             try {
+                if(!evidence.shouldCollect(topic))continue;
                 var round = evidence.round(topic);
                 if (round == null || !round.roundId().equals(topic.roundId())) {
                     outcomes.add(new TopicOutcome(topic.roundId(), DelegatedVoteService.Status.BLOCKED,
@@ -153,11 +160,13 @@ public final class DelegatedVoteScanner {
                 // abstention. It also covers a round where only unmapped logins voted, which is
                 // reported with reason "unmapped" rather than invalidating the round.
                 if (round.inputs().routing() == AttributedVoteInputs.Routing.NONE) {
+                    evidence.collected(topic);
                     outcomes.add(new TopicOutcome(topic.roundId(), DelegatedVoteService.Status.NO_PARTICIPANTS,
                             round.inputs().reason(), List.of(), unmapped.size(), unmapped));
                     continue;
                 }
                 var outcome = service.record(delegate, topic.authorizationCid(), topic.proposalCid(), config, round);
+                if(outcome.status()==DelegatedVoteService.Status.RECORDED||outcome.status()==DelegatedVoteService.Status.ALREADY_RECORDED)evidence.collected(topic);
                 outcomes.add(new TopicOutcome(topic.roundId(), outcome.status(), outcome.reason(),
                         outcome.recordedVoters(), round.inputs().ballots().size() + unmapped.size(), unmapped,
                         outcome.newlyRegisteredVoters(), outcome.previouslyRecordedVoters()));
@@ -167,6 +176,7 @@ public final class DelegatedVoteScanner {
                         String.valueOf(failure.getMessage()), List.of()));
             }
         }
+        evidence.endCycle();
         return new Result(List.copyOf(outcomes));
     }
 

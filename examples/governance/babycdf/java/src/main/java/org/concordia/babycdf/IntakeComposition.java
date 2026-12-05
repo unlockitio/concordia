@@ -97,7 +97,7 @@ public final class IntakeComposition implements AutoCloseable {
             var voteJournal = new DelegatedVoteJournal(journal);
             var ledger = new DelegatedVoteLedger(opener, opener, Set.of(), impl, user, rpc, voteJournal);
             var collector = collectorFactory.open();
-            var evidence = new DelegatedVoteEvidence(collector, clock, validated).journal(journal);
+            var evidence = new DelegatedVoteEvidence(collector, clock, validated).journal(journal).gating(journal,topics::sourceUpdates).interval(Long.parseLong(environment.getOrDefault("INTAKE_POLL_MILLIS","1000"))).sourceInterval(Intake.sourceInterval(environment));
             var service = new DelegatedVoteService(ledger, voteJournal);
             var scanner = new DelegatedVoteScanner(topics, evidence, service, validated, opener);
             return new IntakeComposition(new IntakeActions(catalogue, scanner::cycle), closeable(rpc),

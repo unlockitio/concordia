@@ -19,7 +19,7 @@ class SourceEvidenceLimitsTest {
   for(int i=0;i<400;i++)assertEquals("complete",cache.pages(URI+"?page=bulk"+i,1,1,Duration.ofSeconds(10)).status());
   // The 16 MiB ceiling and the entry ceiling are both respected, never exceeded by eviction.
   var state=cache.cacheState();
-  assertEquals(16L*1024*1024,state.maxBytes());assertEquals(256,state.maxEntries());
+  assertEquals(SourceEvidenceFetch.MAX_CACHE_BYTES,state.maxBytes());assertEquals(SourceEvidenceFetch.MAX_CACHE_ENTRIES,state.maxEntries());
   assertTrue(state.bytes()<=state.maxBytes(),"retained bytes within ceiling: "+state.bytes());
   assertTrue(state.entries()<=state.maxEntries(),"retained entries within ceiling: "+state.entries());
   // A single response larger than the whole byte budget still fails closed.
@@ -48,7 +48,7 @@ class SourceEvidenceLimitsTest {
   assertEquals(1,sentEtags.size());
   assertFalse(sentEtags.getFirst().isEmpty(),"a cached URL must revalidate with its ETag");
   // Overflow the entry ceiling so the first URL is evicted.
-  for(int i=0;i<300;i++)assertEquals("complete",fetch.pages(URI+"?page=fill"+i,1,1,Duration.ofSeconds(10)).status());
+  for(int i=0;i<fetch.cacheState().maxEntries()+1;i++)assertEquals("complete",fetch.pages(URI+"?page=fill"+i,1,1,Duration.ofSeconds(10)).status());
   assertFalse(fetch.cached(first),"the oldest URL must have been evicted");
   assertTrue(fetch.cacheState().entries()<=fetch.cacheState().maxEntries());
   // The evicted URL is fetched again WITHOUT its previous ETag, and its own body comes back.

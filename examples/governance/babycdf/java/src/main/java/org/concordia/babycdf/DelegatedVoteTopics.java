@@ -56,6 +56,14 @@ public final class DelegatedVoteTopics implements DelegatedVoteScanner.Topics {
         return matches.isEmpty() ? java.util.Optional.empty() : java.util.Optional.of(matches.getFirst());
     }
 
+    public java.util.Map<Long,java.time.Instant> sourceUpdates()throws IOException {
+        var result=new java.util.HashMap<Long,java.time.Instant>();long bytes=0;int count=0;
+        for(var event:rpc.active(SourceOpenerLedger.CREDENTIAL,"SourceObservationCredential",delegate,authorizedReadAs)){
+            bytes+=event.getSerializedSize();if(++count>10000||bytes>20_000_000)throw new IOException("bounded vote catalogue unavailable");
+            var observation=CanonicalSourceCredential.decode(event,opener).observation();
+            if(result.put(observation.number(),observation.updatedAt())!=null)throw new IOException("duplicate vote catalogue source");
+        }return java.util.Map.copyOf(result);
+    }
     @Override public List<DelegatedVoteScanner.Topic> open() throws IOException {
         var authorization = authorization();
         if (authorization.isEmpty()) return List.of();

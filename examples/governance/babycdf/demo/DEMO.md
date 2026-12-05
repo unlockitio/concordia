@@ -10,8 +10,27 @@ legacy ambient GITHUB_TOKEN is ignored. The same Intake validator is reused.
 ### Startup sequencing
 
 `up` runs bootstrap, delegation setup and checked publication before Intake FULL.
-FULL is a one-shot live catalogue run: it must exit zero after writing the
-ledger-bound checkpoint. Resolver and Executor then start with a bounded wait
+FULL is a one-shot live catalogue run: it collects evidence once per source,
+then drains queued openings without recollecting. Opening progress is logged as
+`[Intake] opening N/total`; only newly proven-open rounds count as opened.
+Uncertain or blocked openings stop FULL without a checkpoint. It must exit zero
+after writing the ledger-bound checkpoint. INCREMENTAL reports `collected=N
+unchanged_skipped=M` and skips unchanged catalogue `updated_at` values only for
+settled rounds and skipped sources. Rounds waiting to open are always revalidated;
+queued and submission-uncertain sources are never skipped. Delegated vote evidence
+has its own durable collection watermark: new vote comments change `updated_at`
+and trigger collection on the next cycle, without synthesizing absent votes.
+Watermarks advance only after a complete collection, a changed amendment-manifest
+digest recollects proposals. Proposals referenced by a non-empty manifest are
+always collected. Gated rounds that have an observation and verdict refresh
+conditionally with source-interval and capture-budget margin, bounded per cycle
+and deferred while pacing; an insufficient margin refreshes every cycle.
+The cache ceilings are 16,000 entries and 64 MiB including metadata. INCREMENTAL
+still performs the catalogue list sweep every cycle (about 35 list pages), so
+zero requests in skip reports means zero evidence requests only.
+Successful evidence responses with fewer than 200 remaining requests pace new
+requests until a bounded reset time, logging pacing start and end. HTTP 403/429
+handling remains the backstop. A first FULL can exceed the startup wall-time bound. Resolver and Executor then start with a bounded wait
 (`BABYCDF_STARTUP_TIMEOUT`) for each first successful cycle. Their health commands
 require a durable identity-bound marker in their separate journals and a fresh
 read-only discovery. Empty discovery is a completed cycle, so no-round startup

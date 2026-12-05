@@ -3,8 +3,45 @@
 ## Startup lifecycles
 
 After bootstrap, synthetic delegation setup and publication, `up` runs Intake FULL
-once with live discovery. FULL never votes; it exits zero only after completing
-the catalogue cycle and writing its ledger-bound `full-catalogue-v1.receipt`.
+once with live discovery. FULL collects evidence once per source and drains all
+queued openings without recollection, logging `[Intake] opening N/total`.
+Only newly proven-open rounds count as opened; blocked or uncertain openings
+prevent checkpoint completion. FULL never votes; it exits zero only after completing
+the drain and writing its ledger-bound `full-catalogue-v1.receipt`.
+INCREMENTAL reports `collected=N unchanged_skipped=M`. Durable per-source
+catalogue `updated_at` watermarks skip unchanged settled rounds (`proven_open`,
+`completed`), blocked rounds and skipped sources. Rounds waiting to open are
+always revalidated: `queued` and `submission_uncertain` sources are never skipped,
+and the fresh collector-capability guard and proof-only uncertainty handling remain.
+A watermark advances only after a complete collection: any gap, partial, deadline,
+rate-limit or head-changed capture leaves the previous watermark, so the next cycle
+collects again. The amendment manifest's SHA-256 (or `none`) is recorded durably;
+a changed digest recollects every proposal. Proposal numbers referenced by a non-empty manifest, original and amending,
+are always collected so its pin dependencies remain complete; only those numbers
+receive amendment-comment lookups, and an empty manifest needs no such lookups.
+INCREMENTAL still runs the catalogue list sweep every cycle (about 35 list pages);
+zero requests in evidence-skip reports means zero evidence requests, not zero
+catalogue requests. The evidence cache is bounded to 16,000 entries and 64 MiB,
+including metadata and fixed per-entry overhead.
+Refresh gating uses round-id watermarks, not subject-number watermarks. Rounds
+without a verdict are never skipped. Gated rounds that have an observation use
+`maxAge = min(3600000, INTAKE_POLL_MILLIS + max(1,N) * 130000)` milliseconds and
+refresh after `max(65000, min(maxAge/2, maxAge-sourceInterval-130000))`.
+The 130 s reserve covers the collector's 10 s issue and 60 s comments/events
+budgets. If the remaining margin is below the 65 s floor, refresh every cycle;
+a successful read is still required and a slow or unavailable cycle may expire.
+Refreshes run oldest first, at most ten per cycle, and never while pacing is active;
+deferred refreshes are logged as `verdict_refresh_deferred`. Refreshes are
+conditional ETag requests through the shared cache, never uncached rereads, and
+never synthesize an observation. Old journals without watermarks collect once. FULL deliberately recollects even
+when watermarks exist. Delegated vote scanning has separate durable watermarks;
+a new comment changes catalogue `updated_at` and triggers fresh vote collection.
+Absence remains absence and unmapped voters remain unmapped.
+Successful evidence responses with fewer than 200 remaining requests pause new
+requests until the reset, with concise pacing start/end logs. Reset waits are
+bounded to 24 hours; invalid or excessive reset evidence suspends requests.
+Existing HTTP 403/429 backoff remains unchanged. Pacing waits do not consume the
+evidence page deadline, but a first FULL can exceed the startup wall-time bound.
 Failure stops `up`. Resolver and Executor then start; bounded health readiness
 requires their first successful cycle, even with no rounds, before the remaining
 agents start. Reviewer and Intake INCREMENTAL then start together, side by side;

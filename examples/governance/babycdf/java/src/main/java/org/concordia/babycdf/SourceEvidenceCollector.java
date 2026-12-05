@@ -96,6 +96,7 @@ public final class SourceEvidenceCollector {
   public byte[] manifest(){return SourceEvidence.manifest(replayAsOf,retrievedAt,entries);}
  }
  public SourceEvidenceCollector(SourceEvidenceFetch fetch){this.fetch=Objects.requireNonNull(fetch);}
+ boolean requestsAvailable(){return fetch.requestsAvailable();}
  /** Runtime credential provisioning is explicit and uses the existing file-backed helper. */
  public static SourceEvidenceCollector configured(Map<String,String> env,Clock clock)throws IOException {
   return new SourceEvidenceCollector(new SourceEvidenceFetch(IntakeGitHub.configured(env).evidenceTransport(),clock));

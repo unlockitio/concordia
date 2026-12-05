@@ -175,6 +175,9 @@ public final class Intake {
     interface LifecycleAdapters extends AutoCloseable {
         void sweep() throws IOException;
         String openCycle() throws IOException;
+        default String fullOpenCycle() throws IOException {
+            String result;do{result=openCycle();}while(result.equals("opened"));return result;
+        }
         /** Authoritative ledger-derived anchor: catalogue state the FULL run actually created. */
         IntakeLifecycleState.LedgerAnchor anchor();
         IntakeComposition composition(IntakeActions.Catalogue catalogue) throws IOException;
@@ -204,12 +207,9 @@ public final class Intake {
             else state.beginFull();
             IntakeActions.Catalogue catalogue=()->{
                 adapters.sweep();
-                String result;
-                do {
-                    result=adapters.openCycle();
-                    if (result.equals("proof-pending") || result.equals("blocked"))
-                        throw new IOException("catalogue opening incomplete: "+result+"; reconcile existing queue before FULL completion");
-                } while (result.equals("opened"));
+                String result=lifecycle==IntakeLifecycle.FULL?adapters.fullOpenCycle():adapters.openCycle();
+                if (result.equals("proof-pending") || result.equals("blocked"))
+                    throw new IOException("catalogue opening incomplete: "+result+"; reconcile existing queue before FULL completion");
                 return result;
             };
             if (lifecycle == IntakeLifecycle.FULL) {
@@ -264,6 +264,7 @@ public final class Intake {
         return new LifecycleAdapters() {
             public void sweep() throws IOException { ingestion.completeSweep(); }
             public String openCycle() throws IOException { return scheduler.automaticCycle(config.amendmentManifest()); }
+            public String fullOpenCycle() throws IOException { return scheduler.fullCycle(config.amendmentManifest()); }
             public IntakeLifecycleState.LedgerAnchor anchor() { return ledgerAnchor(catalogueState(opener,queue)); }
             public IntakeComposition composition(IntakeActions.Catalogue catalogue) {
                 return IntakeComposition.configured(config.environment(),config.port(),config.party(),

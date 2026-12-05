@@ -236,6 +236,7 @@ public final class SourceOpenerQueue implements AutoCloseable {
  }
  public synchronized Map<String,AmendmentCommitment> commitments(){return Map.copyOf(amendmentCommitments);}
  public synchronized List<Row> snapshot(){return List.copyOf(ordered());}
+  SourceCollectionJournal collectionJournal()throws IOException{return new SourceCollectionJournal(root,"source-collection-v1.json");}
  /** Persisted closing deadline for a round, so callers can run the deadline-bound proof path. */
  public synchronized Optional<Instant> persistedDeadline(String roundId){return Optional.ofNullable(deadlines.get(roundId));}
  public synchronized String tick()throws IOException {

@@ -74,6 +74,14 @@ public final class SourceOpenerLedger implements SourceOpenerQueue.Ledger,AutoCl
   for(var event:rows){bytes+=event.getSerializedSize();if(seen.size()>=10000||bytes>20_000_000)throw new IOException("bounded opener ACS unavailable");var credential=CanonicalSourceCredential.decode(event,party);var o=credential.observation();if(!seen.add(o.number()))throw new IntegrationStageFailure(IntegrationStageFailure.Stage.credential_decode);if(o.kind()==(kind.equals("proposal")?SourceObservation.Kind.PROPOSAL:SourceObservation.Kind.MILESTONE)&&ConcordiaDemoScope.candidate(ConcordiaDemoScope.REPO,o.kind(),o.number()))selected.add(o.number());}
   if(selected.size()>50)throw new IntegrationStageFailure(IntegrationStageFailure.Stage.inventory_scope_limit);return List.copyOf(selected);
  }
+ public Map<Long,Instant> sourceUpdates()throws IOException {
+  var updates=new HashMap<Long,Instant>();long bytes=0;int seen=0;
+  for(var event:rpc.active(CREDENTIAL,"SourceObservationCredential")){
+   bytes+=event.getSerializedSize();if(++seen>10000||bytes>20_000_000)throw new IOException("bounded opener ACS unavailable");
+   var observation=CanonicalSourceCredential.decode(event,party).observation();
+   if(updates.put(observation.number(),observation.updatedAt())!=null)throw new IOException("duplicate source number key");
+  }return Map.copyOf(updates);
+ }
  public List<Long> inventory(String kind)throws IOException {
   if(!Set.of("proposal","milestone").contains(kind))throw new IOException("invalid inventory kind");
   var numbers=new TreeSet<Long>();long bytes=0;int seen=0;

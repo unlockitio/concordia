@@ -29,48 +29,85 @@ public final class SourceOpenerScheduler {
  // repository identity, pin, lineage, capability and proof guards are unchanged; only the
  // curated proposal/milestone allowlist is gone. STATIC_DEMO remains for explicit curated use.
  static Scope callerScope(String command){return switch(command){case "--integrated-demo"->Scope.GENERIC;case "--automatic-source"->Scope.GENERIC;default->throw new IllegalArgumentException("unknown automatic caller");};}
- public String automaticCycle(java.nio.file.Path manifest)throws IOException {
+ public String automaticCycle(java.nio.file.Path manifest)throws IOException {return automaticCycle(manifest,false);}
+ public String fullCycle(java.nio.file.Path manifest)throws IOException {return automaticCycle(manifest,true);}
+ private String automaticCycle(java.nio.file.Path manifest,boolean drain)throws IOException {
   for(var c:queue.commitments().entrySet())ledger.restoreCommitment(c.getKey(),c.getValue());
   var proposals=scope==Scope.STATIC_DEMO?ledger.demoInventory("proposal"):ledger.inventory("proposal");var milestones=scope==Scope.STATIC_DEMO?ledger.demoInventory("milestone"):ledger.inventory("milestone");var pins=new HashMap<Long,SourceEvidence.Proposal>();
   if(proposals.size()>INVENTORY_HARD_BOUND||milestones.size()>INVENTORY_HARD_BOUND)
    throw new IOException("catalogued source inventory exceeds the opener safety bound of "+INVENTORY_HARD_BOUND+"; partition the inventory");
   var proposalSkips=new LinkedHashMap<String,Integer>();var milestoneSkips=new LinkedHashMap<String,Integer>();
-  int acceptedForOpening=0,alreadyKnown=0;
+  byte[] manifestBytes=null;
+  if(manifest!=null){if(java.nio.file.Files.isSymbolicLink(manifest)||!java.nio.file.Files.isRegularFile(manifest)||java.nio.file.Files.size(manifest)>131072)throw new IOException("invalid amendment manifest file");manifestBytes=java.nio.file.Files.readAllBytes(manifest);}
+  String manifestDigest=manifestBytes==null?"none":SourceEvidence.digest(manifestBytes);
+  var watermarks=queue.collectionJournal();var updates=ledger.sourceUpdates();
+  boolean manifestChanged=!watermarks.manifestUnchanged(manifestDigest);
+  var manifestSources=new HashSet<Long>();
+  if(manifestBytes!=null){
+   var document=new com.fasterxml.jackson.databind.ObjectMapper(com.fasterxml.jackson.core.JsonFactory.builder().enable(com.fasterxml.jackson.core.StreamReadFeature.STRICT_DUPLICATE_DETECTION).build()).enable(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(manifestBytes);
+   if(document==null||!document.path("amendments").isArray())throw new IOException("invalid amendment manifest");
+   for(var amendment:document.path("amendments"))for(String side:List.of("original","amending")){
+    var number=amendment.path(side).path("number");if(!number.isIntegralNumber()||!number.canConvertToLong()||number.longValue()<1)throw new IOException("invalid amendment reference");
+    manifestSources.add(number.longValue());
+   }
+  }
+  var needsValidation=queue.snapshot().stream().filter(row->row.state()==SourceOpenerQueue.State.queued||row.state()==SourceOpenerQueue.State.submission_uncertain).map(row->row.binding().number()).collect(java.util.stream.Collectors.toSet());
+  var unchanged=new HashSet<Long>();
+  if(!drain)for(var update:updates.entrySet())if(!needsValidation.contains(update.getKey())&&watermarks.unchanged(update.getKey(),update.getValue()))unchanged.add(update.getKey());
+  if(manifestChanged)unchanged.removeAll(proposals);
+  unchanged.removeAll(manifestSources);
+  int collected=0;
+  int acceptedForOpening=0,alreadyKnown=(int)queue.snapshot().stream().filter(row->unchanged.contains(row.binding().number())).count();
   log.accept("[Intake] catalogue inventory proposals="+proposals.size()+" milestones="+milestones.size());
   var ready=new HashMap<Long,SourceEvidenceCollector.Ready>();
   int seenProposals=0;
-  for(long number:proposals){var result=collector.readyProposal(number,clock.instant());var batch=collector.lastProposalBatch(number);if(batch!=null)queue.retainEvidence(batch);if(result.isPresent()){var r=result.get();ready.put(number,r);var json=new com.fasterxml.jackson.databind.ObjectMapper().readTree(r.pinJson());var files=new ArrayList<SourceEvidence.FilePin>();for(var f:json.get(1))files.add(new SourceEvidence.FilePin(f.get(0).asText(),f.get(1).asText(),f.get(2).asText(),f.get(3).asText()));pins.put(number,new SourceEvidence.Proposal(number,json.get(0).asText(),files,true,"ready"));}
+  for(long number:proposals){if(unchanged.contains(number))continue;collected++;var result=collector.readyProposal(number,clock.instant());var batch=collector.lastProposalBatch(number);if(batch!=null)queue.retainEvidence(batch);if(result.isPresent()){var r=result.get();ready.put(number,r);var json=new com.fasterxml.jackson.databind.ObjectMapper().readTree(r.pinJson());var files=new ArrayList<SourceEvidence.FilePin>();for(var f:json.get(1))files.add(new SourceEvidence.FilePin(f.get(0).asText(),f.get(1).asText(),f.get(2).asText(),f.get(3).asText()));pins.put(number,new SourceEvidence.Proposal(number,json.get(0).asText(),files,true,"ready"));}
    else {String reason=collector.proposalRejection(number);skipped(proposalSkips,reason);if(reason.equals("pin_too_large")||reason.equals("unsafe_pin_path"))log.accept("[Intake] skipped round="+SourceEvidenceCollector.REPO+"/pull/"+number+" subject="+number+" reason="+reason+" rule="+(reason.equals("pin_too_large")?"pin.max_length_131072":"proposal.file_path"));}
    if(++seenProposals%INVENTORY_CHUNK==0||seenProposals==proposals.size())log.accept("[Intake] catalogue "+seenProposals+"/"+proposals.size()+" proposals");}
   List<VerifiedAmendment> amendments=List.of();
-  if(manifest!=null){if(java.nio.file.Files.isSymbolicLink(manifest)||!java.nio.file.Files.isRegularFile(manifest)||java.nio.file.Files.size(manifest)>131072)throw new IOException("invalid amendment manifest file");byte[] bytes=java.nio.file.Files.readAllBytes(manifest);
+  if(manifestBytes!=null&&(!ready.isEmpty()||manifestChanged)){byte[] bytes=manifestBytes;
    // Source IDs must be collector-observed comment IDs; arbitrary manifest IDs cannot self-authorize.
-   var sourceIds=new HashSet<Long>();for(long number:proposals)sourceIds.addAll(collector.observedSourceIds(number));amendments=VerifiedAmendment.parse(bytes,pins,sourceIds);}
+   var sourceIds=new HashSet<Long>();for(long number:manifestSources)sourceIds.addAll(collector.observedSourceIds(number));amendments=VerifiedAmendment.parse(bytes,pins,sourceIds);}
   var scopeJson=new com.fasterxml.jackson.databind.ObjectMapper();
   if(scope==Scope.STATIC_DEMO)ready.entrySet().removeIf(e->{try{boolean out=!ConcordiaDemoScope.proposal(e.getKey(),SourceEvidenceCollector.REPO,scopeJson.readTree(e.getValue().pinJson()));if(out)skipped(proposalSkips,"outside_curated_demo_scope");return out;}catch(IOException invalid){skipped(proposalSkips,"unreadable_pin");return true;}});
   var amended=amendments.stream().map(VerifiedAmendment::amending).collect(java.util.stream.Collectors.toSet());
   for(var amendment:amendments){if(!ready.containsKey(amendment.amending()))continue;var capability=collector.readyAmendment(amendment,clock.instant());var batch=collector.lastProposalBatch(amendment.amending());if(batch!=null)queue.retainEvidence(batch);if(capability.isPresent()){var binding=ledger.bindAmendment(capability.get(),amendment);queue.commitAmendment(binding.roundId(),ledger.commitment(binding.roundId()));var admission=enqueueObserved(capability.get(),binding);if(admission==Admission.accepted)acceptedForOpening++;else if(admission==Admission.already_known)alreadyKnown++;else if(admission==Admission.invalid_pin_schema)skipped(proposalSkips,"invalid_pin_schema");}}
   for(var r:ready.values())if(!amended.contains(r.number())){var admission=enqueueObserved(r,ledger.bind(r));if(admission==Admission.accepted)acceptedForOpening++;else if(admission==Admission.already_known)alreadyKnown++;else if(admission==Admission.invalid_pin_schema)skipped(proposalSkips,"invalid_pin_schema");}
   int seenMilestones=0;int eligibleMilestones=0;
-  for(long number:milestones){var collection=collector.collectMilestones(number,clock.instant());queue.retainEvidence(collection.batch());ledger.retainMilestoneEvidence(collection.batch());
+  var completeMilestones=new HashSet<Long>();
+  for(long number:milestones){if(unchanged.contains(number))continue;collected++;var collection=collector.collectMilestones(number,clock.instant());queue.retainEvidence(collection.batch());ledger.retainMilestoneEvidence(collection.batch());
+   if(collection.batch().gaps().isEmpty())completeMilestones.add(number);
    if(collection.ready().isEmpty())skipped(milestoneSkips,"no_recognized_milestone_vote_comment");
    for(var capability:collection.ready()){var binding=ledger.bind(capability);
     if(scope==Scope.GENERIC||ConcordiaDemoScope.milestone(binding.repo(),Long.parseLong(binding.amendmentOriginal()))){eligibleMilestones++;var admission=enqueueObserved(capability,binding);if(admission==Admission.accepted)acceptedForOpening++;else if(admission==Admission.already_known)alreadyKnown++;else if(admission==Admission.invalid_pin_schema)skipped(milestoneSkips,"invalid_pin_schema");}
     else skipped(milestoneSkips,"outside_curated_demo_scope");}
    if(++seenMilestones%INVENTORY_CHUNK==0||seenMilestones==milestones.size())log.accept("[Intake] catalogue "+seenMilestones+"/"+milestones.size()+" milestones");}
+  boolean completeProposals=true;
+  for(long number:proposals)if(!unchanged.contains(number)){
+   var batch=collector.lastProposalBatch(number);if(batch==null||!batch.gaps().isEmpty())completeProposals=false;
+  }
+  if(completeProposals)watermarks.manifest(manifestDigest);
+  for(long number:proposals)if(!unchanged.contains(number)&&updates.containsKey(number)){
+   var batch=collector.lastProposalBatch(number);
+   if(batch!=null&&batch.gaps().isEmpty())watermarks.collected(number,updates.get(number));
+  }
+  for(long number:completeMilestones)if(updates.containsKey(number))watermarks.collected(number,updates.get(number));
   // tick() performs the proof-backed transitions, so "opened" can only be counted after it, and
-  // only as the TRANSITIONS made by this tick: rounds already proven open in an earlier cycle
-  // must not be recounted every cycle. Exactly one tick, and its return value is unchanged.
+  // only as the transitions made in this cycle. FULL drains without recollection;
+  // automaticCycle retains its single-tick return contract.
   var openBeforeTick=queue.snapshot().stream()
     .filter(row->row.state()==SourceOpenerQueue.State.proven_open)
     .map(row->row.binding().roundId()).collect(java.util.stream.Collectors.toSet());
-  String tick=queue.tick();
+  String tick;int opened=0;
+  long total=queue.snapshot().stream().filter(row->row.state()==SourceOpenerQueue.State.queued).count();
+  do{tick=queue.tick();if(tick.equals("opened")){opened++;if(drain)log.accept("[Intake] opening "+opened+"/"+total);}}while(drain&&tick.equals("opened"));
   long provenOpen=queue.snapshot().stream()
     .filter(row->row.state()==SourceOpenerQueue.State.proven_open)
     .filter(row->!openBeforeTick.contains(row.binding().roundId())).count();
   log.accept("[Intake] catalogue summary seen="+(proposals.size()+milestones.size())
     +" eligible="+(ready.size()+eligibleMilestones)
     +" accepted_for_opening="+acceptedForOpening+" already_known="+alreadyKnown
+    +" collected="+collected+" unchanged_skipped="+unchanged.size()
     +" opened="+provenOpen
     +" skipped_proposals="+(proposalSkips.isEmpty()?"none":proposalSkips.toString())
     +" skipped_milestones="+(milestoneSkips.isEmpty()?"none":milestoneSkips.toString()));
