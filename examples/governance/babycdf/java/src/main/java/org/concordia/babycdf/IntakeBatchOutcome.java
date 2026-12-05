@@ -1,0 +1,173 @@
+package org.concordia.babycdf;
+
+import java.nio.charset.StandardCharsets;
+import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+
+/** Pure accounting for a single source and a single selected batch; no Intake wiring. */
+public enum IntakeBatchOutcome {
+    /** Opened successfully; terminal. */
+    OPENED(false, false),
+    /** Previously opened with matching evidence; terminal. */
+    ALREADY_OPEN(false, false),
+    /** Another opener opened matching evidence; terminal. */
+    OPENED_ELSEWHERE(false, false),
+    /** Another opener opened different evidence; terminal failure. */
+    OPENED_ELSEWHERE_DIVERGED(false, true),
+    /** Submission result needs reconciliation; retryable, never an instruction to resubmit blindly. */
+    SUBMISSION_UNCERTAIN(true, false),
+    /** Opening blocked and needs remediation; retryable failure. */
+    BLOCKED(true, true),
+    /** Parent verdict is pending; retryable. */
+    PARENT_PENDING(true, false),
+    /** Parent was rejected; terminal. */
+    PARENT_REJECTED(false, false),
+    /** Parent has not been discovered; retryable. */
+    PARENT_ABSENT(true, false),
+    /** Parent is not yet approved; retryable. */
+    PARENT_NOT_APPROVED(true, false),
+    /** Source skipped for a bounded reason; retryable on a later snapshot. */
+    SKIPPED(true, false);
+
+    private final boolean retryable;
+    private final boolean failed;
+
+    IntakeBatchOutcome(boolean retryable, boolean failed) {
+        this.retryable = retryable;
+        this.failed = failed;
+    }
+
+    public boolean retryable() { return retryable; }
+    public boolean terminal() { return !retryable; }
+    public boolean failed() { return failed; }
+
+    /** Bounded source-skip vocabulary; reasons never contain raw source content. */
+    public enum SkipReason {
+        NO_COMPLETE_READY_PIN,
+        INVALID_PIN_SCHEMA,
+        UNSAFE_PIN_PATH,
+        PIN_TOO_LARGE,
+        NO_RECOGNIZED_MILESTONE_VOTE_COMMENT,
+        ROUND_EVIDENCE_CONFLICT,
+        OUTSIDE_CURATED_DEMO_SCOPE,
+        UNREADABLE_PIN;
+
+        public String key() { return name().toLowerCase(Locale.ROOT); }
+    }
+
+    /** Bounded delegated-vote skip vocabulary. */
+    public enum VoteSkipReason {
+        UNMAPPED, NO_EVIDENCE, ALREADY_VOTED, BLOCKED, UNCERTAIN;
+        public String key() { return name().toLowerCase(Locale.ROOT); }
+    }
+
+    /** SKIPPED requires a reason; every other outcome forbids one. */
+    public record SourceOutcome(IntakeBatchOutcome outcome, SkipReason reason) {
+        public SourceOutcome {
+            Objects.requireNonNull(outcome, "outcome");
+            if ((outcome == SKIPPED) != (reason != null))
+                throw new IllegalArgumentException("only SKIPPED requires a reason");
+        }
+        public static SourceOutcome of(IntakeBatchOutcome outcome) { return new SourceOutcome(outcome, null); }
+        public static SourceOutcome skipped(SkipReason reason) {
+            return new SourceOutcome(SKIPPED, Objects.requireNonNull(reason, "reason"));
+        }
+    }
+
+    /** Mutable in-memory accumulator. Incomplete summaries are rejected. */
+    public static final class Summary {
+        private final String kind;
+        private final int index;
+        private final int batchCount;
+        private final String digest;
+        private final Set<Long> sources;
+        private final Map<Long, SourceOutcome> outcomes = new HashMap<>();
+        private final EnumMap<VoteSkipReason, Long> voteSkips = new EnumMap<>(VoteSkipReason.class);
+        private long votesFound;
+        private long votesRegistered;
+        private long votesAlreadyRecorded;
+
+        public Summary(IntakeBatchPartition partition, int index) {
+            Objects.requireNonNull(partition, "partition");
+            this.kind = partition.kind();
+            this.index = index;
+            this.batchCount = partition.batchCount();
+            this.digest = partition.snapshotDigest();
+            this.sources = new HashSet<>(partition.batch(index));
+        }
+
+        public void record(long source, SourceOutcome outcome) {
+            Objects.requireNonNull(outcome, "outcome");
+            if (!sources.contains(source)) throw new IllegalArgumentException("source outside batch: " + source);
+            if (outcomes.putIfAbsent(source, outcome) != null)
+                throw new IllegalArgumentException("source already recorded: " + source);
+        }
+
+        public boolean complete() { return outcomes.size() == sources.size(); }
+        public int size() { return sources.size(); }
+        public long count(IntakeBatchOutcome outcome) {
+            Objects.requireNonNull(outcome, "outcome");
+            return outcomes.values().stream().filter(value -> value.outcome() == outcome).count();
+        }
+
+        public void addVotes(long foundOnGithub, long registeredNow, long alreadyRecorded) {
+            if (foundOnGithub < 0 || registeredNow < 0 || alreadyRecorded < 0)
+                throw new IllegalArgumentException("vote tallies must be nonnegative");
+            long found = Math.addExact(votesFound, foundOnGithub);
+            long registered = Math.addExact(votesRegistered, registeredNow);
+            long already = Math.addExact(votesAlreadyRecorded, alreadyRecorded);
+            votesFound = found;
+            votesRegistered = registered;
+            votesAlreadyRecorded = already;
+        }
+
+        public void addVoteSkips(VoteSkipReason reason, long count) {
+            Objects.requireNonNull(reason, "reason");
+            if (count < 0) throw new IllegalArgumentException("vote skips must be nonnegative");
+            voteSkips.put(reason, Math.addExact(voteSkips.getOrDefault(reason, 0L), count));
+        }
+
+        /** 0: complete without uncertainty/failure (including all-skipped); 2: uncertain;
+         * 3: failed (takes precedence over uncertainty); 4: incomplete. Parent verdicts are not execution failures. */
+        public int exitCode() {
+            if (!complete()) return 4;
+            if (outcomes.values().stream().anyMatch(value -> value.outcome().failed())) return 3;
+            return count(SUBMISSION_UNCERTAIN) > 0 ? 2 : 0;
+        }
+
+        public String summaryLine() {
+            if (!complete()) throw new IllegalStateException("incomplete=" + (sources.size() - outcomes.size()));
+            var line = new StringBuilder("[Intake] batch kind=").append(token(kind))
+                .append(" index=").append(index).append('/').append(batchCount)
+                .append(" size=").append(sources.size()).append(" digest=").append(digest);
+            for (var outcome : values())
+                line.append(' ').append(outcome.name().toLowerCase(Locale.ROOT)).append('=').append(count(outcome));
+            for (var reason : SkipReason.values()) {
+                long count = outcomes.values().stream().filter(value -> value.reason() == reason).count();
+                line.append(" skipped_").append(reason.key()).append('=').append(count);
+            }
+            line.append(" votes_found_on_github=").append(votesFound)
+                .append(" votes_registered_now=").append(votesRegistered)
+                .append(" votes_already_recorded=").append(votesAlreadyRecorded);
+            for (var reason : VoteSkipReason.values())
+                line.append(" votes_skipped_").append(reason.key()).append('=').append(voteSkips.getOrDefault(reason, 0L));
+            return line.toString();
+        }
+
+        private static String token(String value) {
+            var result = new StringBuilder();
+            for (byte b : value.getBytes(StandardCharsets.UTF_8)) {
+                int c = b & 255;
+                if (c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-')
+                    result.append((char) c);
+                else result.append('%').append(Character.forDigit(c >>> 4, 16)).append(Character.forDigit(c & 15, 16));
+            }
+            return result.toString();
+        }
+    }
+}

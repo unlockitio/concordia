@@ -26,8 +26,35 @@ class IntakeBatchPartitionTest {
         var partition = partition(754);
         assertEquals(16, partition.batchCount());
         assertEquals(numbers(50), partition.oldestBatch());
+        assertEquals(LongStream.rangeClosed(51, 100).boxed().toList(), partition.batch(2));
         assertEquals(List.of(751L, 752L, 753L, 754L), partition.newestBatch());
         for (int i = 1; i < 16; i++) assertEquals(50, partition.batch(i).size());
+    }
+
+    @Test void pinsVersionOneDigestLayout() throws Exception {
+        // Length-prefixed UTF-8 version and kind, then big-endian int size/count and long numbers.
+        byte[] version = "batch-partition-v1".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] kind = "proposal".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] bytes = java.nio.ByteBuffer.allocate(4 + version.length + 4 + kind.length + 8 + 24)
+            .putInt(version.length).put(version).putInt(kind.length).put(kind)
+            .putInt(2).putInt(3).putLong(1).putLong(2).putLong(3).array();
+        String expected = "45d6ba6d5c500c2c13672bbea765b5b0e15bcc3d86d77fb8f3107a4de4d70003";
+        assertEquals(expected, HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes)));
+        assertEquals(expected, new IntakeBatchPartition("proposal", List.of(3L, 1L, 2L),
+            times(List.of(1L, 2L, 3L)), 2).snapshotDigest());
+    }
+
+    @Test void rejectsNullAndBlankArgumentsConsistently() {
+        for (String kind : Arrays.asList(null, "", "   "))
+            assertTrue(assertThrows(IllegalArgumentException.class,
+                () -> new IntakeBatchPartition(kind, List.of(), Map.of(), 2)).getMessage().contains("kind"));
+        assertTrue(assertThrows(IllegalArgumentException.class,
+            () -> new IntakeBatchPartition("proposal", null, Map.of(), 2)).getMessage().contains("numbers"));
+        assertTrue(assertThrows(IllegalArgumentException.class,
+            () -> new IntakeBatchPartition("proposal", List.of(), null, 2)).getMessage().contains("updated_at"));
+        assertTrue(assertThrows(IllegalArgumentException.class,
+            () -> new IntakeBatchPartition("proposal", Arrays.asList(1L, null), times(List.of(1L)), 2))
+            .getMessage().contains("source number"));
     }
 
     @Test void partitions153IntoFourBatchesWithThreeInLast() {

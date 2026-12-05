@@ -4,12 +4,19 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
 
 public final class IntakeBatchPartition {
     public static final int DEFAULT_BATCH_SIZE = 50;
     public static final int MAX_BATCH_SIZE = 1000;
 
+    private final String kind;
     private final List<Long> orderedNumbers;
     private final int batchSize;
     private final String snapshotDigest;
@@ -20,8 +27,9 @@ public final class IntakeBatchPartition {
             throw new IllegalArgumentException("batchSize must be in valid range 1.." + MAX_BATCH_SIZE);
         if (kind == null || kind.isBlank())
             throw new IllegalArgumentException("kind must be nonblank");
-        Objects.requireNonNull(numbers, "numbers");
-        Objects.requireNonNull(updatedAt, "updated_at");
+        if (numbers == null) throw new IllegalArgumentException("numbers must not be null");
+        if (updatedAt == null) throw new IllegalArgumentException("updated_at must not be null");
+        this.kind = kind;
         var ordered = new ArrayList<Long>();
         var seen = new HashSet<Long>();
         for (Long number : numbers) {
@@ -65,6 +73,10 @@ public final class IntakeBatchPartition {
         return count == 0 ? List.of() : count == 1 ? List.of(1) : List.of(1, count);
     }
 
+    public String kind() {
+        return kind;
+    }
+
     public String snapshotDigest() {
         return snapshotDigest;
     }
@@ -72,6 +84,9 @@ public final class IntakeBatchPartition {
     private String digest(String kind) {
         try {
             var digest = MessageDigest.getInstance("SHA-256");
+            byte[] versionBytes = "batch-partition-v1".getBytes(StandardCharsets.UTF_8);
+            updateInt(digest, versionBytes.length);
+            digest.update(versionBytes);
             byte[] kindBytes = kind.getBytes(StandardCharsets.UTF_8);
             updateInt(digest, kindBytes.length);
             digest.update(kindBytes);
