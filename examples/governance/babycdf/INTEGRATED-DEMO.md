@@ -57,9 +57,15 @@ checked at the exact stored IDs, never replaced with current head contents. Veri
 bundles are cached by immutable evidence identity; each rule version reevaluates the
 same bundle. Unknown delivery/milestone evidence remains INCONCLUSIVE.
 
-Intake admission and Reviewer share ConcordiaDemoScope. Root184 requires the known
-head/blob. Other independent eligible PRs require immutable changed Concordia paths,
-not title guesses or invented amendment lineage. Catalogue inventory can be broader.
+Intake admission and Reviewer no longer share a curated scope: both now cover every
+eligible source of the configured repository, and the Reviewer follows every round
+intake opened. Admission and review require the repository identity, a valid generic
+pin with immutable head-tree membership. For a milestone, Reviewer checks that the
+snapshot `originalProposal` equals its own `parentPR`, plus pin and immutable-snapshot
+validity; it does not verify an actual proposal approval. That approval remains a
+separate requirement of the step-4 vote selector, not of advisory review. The known
+Root184 head/blob pin remains specific to the Architecture rules round, not a
+requirement for ordinary proposals. Catalogue inventory can be broader.
 Empty amendment fixture stays empty. Issue540 has no invented delivery proof.
 
 Offline checks include launcher stub arguments, Java evidence/rule cache and idle

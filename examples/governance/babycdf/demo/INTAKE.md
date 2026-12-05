@@ -79,9 +79,11 @@ subject and IntakeRequest paragraphs describe the retired curated demonstration
 bridge. Current manual steps select existing eligible source rounds without fixed
 subject numbers and cast votes only; Resolver and Executor own the outcome.
 
-Exactly two curated demonstration subjects remain selected independently of the
-inventory, and each step creates only its own request. The pinned grant-byte check
-is separate; milestone selection remains illustrative/unverified.
+That retired bridge selected exactly two curated demonstration subjects
+independently of the inventory, and each step created only its own request. Current
+intake opens a round for every eligible catalogued source, and the Reviewer follows
+every opened round. The pinned grant-byte check is separate; milestone selection
+remains illustrative/unverified.
 
 
 Java initiates the real ledger submission as opener by exercising consuming
