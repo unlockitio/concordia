@@ -3,9 +3,18 @@
 -- | The rules of a decentralized operator ("Dec" = decentralized): the
 -- members that operate a decentralized party together, as the super
 -- validators operate the DSO party. The rules contract holds the member list, thresholds and
--- onboarding settings, and the choices that activate members and decide
--- vote records. The decentralized party signs the rules contract, so these
--- choices run with its authority while an acting party controls them.
+-- onboarding settings, and the choice that activates members. It requires
+-- Voting: members cast votes and close decisions through the Voting choices
+-- of the same contract. The decentralized party signs the rules contract, so
+-- these choices run with its authority while an acting party controls them.
+--
+-- The Voting implementation of a DecOperatorRules template MUST fetch each
+-- vote record as the app's own template and check that it belongs to this
+-- decentralized operator. Its cast MUST accept a vote only from an Active
+-- member. Its close MUST evaluate the votes of the Active members, each with
+-- weight 1 (votingWeightsOf in Cap.DecOperator.Members), and pass this rules
+-- contract to the accepted action, so that the action can exercise a
+-- consuming choice on it.
 --
 -- The DecOperator service reads every app's rules contract through this
 -- interface. It reconciles topology from the view and only triggers the
@@ -23,11 +32,11 @@ import DA.Time (RelTime)
 
 import Splice.Api.Token.MetadataV1
 
-import Cap.Core.AuthenticKeyV1 (AuthenticKey)
+import Cap.Core.AuthenticIdV1 (AuthenticId)
 import Cap.Core.IdentityV1 (Identity)
 
 import Cap.Core.FractionV1 (Fraction)
-import Cap.Governance.VoteRecordV1 (Reason, Vote, VoteRecord)
+import Cap.Governance.VotingV1 (Voting)
 
 
 ------------------  MEMBERS  ------------------
@@ -71,6 +80,10 @@ data Member = Member
     -- ^ The parties that vote and act for the member.
     participantNode : ParticipantNode
     status : MemberStatus
+    admittedAt : Time
+    -- ^ When the member was admitted. Its `MemberState` holds the same time,
+    -- so that the `MemberState` of an earlier admission of the same identity
+    -- cannot act.
     payoutWeight : Decimal
     -- ^ Weight in payouts and app rewards, not in votes. A member receives
     -- its weight divided by the sum of the weights of the Active members, so
@@ -116,8 +129,8 @@ data VotingConfig = VotingConfig
     -- ^ A vote record's `schedule.voteBefore` is its creation time plus this.
     castCooldown : RelTime
     -- ^ Minimum time between two votes of one member on one vote record.
-    maxOptions : Int
-    -- ^ Upper bound for the options of one vote record.
+    maxActions : Int
+    -- ^ Upper bound for the actions one vote record stores.
   deriving (Eq, Show)
 
 data OnboardingConfig = OnboardingConfig
@@ -212,14 +225,16 @@ data NextPackageVersion = NextPackageVersion
   with
     version : Text
     validFrom : Time
-    -- ^ The version becomes current the next time the rules contract is re-created from this time.
+    -- ^ The version is current from this time. Readers compute the current
+    -- version with currentPackageVersionAt (Cap.DecOperator.Config).
   deriving (Eq, Show)
 
 
 ------------------  DECISIONS  ------------------
 
--- | The decentralized operator's own decisions. Each app SHOULD have these variants in its
--- action type, and the library executes it.
+-- | The decentralized operator's own decisions. Each app SHOULD have these
+-- variants in its action type, and execute them with executeDecOperatorAction
+-- (Cap.DecOperator.Actions), which returns the new view of the rules contract.
 data DecOperatorAction
   = DOA_AddMember AddMember
   | DOA_RemoveMember Identity
@@ -275,13 +290,13 @@ data SetSynchronizerState = SetSynchronizerState
 -- `config.thresholds` does not meet the conditions in `ThresholdConfig`.
 data DecOperatorRulesView = DecOperatorRulesView
   with
-    governance : AuthenticKey
-    -- ^ authorities = {decentralized party}; id distinguishes decentralized operators that
-    -- share a decentralized party.
+    decOperatorRulesId : AuthenticId
+    -- ^ authorities = {decentralized party}; name distinguishes decentralized
+    -- operators that share a decentralized party.
     synchronizers : Map Text SynchronizerState
     -- ^ Logical synchronizer ID to its state. The reconcilers keep the
     -- topology of the decentralized party in line on every synchronizer
-    -- listed here. Bootstrap sets one synchronizer to `SS_Active`.
+    -- listed here. DecOperatorBootstrap sets one synchronizer to `SS_Active`.
     members : Map Identity Member
     -- ^ Admitted and Active members.
     formerMembers : Map Identity FormerMember
@@ -292,16 +307,6 @@ data DecOperatorRulesView = DecOperatorRulesView
 
 ------------------  CHOICE RESULTS  ------------------
 
-data VoteOutcome
-  = VO_Accepted
-  -- ^ The selected action executed, or is scheduled at `effectiveAt`.
-  | VO_Rejected
-  -- ^ Decided before `voteBefore`, with no outcome that reached the vote
-  -- threshold.
-  | VO_Expired
-  -- ^ `voteBefore` passed with no outcome that reached the vote threshold.
-  deriving (Eq, Show)
-
 data DecOperatorRules_ActivateMemberResult = DecOperatorRules_ActivateMemberResult
   with
     rules : ContractId DecOperatorRules
@@ -309,45 +314,18 @@ data DecOperatorRules_ActivateMemberResult = DecOperatorRules_ActivateMemberResu
     meta : Metadata
   deriving (Eq, Show)
 
-data DecOperatorRules_CastVoteResult = DecOperatorRules_CastVoteResult
-  with
-    record : ContractId VoteRecord
-    -- ^ The re-created vote record, holding the new vote.
-    meta : Metadata
-  deriving (Eq, Show)
-
-data DecOperatorRules_CloseVoteResult = DecOperatorRules_CloseVoteResult
-  with
-    outcome : VoteOutcome
-    meta : Metadata
-  deriving (Eq, Show)
-
 
 ------------------  INTERFACE  ------------------
 
-interface DecOperatorRules where
+interface DecOperatorRules requires Voting where
   viewtype DecOperatorRulesView
 
 
   -- | Implementations MUST check that actor acts for identity and that
   -- identity is an Admitted member, and MUST re-create the rules contract
-  -- with that member Active.
+  -- with that member Active. activateMember (Cap.DecOperator.Actions) does
+  -- both on the view.
   decOperatorRules_activateMemberImpl : DecOperatorRules_ActivateMember -> Update DecOperatorRules_ActivateMemberResult
-
-  -- | Implementations MUST fetch the vote record as the app's own template,
-  -- check that it belongs to this decentralized operator, check that actor
-  -- acts for identity and that identity is an Active member, store the vote
-  -- under identity only if the mechanism accepts it, and archive and
-  -- re-create the vote record.
-  decOperatorRules_castVoteImpl : DecOperatorRules_CastVote -> Update DecOperatorRules_CastVoteResult
-
-  -- | Implementations MUST fetch the vote record as the app's own template,
-  -- check that it belongs to this decentralized operator, count the votes of the Active
-  -- members with the library, fail while the result is pending, archive the
-  -- vote record, and execute an accepted action in the same transaction or
-  -- at `effectiveAt`. The first argument is this rules contract, so that an
-  -- accepted action can exercise a consuming choice on it.
-  decOperatorRules_closeVoteImpl : ContractId DecOperatorRules -> DecOperatorRules_CloseVote -> Update DecOperatorRules_CloseVoteResult
 
   -- | Ends the onboarding of a member. Called by the new member's DecOperator
   -- service once its participant node's hosting state is Active. 
@@ -362,36 +340,8 @@ interface DecOperatorRules where
     controller actor
     do decOperatorRules_activateMemberImpl this arg
 
-  -- | Casts, changes or withdraws a vote. Nonconsuming: the vote record is
-  -- re-created, not the rules contract.
-  nonconsuming choice DecOperatorRules_CastVote : DecOperatorRules_CastVoteResult
-    with
-      actor : Party
-      -- ^ An acting party of the member.
-      identity : Identity
-      -- ^ The Active member that votes. A party CAN act for several members,
-      -- so the actor names the one it votes for.
-      voteRecordCid : ContractId VoteRecord
-      vote : Vote AnyValue
-      -- ^ Voted: a vote of the mechanism's vote type. Abstained: abstain.
-      -- Absent: withdraw the member's vote.
-      reason : Reason
-    controller actor
-    do decOperatorRules_castVoteImpl this arg
-
-  -- | Decides a vote record. Any acting party may close; the choice fails
-  -- while the result is pending, so closing early has no effect.
-  nonconsuming choice DecOperatorRules_CloseVote : DecOperatorRules_CloseVoteResult
-    with
-      actor : Party
-      voteRecordCid : ContractId VoteRecord
-      targets : Map AuthenticKey AnyContractId
-      -- ^ The current contract ID of each target of the vote record.
-    controller actor
-    do decOperatorRules_closeVoteImpl this self arg
-
 
 -- | HasCheckedFetch requires Show, and an interface has no derived instance.
--- fetchRulesView prints the rules contract when its key does not match.
+-- fetchRulesView prints the rules contract when its id does not match.
 instance Show DecOperatorRules where
   show rules = "DecOperatorRules " <> show (view rules)
