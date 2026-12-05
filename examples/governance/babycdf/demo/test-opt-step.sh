@@ -10,7 +10,7 @@
 set -eu
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/babycdf-opt-test-XXXXXXXX")
-trap 'rm -rf "$WORK"' EXIT HUP INT TERM
+trap 'find "$WORK" -depth -delete' EXIT HUP INT TERM
 PASS=0
 FAIL=0
 ok() { PASS=$((PASS + 1)); printf '  ok    %s\n' "$1"; }
