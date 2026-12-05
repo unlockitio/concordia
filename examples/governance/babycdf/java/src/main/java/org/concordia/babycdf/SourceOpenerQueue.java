@@ -113,20 +113,47 @@ public final class SourceOpenerQueue implements AutoCloseable {
   catch(RuntimeException invalid){throw new IOException("invalid opener binding");}
  }
  public void close()throws IOException {lock.release();lockChannel.close();}
+ public static final class PinSchemaRejection extends IllegalArgumentException {
+  PinSchemaRejection(String rule){super(rule);}
+ }
+ private static void requirePin(boolean condition,String rule){if(!condition)throw new PinSchemaRejection(rule);}
  private static void valid(Binding b) {
-  if(!b.repo().equals(SourceEvidenceCollector.REPO)||b.number()<1||!Set.of("proposal","milestone").contains(b.kind())||b.credentialCid().isBlank()||b.version()<1
-   ||!b.fingerprint().matches("[0-9a-f]{64}")||!b.evidenceDigest().matches("[0-9a-f]{64}")||b.roundId().isBlank()||b.roundId().length()>1024||b.sourceId()<1||b.pinJson().length()>131072
-   ||b.previousRound()==null||b.amendmentOriginal()==null)throw new IllegalArgumentException("invalid opener binding");
+  requirePin(b.repo().equals(SourceEvidenceCollector.REPO),"binding.repository");
+  requirePin(b.number()>0&&b.sourceId()>0&&b.version()>0,"binding.positive_identity");
+  requirePin(Set.of("proposal","milestone").contains(b.kind()),"binding.kind");
+  requirePin(!b.credentialCid().isBlank(),"binding.credential");
+  requirePin(b.fingerprint().matches("[0-9a-f]{64}")&&b.evidenceDigest().matches("[0-9a-f]{64}"),"binding.digest");
+  requirePin(!b.roundId().isBlank()&&b.roundId().length()<=1024,"binding.round_length");
+  requirePin(b.pinJson().length()<=131072,"pin.max_length_131072");
+  requirePin(b.previousRound()!=null&&b.amendmentOriginal()!=null,"binding.lineage");
   try{var pin=JSON.readTree(b.pinJson());
+   requirePin(pin!=null,"pin.json");
    if(b.kind().equals("milestone")){if(pin.isObject()){
      // The BlockedPin opening policy is available to every milestone, not a fixed issue-number
      // range: the policy itself, the round identity and the lineage below remain enforced.
-     if(pin.size()!=3||!pin.path("version").isIntegralNumber()||pin.path("version").asInt()!=1||!pin.path("constructor").asText().equals("BlockedPin")||!pin.path("reason").isTextual()||pin.path("reason").asText().isBlank()||pin.path("reason").asText().length()>512||!b.roundId().equals(b.repo()+"/issues/"+b.number()+"/comments/"+b.sourceId()))throw new IOException();return;
-    }if(!pin.isArray()||pin.size()!=4||!pin.get(0).asText().matches("[0-9a-f]{40}")||!pin.get(1).asText().equals(b.evidenceDigest())||!pin.get(2).isIntegralNumber()||pin.get(2).asLong()!=b.sourceId()||!Instant.parse(pin.get(3).asText()).equals(b.eventAt()))throw new IOException();return;}
-   if(!pin.isArray()||pin.size()!=2||!pin.get(0).isTextual()||!pin.get(0).textValue().matches("[0-9a-f]{40}")||!pin.get(1).isArray()||pin.get(1).isEmpty())throw new IOException();
-   var paths=new HashSet<String>();for(var file:pin.get(1)){if(!file.isArray()||file.size()!=4)throw new IOException();for(var value:file)if(!value.isTextual())throw new IOException();String path=file.get(0).textValue();
-    if(path.length()>1024||!path.matches("[A-Za-z0-9_.\\-/]+")||path.contains("..")||!paths.add(path)||!Set.of("added","modified","renamed","changed","copied").contains(file.get(1).textValue())||!file.get(2).textValue().matches("[0-9a-f]{40}")||(!file.get(3).textValue().isEmpty()&&!file.get(3).textValue().matches("[A-Za-z0-9_.\\-/]+")))throw new IOException();}
-  }catch(IOException invalid){throw new IllegalArgumentException("invalid durable pin schema");}
+     requirePin(pin.size()==3&&pin.path("version").isIntegralNumber()&&pin.path("version").asInt()==1&&pin.path("constructor").asText().equals("BlockedPin")&&pin.path("reason").isTextual()&&!pin.path("reason").asText().isBlank()&&pin.path("reason").asText().length()<=512&&b.roundId().equals(b.repo()+"/issues/"+b.number()+"/comments/"+b.sourceId()),"milestone.blocked_pin");return;
+    }
+    requirePin(pin.isArray()&&pin.size()==4,"milestone.tuple");
+    requirePin(pin.get(0).asText().matches("[0-9a-f]{40}"),"milestone.delivery_commit");
+    requirePin(pin.get(1).asText().equals(b.evidenceDigest()),"milestone.issue_digest");
+    requirePin(pin.get(2).isIntegralNumber()&&pin.get(2).asLong()==b.sourceId(),"milestone.source_id");
+    try{requirePin(Instant.parse(pin.get(3).asText()).equals(b.eventAt()),"milestone.event_at");}
+    catch(java.time.format.DateTimeParseException invalid){throw new PinSchemaRejection("milestone.event_at");}return;
+   }
+   requirePin(pin.isArray()&&pin.size()==2,"proposal.tuple");
+   requirePin(pin.get(0).isTextual()&&pin.get(0).textValue().matches("[0-9a-f]{40}"),"proposal.head");
+   requirePin(pin.get(1).isArray()&&!pin.get(1).isEmpty(),"proposal.files_nonempty");
+   var paths=new HashSet<String>();for(var file:pin.get(1)){
+    requirePin(file.isArray()&&file.size()==4,"proposal.file_tuple");
+    for(var value:file)requirePin(value.isTextual(),"proposal.file_text");
+    String path=file.get(0).textValue();
+    requirePin(SourceEvidence.safePinPath(path),"proposal.file_path");
+    requirePin(paths.add(path),"proposal.unique_paths");
+    requirePin(Set.of("added","modified","renamed","changed","copied").contains(file.get(1).textValue()),"proposal.file_status");
+    requirePin(file.get(2).textValue().matches("[0-9a-f]{40}"),"proposal.file_blob");
+    requirePin(file.get(3).textValue().isEmpty()||SourceEvidence.safePinPath(file.get(3).textValue()),"proposal.previous_path");
+   }
+  }catch(IOException invalid){throw new PinSchemaRejection("pin.json");}
  }
  private void load()throws IOException {
   Path file=root.resolve("source-opener-v1.json");if(!Files.exists(file,LinkOption.NOFOLLOW_LINKS))return;

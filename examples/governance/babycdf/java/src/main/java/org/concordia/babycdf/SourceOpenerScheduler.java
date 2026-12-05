@@ -9,11 +9,12 @@ public final class SourceOpenerScheduler {
  private java.util.function.Consumer<String> log=System.out::println;
  SourceOpenerScheduler(SourceEvidenceCollector collector,SourceOpenerLedger ledger,SourceOpenerQueue queue,Clock clock,java.util.function.Consumer<String> log){this(collector,ledger,queue,clock);this.log=Objects.requireNonNull(log);}
  /** accepted when this cycle admitted the round, already_known when an identical row existed. */
- private enum Admission { accepted,already_known,conflict }
+ private enum Admission { accepted,already_known,conflict,invalid_pin_schema }
  private Admission enqueueObserved(SourceEvidenceCollector.Ready ready,SourceOpenerQueue.Binding binding)throws IOException {
   boolean known=queue.snapshot().stream().anyMatch(row->row.binding().roundId().equals(binding.roundId()));
   try{queue.enqueue(ready,binding);return known?Admission.already_known:Admission.accepted;}
   catch(SourceOpenerQueue.RoundEvidenceConflict conflict){log.accept("[Intake] "+conflict.getMessage());return Admission.conflict;}
+  catch(SourceOpenerQueue.PinSchemaRejection invalid){log.accept("[Intake] skipped round="+binding.roundId()+" subject="+binding.number()+" reason=invalid_pin_schema rule="+invalid.getMessage());return Admission.invalid_pin_schema;}
  }
  /** Sources catalogued between progress logs. A reporting granularity, never a scope restriction. */
  static final int INVENTORY_CHUNK=50;
@@ -39,7 +40,7 @@ public final class SourceOpenerScheduler {
   var ready=new HashMap<Long,SourceEvidenceCollector.Ready>();
   int seenProposals=0;
   for(long number:proposals){var result=collector.readyProposal(number,clock.instant());var batch=collector.lastProposalBatch(number);if(batch!=null)queue.retainEvidence(batch);if(result.isPresent()){var r=result.get();ready.put(number,r);var json=new com.fasterxml.jackson.databind.ObjectMapper().readTree(r.pinJson());var files=new ArrayList<SourceEvidence.FilePin>();for(var f:json.get(1))files.add(new SourceEvidence.FilePin(f.get(0).asText(),f.get(1).asText(),f.get(2).asText(),f.get(3).asText()));pins.put(number,new SourceEvidence.Proposal(number,json.get(0).asText(),files,true,"ready"));}
-   else skipped(proposalSkips,"no_complete_ready_pin");
+   else {String reason=collector.proposalRejection(number);skipped(proposalSkips,reason);if(reason.equals("pin_too_large")||reason.equals("unsafe_pin_path"))log.accept("[Intake] skipped round="+SourceEvidenceCollector.REPO+"/pull/"+number+" subject="+number+" reason="+reason+" rule="+(reason.equals("pin_too_large")?"pin.max_length_131072":"proposal.file_path"));}
    if(++seenProposals%INVENTORY_CHUNK==0||seenProposals==proposals.size())log.accept("[Intake] catalogue "+seenProposals+"/"+proposals.size()+" proposals");}
   List<VerifiedAmendment> amendments=List.of();
   if(manifest!=null){if(java.nio.file.Files.isSymbolicLink(manifest)||!java.nio.file.Files.isRegularFile(manifest)||java.nio.file.Files.size(manifest)>131072)throw new IOException("invalid amendment manifest file");byte[] bytes=java.nio.file.Files.readAllBytes(manifest);
@@ -48,13 +49,13 @@ public final class SourceOpenerScheduler {
   var scopeJson=new com.fasterxml.jackson.databind.ObjectMapper();
   if(scope==Scope.STATIC_DEMO)ready.entrySet().removeIf(e->{try{boolean out=!ConcordiaDemoScope.proposal(e.getKey(),SourceEvidenceCollector.REPO,scopeJson.readTree(e.getValue().pinJson()));if(out)skipped(proposalSkips,"outside_curated_demo_scope");return out;}catch(IOException invalid){skipped(proposalSkips,"unreadable_pin");return true;}});
   var amended=amendments.stream().map(VerifiedAmendment::amending).collect(java.util.stream.Collectors.toSet());
-  for(var amendment:amendments){if(!ready.containsKey(amendment.amending()))continue;var capability=collector.readyAmendment(amendment,clock.instant());var batch=collector.lastProposalBatch(amendment.amending());if(batch!=null)queue.retainEvidence(batch);if(capability.isPresent()){var binding=ledger.bindAmendment(capability.get(),amendment);queue.commitAmendment(binding.roundId(),ledger.commitment(binding.roundId()));var admission=enqueueObserved(capability.get(),binding);if(admission==Admission.accepted)acceptedForOpening++;else if(admission==Admission.already_known)alreadyKnown++;}}
-  for(var r:ready.values())if(!amended.contains(r.number())){var admission=enqueueObserved(r,ledger.bind(r));if(admission==Admission.accepted)acceptedForOpening++;else if(admission==Admission.already_known)alreadyKnown++;}
+  for(var amendment:amendments){if(!ready.containsKey(amendment.amending()))continue;var capability=collector.readyAmendment(amendment,clock.instant());var batch=collector.lastProposalBatch(amendment.amending());if(batch!=null)queue.retainEvidence(batch);if(capability.isPresent()){var binding=ledger.bindAmendment(capability.get(),amendment);queue.commitAmendment(binding.roundId(),ledger.commitment(binding.roundId()));var admission=enqueueObserved(capability.get(),binding);if(admission==Admission.accepted)acceptedForOpening++;else if(admission==Admission.already_known)alreadyKnown++;else if(admission==Admission.invalid_pin_schema)skipped(proposalSkips,"invalid_pin_schema");}}
+  for(var r:ready.values())if(!amended.contains(r.number())){var admission=enqueueObserved(r,ledger.bind(r));if(admission==Admission.accepted)acceptedForOpening++;else if(admission==Admission.already_known)alreadyKnown++;else if(admission==Admission.invalid_pin_schema)skipped(proposalSkips,"invalid_pin_schema");}
   int seenMilestones=0;int eligibleMilestones=0;
   for(long number:milestones){var collection=collector.collectMilestones(number,clock.instant());queue.retainEvidence(collection.batch());ledger.retainMilestoneEvidence(collection.batch());
    if(collection.ready().isEmpty())skipped(milestoneSkips,"no_recognized_milestone_vote_comment");
    for(var capability:collection.ready()){var binding=ledger.bind(capability);
-    if(scope==Scope.GENERIC||ConcordiaDemoScope.milestone(binding.repo(),Long.parseLong(binding.amendmentOriginal()))){eligibleMilestones++;var admission=enqueueObserved(capability,binding);if(admission==Admission.accepted)acceptedForOpening++;else if(admission==Admission.already_known)alreadyKnown++;}
+    if(scope==Scope.GENERIC||ConcordiaDemoScope.milestone(binding.repo(),Long.parseLong(binding.amendmentOriginal()))){eligibleMilestones++;var admission=enqueueObserved(capability,binding);if(admission==Admission.accepted)acceptedForOpening++;else if(admission==Admission.already_known)alreadyKnown++;else if(admission==Admission.invalid_pin_schema)skipped(milestoneSkips,"invalid_pin_schema");}
     else skipped(milestoneSkips,"outside_curated_demo_scope");}
    if(++seenMilestones%INVENTORY_CHUNK==0||seenMilestones==milestones.size())log.accept("[Intake] catalogue "+seenMilestones+"/"+milestones.size()+" milestones");}
   // tick() performs the proof-backed transitions, so "opened" can only be counted after it, and

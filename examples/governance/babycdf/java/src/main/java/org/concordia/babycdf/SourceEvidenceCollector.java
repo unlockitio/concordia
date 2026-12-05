@@ -70,11 +70,20 @@ public final class SourceEvidenceCollector {
   ready.get().amendment=amendment;return ready;
  }
  private final Map<Long,Batch> lastProposalBatches=new HashMap<>();
+ private final Map<Long,String> proposalRejections=new HashMap<>();
+ String proposalRejection(long number){return proposalRejections.getOrDefault(number,"no_complete_ready_pin");}
  public Batch lastProposalBatch(long number){return lastProposalBatches.get(number);}
  public Optional<Ready> readyProposal(long number,Instant asOf)throws IOException {
+  proposalRejections.remove(number);
   var batch=proposal(number,asOf);lastProposalBatches.put(number,batch);if(!batch.gaps().isEmpty()||batch.entries().size()!=1)return Optional.empty();
-  var entry=batch.entries().getFirst();if(!Boolean.TRUE.equals(entry.payload().get("eligible"))||!"ready".equals(entry.payload().get("pin_status")))return Optional.empty();
+  var entry=batch.entries().getFirst();
+  for(var f:entry.payload().get("files")instanceof List<?> l?l:List.of())
+   if(f instanceof List<?> row&&row.size()==4&&(!SourceEvidence.safePinPath(String.valueOf(row.get(0)))
+    ||(!String.valueOf(row.get(3)).isEmpty()&&!SourceEvidence.safePinPath(String.valueOf(row.get(3)))))){
+    proposalRejections.put(number,"unsafe_pin_path");return Optional.empty();}
+  if(!Boolean.TRUE.equals(entry.payload().get("eligible"))||!"ready".equals(entry.payload().get("pin_status")))return Optional.empty();
   String pin;try{pin=json.writeValueAsString(List.of(entry.payload().get("head"),entry.payload().get("files")));}catch(Exception invalid){throw new IOException("invalid ready proposal pin");}
+  if(pin.length()>131072){proposalRejections.put(number,"pin_too_large");return Optional.empty();}
   return Optional.of(new Ready(number,entry.roundId(),String.valueOf(entry.payload().get("head")),pin,String.valueOf(entry.payload().get("body_digest")),entry.at()));
  }
  public static final String REPO="canton-foundation/canton-dev-fund";

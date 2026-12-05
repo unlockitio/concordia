@@ -20,6 +20,19 @@ public final class SourceEvidence {
  public record Comment(long id,String body,Instant createdAt,Instant updatedAt,boolean deleted) {}
  public record LabelEvent(long id,String label,Instant at) {}
  private static final Pattern SHA=Pattern.compile("(?i)(?<![a-z0-9])[0-9a-f]{40}(?![a-z0-9])");
+ /** Daml SourceAgenda.validPin bounds a path by Text.length, which counts code points. */
+ static final int PIN_PATH_MAX_CODE_POINTS=1024;
+ static boolean safePinPath(String path) {
+  if(path.isBlank()||path.startsWith("/")||path.codePoints().anyMatch(Character::isISOControl))return false;
+  if(path.codePointCount(0,path.length())>PIN_PATH_MAX_CODE_POINTS)return false;
+  // An unpaired surrogate is not a code point and would fail protobuf/Daml encoding after the
+  // durable latch, so it must never reach the queue.
+  for(int i=0;i<path.length();i++){char c=path.charAt(i);
+   if(Character.isHighSurrogate(c)){if(i+1>=path.length()||!Character.isLowSurrogate(path.charAt(i+1)))return false;i++;}
+   else if(Character.isLowSurrogate(c))return false;}
+  for(String part:path.split("/",-1))if(part.isEmpty()||part.equals(".")||part.equals(".."))return false;
+  return true;
+ }
  private static boolean eligiblePath(String p) {return p.startsWith("proposals/") || p.startsWith("rfps/");}
  /** Trusted-input pure seam: completeness/tree provenance must be established by collector. */
  public static Proposal proposal(long number,String head,JsonNode files,Map<String,String> headTree,boolean complete) {
@@ -28,7 +41,7 @@ public final class SourceEvidence {
   for(var file:files) {
    String path=file.path("filename").asText(),kind=file.path("status").asText(),blob=file.path("sha").asText(),previous=file.path("previous_filename").asText();
    eligible |= eligiblePath(path) || (kind.equals("renamed") && eligiblePath(previous));
-   if(!Set.of("added","modified","renamed","removed","changed","copied").contains(kind) || path.isBlank())status="blocked_pin";
+   if(!Set.of("added","modified","renamed","removed","changed","copied").contains(kind) || !safePinPath(path) || (!previous.isEmpty()&&!safePinPath(previous)))status="blocked_pin";
    // Removed files have no head membership. Require a future explicit base-tree proof;
    // never pretend their old blob belongs to the head tree.
    if(kind.equals("removed") || !blob.matches("[0-9a-f]{40}") || !blob.equals(headTree.get(path)))status="blocked_pin";
