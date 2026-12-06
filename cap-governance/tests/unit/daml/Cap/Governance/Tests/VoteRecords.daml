@@ -4,35 +4,113 @@ module Cap.Governance.Tests.VoteRecords where
 
 import DA.Assert ((===))
 import qualified DA.Map as Map
-import qualified DA.Set as Set
 import Daml.Script
 
 import Splice.Api.Token.MetadataV1 (AnyValue (..))
 
-import Cap.Core.AuthenticIdV1 (AuthenticId (..))
+import Cap.Core.AuthenticIdV1 (AuthenticId)
 import Cap.Core.Fetch (HasCheckedFetch (..))
-import Cap.Core.Identity (validateDistinctIdentitiesAmong)
-import Cap.Governance.ExecutionV1 (ActionId)
-import Cap.Governance.VoteV1 (DecisionInfo (..), Reason (..), Vote (..))
+import Cap.Governance.ExecutionV1 (ActionId, ExecutionTiming (..))
+import Cap.Governance.VoteV1 (DecisionInfo (..), DecisionSchedule (..), Reason (..), Vote (..))
 import Cap.Governance.Utils
 
 import Cap.Governance.Tests.Support
 
 
--- Every vote record of a voter who appears twice fails, whatever the order, and
--- on records with several voters only the shared voter is reported.
-distinctVotersFailsEveryVoteRecordOfARepeatedVoter : Script ()
-distinctVotersFailsEveryVoteRecordOfARepeatedVoter = do
-  let (twice, once, alone) = ("twice", "once", "alone")
-      recordOf parties = TestVoteRecord $ Map.fromList [(p, Voted (AV_Text "yes")) | p <- parties]
-      first = recordOf [twice]
-      second = recordOf [twice, once]
-      third = recordOf [alone]
-      repeated = ["the identity " <> show twice <> " is on another contract"]
-  map (validateDistinctIdentitiesAmong [first, second, third]) [first, second, third]
-    === [repeated, repeated, []]
-  map (validateDistinctIdentitiesAmong [third, second, first]) [first, second, third]
-    === [repeated, repeated, []]
+-- Fetching vote records
+------------------------
+
+-- | A vote record with one voter, signed by the resolver's authority.
+template FetchedRecord
+  with
+    signer : Party
+    decision : DecisionInfo
+    voter : Text
+  where
+    signatory signer
+
+instance HasCheckedFetch FetchedRecord DecisionInfo where
+  contractGroupId record = record.decision
+
+instance IsVoteRecord FetchedRecord where
+  votesOf record = Map.singleton record.voter (Voted (AV_Text "yes"))
+  scheduleOf _ = DecisionSchedule with voteBefore = None; quorumBefore = None; effectiveAt = None
+  timingOf _ = ET_Atomic
+  snapshotsOf _ = Map.empty
+  consume _ = pure ()
+
+-- | A resolver whose id is "resolver" under its owner. It fetches the
+-- presented records with fetchVoteRecords.
+template RecordResolver
+  with
+    owner : Party
+  where
+    signatory owner
+
+    nonconsuming choice FetchRecords : [ContractId FetchedRecord]
+      with
+        decision : DecisionInfo
+        cids : [ContractId FetchedRecord]
+      controller owner
+      do map fst <$> fetchVoteRecords this decision cids
+
+instance HasCheckedFetch RecordResolver AuthenticId where
+  contractGroupId resolver = idIn resolver.owner "resolver"
+
+decisionOf : Party -> Text -> DecisionInfo
+decisionOf owner id = DecisionInfo with
+  resolverId = idIn owner "resolver"
+  mechanism = "majority"
+  id
+  trackingCid = None
+
+setupRecordResolver : Text -> Script (Party, ContractId RecordResolver)
+setupRecordResolver ns = do
+  owner <- allocateParty (ns <> "-owner")
+  resolver <- submit owner (createCmd RecordResolver with owner)
+  pure (owner, resolver)
+
+fetchVoteRecordsReturnsTheRecordsOfTheDecision : Script ()
+fetchVoteRecordsReturnsTheRecordsOfTheDecision = do
+  (owner, resolver) <- setupRecordResolver "records-ok"
+  let decision = decisionOf owner "d"
+  a <- submit owner (createCmd FetchedRecord with signer = owner; decision; voter = "alice")
+  b <- submit owner (createCmd FetchedRecord with signer = owner; decision; voter = "bob")
+  result <- submit owner (exerciseCmd resolver FetchRecords with decision; cids = [a, b])
+  result === [a, b]
+
+fetchVoteRecordsKeepsAVoterOnTwoRecords : Script ()
+fetchVoteRecordsKeepsAVoterOnTwoRecords = do
+  (owner, resolver) <- setupRecordResolver "records-twice"
+  let decision = decisionOf owner "d"
+  a <- submit owner (createCmd FetchedRecord with signer = owner; decision; voter = "alice")
+  b <- submit owner (createCmd FetchedRecord with signer = owner; decision; voter = "alice")
+  result <- submit owner (exerciseCmd resolver FetchRecords with decision; cids = [a, b])
+  result === [a, b]
+
+fetchVoteRecordsRefusesADuplicate : Script ()
+fetchVoteRecordsRefusesADuplicate = do
+  (owner, resolver) <- setupRecordResolver "records-duplicate"
+  let decision = decisionOf owner "d"
+  a <- submit owner (createCmd FetchedRecord with signer = owner; decision; voter = "alice")
+  submitMustFailContaining "the presented vote records are distinct" owner $
+    exerciseCmd resolver FetchRecords with decision; cids = [a, a]
+
+fetchVoteRecordsRefusesARecordOfAnotherDecision : Script ()
+fetchVoteRecordsRefusesARecordOfAnotherDecision = do
+  (owner, resolver) <- setupRecordResolver "records-other"
+  let decision = decisionOf owner "d"
+  a <- submit owner (createCmd FetchedRecord with signer = owner; decision; voter = "alice")
+  b <- submit owner (createCmd FetchedRecord with signer = owner; decision = decisionOf owner "e"; voter = "bob")
+  submitMustFailContaining "Contract group identifier mismatch" owner $
+    exerciseCmd resolver FetchRecords with decision; cids = [a, b]
+
+fetchVoteRecordsRefusesADecisionOfAnotherResolver : Script ()
+fetchVoteRecordsRefusesADecisionOfAnotherResolver = do
+  (owner, resolver) <- setupRecordResolver "records-resolver"
+  let decision = (decisionOf owner "d") with resolverId = idIn owner "other"
+  submitMustFailContaining "the decision's resolver is" owner $
+    exerciseCmd resolver FetchRecords with decision; cids = []
 
 
 -- Stored actions
@@ -51,13 +129,6 @@ template ActionRecordReader
         records : [ActionRecord]
       controller owner
       do pure (expectSingleAction records)
-
-    nonconsuming choice ExpectActionWithId : FeeAction
-      with
-        actionId : ActionId
-        record : ActionRecord
-      controller owner
-      do pure (expectActionWithId actionId record)
 
     nonconsuming choice ExpectSameActions : [(ActionId, FeeAction)]
       with
@@ -89,16 +160,6 @@ expectSingleActionNeedsExactlyOneAction = do
   submitMustFail owner (readSingle [ActionRecord (withActionIds [SetFee 0.01, SetFee 0.05])])
   submitMustFail owner (readSingle [one, ActionRecord (withActionIds [SetFee 0.05])])
 
-expectActionWithIdReturnsTheStoredAction : Script ()
-expectActionWithIdReturnsTheStoredAction = do
-  owner <- allocateParty "action-with-id"
-  reader <- submit owner (createCmd ActionRecordReader with owner)
-  let record = ActionRecord (withActionIds [SetFee 0.01, SetFee 0.05])
-      readWithId actionId = exerciseCmd reader ExpectActionWithId with actionId; record
-  action <- submit owner (readWithId (show (SetFee 0.05)))
-  action === SetFee 0.05
-  submitMustFail owner (readWithId (show (SetFee 0.02)))
-
 -- Two records that store different actions under the same id disagree.
 expectSameActionsComparesTheStoredActions : Script ()
 expectSameActionsComparesTheStoredActions = do
@@ -118,32 +179,6 @@ expectSameActionsComparesTheStoredActions = do
 
 -- Signed by the resolver
 -------------------------
-
--- | A record that names a decision and is signed by its owner.
-template SignedRecord
-  with
-    owner : Party
-    decision : DecisionInfo
-  where
-    signatory owner
-
-instance HasCheckedFetch SignedRecord DecisionInfo where
-  contractGroupId record = record.decision
-
--- The check applies validateSignedByIdAuthorities to the decision's resolver.
-validateContractSignedByResolverAuthoritiesChecksTheResolverId : Script ()
-validateContractSignedByResolverAuthoritiesChecksTheResolverId = do
-  owner <- allocateParty "resolver-owner"
-  other <- allocateParty "resolver-other"
-  let decision = DecisionInfo with
-        resolverId = AuthenticId with authorities = Set.singleton owner; name = "resolver"
-        mechanism = "vote"
-        id = "proposal"
-        trackingCid = None
-  validateContractSignedByResolverAuthorities (SignedRecord with owner; decision) === []
-  validateContractSignedByResolverAuthorities (SignedRecord with owner = other; decision)
-    === ["the contract is not signed by the authority " <> show owner <> " of its id " <> show "resolver"]
-
 
 -- Reasons
 ----------

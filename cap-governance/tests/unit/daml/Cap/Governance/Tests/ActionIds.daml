@@ -8,7 +8,7 @@ import Daml.Script
 
 import Splice.Api.Token.MetadataV1 (emptyMetadata)
 
-import Cap.Core.AuthenticId (validateSignedByIdAuthorities)
+import Cap.Core.Fetch (validateSignedByIdAuthorities)
 import Cap.Governance.Utils
 import Cap.Governance.ExecutionV1
 

@@ -11,7 +11,6 @@ import Daml.Script hiding (AnyContractId)
 
 import Splice.Api.Token.MetadataV1 (AnyContractId)
 
-import Cap.Core.AuthenticId (validateIdNamesContract, validateSignedByIdAuthorities)
 import Cap.Core.AuthenticIdV1 (AuthenticId (..), signatoriesId)
 import Cap.Core.Checks
 import Cap.Core.Fetch
@@ -27,9 +26,6 @@ template Grouped
     group : Text
   where
     signatory owner
-
-instance HasCheckedFetch Grouped Text where
-  contractGroupId grouped = grouped.group
 
 template SignedTarget
   with
@@ -48,13 +44,6 @@ template Probe
   where
     signatory owner
 
-    nonconsuming choice Probe_FetchGroup : [ContractId Grouped]
-      with
-        group : Text
-        cids : [ContractId Grouped]
-      controller owner
-      do map fst <$> fetchGroup group [] [] cids
-
     nonconsuming choice Probe_FetchCheckedAny : ContractId SignedTarget
       with
         id : AuthenticId
@@ -62,29 +51,24 @@ template Probe
       controller owner
       do fst <$> fetchCheckedAny @SignedTarget id cid
 
-    nonconsuming choice Probe_ValidateIdNamesContract : ()
+    nonconsuming choice Probe_ValidateContractHasId : ()
       with
         id : AuthenticId
-        cid : Optional AnyContractId
       controller owner
-      do requireMet (validateIdNamesContract "the group's resolver" id cid self this)
+      do requireMet (validateContractHasId "the group's resolver" id this)
 
-    nonconsuming choice Probe_ValidOpen : ()
+    nonconsuming choice Probe_RequireOpen : ()
       with
-        opensAt : Time
+        opensAt : Optional Time
         closesAt : Optional Time
       controller owner
-      do
-        now <- getTime
-        requireMet (validateIsOpen "the window" opensAt closesAt now)
+      do requireOpen "the window" Window with opensAt; closesAt
 
-    nonconsuming choice Probe_ValidExpired : ()
+    nonconsuming choice Probe_RequireClosed : ()
       with
         expiresAt : Optional Time
       controller owner
-      do
-        now <- getTime
-        requireMet (validateIsExpired "the contract" expiresAt now)
+      do requireClosed "the contract" Window with opensAt = None; closesAt = expiresAt
 
 
 t0 : Time
@@ -111,35 +95,6 @@ setupProbe ns = do
   pure (owner, probe)
 
 
-fetchGroupReturnsTheGroup : Script ()
-fetchGroupReturnsTheGroup = do
-  (owner, probe) <- setupProbe "group-ok"
-  a <- submit owner $ createCmd Grouped with owner; group = groupOf owner "g"
-  b <- submit owner $ createCmd Grouped with owner; group = groupOf owner "g"
-  result <- submit owner $ exerciseCmd probe Probe_FetchGroup with group = groupOf owner "g"; cids = [a, b]
-  result === [a, b]
-
-fetchGroupReturnsNothingForAnEmptyList : Script ()
-fetchGroupReturnsNothingForAnEmptyList = do
-  (owner, probe) <- setupProbe "group-empty"
-  result <- submit owner $ exerciseCmd probe Probe_FetchGroup with group = groupOf owner "g"; cids = []
-  result === []
-
-fetchGroupRefusesADuplicate : Script ()
-fetchGroupRefusesADuplicate = do
-  (owner, probe) <- setupProbe "group-duplicate"
-  a <- submit owner $ createCmd Grouped with owner; group = groupOf owner "g"
-  submitMustFailContaining "the presented contracts are distinct" owner $
-    exerciseCmd probe Probe_FetchGroup with group = groupOf owner "g"; cids = [a, a]
-
-fetchGroupRefusesAnotherGroup : Script ()
-fetchGroupRefusesAnotherGroup = do
-  (owner, probe) <- setupProbe "group-other"
-  a <- submit owner $ createCmd Grouped with owner; group = groupOf owner "g"
-  b <- submit owner $ createCmd Grouped with owner; group = groupOf owner "h"
-  submitMustFailContaining "Contract group identifier mismatch" owner $
-    exerciseCmd probe Probe_FetchGroup with group = groupOf owner "g"; cids = [a, b]
-
 fetchCheckedAnyAcceptsTheIdTheContractCarries : Script ()
 fetchCheckedAnyAcceptsTheIdTheContractCarries = do
   (owner, probe) <- setupProbe "checked-ok"
@@ -165,53 +120,43 @@ fetchCheckedAnyRefusesAnotherSigner = do
     exerciseCmd probe Probe_FetchCheckedAny with
       id = signatoriesIdOf owner "signed"; cid = coerceContractId signed
 
-validateIdNamesContractAcceptsAnUnboundId : Script ()
-validateIdNamesContractAcceptsAnUnboundId = do
-  (owner, probe) <- setupProbe "names-unbound"
-  submit owner $ exerciseCmd probe Probe_ValidateIdNamesContract with
-    id = resolverId owner; cid = None
+validateContractHasIdAcceptsTheContractsId : Script ()
+validateContractHasIdAcceptsTheContractsId = do
+  (owner, probe) <- setupProbe "has-id"
+  submit owner $ exerciseCmd probe Probe_ValidateContractHasId with id = resolverId owner
 
-validateIdNamesContractAcceptsAnIdBoundToThisContract : Script ()
-validateIdNamesContractAcceptsAnIdBoundToThisContract = do
-  (owner, probe) <- setupProbe "names-bound"
-  submit owner $ exerciseCmd probe Probe_ValidateIdNamesContract with
-    id = resolverId owner; cid = Some (coerceContractId probe)
-
-validateIdNamesContractRefusesAnotherId : Script ()
-validateIdNamesContractRefusesAnotherId = do
-  (owner, probe) <- setupProbe "names-id"
-  other <- allocateParty "names-id-other"
+validateContractHasIdRefusesAnotherId : Script ()
+validateContractHasIdRefusesAnotherId = do
+  (owner, probe) <- setupProbe "has-id-other"
+  other <- allocateParty "has-id-other-party"
   submitMustFailContaining ("the group's resolver is AuthenticId {authorities = Set [" <> show other <> "]") owner $
-    exerciseCmd probe Probe_ValidateIdNamesContract with
-      id = resolverId other; cid = None
+    exerciseCmd probe Probe_ValidateContractHasId with id = resolverId other
 
-validateIdNamesContractRefusesAnotherContract : Script ()
-validateIdNamesContractRefusesAnotherContract = do
-  (owner, probe) <- setupProbe "names-contract"
-  otherProbe <- submit owner $ createCmd Probe with owner
-  submitMustFailContaining "the group's resolver is bound to another contract" owner $
-    exerciseCmd probe Probe_ValidateIdNamesContract with
-      id = resolverId owner; cid = Some (coerceContractId otherProbe)
-
-validOpenChecksTheWindow : Script ()
-validOpenChecksTheWindow = do
+-- requireOpen reads the ledger time: opensAt is in the window, closesAt is
+-- not, and a None bound does not limit it.
+requireOpenChecksTheLedgerTime : Script ()
+requireOpenChecksTheLedgerTime = do
   (owner, probe) <- setupProbe "window"
   setTime t0
-  submit owner $ exerciseCmd probe Probe_ValidOpen with opensAt = t0; closesAt = None
+  submit owner $ exerciseCmd probe Probe_RequireOpen with opensAt = Some t0; closesAt = None
+  submit owner $ exerciseCmd probe Probe_RequireOpen with opensAt = None; closesAt = Some (addRelTime t0 (days 1))
+  submit owner $ exerciseCmd probe Probe_RequireOpen with opensAt = None; closesAt = None
   submitMustFailContaining "the window opens at" owner $
-    exerciseCmd probe Probe_ValidOpen with opensAt = addRelTime t0 (days 1); closesAt = None
+    exerciseCmd probe Probe_RequireOpen with opensAt = Some (addRelTime t0 (days 1)); closesAt = None
   submitMustFailContaining "the window closed at" owner $
-    exerciseCmd probe Probe_ValidOpen with opensAt = addRelTime t0 (days (-1)); closesAt = Some t0
+    exerciseCmd probe Probe_RequireOpen with opensAt = Some (addRelTime t0 (days (-1))); closesAt = Some t0
 
-validExpiredChecksTheExpiry : Script ()
-validExpiredChecksTheExpiry = do
+-- requireClosed reads the ledger time: a contract expires at expiresAt, and
+-- never without one.
+requireClosedChecksTheLedgerTime : Script ()
+requireClosedChecksTheLedgerTime = do
   (owner, probe) <- setupProbe "expiry"
   setTime t0
-  submit owner $ exerciseCmd probe Probe_ValidExpired with expiresAt = Some t0
-  submitMustFailContaining "the contract expires at" owner $
-    exerciseCmd probe Probe_ValidExpired with expiresAt = Some (addRelTime t0 (days 1))
-  submitMustFailContaining "the contract has no expiry" owner $
-    exerciseCmd probe Probe_ValidExpired with expiresAt = None
+  submit owner $ exerciseCmd probe Probe_RequireClosed with expiresAt = Some t0
+  submitMustFailContaining "the contract closes at" owner $
+    exerciseCmd probe Probe_RequireClosed with expiresAt = Some (addRelTime t0 (days 1))
+  submitMustFailContaining "the contract never closes" owner $
+    exerciseCmd probe Probe_RequireClosed with expiresAt = None
 
 -- The id's authorities must sign; other signatories are allowed.
 validateSignedByIdAuthoritiesNeedsEveryAuthority : Script ()

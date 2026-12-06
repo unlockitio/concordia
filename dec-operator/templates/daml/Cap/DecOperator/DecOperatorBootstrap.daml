@@ -15,7 +15,7 @@ import qualified DA.Set as Set
 
 import Cap.Core.AuthenticIdV1 (AuthenticId)
 import Cap.Core.Checks (requireMet)
-import Cap.Core.Identity (HasActingParties (..), Identity, identitiesOfActingParty, validPartyActsFor)
+import Cap.Core.Identity (HasActingParties (..), Identity, identitiesOfActingParty, validPartyActingFor)
 
 import Cap.DecOperator.DecOperatorRulesV1
 
@@ -51,7 +51,7 @@ template DecOperatorBootstrap
         && all (\m -> m.status == Active) (Map.values members)
         && null (validMembers members)
         && null (validConfig config)
-        && all (\(identity, signer) -> null (validPartyActsFor this identity signer)) (Map.toList signers)
+        && all (\(identity, signer) -> null (validPartyActingFor this identity signer)) (Map.toList signers)
 
     choice DecOperatorBootstrap_Sign : ContractId DecOperatorBootstrap
       with
@@ -63,7 +63,7 @@ template DecOperatorBootstrap
       controller signer
       do
         requireMet
-          (validPartyActsFor this member signer
+          (validPartyActingFor this member signer
             <> [show member <> " has already signed" | Map.member member signers])
         create this with signers = Map.insert member signer signers
 
@@ -73,7 +73,7 @@ template DecOperatorBootstrap
         actor : Party
         -- ^ An acting party of a member.
       controller actor
-      do requireMet ["the party " <> show actor <> " acts for no member" | Set.null (identitiesOfActingParty this actor)]
+      do requireMet ["the party " <> show actor <> " acts for no member" | Set.null (identitiesOfActingParty (fmap (.actingParties) members) actor)]
 
     -- | Called by the app with the authority of the decentralized
     -- party, once every member has signed. Creates each member's
@@ -102,7 +102,7 @@ template DecOperatorBootstrap
 
 -- | The acting parties of the members.
 instance HasActingParties DecOperatorBootstrap where
-  actingPartiesOf bootstrap = fmap (.actingParties) bootstrap.members
+  actingPartiesFor bootstrap identity = optional Set.empty (.actingParties) (Map.lookup identity bootstrap.members)
 
 -- | What the members agreed on, to create the first rules contract from.
 data DecOperatorBootstrap_CompleteResult = DecOperatorBootstrap_CompleteResult

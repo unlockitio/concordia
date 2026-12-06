@@ -33,12 +33,11 @@ import qualified DA.Map as Map
 import qualified DA.Set as Set
 import DA.Time (seconds)
 
-import Cap.Core.AuthenticId (validateSignedByIdAuthorities)
 import Cap.Core.AuthenticIdV1 (AuthenticId)
 import Cap.Core.Checks (Check, requireMet)
-import Cap.Core.Fetch (HasCheckedFetch (..), fetchChecked)
+import Cap.Core.Fetch (HasCheckedFetch (..), fetchChecked, validateSignedByIdAuthorities)
 import Cap.Core.FractionV1 (Fraction (..), validateIsInUnitInterval)
-import Cap.Core.Identity (HasActingParties (..), Identity, identitiesOfActingParty, validPartyActsFor)
+import Cap.Core.Identity (HasActingParties (..), Identity, identitiesOfActingParty, validPartyActingFor)
 
 import Cap.DecOperator.DecOperatorRulesV1
 
@@ -51,7 +50,7 @@ instance HasCheckedFetch DecOperatorRules AuthenticId where
 
 -- | The acting parties of the Admitted and Active members.
 instance HasActingParties DecOperatorRulesView where
-  actingPartiesOf rules = fmap (.actingParties) rules.members
+  actingPartiesFor rules identity = optional Set.empty (.actingParties) (Map.lookup identity rules.members)
 
 -- | Fetches the rules contract and returns its view. Fails unless the view
 -- has this `decOperatorRulesId` and the id's authorities sign the contract.
@@ -88,7 +87,7 @@ validateIsAdmittedMember rules identity = case Map.lookup identity rules.members
 -- | Validates that the party is an acting party of the member, in any status.
 validateIsPartyOfMember : DecOperatorRulesView -> Identity -> Check Party
 validateIsPartyOfMember rules identity party = case validateIsMember rules identity of
-  [] -> validPartyActsFor rules identity party
+  [] -> validPartyActingFor rules identity party
   unmet -> unmet
 
 -- | Validates that the party is an acting party of the member, and that the
@@ -106,7 +105,7 @@ validateIsPartyOfAnyActiveMember rules party
   | any isActive (Set.toList identities) = []
   | otherwise = ["the party " <> show party <> " acts for no Active member"]
   where
-    identities = identitiesOfActingParty rules party
+    identities = identitiesOfActingParty (fmap (.actingParties) rules.members) party
     isActive identity = optional False (\member -> member.status == Active) (Map.lookup identity rules.members)
 
 -- | Validates that the member has the status.

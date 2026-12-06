@@ -70,8 +70,9 @@ does not know at compile time. Everything else is stored types and helpers.
 
 - **`cap-core`** — what both domains share. It defines no interfaces.
   - **authentic-id**: `AuthenticId` and `signatoriesId`
-    (`cap-core-authentic-id-v1`), and the module `AuthenticId`
-    (`validateSignedByIdAuthorities`).
+    (`cap-core-authentic-id-v1`). The checks on ids,
+    `validateSignedByIdAuthorities` and `validateContractHasId`, are in the
+    module `Fetch` of `cap-core-utils`.
   - **identity**: the module `Identity` in `cap-core-utils`. An identity is a
     `Text`, and a mapping lists the parties that act for it
     ([0036](docs/decisions/core.md#0036-an-identity-is-a-text-with-explicit-acting-parties)).
@@ -97,11 +98,12 @@ does not know at compile time. Everything else is stored types and helpers.
     the `VotingRights` interface.
   - **`cap-governance-utils`**: every helper, in one module per kind of app
     code, and one for reading voting rights. `Cap.Governance.Utils` re-exports
-    all five:
-    - `Request`: the vote record template and the choice that creates it
+    all six:
+    - `VoteRecord`: the vote record template and the choice that creates it
       (`HasActionId`, `IsVoteRecord`, `HasVoteActions`, taking snapshots);
-    - `Mechanism`: a mechanism author, and the cast choice (codecs, vote
-      checks, `VoteMechanism`, thresholds, `validCast`);
+    - `Mechanism`: a mechanism author (codecs, vote checks, `VoteMechanism`,
+      thresholds);
+    - `Cast`: the cast choice (`fetchVoteRecordForCast`, `validCast`);
     - `Close`: the closing choice (`fetchVoteRecords`, the `expectSame*`
       checks, `decodeVotes`, `finalVotes`, `expectFinalOutcome`);
     - `VotingRights`: a closing that reads the weights from voting rights

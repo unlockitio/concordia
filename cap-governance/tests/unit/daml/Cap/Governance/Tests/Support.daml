@@ -8,11 +8,14 @@ module Cap.Governance.Tests.Support
   , Dummy (..)
   , dummyCids
   , idIn
+  , submitMustFailContaining
   ) where
 
+import DA.Action (unless)
 import DA.Map (Map)
 import qualified DA.Map as Map
 import qualified DA.Set as Set
+import qualified DA.Text as Text
 import Daml.Script hiding (AnyContractId)
 
 import Splice.Api.Token.MetadataV1 (AnyContractId, AnyValue)
@@ -20,7 +23,6 @@ import Splice.Api.Token.MetadataV1 (AnyContractId, AnyValue)
 import Cap.Core.AuthenticIdV1 (AuthenticId (..))
 import Cap.Core.Fetch (HasCheckedFetch (..))
 import Cap.Governance.VoteV1 (DecisionInfo, DecisionSchedule (..), Vote)
-import Cap.Core.Identity (HasIdentities (..))
 import Cap.Governance.Utils (HasActionId (..), showActionId, HasVoteActions (..), IsVoteRecord (..))
 import Cap.Governance.ExecutionV1 (ActionId, ExecutionTiming (..))
 
@@ -33,9 +35,6 @@ data TestVoteRecord = TestVoteRecord with
 
 instance HasCheckedFetch TestVoteRecord DecisionInfo where
   contractGroupId _ = error "a TestVoteRecord belongs to no decision"
-
-instance HasIdentities TestVoteRecord where
-  identitiesOf record = Set.fromList (Map.keys record.votes)
 
 instance IsVoteRecord TestVoteRecord where
   votesOf record = record.votes
@@ -63,9 +62,6 @@ data ActionRecord = ActionRecord with
 instance HasCheckedFetch ActionRecord DecisionInfo where
   contractGroupId _ = error "an ActionRecord belongs to no decision"
 
-instance HasIdentities ActionRecord where
-  identitiesOf _ = Set.empty
-
 instance IsVoteRecord ActionRecord where
   votesOf _ = Map.empty
   scheduleOf _ = DecisionSchedule with voteBefore = None; quorumBefore = None; effectiveAt = None
@@ -92,3 +88,16 @@ dummyCids owner n = forA [1 .. n] $ \tag ->
 -- | A target id under one party.
 idIn : Party -> Text -> AuthenticId
 idIn party name = AuthenticId with authorities = Set.fromList [party]; name
+
+-- | Submits the commands and fails unless they fail with a message that
+-- contains `expected`.
+submitMustFailContaining : Show a => Text -> Party -> Commands a -> Script ()
+submitMustFailContaining expected actor cmds = do
+  result <- trySubmit (actAs actor) cmds
+  case result of
+    Left err -> requireContains (show err)
+    Right value -> fail ("the command succeeded with " <> show value)
+  where
+    requireContains actual =
+      unless (expected `Text.isInfixOf` actual) $
+        fail ("expected a failure containing " <> expected <> ", got " <> actual)

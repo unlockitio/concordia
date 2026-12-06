@@ -7,10 +7,11 @@ module Cap.DecOperator.MemberState where
 
 import qualified DA.Map as Map
 import DA.Set (Set)
+import qualified DA.Set as Set
 
 import Cap.Core.AuthenticIdV1 (AuthenticId)
 import Cap.Core.Checks (Check, requireMet, validateAreDistinct)
-import Cap.Core.Identity (HasActingParties (..), Identity, validPartyActsFor)
+import Cap.Core.Identity (HasActingParties (..), Identity, validPartyActingFor)
 
 import Cap.DecOperator.DecOperatorRulesV1
 
@@ -54,7 +55,7 @@ template MemberState
         newBeneficiaries : [(Party, Decimal)]
       controller actor
       do
-        requireMet (validPartyActsFor this member actor <> validBeneficiaries newBeneficiaries)
+        requireMet (validPartyActingFor this member actor <> validBeneficiaries newBeneficiaries)
         create this with beneficiaries = Some newBeneficiaries
 
     -- | Removes the contract of a former member, or of an earlier admission
@@ -77,7 +78,9 @@ template MemberState
 -- | The member's acting parties at admission. No action changes them during
 -- an admission, so they match the rules contract.
 instance HasActingParties MemberState where
-  actingPartiesOf state = Map.singleton state.member state.actingParties
+  actingPartiesFor state identity
+    | identity == state.member = state.actingParties
+    | otherwise = Set.empty
 
 -- | Whether the contract belongs to the member's current admission: the rules
 -- contract has the member, admitted at the contract's `admittedAt`.

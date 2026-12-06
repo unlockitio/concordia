@@ -13,7 +13,7 @@ import qualified DA.Set as Set
 import Splice.Api.Token.MetadataV1 (emptyMetadata)
 
 import Cap.Core.Fetch (HasCheckedFetch (..))
-import Cap.Core.Identity (HasIdentities (..), Identity)
+import Cap.Core.Identity (Identity)
 import Cap.Governance.ExecutionV1 (ActionId, ExecutionTiming (..))
 import Cap.Governance.Utils (HasVoteActions (..), IsVoteRecord (..), validateAreDistinctActionIds)
 import Cap.Governance.VoteV1 (CastVote (..), DecisionInfo (..), DecisionSchedule, Reason, VoteRecord, VoteRecordView (..))
@@ -53,9 +53,6 @@ template NamingVoteRecord
 
 instance HasCheckedFetch NamingVoteRecord DecisionInfo where
   contractGroupId record = record.decision
-
-instance HasIdentities NamingVoteRecord where
-  identitiesOf record = Set.fromList (Map.keys record.votes)
 
 -- | Every record executes its action in the transaction that closes the
 -- decision, and snapshots no target. The close archives it with the

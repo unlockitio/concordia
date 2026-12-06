@@ -265,7 +265,7 @@ votes for is the action that executes:
    (`validateAreDistinctActionIds`), so a vote for one action is not a vote for
    another.
 4. **Closing executes the stored action.** The closing choice executes the
-   action that the record stores with the winning id (`expectActionWithId`),
-   or its single action (`expectSingleAction`). The closer passes no action
+   action that the record stores with the winning id, or its single action
+   (`expectSingleAction`). The closer passes no action
    ([0005](../decisions/governance.md#0005-closing-a-decision-executes-only-an-action-that-its-vote-records-store)). The action checks the
    targets against their snapshots.

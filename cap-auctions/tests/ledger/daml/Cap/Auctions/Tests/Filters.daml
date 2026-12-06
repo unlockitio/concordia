@@ -31,7 +31,7 @@ test_ignoreConflictingBids_duplicateBid = do
   env <- setupTest "duplicate-bid"
   bidCid <- submit env.alice $ createCmd env.unfundedBid with
     quotes = []
-  submitMustFail'' (expectUnmetRequirement "the presented contracts are distinct") (actAs env.authority) $
+  submitMustFail'' (expectUnmetRequirement "the presented bids are distinct") (actAs env.authority) $
     exerciseCmd env.probe Probe_FetchAndIgnoreConflictingBids with
       auctionInfo = env.auctionInfo
       principalFundings = Map.empty
@@ -61,6 +61,37 @@ test_ignoreConflictingBids_otherAuctionAborts = do
       auctionInfo = env.auctionInfo
       principalFundings = Map.empty
       bidCids = [validCid, otherCid]
+
+-- An auction bound to this resolver contract is accepted.
+test_fetchBids_auctionBoundToThisResolver : Script ()
+test_fetchBids_auctionBoundToThisResolver = do
+  env <- setupTest "bound-resolver"
+  result <- submit env.authority $ exerciseCmd env.probe Probe_FetchAndIgnoreConflictingBids with
+    auctionInfo = env.auctionInfo with resolverCid = Some (coerceContractId env.probe)
+    principalFundings = Map.empty
+    bidCids = []
+  result === ([], [])
+
+-- An auction bound to another resolver contract aborts the closing.
+test_fetchBids_auctionBoundToAnotherResolver : Script ()
+test_fetchBids_auctionBoundToAnotherResolver = do
+  env <- setupTest "other-resolver-cid"
+  otherProbe <- submit env.authority $ createCmd Probe with owners = [env.authority]
+  submitMustFail'' (expectMessageContains "the auction's resolver is bound to another contract") (actAs env.authority) $
+    exerciseCmd env.probe Probe_FetchAndIgnoreConflictingBids with
+      auctionInfo = env.auctionInfo with resolverCid = Some (coerceContractId otherProbe)
+      principalFundings = Map.empty
+      bidCids = []
+
+-- An auction that names another resolver id aborts the closing.
+test_fetchBids_auctionOfAnotherResolver : Script ()
+test_fetchBids_auctionOfAnotherResolver = do
+  env <- setupTest "other-resolver-id"
+  submitMustFail'' (expectMessageContains "the auction's resolver is AuthenticId") (actAs env.authority) $
+    exerciseCmd env.probe Probe_FetchAndIgnoreConflictingBids with
+      auctionInfo = env.auctionInfo with resolverId = env.auctionInfo.resolverId with name = "other"
+      principalFundings = Map.empty
+      bidCids = []
 
 -- Kept bids stay in the order they were presented, and an ignored bid carries the first unmet condition of the first check it fails.
 test_ignoreConflictingBids_keepsOrderAndFirstReason : Script ()

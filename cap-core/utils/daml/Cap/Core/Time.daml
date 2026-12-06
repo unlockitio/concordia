@@ -1,54 +1,136 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- | Checks on the current time: whether a window is open or closed, and
--- deadlines. Each check takes the current time as the value it checks, and
--- `what` names the window or the deadline in the message.
+-- | Time windows and the checks on them.
+--
+-- A Window is the half-open interval [opensAt, closesAt). A bound that is
+-- None does not limit the window on that side. Every time condition in the
+-- library is one window:
+--
+-- * a deadline, such as voteBefore: Window None (Some deadline);
+-- * an earliest time, such as effectiveAt: Window (Some earliest) None;
+-- * an expiry: the window Window None expiresAt is closed. Without an expiry,
+--   it never closes.
+--
+-- A WindowPhase says where a time is relative to a window. phaseAt computes it
+-- from a known time. currentPhase computes it from the ledger time with
+-- isLedgerTimeLT, as assertWithinDeadline in DA.Assert does, and not with
+-- getTime, so a transaction does not have to be submitted within the
+-- tolerance of getTime after its preparation. Checks take the phase.
 module Cap.Core.Time
-  ( isOpen
+  ( -- * Windows
+    Window (..)
+  , validWindow
+
+    -- * Phases
+  , WindowPhase (..)
+  , phaseAt
+  , currentPhase
+  , isOpen
+  , isClosed
+
+    -- * Checks
   , validateIsOpen
   , validateIsClosed
-  , validateIsBefore
-  , validateIsExpired
+  , requireOpen
+  , requireClosed
   ) where
 
-import Cap.Core.Checks (Check)
+import DA.Time (isLedgerTimeLT)
+
+import Cap.Core.Checks (Check, Unmet, requireMet)
 
 
--- | Whether now is in the window: from opensAt, and before closesAt if any.
-isOpen : Time -> Time -> Optional Time -> Bool
-isOpen now opensAt closesAt = now >= opensAt && optional True (now <) closesAt
+------------------  WINDOWS  ------------------
 
--- | Validates that now is in the window: from opensAt, and before closesAt
--- if any.
-validateIsOpen : Text -> Time -> Optional Time -> Check Time
-validateIsOpen what opensAt closesAt now =
-  [ what <> " opens at " <> show opensAt <> ", after " <> show now
-  | now < opensAt
-  ]
-    <> [ what <> " closed at " <> show closesAt' <> ", at or before " <> show now
-       | Some closesAt' <- [closesAt], now >= closesAt'
-       ]
+-- | The half-open interval [opensAt, closesAt).
+data Window = Window
+  with
+    opensAt : Optional Time
+    -- ^ The first time in the window. None: the window has always been open.
+    closesAt : Optional Time
+    -- ^ The first time after the window. None: the window never closes.
+  deriving (Eq, Show)
 
--- | Validates that the window has closed: now is at or after closesAt.
-validateIsClosed : Text -> Time -> Check Time
-validateIsClosed what closesAt now =
-  [ what <> " closes at " <> show closesAt <> ", after " <> show now
-  | now < closesAt
-  ]
-
--- | Validates that now is before the deadline.
-validateIsBefore : Text -> Time -> Check Time
-validateIsBefore what deadline now =
-  [ what <> " passed at " <> show deadline <> ", at or before " <> show now
-  | now >= deadline
+-- | Validates that the window is not empty: it closes after it opens.
+validWindow : Text -> Window -> Unmet
+validWindow what window =
+  [ what <> " closes at " <> show closesAt <> ", at or before it opens at " <> show opensAt
+  | Some opensAt <- [window.opensAt]
+  , Some closesAt <- [window.closesAt]
+  , closesAt <= opensAt
   ]
 
--- | Validates that the contract has expired: now is at or after expiresAt.
--- A contract without an expiry never expires.
-validateIsExpired : Text -> Optional Time -> Check Time
-validateIsExpired what expiresAt now = case expiresAt of
-  None -> [what <> " has no expiry"]
-  Some expiresAt' ->
-    [ what <> " expires at " <> show expiresAt' <> ", after " <> show now
-    | now < expiresAt'
-    ]
+
+------------------  PHASES  ------------------
+
+-- | Where a time is relative to a window. Each constructor holds the bound
+-- that decides it, for the messages of the checks.
+data WindowPhase
+  = WP_NotOpen Time
+  -- ^ Before the window: the time is before opensAt.
+  | WP_Open (Optional Time)
+  -- ^ In the window, with its closesAt.
+  | WP_Closed Time
+  -- ^ After the window: the time is at or after closesAt.
+  deriving (Eq, Show)
+
+-- | The phase of the window at a time.
+phaseAt : Time -> Window -> WindowPhase
+phaseAt now window = case (window.opensAt, window.closesAt) of
+  (Some opensAt, _) | now < opensAt -> WP_NotOpen opensAt
+  (_, Some closesAt) | now >= closesAt -> WP_Closed closesAt
+  _ -> WP_Open window.closesAt
+
+-- | The phase of the window at the ledger time of the transaction. It
+-- compares the ledger time with at most two bounds, with isLedgerTimeLT,
+-- and does not call getTime.
+currentPhase : Window -> Update WindowPhase
+currentPhase window = case window.opensAt of
+  Some opensAt -> do
+    notOpen <- isLedgerTimeLT opensAt
+    if notOpen then pure (WP_NotOpen opensAt) else afterOpening
+  None -> afterOpening
+  where
+    afterOpening = case window.closesAt of
+      None -> pure (WP_Open None)
+      Some closesAt -> do
+        open <- isLedgerTimeLT closesAt
+        pure (if open then WP_Open (Some closesAt) else WP_Closed closesAt)
+
+-- | Whether the phase is in the window.
+isOpen : WindowPhase -> Bool
+isOpen (WP_Open _) = True
+isOpen _ = False
+
+-- | Whether the phase is after the window.
+isClosed : WindowPhase -> Bool
+isClosed (WP_Closed _) = True
+isClosed _ = False
+
+
+------------------  CHECKS  ------------------
+-- `what` names the window in the message.
+
+-- | Validates that the phase is in the window.
+validateIsOpen : Text -> Check WindowPhase
+validateIsOpen what phase = case phase of
+  WP_NotOpen opensAt -> [what <> " opens at " <> show opensAt]
+  WP_Open _ -> []
+  WP_Closed closesAt -> [what <> " closed at " <> show closesAt]
+
+-- | Validates that the phase is after the window. A window without closesAt
+-- never closes, so a contract without an expiry never expires.
+validateIsClosed : Text -> Check WindowPhase
+validateIsClosed what phase = case phase of
+  WP_NotOpen opensAt -> [what <> " opens at " <> show opensAt <> " and has not closed"]
+  WP_Open None -> [what <> " never closes"]
+  WP_Open (Some closesAt) -> [what <> " closes at " <> show closesAt]
+  WP_Closed _ -> []
+
+-- | Aborts unless the ledger time is in the window.
+requireOpen : Text -> Window -> Update ()
+requireOpen what window = currentPhase window >>= requireMet . validateIsOpen what
+
+-- | Aborts unless the ledger time is after the window.
+requireClosed : Text -> Window -> Update ()
+requireClosed what window = currentPhase window >>= requireMet . validateIsClosed what

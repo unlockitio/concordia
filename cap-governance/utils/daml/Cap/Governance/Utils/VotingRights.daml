@@ -9,7 +9,7 @@
 -- fetchSummedWeights, fetchWeightsPerId or fetchWeightsOfContract, then
 -- passes the weights to expectFinalOutcome
 -- (Cap.Governance.Utils.Close). The instances on the VotingRights interface
--- give weightsOf and actingPartiesOf for a contract fetched through the
+-- give weightsOf and actingPartiesFor for a contract fetched through the
 -- interface.
 module Cap.Governance.Utils.VotingRights
   ( -- * Weights
@@ -39,7 +39,7 @@ instance HasWeights VotingRights where
   weightsOf rights = (view rights).weights
 
 instance HasActingParties VotingRights where
-  actingPartiesOf rights = (view rights).actingParties
+  actingPartiesFor rights = actingPartiesFor (view rights).actingParties
 
 
 ------------------  WEIGHTS  ------------------
@@ -50,10 +50,6 @@ instance HasActingParties VotingRights where
 class HasWeights t where
   weightsOf : t -> Map Text Decimal
 
-
-------------------  CHECKING WEIGHTS  ------------------
--- A resolver MUST NOT ignore failing weights; the fetches abort on any unmet
--- check.
 
 -- | Validates that the weights are exactly the ones under rightIds, every id
 -- is presented, and that no weight is negative.
@@ -72,9 +68,6 @@ validWeights rightIds weights =
        , (identity, weight) <- Map.toList identities
        , weight < 0.0
        ]
-
-
-------------------  FETCHING WEIGHTS  ------------------
 
 -- | Fetches and checks the contracts against rightIds. Returns the weights
 -- per id, unsummed.

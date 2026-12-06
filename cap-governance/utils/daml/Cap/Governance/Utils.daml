@@ -3,11 +3,13 @@
 -- | Every helper of cap-governance-utils, by the kind of app code that uses
 -- it:
 --
--- * Cap.Governance.Utils.Request: requesting a vote, with the governance app's
---   vote record template and the choice that creates it.
--- * Cap.Governance.Utils.Mechanism: a mechanism author, and the cast choice.
--- * Cap.Governance.Utils.Close: the governance app's closing choice, and the
---   cast choice.
+-- * Cap.Governance.Utils.VoteRecord: the governance app's vote record
+--   template and the choice that creates its records.
+-- * Cap.Governance.Utils.Mechanism: a mechanism author.
+-- * Cap.Governance.Utils.Schedule: the windows of a decision's schedule, for
+--   the cast and closing choices and a mechanism author.
+-- * Cap.Governance.Utils.Cast: the governance app's cast choice.
+-- * Cap.Governance.Utils.Close: the governance app's closing choice.
 -- * Cap.Governance.Utils.VotingRights: a closing choice that reads the
 --   weights from voting rights contracts, and a cast choice that checks the
 --   acting parties on one.
@@ -15,18 +17,22 @@
 --   target owner's ExternalAction and target templates, the app's native
 --   actions, and the resolver app's Executable templates.
 --
--- Import this module, or one of the five. Each vote mechanism is a module
+-- Import this module, or one of the seven. Each vote mechanism is a module
 -- under Cap.Governance.Mechanisms.
 module Cap.Governance.Utils
-  ( module Cap.Governance.Utils.Request
+  ( module Cap.Governance.Utils.VoteRecord
   , module Cap.Governance.Utils.Mechanism
+  , module Cap.Governance.Utils.Schedule
+  , module Cap.Governance.Utils.Cast
   , module Cap.Governance.Utils.Close
   , module Cap.Governance.Utils.Execute
   , module Cap.Governance.Utils.VotingRights
   ) where
 
+import Cap.Governance.Utils.Cast
 import Cap.Governance.Utils.Close
 import Cap.Governance.Utils.Execute
 import Cap.Governance.Utils.Mechanism
-import Cap.Governance.Utils.Request
+import Cap.Governance.Utils.Schedule
+import Cap.Governance.Utils.VoteRecord
 import Cap.Governance.Utils.VotingRights

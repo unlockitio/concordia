@@ -23,7 +23,9 @@ import qualified DA.Map as Map
 import DA.Map (Map)
 
 import Cap.Core.FractionV1 (Fraction)
-import Cap.Governance.VoteV1 (DecisionOutcome (..), DecisionSchedule (..), Vote (..), quorumDeadline)
+import Cap.Core.Time (isClosed, phaseAt)
+import Cap.Governance.VoteV1 (DecisionOutcome (..), DecisionSchedule (..), Vote (..))
+import Cap.Governance.Utils.Schedule (quorumWindow)
 import Cap.Governance.Utils.Mechanism (DecisionState (..), VoteMechanism (..), boolVoteCodec, byzantineQuorum, votersForShare)
 
 
@@ -81,4 +83,4 @@ evaluateSplice threshold now schedule votes =
     required = threshold (Map.size votes)
     approvals = length [() | (_, Voted True) <- Map.values votes]
     rejections = length [() | (_, Voted False) <- Map.values votes]
-    quorumPassed = optional False (now >=) (quorumDeadline schedule)
+    quorumPassed = isClosed (phaseAt now (quorumWindow schedule))

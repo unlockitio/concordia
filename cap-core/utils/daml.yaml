@@ -15,3 +15,4 @@ data-dependencies:
 - ../authentic-id/types/.daml/dist/cap-core-authentic-id-v1-0.1.0.dar
 build-options:
   - --target=2.3
+  - --explicit-serializable=yes

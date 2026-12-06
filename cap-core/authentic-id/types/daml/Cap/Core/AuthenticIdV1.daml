@@ -20,8 +20,6 @@ data AuthenticId = AuthenticId
   deriving (Eq, Show, Ord)
 
 -- | The id of a contract built from its signatories, for use in a
--- HasCheckedFetch instance so that fetchChecked also checks who signed it.
--- It is frozen with the type: two versions that derived the id differently
--- would compute different ids for the same contract.
+-- HasCheckedFetch instance so that fetchChecked also checks who signed it.å
 signatoriesId : HasSignatory t => Text -> t -> AuthenticId
 signatoriesId name contract = AuthenticId with authorities = Set.fromList (signatory contract); name

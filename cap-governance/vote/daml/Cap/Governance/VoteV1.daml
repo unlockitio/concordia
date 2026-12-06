@@ -34,7 +34,8 @@ data DecisionInfo = DecisionInfo
     -- ^ With trackingCid None, the resolver keeps it unique among its
     -- decisions. With trackingCid Some, it MAY be empty.
     trackingCid : Optional AnyContractId
-    -- ^ Use as decision identifier or resolver identifier
+    -- ^ The contract id of the decision's first vote record. It makes the
+    -- decision unique. It does not name the resolver.
   deriving (Eq, Show)
 
 
@@ -234,6 +235,6 @@ interface VoteRecord where
 
 
 -- | HasCheckedFetch requires Show, and an interface has no derived instance.
--- fetchVoteRecords and fetchGroup print the record when a check fails.
+-- fetchVoteRecords prints the record when a check fails.
 instance Show VoteRecord where
   show record = "VoteRecord " <> show (view record)

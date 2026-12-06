@@ -50,7 +50,7 @@ validActorsIgnoresEmptyGroups = do
 newtype ActingParties = ActingParties (Map Text (Set.Set Party))
 
 instance HasActingParties ActingParties where
-  actingPartiesOf (ActingParties m) = m
+  actingPartiesFor (ActingParties m) = actingPartiesFor m
 
 -- | Only the mapping decides who acts: an identity named after a party has no
 -- acting party unless the mapping lists one.
@@ -67,8 +67,8 @@ actingPartiesForReadsOnlyTheMapping = do
   actingPartiesFor mapping (partyToText carol) === Set.fromList [bob, carol]
   actingPartiesFor mapping (partyToText alice) === Set.empty
 
-validPartyActsForNeedsThePartyInTheMapping : Script ()
-validPartyActsForNeedsThePartyInTheMapping = do
+validPartyActingForNeedsThePartyInTheMapping : Script ()
+validPartyActingForNeedsThePartyInTheMapping = do
   alice <- allocateParty "unit-acts-for-alice"
   bob <- allocateParty "unit-acts-for-bob"
   carol <- allocateParty "unit-acts-for-carol"
@@ -76,11 +76,11 @@ validPartyActsForNeedsThePartyInTheMapping = do
         [ ("org-a", Set.singleton alice)
         , (partyToText carol, Set.singleton bob) ])
       unmet party identity = ["the party " <> show party <> " does not act for the identity " <> show identity]
-  validPartyActsFor mapping "org-a" alice === []
-  validPartyActsFor mapping (partyToText carol) bob === []
-  validPartyActsFor mapping "org-a" bob === unmet bob "org-a"
-  validPartyActsFor mapping (partyToText carol) carol === unmet carol (partyToText carol)
-  validPartyActsFor mapping (partyToText alice) alice === unmet alice (partyToText alice)
+  validPartyActingFor mapping "org-a" alice === []
+  validPartyActingFor mapping (partyToText carol) bob === []
+  validPartyActingFor mapping "org-a" bob === unmet bob "org-a"
+  validPartyActingFor mapping (partyToText carol) carol === unmet carol (partyToText carol)
+  validPartyActingFor mapping (partyToText alice) alice === unmet alice (partyToText alice)
 
 validateActorsForRightsLooksUpTheRight : Script ()
 validateActorsForRightsLooksUpTheRight = do
@@ -91,13 +91,43 @@ validateActorsForRightsLooksUpTheRight = do
   validateActorsForRights actions "execute" [bob] === ["the actors " <> show [bob] <> " are not entitled to \"execute\""]
   validateActorsForRights actions "cancel" [alice] === ["the actors " <> show [alice] <> " are not entitled to \"cancel\""]
 
-isOpenHasAnInclusiveFloorAndAnExclusiveCeiling : Script ()
-isOpenHasAnInclusiveFloorAndAnExclusiveCeiling = do
+phaseAtHasAnInclusiveFloorAndAnExclusiveCeiling : Script ()
+phaseAtHasAnInclusiveFloorAndAnExclusiveCeiling = do
   let t1 = addRelTime t0 (days 1)
-  isOpen t0 t0 (Some t1) === True
-  isOpen t1 t0 (Some t1) === False
-  isOpen (addRelTime t0 (hours (-1))) t0 None === False
-  isOpen t1 t0 None === True
+      window = Window with opensAt = Some t0; closesAt = Some t1
+  phaseAt t0 window === WP_Open (Some t1)
+  phaseAt t1 window === WP_Closed t1
+  phaseAt (addRelTime t0 (hours (-1))) window === WP_NotOpen t0
+  phaseAt t1 (window with closesAt = None) === WP_Open None
+  phaseAt t0 (Window with opensAt = None; closesAt = None) === WP_Open None
+
+-- A deadline is a window without opensAt, an earliest time one without
+-- closesAt, and an expiry is the deadline window closed.
+windowChecksCoverDeadlinesAndExpiries : Script ()
+windowChecksCoverDeadlinesAndExpiries = do
+  let t1 = addRelTime t0 (days 1)
+      deadline = Window with opensAt = None; closesAt = Some t1
+      earliest = Window with opensAt = Some t1; closesAt = None
+  validateIsOpen "voting" (phaseAt t0 deadline) === []
+  validateIsOpen "voting" (phaseAt t1 deadline) === ["voting closed at " <> show t1]
+  validateIsOpen "acceptance" (phaseAt t0 earliest) === ["acceptance opens at " <> show t1]
+  validateIsOpen "acceptance" (phaseAt t1 earliest) === []
+  validateIsClosed "the bid" (phaseAt t1 deadline) === []
+  validateIsClosed "the bid" (phaseAt t0 deadline) === ["the bid closes at " <> show t1]
+  validateIsClosed "the bid" (phaseAt t0 (deadline with closesAt = None)) === ["the bid never closes"]
+  validateIsClosed "the bid" (phaseAt t0 earliest) === ["the bid opens at " <> show t1 <> " and has not closed"]
+  isOpen (phaseAt t0 deadline) === True
+  isClosed (phaseAt t1 deadline) === True
+
+validWindowRefusesAnEmptyWindow : Script ()
+validWindowRefusesAnEmptyWindow = do
+  let t1 = addRelTime t0 (days 1)
+  validWindow "w" (Window with opensAt = Some t0; closesAt = Some t1) === []
+  validWindow "w" (Window with opensAt = Some t0; closesAt = None) === []
+  validWindow "w" (Window with opensAt = Some t1; closesAt = Some t0)
+    === ["w closes at " <> show t0 <> ", at or before it opens at " <> show t1]
+  validWindow "w" (Window with opensAt = Some t0; closesAt = Some t0)
+    === ["w closes at " <> show t0 <> ", at or before it opens at " <> show t0]
 
 singleNeedsExactlyOneElement : Script ()
 singleNeedsExactlyOneElement = do

@@ -2,8 +2,9 @@
 
 -- | NamingRules: the rules contract of the registrars. It implements
 -- DecOperatorRules and Voting, and requests decisions. The decentralized
--- party signs it, so its choices run with that party's authority once they
--- check that the actor acts for an Active member.
+-- party signs it, so its choices run with that party's authority. The
+-- request and the cast check that the actor acts for an Active member. Any
+-- party closes a decision (decision 0011).
 module Cap.Examples.NameRegistry.Rules where
 
 import DA.Map (Map)
@@ -16,14 +17,12 @@ import Cap.Core.AuthenticIdV1 (AuthenticId (..))
 import Cap.Core.Checks (requireMet)
 import Cap.Core.Fetch (HasCheckedFetch (..))
 import Cap.Core.Identity (Identity)
-import Cap.Governance.ExecutionV1 (ExecutionTiming (..))
 import Cap.Governance.Mechanisms.Splice (spliceMechanism, spliceMechanismName)
 import Cap.Governance.Utils
   ( consumeVoteRecords
   , expectFinalOutcome
   , expectSingleAction
   , expectSameSchedule
-  , expectSameExecutionTiming
   , fetchVoteRecordForCast
   , fetchVoteRecords
   , validCast
@@ -39,7 +38,6 @@ import Cap.DecOperator.Rules
   ( activeMemberVotingWeights
   , rulesObservers
   , validateIsPartyOfActiveMember
-  , validateIsPartyOfAnyActiveMember
   )
 
 import Cap.Examples.NameRegistry.Actions (GovernanceAction, executeGovernanceAction, validGovernanceAction)
@@ -154,15 +152,11 @@ castVote rules arg = do
   now <- getTime
   let rulesView = rulesViewOf rules
       recordCid = fromInterfaceContractId @NamingVoteRecord arg.voteRecordCid
-  record <- fetchVoteRecordForCast rules [] recordCid
+  record <- fetchVoteRecordForCast rules recordCid
   requireMet
     (validateIsPartyOfActiveMember rulesView arg.identity arg.actor
       <> validCast (spliceMechanism rules.config.thresholds.vote) arg.vote
       <> optional [] (validateReasonWithinLength rules.config.maxTextLength) arg.reason
-      <> [ "votes on this decision closed at " <> show voteBefore
-         | Some voteBefore <- [record.schedule.voteBefore]
-         , now >= voteBefore
-         ]
       <> [ show arg.identity <> " voted at " <> show previous.castAt <> ", within the cast cooldown"
          | Some previous <- [Map.lookup arg.identity record.votes]
          , now < addRelTime previous.castAt rules.config.voting.castCooldown
@@ -181,7 +175,7 @@ castVote rules arg = do
 
 ------------------  CLOSE  ------------------
 
--- | Closes a decision. An acting party of an Active member closes it. The
+-- | Closes a decision. Any party that can see this contract closes it. The
 -- mechanism evaluates the votes of the Active members of this rules
 -- contract, each with weight 1, against its vote threshold. The close fails
 -- while the decision is pending. It archives the record and, when the
@@ -191,18 +185,10 @@ closeDecision : NamingRules -> ContractId Voting -> Voting_Close -> Update Votin
 closeDecision rules self arg = do
   now <- getTime
   let rulesView = rulesViewOf rules
-  requireMet
-    ([ "none of the actors " <> show arg.actors <> " acts for an Active member"
-     | not (any (null . validateIsPartyOfAnyActiveMember rulesView) arg.actors)
-     ]
-      <> [ "the mechanism " <> arg.decision.mechanism <> " is not " <> spliceMechanismName
-         | arg.decision.mechanism /= spliceMechanismName
-         ])
   let recordCids = map (fromInterfaceContractId @NamingVoteRecord) arg.voteRecordCids
-  presented <- fetchVoteRecords rules [] arg.decision recordCids
+  presented <- fetchVoteRecords rules arg.decision recordCids
   let records = map snd presented
   let (actionId, action) = expectSingleAction records
-  requireMet ["the decision does not execute atomically" | expectSameExecutionTiming records /= ET_Atomic]
   let (outcome, uncounted) =
         expectFinalOutcome (spliceMechanism rules.config.thresholds.vote) now (expectSameSchedule records) (activeMemberVotingWeights rulesView) records
   let accepted = AcceptedAction with

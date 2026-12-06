@@ -9,7 +9,6 @@ module Cap.Examples.NameRegistry.Registry where
 
 import Splice.Api.Token.MetadataV1 (AnyContractId, emptyMetadata)
 
-import Cap.Core.AuthenticId (validateSignedByIdAuthorities)
 import Cap.Core.AuthenticIdV1 (AuthenticId)
 import Cap.Core.Checks (Check, requireMet)
 import Cap.Core.Fetch (HasCheckedFetch (..), fetchCheckedAny)
@@ -94,9 +93,7 @@ instance HasCheckedFetch NameRegistry AuthenticId where
   contractGroupId registry = registry.registryId
 
 -- | Fetches the registry that the id names, from the contract id presented
--- for it, and checks that the id's authorities sign it.
+-- for it. NameRegistry is signed by registryId.authorities, so a registry
+-- with this id is signed by the id's authorities.
 fetchRegistry : AuthenticId -> AnyContractId -> Update (ContractId NameRegistry, NameRegistry)
-fetchRegistry registryId cid = do
-  (registryCid, registry) <- fetchCheckedAny registryId cid
-  requireMet (validateSignedByIdAuthorities registryId registry)
-  pure (registryCid, registry)
+fetchRegistry = fetchCheckedAny

@@ -10,6 +10,7 @@ module Cap.Auctions.Funding
 
     -- * Fetching bids
   , fetchBids
+  , validateAuctionInfoNamesThisResolver
 
     -- * Checks
   , validFundingTerms
@@ -44,7 +45,7 @@ module Cap.Auctions.Funding
   , cancelAllocations
   ) where
 
-import DA.List (dedup)
+import DA.List (dedup, unique)
 import DA.Map (Map)
 import qualified DA.Map as Map
 import DA.Optional (fromOptional, fromSomeNote, isSome)
@@ -56,10 +57,9 @@ import Splice.Api.Token.MetadataV1
 import qualified Splice.Api.Token.AllocationV2 as Alloc
 import Splice.TokenStandard.Utils (transferLegSidesWithAuthorizer)
 
-import Cap.Core.AuthenticId (validateIdNamesContract)
 import Cap.Core.AuthenticIdV1 (AuthenticId)
-import Cap.Core.Checks (AmongCheck, Check, ContractFilter, Unmet, ignoreFailing, ignoreUnlessM, requireMet)
-import Cap.Core.Fetch (HasCheckedFetch, fetchGroup)
+import Cap.Core.Checks (Check, ContractFilter, Unmet, ignoreFailing, ignoreUnlessM, require, requireMet)
+import Cap.Core.Fetch (HasCheckedFetch, fetchChecked, validateContractHasId)
 import Cap.Auctions.Bid (Bid)
 import Cap.Auctions.Types
   ( AuctionInfo (..), AuctionSchedule (..), AuctionTerms (..), Batch (..), Direction (..), Funding (..)
@@ -88,19 +88,33 @@ settlementOf auctionInfo =
 ----------------
 
 -- | Requires that the auction names this resolver and is bound to no other
--- resolver contract (validateIdNamesContract). Then fetches the presented
--- bids with fetchGroup, and aborts if a bid is presented twice, is for another
--- auction, or fails a check. Pass the checks that are the error of the party
--- presenting the bids, and ignore the bids that fail the others with the
--- filters below.
+-- resolver contract (validateAuctionInfoNamesThisResolver). Then fetches the
+-- presented bids, and aborts if a bid is presented twice or is for another
+-- auction.
+-- To abort on the app's own checks, run requireMetFrom on the returned bids.
 fetchBids
   : (HasCheckedFetch res AuthenticId, HasFetch t, HasCheckedFetch t AuctionInfo)
-  => res -> ContractId res -> [Check t] -> [AmongCheck t] -> AuctionInfo -> [ContractId t]
+  => res -> ContractId res -> AuctionInfo -> [ContractId t]
   -> Update [(ContractId t, t)]
-fetchBids resolver self checks amongChecks auctionInfo cids = do
-  requireMet
-    (validateIdNamesContract "the auction's resolver" auctionInfo.resolverId auctionInfo.resolverCid self resolver)
-  fetchGroup auctionInfo checks amongChecks cids
+fetchBids resolver self auctionInfo cids = do
+  requireMet (validateAuctionInfoNamesThisResolver self auctionInfo resolver)
+  require "the presented bids are distinct" (unique cids)
+  forA cids $ \cid -> do
+    bid <- fetchChecked auctionInfo cid
+    pure (cid, bid)
+
+-- | Validates that the auction names this resolver: its resolverId is the
+-- resolver's own id, and its resolverCid, if given, is this contract. A
+-- resolver runs it on itself, with its own contract id, before it fetches
+-- the bids.
+validateAuctionInfoNamesThisResolver
+  : HasCheckedFetch res AuthenticId => ContractId res -> AuctionInfo -> Check res
+validateAuctionInfoNamesThisResolver self auctionInfo resolver =
+  validateContractHasId "the auction's resolver" auctionInfo.resolverId resolver
+    <> [ "the auction's resolver is bound to another contract, " <> show cid
+       | Some cid <- [auctionInfo.resolverCid]
+       , cid /= coerceContractId self
+       ]
 
 -- Checks
 ---------

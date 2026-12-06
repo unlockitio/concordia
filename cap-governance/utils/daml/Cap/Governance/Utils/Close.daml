@@ -1,30 +1,12 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- | For the governance app's closing choice, and for the cast choice. The
--- closing choice:
---
--- 1. fetches the presented records with fetchVoteRecords, and requires that
---    they agree (expectSameActions, expectSameSchedule,
---    expectSameExecutionTiming);
--- 2. evaluates the votes with expectFinalOutcome, under the resolver's fixed
---    weights or the weights it fetches (Cap.Governance.Utils.VotingRights).
---    It decodes the votes (decodeVotes), gives the mechanism the weight and
---    the vote of every voter (finalVotes), and fails while the state is
---    pending;
--- 3. on DO_Accepted o, takes the stored action (expectSingleAction, or
---    expectActionWithId when o is the accepted ActionId) and its input, and
---    builds the AcceptedAction. With ET_Atomic, it executes the action: a 
---    native action through the app's
---    code, an external action through ExternalAction_Execute with the
---    targets' current contract ids and the action input. With ET_Scheduled,
---    it creates an Executable and does not execute the action;
--- 4. consumes the records and returns a DecisionResult, with the voters that
---    expectFinalOutcome did not count and the contracts that the execution
---    created or the Executable.
+-- | The steps of a closing choice, in order: fetch the vote records
+-- (fetchVoteRecords), require that they agree (expectSame*), evaluate the
+-- votes (expectFinalOutcome), take the accepted action (expectSingleAction),
+-- and consume the records (consumeVoteRecords). 
 module Cap.Governance.Utils.Close
   ( -- * Fetching the vote records
     fetchVoteRecords
-  , fetchVoteRecordForCast
 
     -- * Agreement of the vote records
   , expectSameActions
@@ -39,84 +21,62 @@ module Cap.Governance.Utils.Close
     -- * Outcome and stored action
   , expectFinalOutcome
   , expectSingleAction
-  , expectActionWithId
 
     -- * Consuming the vote records
   , consumeVoteRecords
 
     -- * Steps
-  , validateContractSignedByResolverAuthorities
   , validVoteRecordActions
   , validVoteRecordSnapshots
   , decodeVotesWith
   ) where
 
 import DA.Foldable (mapA_)
+import DA.List (unique)
 import DA.Map (Map)
 import qualified DA.Map as Map
 import DA.Optional (fromOptional, fromSomeNote)
 
-import Cap.Core.AuthenticId (validateContractHasId, validateSignedByIdAuthorities)
 import Cap.Core.AuthenticIdV1 (AuthenticId)
-import Cap.Core.Checks (Check, Unmet, duplicates, requireMet)
-import Cap.Core.Fetch (HasCheckedFetch (..), fetchGroup)
-import Cap.Core.Identity (validateDistinctIdentitiesAmong)
+import Cap.Core.Checks (Check, Unmet, duplicates, require, requireMet)
+import Cap.Core.Fetch (HasCheckedFetch, fetchChecked, validateContractHasId, validateSignedByIdAuthorities)
 import Cap.Core.Optional (sameOptional)
+import Cap.Core.Time (phaseAt, validateIsOpen)
 import Cap.Governance.ExecutionV1 (ActionId, ExecutionTiming, Snapshot)
 import Cap.Governance.VoteV1 (DecisionInfo (..), DecisionOutcome (..), DecisionSchedule (..), Vote (..))
 import Cap.Governance.Utils.Mechanism (DecisionState (..), VoteCodec (..), VoteMechanism (..))
-import Cap.Governance.Utils.Request (HasVoteActions (..), IsVoteRecord (..))
+import Cap.Governance.Utils.Schedule (acceptanceWindow)
+import Cap.Governance.Utils.VoteRecord (HasVoteActions (..), IsVoteRecord (..))
 
 
 -- A resolver MUST fetch presented records with fetchVoteRecords, so a
--- decision of another resolver, a duplicate, a record of another decision or
--- not signed by its resolver, or a voter on two records aborts. A resolver
--- that keeps its own template's records out of its authorities' view checks
--- them itself.
+-- decision of another resolver, a duplicate, or a record of another decision
+-- or not signed by its resolver aborts. A resolver that keeps its own
+-- template's records out of its authorities' view checks them itself.
 
 
 ------------------  FETCHING  ------------------
 
--- | Fetches the vote records of the decision. Requires that the decision
--- names this resolver, that its authorities signed each record, that no
--- voter is on two records, and the given checks.
+-- | Fetches the vote records of the decision. Requires that the decisionInfo
+-- in the VoteRecords names this resolver and that its authorities signed each
+-- record.
+-- To abort on the app's own checks, run requireMetFrom on the returned records.
 fetchVoteRecords
   : (HasCheckedFetch res AuthenticId, HasFetch r, HasSignatory r, IsVoteRecord r)
-  => res -> [Check r] -> DecisionInfo -> [ContractId r]
+  => res -> DecisionInfo -> [ContractId r]
   -> Update [(ContractId r, r)]
-fetchVoteRecords resolver checks decision cids = do
+fetchVoteRecords resolver decision cids = do
   requireMet (validateContractHasId "the decision's resolver" decision.resolverId resolver)
-  fetchGroup decision (validateContractSignedByResolverAuthorities :: checks) [validateDistinctIdentitiesAmong] cids
-
--- | Validates that the authorities of the contract's resolver are among its
--- signatories; other signatories are allowed. fetchVoteRecords runs it on
--- every record.
-validateContractSignedByResolverAuthorities
-  : (HasSignatory t, HasCheckedFetch t DecisionInfo) => Check t
-validateContractSignedByResolverAuthorities contract =
-  validateSignedByIdAuthorities decision.resolverId contract
-  where
-    decision : DecisionInfo = contractGroupId contract
-
-
--- | Fetches the record that a cast updates, with the per-record checks of
--- fetchVoteRecords against the record's own decision. A closing MUST use
--- fetchVoteRecords, which checks the records against the closed decision.
-fetchVoteRecordForCast
-  : (HasCheckedFetch res AuthenticId, HasFetch r, HasSignatory r, IsVoteRecord r)
-  => res -> [Check r] -> ContractId r
-  -> Update r
-fetchVoteRecordForCast resolver checks cid = do
-  record <- fetch cid
-  let decision : DecisionInfo = contractGroupId record
-  requireMet (validateContractHasId "the decision's resolver" decision.resolverId resolver)
-  requireMet (concatMap ($ record) (validateContractSignedByResolverAuthorities :: checks))
-  pure record
+  require "the presented vote records are distinct" (unique cids)
+  forA cids $ \cid -> do
+    record <- fetchChecked decision cid
+    requireMet (validateSignedByIdAuthorities decision.resolverId record)
+    pure (cid, record)
 
 
 ------------------  AGREEMENT  ------------------
--- For closings that take the actions and snapshots from the records. The
--- expectSame functions abort on disagreement. A lenient closing SHOULD
+-- For closings that take the actions and snapshots from different records. The
+-- expectSame functions abort on disagreement. A closing that does not want abort SHOULD
 -- instead check each record with validVoteRecordActions and
 -- validVoteRecordSnapshots, passing a voter's errors to ignoreFailing (skips
 -- the record) and its own to requireMetFrom (aborts), so one bad record cannot
@@ -159,21 +119,7 @@ validVoteRecordSnapshots snapshots record =
   ["the vote record carries other snapshots" | snapshotsOf record /= snapshots]
 
 
-------------------  VOTES  ------------------
--- From vote records to the votes a mechanism evaluates: decode the votes
--- once (decodeVotes, which calls decodeVotesWith with the mechanism's codec
--- and checks), then give every voter its weight and its vote (finalVotes).
--- expectFinalOutcome runs both steps.
-
--- Each identity whose vote was excluded comes with its unmet checks.
--- expectFinalOutcome ignores them: a voter whose vote was excluded is
--- Absent, and an identity with no weight is not a voter. A resolver that
--- aborts on an excluded vote runs requireMet on the unmet checks of
--- decodeVotes, concat (Map.values unmet), before expectFinalOutcome. The
--- closing result reports every voter whose vote was not counted, with the
--- reasons (DecisionResult.uncounted): Map.union of the unmet checks of
--- decodeVotes and of finalVotes, in that order, so that a voter whose vote
--- does not decode keeps that reason. expectFinalOutcome returns it.
+------------------  GET VOTES  ------------------
 
 -- | The votes of all the records that decode and pass the check, one per
 -- voter, and the unmet checks of each voter whose vote was excluded: a vote
@@ -202,18 +148,14 @@ decodeVotesWith codec voteCheck records =
 
 
 -- | The votes of all the records that the mechanism decodes and accepts, one
--- per voter, and the unmet checks of the others (decodeVotesWith). A resolver
+-- per voter, and the unmet checks of the others. A resolver
 -- MUST evaluate only the votes it returns
 decodeVotes : IsVoteRecord r => VoteMechanism a o -> [r] -> (Map Text (Vote a), Map Text Unmet)
 decodeVotes mechanism = decodeVotesWith mechanism.codec mechanism.validVote
 
 
 -- | The weight and the vote of every voter, the identities with a weight,
--- from the votes that decodeVotes returns: what the mechanism evaluates. A
--- voter with no vote is Absent, and a vote from an identity with no weight
--- is left out. Also an unmet check for each identity whose vote is not
--- counted (DecisionResult.uncounted): a vote from an identity with no
--- weight, or a voter with a weight and no vote.
+-- from the votes that decodeVotes returns
 finalVotes : Map Text Decimal -> Map Text (Vote a) -> (Map Text (Decimal, Vote a), Map Text Unmet)
 finalVotes weights votes =
   ( Map.fromList
@@ -231,14 +173,11 @@ finalVotes weights votes =
   )
 
 
-------------------  OUTCOME  ------------------
+------------------  GET OUTCOME  ------------------
 
 -- | The final outcome that the mechanism evaluates at a time from the vote
 -- records and the weights, and every voter whose vote was not counted, with
--- the reasons (DecisionResult.uncounted). It decodes the votes
--- (decodeVotes) and gives the mechanism the weight and the vote of every
--- voter (finalVotes), so that no mechanism evaluates a vote from an identity
--- with no weight. Fails while the state is pending, and on DO_Accepted
+-- the reasons for DecisionResult.uncounted. Fails while the state is pending, and on DO_Accepted
 -- before the schedule's effectiveAt, so that no mechanism can accept an
 -- action before it. A rejected, undecided or expired outcome can close
 -- earlier.
@@ -253,30 +192,20 @@ expectFinalOutcome mechanism now schedule weights records =
     (votes, weightUnmet) = finalVotes weights decoded
     outcome = case mechanism.evaluate now schedule votes of
       Pending -> error "the state is pending: more votes can still change it"
-      Final accepted@(DO_Accepted _)
-        | optional False (now <) schedule.effectiveAt ->
-            error ("the decision cannot be accepted before its effectiveAt " <> show schedule.effectiveAt)
-        | otherwise -> accepted
+      Final accepted@(DO_Accepted _) ->
+        case validateIsOpen "the acceptance window" (phaseAt now (acceptanceWindow schedule)) of
+          [] -> accepted
+          errorMsg :: _ -> error ("the decision cannot be accepted: " <> errorMsg)
       Final other -> other
 
 
-------------------  STORED ACTION  ------------------
-
--- | The one action that a decision on one proposed action or on a voted
--- value stores, with its id. Fails when the vote records store different
--- actions (expectSameActions), or when they store none or several.
+-- | Get a single eaction from a list. Fails when the vote records store different
+-- actions, or when they store none or several.
 expectSingleAction : HasVoteActions r act => [r] -> (ActionId, act)
 expectSingleAction records = case expectSameActions records of
   [stored] -> stored
   stored -> error ("the vote records store " <> show (length stored) <> " actions, not one")
 
--- | The stored action with the given id, such as the id that the voters
--- accepted in a vote among several actions. Fails when the record stores no
--- action with that id.
-expectActionWithId : HasVoteActions r act => ActionId -> r -> act
-expectActionWithId actionId record =
-  fromSomeNote ("the vote record stores no action with the id " <> show actionId)
-    (lookup actionId (actionsOf record))
 
 
 ------------------  CONSUME  ------------------

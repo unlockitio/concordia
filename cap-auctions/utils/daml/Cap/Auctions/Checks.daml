@@ -24,7 +24,7 @@ module Cap.Auctions.Checks
 import Cap.Core.Authorization (validActors, validateActorsForRights)
 import Cap.Core.Checks (Unmet)
 import Cap.Core.Fetch (HasCheckedFetch (..))
-import Cap.Core.Time (validateIsBefore, validateIsExpired, validateIsOpen)
+import Cap.Core.Time (Window (..), phaseAt, validateIsClosed, validateIsOpen)
 import Cap.Auctions.Bid
 import Cap.Auctions.Settlement (SettlementView (..))
 import Cap.Auctions.Terms (validAuctionInfo, validAuctionSchedule, validAuctionTerms)
@@ -59,7 +59,7 @@ validBidQuote bid actors now =
 validBidWithdraw : BidView -> [Party] -> Time -> Unmet
 validBidWithdraw bid actors now =
   validateActorsForRights bid.rights BR_Withdraw actors
-    <> validateIsBefore "the close of bidding" bid.schedule.biddingClosesAt now
+    <> validateIsOpen "the withdrawal window" (phaseAt now (before bid.schedule.biddingClosesAt))
 
 -- | For Bid_Close.
 validBidClose : BidView -> [Party] -> Unmet
@@ -67,11 +67,18 @@ validBidClose bid = validateActorsForRights bid.rights BR_Close
 
 -- | For Bid_Expire: the bid has expired.
 validBidExpiry : BidView -> Time -> Unmet
-validBidExpiry bid = validateIsExpired "the bid" (Some bid.schedule.expiresAt)
+validBidExpiry bid now = validateIsClosed "the bid" (phaseAt now (before bid.schedule.expiresAt))
 
 biddingOpen : BidView -> Time -> Unmet
-biddingOpen bid =
-  validateIsOpen "the bidding window" bid.schedule.biddingOpensAt (Some bid.schedule.biddingClosesAt)
+biddingOpen bid now = validateIsOpen "the bidding window" (phaseAt now window)
+  where
+    window = Window with
+      opensAt = Some bid.schedule.biddingOpensAt
+      closesAt = Some bid.schedule.biddingClosesAt
+
+-- | The window that closes at the deadline.
+before : Time -> Window
+before deadline = Window with opensAt = None; closesAt = Some deadline
 
 
 -- | For TradeProposal_Accept: the actors are entitled to accept, the
@@ -80,7 +87,7 @@ biddingOpen bid =
 validTradeProposalAccept : TradeProposalView -> [Party] -> Time -> Unmet
 validTradeProposalAccept proposal actors now =
   validateActorsForRights proposal.rights TPR_Accept actors
-    <> validateIsBefore "the acceptance deadline" proposal.acceptBefore now
+    <> validateIsOpen "the acceptance window" (phaseAt now (before proposal.acceptBefore))
     <> validAuctionInfo proposal.auctionInfo
     <> validAuctionTerms proposal.terms
     <> validAuctionSchedule proposal.schedule
@@ -95,14 +102,14 @@ validTradeProposalWithdraw proposal = validateActorsForRights proposal.rights TP
 
 -- | For TradeProposal_Expire: the acceptance deadline has passed.
 validTradeProposalExpiry : TradeProposalView -> Time -> Unmet
-validTradeProposalExpiry proposal = validateIsExpired "the trade proposal" (Some proposal.acceptBefore)
+validTradeProposalExpiry proposal now = validateIsClosed "the trade proposal" (phaseAt now (before proposal.acceptBefore))
 
 
 -- | For Settlement_Settle: the settlement window is open and the actors are
 -- one of the settlers.
 validSettlementSettle : SettlementView -> [Party] -> Time -> Unmet
 validSettlementSettle settlement actors now =
-  validateIsOpen "the settlement window" settlement.opensAt settlement.expiresAt now
+  validateIsOpen "the settlement window" (phaseAt now (settlementWindow settlement))
     <> validActors "settle" settlement.settlers actors
 
 -- | For Settlement_Cancel: cancelAfter is no earlier than opensAt, the
@@ -113,13 +120,18 @@ validSettlementCancel settlement actors now =
       <> ", before the settlement window opens at " <> show settlement.opensAt
   | settlement.cancelAfter < settlement.opensAt
   ]
-    <> validateIsOpen "the cancellation window" settlement.cancelAfter None now
+    <> validateIsOpen "the cancellation window" (phaseAt now cancellation)
     <> validActors "cancel" settlement.cancellers actors
+  where
+    cancellation = Window with opensAt = Some settlement.cancelAfter; closesAt = None
 
 -- | For Settlement_Expire: the settlement has expired. A settlement without
 -- an expiry never expires.
 validSettlementExpiry : SettlementView -> Time -> Unmet
-validSettlementExpiry settlement = validateIsExpired "the settlement" settlement.expiresAt
+validSettlementExpiry settlement now = validateIsClosed "the settlement" (phaseAt now (settlementWindow settlement))
+
+settlementWindow : SettlementView -> Window
+settlementWindow settlement = Window with opensAt = Some settlement.opensAt; closesAt = settlement.expiresAt
 
 
 -- | A bid belongs to the auction its view names, so that fetchBids aborts on

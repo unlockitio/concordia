@@ -49,8 +49,9 @@ interface Voting where
 
   -- | Implementations MUST check that actor may act for identity, that
   -- identity belongs to the record voteRecordCid, that the decision's
-  -- schedule.voteBefore has not passed, and that a Voted vote for an action
-  -- names one of the record's actionIds (validateIsOneOf). They re-create
+  -- schedule.voteBefore has not passed (fetchVoteRecordForCast), and that a
+  -- Voted vote for an action names one of the record's actionIds
+  -- (validateIsOneOf). They re-create
   -- the record with the vote, and MUST copy the rest of it unchanged,
   -- including its actions and their ids. They MUST NOT create a record:
   -- only the choice that requests the decision creates its records.
@@ -78,8 +79,7 @@ interface Voting where
   -- vote records store, read through their own template (HasVoteActions),
   -- after requiring that the records store the same actions
   -- (expectSameActions). The outcome selects it: the single action
-  -- (expectSingleAction) or the action with the accepted id
-  -- (expectActionWithId). They 
+  -- (expectSingleAction) or the action with the accepted id. They
   -- MUST compare any action passed in with the stored one by typed value or
   -- contract id, never by ActionId. They MUST act on the records' timing
   -- (expectSameExecutionTiming): with ET_Atomic, execute the action in the

@@ -100,15 +100,15 @@ castChecks = do
   _ <- cast env env.rA "a" recordCid no
   pure ()
 
--- | Only an acting party of an Active member closes a decision.
-closeChecks : Script ()
-closeChecks = do
+-- | Any party that can see the rules contract closes a decision (decision
+-- 0011), including a party that acts for no member.
+anyPartyCloses : Script ()
+anyPartyCloses = do
   env <- setupAndBootstrap
   recordCid <- request env env.rA "a" (GA_UpdateFees newFees)
   recordCid <- cast env env.rA "a" recordCid yes
   recordCid <- cast env env.rB "b" recordCid yes
-  closeMustFail env env.outsider recordCid
-  result <- close env env.rC recordCid
+  result <- close env env.outsider recordCid
   expectAccepted result
 
 -- | The request names each decision by the contract id of its first vote

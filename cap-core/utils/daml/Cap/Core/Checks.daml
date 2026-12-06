@@ -88,7 +88,7 @@ requireMetFrom checks amongChecks contracts =
   requireMet (unmetFrom checks amongChecks contracts)
 
 
-------------------  DISTINCT VALUES  ------------------
+------------------  GENERAL CHECKS  ------------------
 
 -- | Validates that no value appears more than once. Reports each repeated
 -- value once, in sorted order, as "<what> <value> appears more than once".

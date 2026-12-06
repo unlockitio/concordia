@@ -17,6 +17,8 @@ module Cap.Governance.Utils.Execute
 
     -- * Checks of ExternalAction and Executable
   , validAuthorizers
+  , executionWindow
+  , cancellationWindow
   , validExecution
   , validCancellation
   , validExpiry
@@ -55,7 +57,7 @@ import Cap.Core.AuthenticIdV1 (AuthenticId)
 import Cap.Core.Authorization (validActors)
 import Cap.Core.Checks (Check, Unmet, requireMet)
 import Cap.Core.Fetch (HasCheckedFetch, fetchCheckedAny)
-import Cap.Core.Time (validateIsExpired, validateIsOpen)
+import Cap.Core.Time (Window (..), phaseAt, validateIsClosed, validateIsOpen)
 import Cap.Governance.ExecutionV1 (ExecutionTerms (..), Snapshot (..), TargetReader)
 
 
@@ -90,23 +92,32 @@ readIdentity targetId cid = do
 validAuthorizers : [[Party]] -> Check [Party]
 validAuthorizers = validActors "authorize this action"
 
+-- | The window in which the action executes: from opensAt, until expiresAt.
+executionWindow : ExecutionTerms -> Window
+executionWindow terms = Window with opensAt = Some terms.opensAt; closesAt = terms.expiresAt
+
+-- | The window in which the cancellers cancel: from cancelAfter.
+cancellationWindow : ExecutionTerms -> Window
+cancellationWindow terms = Window with opensAt = Some terms.cancelAfter; closesAt = None
+
 -- | For Executable_Execute: the execution window is open and the actors are
 -- one of the executors.
 validExecution : ExecutionTerms -> [Party] -> Time -> Unmet
 validExecution terms actors now =
-  validateIsOpen "the execution window" terms.opensAt terms.expiresAt now
+  validateIsOpen "the execution window" (phaseAt now (executionWindow terms))
     <> validActors "execute" terms.executors actors
 
 -- | For Executable_Cancel: the cancellation window is open and the actors are
 -- one of the cancellers.
 validCancellation : ExecutionTerms -> [Party] -> Time -> Unmet
 validCancellation terms actors now =
-  validateIsOpen "the cancellation window" terms.cancelAfter None now
+  validateIsOpen "the cancellation window" (phaseAt now (cancellationWindow terms))
     <> validActors "cancel" terms.cancellers actors
 
--- | For Executable_Expire: the execution has expired.
+-- | For Executable_Expire: the execution window has closed. An execution
+-- without expiresAt never expires.
 validExpiry : ExecutionTerms -> Time -> Unmet
-validExpiry terms = validateIsExpired "the execution" terms.expiresAt
+validExpiry terms now = validateIsClosed "the execution window" (phaseAt now (executionWindow terms))
 
 
 ------------------  MERGING SNAPSHOTS  ------------------

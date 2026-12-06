@@ -15,7 +15,7 @@ signatories with the id the caller expects. It is not a Daml contract key. `Auth
 confirms or is a member, such as an institution. An acting party is a party that
 a mapping lists for an identity, and only those parties act for it. An identity
 with no name outside the ledger is the `partyToText` of its party, and the
-mapping lists that party. `HasActingParties`, `validPartyActsFor` and
+mapping lists that party. `HasActingParties`, `validPartyActingFor` and
 `identitiesOfActingParty` in `Cap.Core.Identity`.
 
 **Mechanism** — the rule a resolver runs to turn ballots or bids into an

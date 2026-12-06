@@ -136,7 +136,7 @@ template Probe
         bidCids : [ContractId TestBid]
       controller owners
       do
-        presented <- fetchBids this self [] [] auctionInfo bidCids
+        presented <- fetchBids this self auctionInfo bidCids
         ignoreConflictingBids principalFundings presented
 
     nonconsuming choice Probe_FetchAndIgnoreInvalidSingleLotBids : (Contracts TestBid, Ignored TestBid)
@@ -150,7 +150,7 @@ template Probe
       controller owners
       do
         singleLotTerms <- expectSingleLot terms
-        presented <- fetchBids this self [] [] auctionInfo bidCids
+        presented <- fetchBids this self auctionInfo bidCids
         ignoreInvalidSingleLotBids settlement terms schedule singleLotTerms principalFundings presented
 
     nonconsuming choice Probe_FetchAndIgnoreInvalidSingleLotQuotesBids : ([ContractId SingleLotQuotesBid], Ignored SingleLotQuotesBid)
@@ -164,7 +164,7 @@ template Probe
       controller owners
       do
         singleLotTerms <- expectSingleLot terms
-        presented <- fetchBids this self [] [] auctionInfo bidCids
+        presented <- fetchBids this self auctionInfo bidCids
         (kept, ignored) <- ignoreInvalidSingleLotBids settlement terms schedule singleLotTerms principalFundings presented
         pure (map fst kept, ignored)
 

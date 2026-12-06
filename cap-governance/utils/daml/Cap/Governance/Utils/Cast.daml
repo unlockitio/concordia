@@ -1,0 +1,51 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | For the governance app's cast choice: the fetch of the vote record that
+-- the cast updates, and the checks on the cast vote.
+module Cap.Governance.Utils.Cast
+  ( -- * Fetching the vote record
+    fetchVoteRecordForCast
+
+    -- * Checking the vote
+  , validCast
+  ) where
+
+import Splice.Api.Token.MetadataV1 (AnyValue)
+
+import Cap.Core.AuthenticIdV1 (AuthenticId)
+import Cap.Core.Checks (Unmet, requireMet)
+import Cap.Core.Fetch (HasCheckedFetch (..), validateContractHasId, validateSignedByIdAuthorities)
+import Cap.Core.Time (requireOpen)
+import Cap.Governance.VoteV1 (DecisionInfo (..), Vote)
+import Cap.Governance.Utils.Mechanism (VoteMechanism (..))
+import Cap.Governance.Utils.Schedule (votingWindow)
+import Cap.Governance.Utils.VoteRecord (IsVoteRecord (..))
+
+
+------------------  FETCHING  ------------------
+
+-- | Fetches the record that a cast updates. Requires that the record names
+-- this resolver, that its authorities signed it, and that the ledger time is
+-- before the schedule's voteBefore (votingWindow). The time check uses the
+-- ledger time primitives, not getTime.
+fetchVoteRecordForCast
+  : (HasCheckedFetch res AuthenticId, HasFetch r, HasSignatory r, IsVoteRecord r)
+  => res -> ContractId r
+  -> Update r
+fetchVoteRecordForCast resolver cid = do
+  record <- fetch cid
+  let decision : DecisionInfo = contractGroupId record
+  requireMet (validateContractHasId "the decision's resolver" decision.resolverId resolver)
+  requireMet (validateSignedByIdAuthorities decision.resolverId record)
+  requireOpen "the voting window" (votingWindow (scheduleOf record))
+  pure record
+
+
+------------------  CHECKING THE VOTE  ------------------
+
+-- | The unmet checks of a vote: it does not decode with the mechanism's
+-- codec, or it fails the mechanism's checks.
+validCast : VoteMechanism a o -> Vote AnyValue -> Unmet
+validCast mechanism raw =
+  optional ["the vote does not decode as a vote of " <> mechanism.name]
+    mechanism.validVote (mechanism.codec.decode raw)

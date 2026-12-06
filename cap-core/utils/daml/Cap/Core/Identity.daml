@@ -1,31 +1,16 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- | Identities, the parties that act for them, and checks that the right
--- parties signed.
---
--- An identity is a Text that names who votes, confirms or is a member, such
--- as an institution. The contract that lists an identity, such as a voting
--- rights contract or a rules contract, decides which entity the text names.
--- An identity with no name outside the ledger is the partyToText of its
--- party, and the mapping lists that party among its acting parties. Code that
--- combines several contracts, such as fetchSummedWeights, treats the same
--- text as the same identity.
---
--- A mapping from identities to their acting parties is the only rule for who
--- acts: a party acts for an identity when the mapping lists it for that
--- identity. A party does not act for the identity named after it unless the
--- mapping lists it.
+-- Helpers to manage authorization from real world identities. 
+-- Identities have a real world name (Text) and acting parties. 
+-- An identity with no name outside the ledger can use the partyToText of its
+-- party.
 module Cap.Core.Identity
   ( Identity
   , HasActingParties (..)
-  , HasIdentities (..)
-  , actingPartiesFor
   , identitiesOfActingParty
 
     -- * Checks
-  , validPartyActsFor
-  , validateContractSignedByActingParties
-  , validateDistinctIdentitiesAmong
+  , validPartyActingFor
   ) where
 
 import DA.Map (Map)
@@ -34,72 +19,38 @@ import DA.Optional (fromOptional)
 import DA.Set (Set)
 import qualified DA.Set as Set
 
-import Cap.Core.Checks (AmongCheck, Check)
+import Cap.Core.Checks (Check)
 
 
 ------------------  ACTING PARTIES  ------------------
 
--- | Names who votes, confirms or is a member (decision 0036). A synonym, so
--- it is `Text` in Daml-LF, in the JSON API and in generated code, and a
--- `Text` is accepted where an `Identity` is expected. Frozen interface
--- packages do not depend on this package, so their fields are `Text`.
+-- | Identify participants by text. 
 type Identity = Text
 
--- | Maps identities to the parties that may act for them.
+-- | The parties that may act for an identity, empty when there are none.
 class HasActingParties t where
-  actingPartiesOf : t -> Map Identity (Set Party)
+  actingPartiesFor : t -> Identity -> Set Party
 
 -- | A mapping held outside a contract, such as an applicant's acting parties
 -- before it is admitted.
 instance HasActingParties (Map Identity (Set Party)) where
-  actingPartiesOf mapping = mapping
+  actingPartiesFor mapping identity = fromOptional Set.empty (Map.lookup identity mapping)
 
--- | The identities a contract acts for, such as the voters on a vote record.
-class HasIdentities t where
-  identitiesOf : t -> Set Identity
-
--- | The identities that the party may act for. A party may act for several
+-- | The identities that the party may act for. A party MAY act for several
 -- identities.
-identitiesOfActingParty : HasActingParties p => p -> Party -> Set Identity
-identitiesOfActingParty p party = Set.fromList
+identitiesOfActingParty : Map Identity (Set Party) -> Party -> Set Identity
+identitiesOfActingParty mapping party = Set.fromList
   [ identity
-  | (identity, acting) <- Map.toList (actingPartiesOf p)
+  | (identity, acting) <- Map.toList mapping
   , party `Set.member` acting
   ]
-
--- | The parties that the mapping lists for the identity, empty when it does
--- not list the identity.
-actingPartiesFor : HasActingParties p => p -> Identity -> Set Party
-actingPartiesFor p identity = fromOptional Set.empty (Map.lookup identity (actingPartiesOf p))
 
 
 ------------------  CHECK IDENTITIES  ------------------
 
 -- | Validates that the mapping lists the party for the identity.
-validPartyActsFor : HasActingParties p => p -> Identity -> Check Party
-validPartyActsFor p identity party =
+validPartyActingFor : HasActingParties p => p -> Identity -> Check Party
+validPartyActingFor p identity party =
   [ "the party " <> show party <> " does not act for the identity " <> show identity
   | not (party `Set.member` actingPartiesFor p identity)
   ]
-
--- | Validates that a party acting for each of the contract's identities signed it.
-validateContractSignedByActingParties : (HasActingParties p, HasIdentities t, HasSignatory t) => p -> Check t
-validateContractSignedByActingParties p contract =
-  [ "no party acting for the identity " <> show identity <> " signed the contract"
-  | identity <- Set.toList (identitiesOf contract)
-  , let acting = actingPartiesFor p identity
-  , not (any (`Set.member` acting) (signatory contract))
-  ]
-
--- | Validates that no other contract carries one of its identities. Every
--- contract of an identity on several contracts fails, so the result does not
--- depend on presentation order.
-validateDistinctIdentitiesAmong : HasIdentities t => AmongCheck t
-validateDistinctIdentitiesAmong contracts contract =
-  [ "the identity " <> show identity <> " is on another contract"
-  | identity <- Set.toList (identitiesOf contract)
-  , fromOptional 0 (Map.lookup identity uses) > 1
-  ]
-  where
-    uses = Map.fromListWithR (+)
-      [(identity, 1) | other <- contracts, identity <- Set.toList (identitiesOf other)]

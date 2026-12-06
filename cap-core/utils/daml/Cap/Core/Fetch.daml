@@ -4,20 +4,25 @@
 -- HasCheckedFetch and fetchChecked are copied from Splice.Util in
 -- splice-util 0.1.9 (https://github.com/canton-network/splice)
 
--- | Fetches that check the group of the fetched contract.
+-- | Fetches that check the group of the fetched contract, and the checks on
+-- the id of a fetched contract.
 module Cap.Core.Fetch
   ( HasCheckedFetch (..)
   , fetchChecked
   , fetchCheckedAny
-  , fetchGroup
+
+    -- * Checks on ids
+  , validateSignedByIdAuthorities
+  , validateContractHasId
   ) where
 
 import DA.Action (unless)
-import DA.List (unique)
+import qualified DA.Set as Set
 
 import Splice.Api.Token.MetadataV1 (AnyContractId)
 
-import Cap.Core.Checks (AmongCheck, Check, require, requireMetFrom)
+import Cap.Core.AuthenticIdV1 (AuthenticId (..))
+import Cap.Core.Checks (Check)
 
 
 -- | A contract belongs to a group, such as the contracts of one decision or
@@ -48,17 +53,25 @@ fetchCheckedAny expectedcgid cid = do
   contract <- fetchChecked expectedcgid typed
   pure (typed, contract)
 
--- | Fetches the presented contracts of one group, such as the vote records of
--- a decision or the bids of an auction. Aborts if a contract is presented
--- twice, belongs to another group, or fails a check. A resolver first checks
--- that the group names it (validateIdNamesContract in Cap.Core.AuthenticId).
-fetchGroup
-  : (HasFetch t, HasCheckedFetch t cgid)
-  => cgid -> [Check t] -> [AmongCheck t] -> [ContractId t] -> Update [(ContractId t, t)]
-fetchGroup group checks amongChecks cids = do
-  require "the presented contracts are distinct" (unique cids)
-  presented <- forA cids $ \cid -> do
-    contract <- fetchChecked group cid
-    pure (cid, contract)
-  requireMetFrom checks amongChecks (map snd presented)
-  pure presented
+
+-- Checks 
+---------
+
+-- | Validates that the authorities of the authenticId are among the
+-- signatories of this contract. 
+validateSignedByIdAuthorities : HasSignatory t => AuthenticId -> Check t
+validateSignedByIdAuthorities authenticId contract =
+  [ "the contract is not signed by the authority " <> show party <> " of its id " <> show authenticId.name
+  | party <- Set.toList authenticId.authorities
+  , party `notElem` signatory contract
+  ]
+
+-- | Validates that the authenticId passed here is the one this contract's
+-- checked fetch computes. 
+validateContractHasId : HasCheckedFetch t AuthenticId => Text -> AuthenticId -> Check t
+validateContractHasId what authenticId contract =
+  [ what <> " is " <> show authenticId <> ", not " <> show ownAuthenticId
+  | authenticId /= ownAuthenticId
+  ]
+  where
+    ownAuthenticId : AuthenticId = contractGroupId contract

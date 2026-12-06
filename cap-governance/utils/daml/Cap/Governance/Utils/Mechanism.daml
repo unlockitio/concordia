@@ -7,7 +7,6 @@ module Cap.Governance.Utils.Mechanism
   ( -- * Mechanisms
     VoteMechanism (..)
   , DecisionState (..)
-  , validCast
 
     -- * Codecs
   , VoteCodec (..)
@@ -33,7 +32,7 @@ import qualified DA.Traversable as Traversable
 import Splice.Api.Token.MetadataV1 (AnyValue)
 
 import Cap.Core.AnyValue (IsAnyValue (..))
-import Cap.Core.Checks (Check, Unmet)
+import Cap.Core.Checks (Check)
 import Cap.Core.FractionV1 (Fraction (..))
 import Cap.Governance.VoteV1 (DecisionOutcome, DecisionSchedule, Vote (..))
 
@@ -63,14 +62,6 @@ data DecisionState o
   | Final (DecisionOutcome o)
   -- ^ The outcome: more votes cannot change it.
   deriving (Eq, Show)
-
--- | The unmet checks of a vote: it does not decode with the mechanism's
--- codec, or it fails the mechanism's checks. A resolver SHOULD run it when a
--- vote is cast.
-validCast : VoteMechanism a o -> Vote AnyValue -> Unmet
-validCast mechanism raw =
-  optional ["the vote does not decode as a vote of " <> mechanism.name]
-    mechanism.validVote (mechanism.codec.decode raw)
 
 
 ------------------  CODECS  ------------------
@@ -111,7 +102,7 @@ boolVoteCodec = anyValueCodec
 -- Checks on a decoded vote. A mechanism states its checks as one
 -- Check (Vote a), combined with validateAll (Cap.Core.Checks). A resolver
 -- runs them through decodeVotes when it closes the decision, and SHOULD run
--- them through validCast when a vote is cast. The checks on the value pass Abstained and
+-- them through validCast (Cap.Governance.Utils.Cast) when a vote is cast. The checks on the value pass Abstained and
 -- Absent; validateNotAbstained refuses an abstention. A new check is a
 -- Check (Vote a) here, built from a check on the value with validateVoted.
 

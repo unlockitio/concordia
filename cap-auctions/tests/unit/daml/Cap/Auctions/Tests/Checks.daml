@@ -672,7 +672,7 @@ test_validTradeProposalAccept = do
   validTradeProposalAccept tradeProposal [bobParty] now
     === ["the actors " <> show [bobParty] <> " are not entitled to TPR_Accept"]
   validTradeProposalAccept tradeProposal [aliceParty] deadline
-    === ["the acceptance deadline passed at " <> show deadline <> ", at or before " <> show deadline]
+    === ["the acceptance window closed at " <> show deadline]
   validTradeProposalAccept (tradeProposal with auctionInfo = auction with executors = Some []) [aliceParty] now
     === ["the executors are empty"]
   validTradeProposalAccept (tradeProposal with terms = auctionTerms with lots = Map.empty) [aliceParty] now
@@ -699,7 +699,7 @@ test_validTradeProposalExpiry = do
       before = auctionSchedule.biddingOpensAt
   validTradeProposalExpiry tradeProposal deadline === []
   validTradeProposalExpiry tradeProposal before
-    === ["the trade proposal expires at " <> show deadline <> ", after " <> show before]
+    === ["the trade proposal closes at " <> show deadline]
 
 
 -- Testing the Settlement checks
@@ -732,9 +732,9 @@ test_validSettlementSettle = do
   validSettlementSettle s [aliceParty] s.opensAt
     === ["the actors " <> show [aliceParty] <> " are not entitled to settle"]
   validSettlementSettle s [authorityParty] early
-    === ["the settlement window opens at " <> show s.opensAt <> ", after " <> show early]
+    === ["the settlement window opens at " <> show s.opensAt]
   validSettlementSettle s [authorityParty] settlementExpiresAt
-    === ["the settlement window closed at " <> show settlementExpiresAt <> ", at or before " <> show settlementExpiresAt]
+    === ["the settlement window closed at " <> show settlementExpiresAt]
 
 -- Cancelling needs cancelAfter no earlier than opensAt, an open cancellation window and one whole group of cancellers.
 test_validSettlementCancel : Script ()
@@ -745,7 +745,7 @@ test_validSettlementCancel = do
   validSettlementCancel s [aliceParty] s.cancelAfter
     === ["the actors " <> show [aliceParty] <> " are not entitled to cancel"]
   validSettlementCancel s [authorityParty] s.opensAt
-    === ["the cancellation window opens at " <> show s.cancelAfter <> ", after " <> show s.opensAt]
+    === ["the cancellation window opens at " <> show s.cancelAfter]
   validSettlementCancel early [authorityParty] s.opensAt
     === ["the cancellation window opens at " <> show early.cancelAfter <> ", before the settlement window opens at " <> show s.opensAt]
 
@@ -755,5 +755,5 @@ test_validSettlementExpiry = do
   let s = settlementView
   validSettlementExpiry s settlementExpiresAt === []
   validSettlementExpiry s s.opensAt
-    === ["the settlement expires at " <> show settlementExpiresAt <> ", after " <> show s.opensAt]
-  validSettlementExpiry (s with expiresAt = None) s.opensAt === ["the settlement has no expiry"]
+    === ["the settlement closes at " <> show settlementExpiresAt]
+  validSettlementExpiry (s with expiresAt = None) s.opensAt === ["the settlement never closes"]

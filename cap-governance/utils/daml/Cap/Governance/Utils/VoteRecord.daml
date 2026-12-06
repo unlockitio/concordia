@@ -1,10 +1,11 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- | For requesting a vote: the governance app's vote record template and the
--- choice that creates it. The ids of the stored actions, the classes that the
--- template implements, the checks it runs on itself, and the snapshots of the
+-- | For the governance app's vote record template and the choice that
+-- creates its records (the request). The ids of the stored actions, the
+-- classes that the template implements, which the cast and the closing read
+-- records through, the checks it runs on itself, and the snapshots of the
 -- targets when the record is created.
-module Cap.Governance.Utils.Request
+module Cap.Governance.Utils.VoteRecord
   ( -- * Action ids
     HasActionId (..)
   , showActionId
@@ -34,7 +35,6 @@ import DA.Action (unless)
 import DA.Map (Map)
 import qualified DA.Map as Map
 import DA.Optional (catOptionals, fromSomeNote, isNone)
-import qualified DA.Set as Set
 import qualified DA.Text as T
 
 import Splice.Api.Token.MetadataV1 (AnyContractId, AnyValue)
@@ -42,9 +42,76 @@ import Splice.Api.Token.MetadataV1 (AnyContractId, AnyValue)
 import Cap.Core.AuthenticIdV1 (AuthenticId)
 import Cap.Core.Checks (Check, Unmet, requireMet, validateAreDistinct)
 import Cap.Core.Fetch (HasCheckedFetch (..))
-import Cap.Core.Identity (HasIdentities (..))
 import Cap.Governance.ExecutionV1 (ActionId, ExecutionTiming, ExternalAction, Snapshot (..), TargetReader, externalAction_readStateImpl)
 import Cap.Governance.VoteV1 (DecisionInfo, DecisionSchedule, Reason (..), Vote, VoteRecord, VoteRecord_Consume (..))
+
+
+
+
+------------------  VOTE RECORDS  ------------------
+
+-- The identities of a record are the voters with a vote on it, and it
+-- belongs to the decision its HasCheckedFetch instance names. votesOf gives
+-- the votes encoded: a template that stores decoded votes encodes them with
+-- the codec of its mechanism. scheduleOf gives the times of the decision, and
+-- timingOf when its accepted action executes.
+class HasCheckedFetch r DecisionInfo => IsVoteRecord r where
+  votesOf : r -> Map Text (Vote AnyValue)
+  scheduleOf : r -> DecisionSchedule
+  timingOf : r -> ExecutionTiming
+  snapshotsOf : r -> Map AuthenticId Snapshot
+  consume : ContractId r -> Update ()
+
+
+-- Inteface instances
+instance HasCheckedFetch VoteRecord DecisionInfo where
+  contractGroupId record = (view record).decision
+
+instance IsVoteRecord VoteRecord where
+  votesOf record = fmap (.vote) (view record).votes
+  scheduleOf record = (view record).schedule
+  timingOf record = (view record).timing
+  snapshotsOf record = (view record).targets
+  consume cid = do
+    record <- fetch cid
+    unless (null (view record).consumers) $ exercise cid VoteRecord_Consume
+
+
+
+------------------  ACTIONS  ------------------
+
+-- | The actions a vote record stores, each with the ActionId the app's code
+-- computed when it created the record. act is the record's action type: a
+-- native action (an app-specific enum), or an external action (ContractId ExternalAction)
+-- The choice that creates the record builds the pairs with withActionIds or
+-- fetchActionIds. A choice that re-creates the record MUST copy them unchanged.
+class (Eq act, IsVoteRecord r) => HasVoteActions r act | r -> act where
+  actionsOf : r -> [(ActionId, act)]
+
+-- | The ids of the actions a record stores, in order.
+-- For voting among options
+actionIdsOf : HasVoteActions r act => r -> [ActionId]
+actionIdsOf = map fst . actionsOf
+
+
+------------------  CHECKS  ------------------
+
+-- | Validates that no two actions of a vote record have the same id. Use it
+-- in the ensure clause of a vote record template, on the stored ids. Do not
+-- compute the ids in ensure: Daml evaluates ensure again with the current
+-- package before each use.
+validateAreDistinctActionIds : Check [ActionId]
+validateAreDistinctActionIds = validateAreDistinct "the action id"
+
+
+-- | Validates that the url and the body are at most maxTextLength long.
+validateReasonWithinLength : Int -> Check Reason
+validateReasonWithinLength maxTextLength reason =
+  [ "the " <> field <> " of the reason is longer than " <> show maxTextLength <> " characters"
+  | (field, text) <- [("url", reason.url), ("body", reason.body)]
+  , T.length text > maxTextLength
+  ]
+
 
 
 ------------------  ACTION IDS  ------------------
@@ -64,100 +131,19 @@ showActionId : Show act => act -> ActionId
 showActionId = show
 
 -- | For the choice that creates a contract storing native actions: pairs
--- each action with its id. The choice takes the actions as arguments, never
--- the pairs, so the ids come from the app's code.
+-- each action with its id. 
 withActionIds : HasActionId act => [act] -> [(ActionId, act)]
 withActionIds actions = [(actionIdOf action, action) | action <- actions]
 
 -- | For the choice that creates a contract storing external actions: fetches
 -- each ExternalAction contract, requires that it passes the trust check, and
--- pairs its id from its view with its contract id. The id comes from the
--- action's own template, so the trust check decides which templates the
--- contract relies on, for example validateSignedByIdAuthorities for the
--- resolver's id.
+-- pairs its id from its view with its contract id.
 fetchActionIds : Check ExternalAction -> [ContractId ExternalAction] -> Update [(ActionId, ContractId ExternalAction)]
 fetchActionIds trusted cids = forA cids $ \cid -> do
   action <- fetch cid
   requireMet (trusted action)
   pure ((view action).actionId, cid)
 
-
-------------------  VOTE RECORDS  ------------------
-
--- The identities of a record are the voters with a vote on it, and it
--- belongs to the decision its HasCheckedFetch instance names. votesOf gives
--- the votes encoded: a template that stores decoded votes encodes them with
--- the codec of its mechanism. scheduleOf gives the times of the decision, and
--- timingOf when its accepted action executes.
-class (HasIdentities r, HasCheckedFetch r DecisionInfo) => IsVoteRecord r where
-  votesOf : r -> Map Text (Vote AnyValue)
-  scheduleOf : r -> DecisionSchedule
-  timingOf : r -> ExecutionTiming
-  snapshotsOf : r -> Map AuthenticId Snapshot
-  consume : ContractId r -> Update ()
-
-
-------------------  ACTIONS  ------------------
-
--- | The actions a vote record stores, each with the ActionId the app's code
--- computed when it created the record. act is the record's action type: a
--- native action type, such as an app-specific enum, or
--- ContractId ExternalAction for external actions.
--- The choice that creates the record builds the pairs with withActionIds or
--- fetchActionIds. A choice that re-creates the
--- record MUST copy them unchanged. The VoteRecord interface has no instance:
--- its view lists only the ids, and an id does not decide which action
--- executes.
-class (Eq act, IsVoteRecord r) => HasVoteActions r act | r -> act where
-  actionsOf : r -> [(ActionId, act)]
-
--- | The ids of the actions a record stores, in order. A vote among several
--- actions names one of them (validateIsOneOf).
-actionIdsOf : HasVoteActions r act => r -> [ActionId]
-actionIdsOf = map fst . actionsOf
-
-
-------------------  RECORD CHECKS  ------------------
-
--- | Validates that no two actions of a vote record have the same id. Use it
--- in the ensure clause of a vote record template, on the stored ids. Do not
--- compute the ids in ensure: Daml evaluates ensure again with the current
--- package before each use.
-validateAreDistinctActionIds : Check [ActionId]
-validateAreDistinctActionIds = validateAreDistinct "the action id"
-
-
-------------------  REASONS  ------------------
-
--- | Validates that the url and the body are at most maxTextLength long.
-validateReasonWithinLength : Int -> Check Reason
-validateReasonWithinLength maxTextLength reason =
-  [ "the " <> field <> " of the reason is longer than " <> show maxTextLength <> " characters"
-  | (field, text) <- [("url", reason.url), ("body", reason.body)]
-  , T.length text > maxTextLength
-  ]
-
-
-------------------  THE VOTE RECORD INTERFACE  ------------------
-
--- Consuming a record needs the authority of its consumers, so the ledger
--- rejects the closing when they are not among its controllers. A record with
--- no consumers is not consumed.
-
-instance HasCheckedFetch VoteRecord DecisionInfo where
-  contractGroupId record = (view record).decision
-
-instance HasIdentities VoteRecord where
-  identitiesOf record = Set.fromList (Map.keys (view record).votes)
-
-instance IsVoteRecord VoteRecord where
-  votesOf record = fmap (.vote) (view record).votes
-  scheduleOf record = (view record).schedule
-  timingOf record = (view record).timing
-  snapshotsOf record = (view record).targets
-  consume cid = do
-    record <- fetch cid
-    unless (null (view record).consumers) $ exercise cid VoteRecord_Consume
 
 
 ------------------  TAKING SNAPSHOTS  ------------------
