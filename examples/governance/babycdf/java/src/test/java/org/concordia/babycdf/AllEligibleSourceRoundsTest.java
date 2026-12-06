@@ -86,10 +86,13 @@ class AllEligibleSourceRoundsTest {
 
  SourceOpenerScheduler scheduler(List<EventOuterClass.CreatedEvent> rows,Path journal,
    List<String> logs,SourceEvidenceCollector collector)throws Exception {
+  // Milestones open only once their parent proposal is approved on the demo ledger, and every
+  // milestone credential here names parent 184, so the fixture publishes that one approval.
+  var approvals=List.of(ParentApprovalFixtures.approval(184L,NOW));
   var rpc=new SourceOpenerLedger.Rpc(){
    public Instant now(){return NOW;}
    public List<EventOuterClass.CreatedEvent> active(String m,String e){
-    return e.equals("SourceObservationCredential")?rows:List.of();}
+    return e.equals("SourceObservationCredential")?rows:e.equals("ApprovedGrantProposal")?approvals:List.of();}
    public void submit(CommandServiceOuterClass.SubmitAndWaitRequest r){ }
   };
   var proof=new IntakeLedger("opener",PKG,PKG,"gov","user",journal,r->{},(p,m,e)->List.of(),false);

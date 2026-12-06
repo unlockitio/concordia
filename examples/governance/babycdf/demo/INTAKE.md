@@ -56,6 +56,68 @@ round; Reviewer only reviews rounds without a conclusive ledger decision.
 Startup fails closed on FULL failure or bounded service-readiness failure.
 No live acceptance has been performed.
 
+## Milestones open only after their parent proposal is approved
+
+A milestone round opens only when the demo ledger holds an `ApprovedGrantProposal`
+for that milestone's parent proposal, meaning an approval the Executor created from
+a resolved affirmative round. A merged, approved or closed pull request on GitHub is
+never an approval here and is never consulted. The parent is the proposal number the
+milestone's own catalogue credential records as `parentPR`, and the match is exact on
+that number: an approval for any other proposal does not unlock the milestone.
+
+The parent state comes from the ledger alone, in four bounded reads, and decides the
+outcome for every lifecycle, FULL and INCREMENTAL alike:
+
+- `APPROVED`, an `ApprovedGrantProposal` for the parent exists: the milestone proceeds
+  exactly as before.
+- `PENDING`, a parent round is open with no resolution yet, or resolved affirmatively
+  but not yet executed: retryable skip, counted as `parent_pending`.
+- `REJECTED`, a parent round exists but resolved no, lapsed or undecided: permanent
+  skip, counted as `parent_rejected`.
+- `ABSENT`, no parent round exists, or the credential records no parent: retryable
+  skip, counted as `parent_absent`.
+
+The gate runs before any milestone evidence collection, so a milestone whose parent is
+not approved costs **zero GitHub requests**. The parent number is already in the
+catalogue credential, so no issue body is fetched to learn it. A gated milestone
+creates no queue row and no row becomes terminal on a retryable skip.
+
+Approval happens on the ledger, not on GitHub, so a milestone's GitHub `updated_at`
+does not change when its parent is approved. A `PENDING` or `ABSENT` milestone
+therefore keeps its previous collection watermark: advancing it would mark the source
+unchanged forever and it would never be reconsidered. INCREMENTAL re-evaluates those
+milestones every cycle, which costs the bounded ledger reads but no GitHub request,
+and collects evidence only once the parent becomes `APPROVED`. A `REJECTED` parent is
+permanent, so that watermark may advance and the source stops being re-read.
+
+The catalogue summary carries `parent_pending`, `parent_absent` and `parent_rejected`
+counts. Per-milestone logging stays change-only; there is no line per milestone per
+cycle.
+
+An approved amendment does **not** unlock milestones of a rejected original. An
+amendment is its own proposal: `ProposeAmendment` requires the amendment's source
+credential to carry the amending number, so the resulting `ApprovedGrantProposal`
+records the amendment's number, not the original's. Nothing follows
+`AmendmentRelation.originalNumber` to produce or match an approval for the original.
+A milestone whose `parentPR` is the rejected original therefore stays skipped; to
+unlock it the original itself must be approved, or the milestone must record the
+amendment as its parent.
+
+A parent that is approved and later loses its champion is a known edge case and is
+**not handled**: once the approval exists on the ledger, its milestones stay eligible.
+Revisiting an already-granted approval is follow-up work, not current behaviour.
+
+The state is read from four separate bounded ledger calls, not one snapshot, so the
+ledger can advance mid-scan. The calls therefore run in lifecycle order, receipts
+first and approvals last, which is why concurrent progress can only make a parent
+look further along and never terminal: each transition is a single atomic choice, and
+an `ApprovedGrantProposal` is never archived. `REJECTED` needs positive evidence, a
+Grant receipt seen before the later calls with no proposal, no affirmative execution
+and no approval found after it; a parent with no receipt yet is `ABSENT`, which is
+retried. An `ApprovedGrantProposal` whose own subject disagrees with its snapshot is
+never treated as approval: that parent is held `ABSENT` with a one-line diagnostic,
+and the cycle continues for every other milestone.
+
 ## Separate resolution and execution services
 
 Intake keeps its existing opening and delegated-cast actions. Resolver and Executor

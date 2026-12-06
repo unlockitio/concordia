@@ -75,7 +75,26 @@ public final class SourceOpenerScheduler {
   for(var r:ready.values())if(!amended.contains(r.number())){var admission=enqueueObserved(r,ledger.bind(r));if(admission==Admission.accepted)acceptedForOpening++;else if(admission==Admission.already_known)alreadyKnown++;else if(admission==Admission.invalid_pin_schema)skipped(proposalSkips,"invalid_pin_schema");else if(admission==Admission.conflict)skipped(proposalSkips,"round_evidence_conflict");}
   int seenMilestones=0;int eligibleMilestones=0;
   var completeMilestones=new HashSet<Long>();
-  for(long number:milestones){if(unchanged.contains(number))continue;collected++;var collection=collector.collectMilestones(number,clock.instant());queue.retainEvidence(collection.batch());ledger.retainMilestoneEvidence(collection.batch());
+  // The parent gate runs off two bounded ledger reads, BEFORE any milestone GitHub request, so a
+  // milestone whose parent is not approved on the demo ledger costs zero GitHub requests. The
+  // parent number comes from the catalogue credential (Observation.parentPR), never from an issue
+  // body, so no collection is needed to learn it.
+  var milestoneParents=ledger.milestoneParents();
+  var gated=new HashMap<Long,SourceOpenerLedger.ParentState>();
+  var parentStates=ledger.parentStates(milestones.stream().filter(number->!unchanged.contains(number))
+    .map(milestoneParents::get).filter(Objects::nonNull).collect(java.util.stream.Collectors.toSet()));
+  for(long number:milestones){if(unchanged.contains(number))continue;
+   Long parent=milestoneParents.get(number);
+   var state=parent==null?SourceOpenerLedger.ParentState.ABSENT:parentStates.get(parent);
+   if(state!=SourceOpenerLedger.ParentState.APPROVED)gated.put(number,state);
+  }
+  for(var entry:gated.entrySet())skipped(milestoneSkips,switch(entry.getValue()) {
+   case PENDING->"parent_pending";
+   case ABSENT->"parent_absent";
+   case REJECTED->"parent_rejected";
+   case APPROVED->throw new IllegalStateException("an approved parent is never a skip");
+  });
+  for(long number:milestones){if(unchanged.contains(number)||gated.containsKey(number))continue;collected++;var collection=collector.collectMilestones(number,clock.instant());queue.retainEvidence(collection.batch());ledger.retainMilestoneEvidence(collection.batch());
    if(collection.batch().gaps().isEmpty())completeMilestones.add(number);
    if(collection.ready().isEmpty())skipped(milestoneSkips,"no_recognized_milestone_vote_comment");
    for(var capability:collection.ready()){var binding=ledger.bind(capability);
@@ -92,6 +111,12 @@ public final class SourceOpenerScheduler {
    if(batch!=null&&batch.gaps().isEmpty())watermarks.collected(number,updates.get(number));
   }
   for(long number:completeMilestones)if(updates.containsKey(number))watermarks.collected(number,updates.get(number));
+  // Approval happens on the ledger, so a gated milestone's GitHub updated_at never changes when its
+  // parent is approved. Advancing the watermark for a PENDING or ABSENT parent would mark the source
+  // unchanged forever and it would never be reconsidered, so those watermarks must stay put. A
+  // REJECTED parent is permanent, so its watermark may advance and stop the source being re-read.
+  for(var entry:gated.entrySet())
+   if(!entry.getValue().retryable()&&updates.containsKey(entry.getKey()))watermarks.collected(entry.getKey(),updates.get(entry.getKey()));
   // tick() performs the proof-backed transitions, so "opened" can only be counted after it, and
   // only as the transitions made in this cycle. FULL drains without recollection;
   // automaticCycle retains its single-tick return contract.
@@ -109,6 +134,9 @@ public final class SourceOpenerScheduler {
     +" accepted_for_opening="+acceptedForOpening+" already_known="+alreadyKnown
     +" collected="+collected+" unchanged_skipped="+unchanged.size()
     +" opened="+provenOpen
+    +" parent_pending="+gated.values().stream().filter(s->s==SourceOpenerLedger.ParentState.PENDING).count()
+    +" parent_absent="+gated.values().stream().filter(s->s==SourceOpenerLedger.ParentState.ABSENT).count()
+    +" parent_rejected="+gated.values().stream().filter(s->s==SourceOpenerLedger.ParentState.REJECTED).count()
     +" skipped_proposals="+(proposalSkips.isEmpty()?"none":proposalSkips.toString())
     +" skipped_milestones="+(milestoneSkips.isEmpty()?"none":milestoneSkips.toString()));
   return tick;

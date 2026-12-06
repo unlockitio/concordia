@@ -208,10 +208,39 @@ public final class SourceOpenerQueue implements AutoCloseable {
   try(var directory=FileChannel.open(root,StandardOpenOption.READ)){directory.force(true);}
  }
  private static boolean sameEvidence(Binding a,Binding b){return new Binding(a.repo(),a.number(),a.kind(),a.credentialCid(),a.version(),a.fingerprint(),a.evidenceDigest(),a.roundId(),a.eventAt(),a.sourceId(),a.pinJson(),b.previousRound(),a.amendmentOriginal()).equals(b);}
+ /**
+  * One-line rendering of a diagnostic pin. Pins arrive as protobuf text, which spans several lines,
+  * and a BlockedPin reason is free text that may itself contain newlines or control characters. A
+  * single log record must stay one line so log readers cannot be split or spoofed by source content.
+  */
+ static String oneLine(String value) {
+  if(value==null)return "";
+  var out=new StringBuilder(value.length());
+  for(int i=0;i<value.length();i++){char c=value.charAt(i);
+   switch(c) {
+    case '\n' -> out.append("\\n");
+    case '\r' -> out.append("\\r");
+    case '\t' -> out.append("\\t");
+    case '\\' -> out.append("\\\\");
+    // C0, DEL, C1 controls and the Unicode line/paragraph separators all break or spoof a log
+    // record in common readers, so every one of them is escaped rather than emitted.
+    default -> {if(c<0x20||c==0x7f||(c>=0x80&&c<=0x9f)||c=='\u2028'||c=='\u2029')out.append(String.format("\\u%04x",(int)c));else out.append(c);}
+   }
+  }
+  return out.toString().replaceAll(" {2,}"," ").trim();
+ }
  private List<Row> ordered(){return rows.values().stream().sorted(Comparator.comparing((Row r)->r.binding().eventAt()).thenComparingInt(r->r.binding().kind().equals("proposal")?0:1).thenComparing(r->r.binding().repo()).thenComparingLong(r->r.binding().number()).thenComparingLong(r->r.binding().sourceId()).thenComparing(r->r.binding().roundId())).toList();}
  /** Only collector-private Ready capability enters executable queue; public Entry/status cannot. */
  public static final class RoundEvidenceConflict extends IOException {
   RoundEvidenceConflict(String message){super(message);}
+ }
+ /**
+  * A milestone round whose on-ledger predecessor does not match its own lineage. Only that round is
+  * blocked with reason {@code milestone_lineage_mismatch}; it is never fatal for the queue, so one
+  * corrupted head cannot stop every other row from opening.
+  */
+ public static final class LineageMismatch extends IOException {
+  public LineageMismatch(String message){super(message);}
  }
  static List<String> differingFields(Binding a,Binding b) {
   var fields=new ArrayList<String>();
@@ -261,7 +290,9 @@ public final class SourceOpenerQueue implements AutoCloseable {
  public synchronized Optional<Instant> persistedDeadline(String roundId){return Optional.ofNullable(deadlines.get(roundId));}
  private boolean retryHead(Row row)throws IOException {
   if(!row.binding().kind().equals("milestone"))return false;
-  var prepared=ledger.prepare(row.binding());
+  Binding prepared;
+  try{prepared=ledger.prepare(row.binding());}
+  catch(LineageMismatch mismatch){rows.put(row.binding().roundId(),new Row(row.binding(),State.blocked,"milestone_lineage_mismatch"));persist();return true;}
   if(prepared.equals(row.binding()))return false;
   if(!sameEvidence(prepared,row.binding()))throw new IOException("prepare altered immutable evidence");
   int count=headRetries.getOrDefault(prepared.roundId(),0);
@@ -283,12 +314,12 @@ public final class SourceOpenerQueue implements AutoCloseable {
    }
    case identity_mismatch -> {
     rows.put(row.binding().roundId(),new Row(row.binding(),State.blocked,"identity_mismatch"));persist();
-    log.accept("[Intake] IDENTITY MISMATCH round="+row.binding().roundId()+" subject="+row.binding().number()+" fields="+found.identityFields()+" expectedPin="+found.expectedPin()+" receiptPin="+found.receiptPin());
+    log.accept("[Intake] IDENTITY MISMATCH round="+row.binding().roundId()+" subject="+row.binding().number()+" fields="+found.identityFields()+" expectedPin="+oneLine(found.expectedPin())+" receiptPin="+oneLine(found.receiptPin()));
    }
    case opened_elsewhere,diverged -> {
     State next=found.kind()==ReceiptKind.diverged?State.opened_elsewhere_diverged:State.opened_elsewhere;
     rows.put(row.binding().roundId(),new Row(row.binding(),next,found.reason()));persist();
-    log.accept("[Intake] "+next+" round="+row.binding().roundId()+" reason="+found.reason()+" expectedPin="+found.expectedPin()+" receiptPin="+found.receiptPin());
+    log.accept("[Intake] "+next+" round="+row.binding().roundId()+" reason="+oneLine(found.reason())+" expectedPin="+oneLine(found.expectedPin())+" receiptPin="+oneLine(found.receiptPin()));
    }
   }
   return true;
@@ -323,7 +354,9 @@ public final class SourceOpenerQueue implements AutoCloseable {
      if(ledger.milestoneAlreadyOpened(candidate)) {rows.put(candidate.roundId(),new Row(candidate,State.blocked,"milestone already has a vote; comment retained as evidence"));persist();continue;}
     } catch(IOException unavailable) {rows.put(candidate.roundId(),new Row(candidate,State.blocked,"milestone receipt reconciliation required"));persist();continue;}
    }
-   Binding prepared=ledger.prepare(row.binding());
+   Binding prepared;
+   try{prepared=ledger.prepare(row.binding());}
+   catch(LineageMismatch mismatch){rows.put(row.binding().roundId(),new Row(row.binding(),State.blocked,"milestone_lineage_mismatch"));persist();continue;}
    if(!prepared.equals(row.binding())){if(!prepared.kind().equals("milestone")||!sameEvidence(prepared,row.binding()))throw new IOException("prepare altered immutable evidence");rows.put(prepared.roundId(),new Row(prepared,State.queued,""));persist();row=new Row(prepared,State.queued,"");}
    try{ledger.validate(row.binding());}catch(IOException invalid){rows.put(row.binding().roundId(),new Row(row.binding(),State.blocked,"exact credential/pin/head validation failed"));persist();return "blocked";}
    Instant deadline=deadlines.computeIfAbsent(row.binding().roundId(),ignored->clock.instant().truncatedTo(java.time.temporal.ChronoUnit.MICROS).plus(votingWindow));

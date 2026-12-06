@@ -25,14 +25,12 @@ public enum IntakeBatchOutcome {
     SUBMISSION_UNCERTAIN(true, false),
     /** Opening blocked and needs remediation; retryable failure. */
     BLOCKED(true, true),
-    /** Parent verdict is pending; retryable. */
+    /** A parent round is open on the ledger with no resolution yet; retryable. */
     PARENT_PENDING(true, false),
-    /** Parent was rejected; terminal. */
+    /** A parent round resolved no, lapsed or undecided; terminal, never retried. */
     PARENT_REJECTED(false, false),
-    /** Parent has not been discovered; retryable. */
+    /** No parent round exists on the ledger; retryable once one appears. */
     PARENT_ABSENT(true, false),
-    /** Parent is not yet approved; retryable. */
-    PARENT_NOT_APPROVED(true, false),
     /** Source skipped for a bounded reason; retryable on a later snapshot. */
     SKIPPED(true, false);
 
@@ -57,7 +55,13 @@ public enum IntakeBatchOutcome {
         NO_RECOGNIZED_MILESTONE_VOTE_COMMENT,
         ROUND_EVIDENCE_CONFLICT,
         OUTSIDE_CURATED_DEMO_SCOPE,
-        UNREADABLE_PIN;
+        UNREADABLE_PIN,
+        /** A parent round is open on the demo ledger without a resolution; retried each cycle. */
+        PARENT_PENDING,
+        /** No parent round exists on the demo ledger; retried each cycle. */
+        PARENT_ABSENT,
+        /** The parent round resolved against approval; never retried. */
+        PARENT_REJECTED;
 
         public String key() { return name().toLowerCase(Locale.ROOT); }
     }

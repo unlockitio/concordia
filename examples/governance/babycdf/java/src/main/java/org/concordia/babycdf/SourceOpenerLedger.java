@@ -74,6 +74,139 @@ public final class SourceOpenerLedger implements SourceOpenerQueue.Ledger,AutoCl
   for(var event:rows){bytes+=event.getSerializedSize();if(seen.size()>=10000||bytes>20_000_000)throw new IOException("bounded opener ACS unavailable");var credential=CanonicalSourceCredential.decode(event,party);var o=credential.observation();if(!seen.add(o.number()))throw new IntegrationStageFailure(IntegrationStageFailure.Stage.credential_decode);if(o.kind()==(kind.equals("proposal")?SourceObservation.Kind.PROPOSAL:SourceObservation.Kind.MILESTONE)&&ConcordiaDemoScope.candidate(ConcordiaDemoScope.REPO,o.kind(),o.number()))selected.add(o.number());}
   if(selected.size()>50)throw new IntegrationStageFailure(IntegrationStageFailure.Stage.inventory_scope_limit);return List.copyOf(selected);
  }
+ /**
+  * Demo-ledger approval state of a milestone's parent proposal. A milestone round may only open
+  * once the parent is {@link #APPROVED}, which means an {@code ApprovedGrantProposal} created by
+  * the Executor exists on this ledger. A merged or approved pull request on GitHub is not an
+  * approval here, and is never consulted.
+  */
+ public enum ParentState {
+  /** An ApprovedGrantProposal for the parent exists on the ledger; the milestone may open. */
+  APPROVED(null,null),
+  /** A parent round is open, or resolved affirmatively but not yet executed; retry later. */
+  PENDING(IntakeBatchOutcome.PARENT_PENDING,IntakeBatchOutcome.SkipReason.PARENT_PENDING),
+  /** A parent round exists but was resolved no, lapsed or undecided; never retried. */
+  REJECTED(IntakeBatchOutcome.PARENT_REJECTED,IntakeBatchOutcome.SkipReason.PARENT_REJECTED),
+  /** No parent round exists on the ledger, or no parent is recorded; retry later. */
+  ABSENT(IntakeBatchOutcome.PARENT_ABSENT,IntakeBatchOutcome.SkipReason.PARENT_ABSENT);
+  private final IntakeBatchOutcome outcome;private final IntakeBatchOutcome.SkipReason reason;
+  ParentState(IntakeBatchOutcome outcome,IntakeBatchOutcome.SkipReason reason){this.outcome=outcome;this.reason=reason;}
+  /** Batch outcome for a gated source; APPROVED is not a gate result and has none. */
+  public IntakeBatchOutcome outcome(){if(outcome==null)throw new IllegalStateException("approved parent is not a skip");return outcome;}
+  /** Bounded scheduler skip reason; APPROVED is not a gate result and has none. */
+  public IntakeBatchOutcome.SkipReason skipReason(){if(reason==null)throw new IllegalStateException("approved parent is not a skip");return reason;}
+  /** Retryable gates must never advance a collection watermark; REJECTED may. */
+  public boolean retryable(){return this==PENDING||this==ABSENT;}
+ }
+ /** Catalogued milestone number to recorded parent proposal number; milestones without one are absent. */
+ public Map<Long,Long> milestoneParents()throws IOException {
+  var parents=new HashMap<Long,Long>();long bytes=0;int seen=0;
+  for(var event:rpc.active(CREDENTIAL,"SourceObservationCredential")){
+   bytes+=event.getSerializedSize();if(++seen>10000||bytes>20_000_000)throw new IOException("bounded opener ACS unavailable");
+   var observation=CanonicalSourceCredential.decode(event,party).observation();
+   if(observation.kind()!=SourceObservation.Kind.MILESTONE)continue;
+   Long parent=observation.parentPR();
+   if(parent!=null&&parent<1)throw new IOException("invalid milestone parent proposal");
+   if(parent!=null&&parents.put(observation.number(),parent)!=null)throw new IOException("duplicate source number key");
+  }
+  return Map.copyOf(parents);
+ }
+ /** Exact proposal number carried by a source snapshot field, or null when it is not a proposal. */
+ private static Long proposalNumber(ValueOuterClass.Value field)throws IOException {
+  var value=field;
+  if(value.hasOptional()){if(!value.getOptional().hasValue())return null;value=value.getOptional().getValue();}
+  if(!value.hasRecord())return null;
+  var observation=IntakeLedger.field(value.getRecord(),"observation");
+  if(!observation.hasRecord())return null;
+  var kind=IntakeLedger.field(observation.getRecord(),"kind");
+  if(!kind.hasEnum()||!kind.getEnum().getConstructor().equals("SourceProposal"))return null;
+  long number=IntakeLedger.number(observation.getRecord(),"number");
+  return number>0?number:null;
+ }
+ /** True when an execution outcome is a resolved affirmative vote, per the Executor contract. */
+ private static boolean affirmative(ValueOuterClass.Value outcome) {
+  if(!outcome.hasOptional()||!outcome.getOptional().hasValue())return false;
+  var value=outcome.getOptional().getValue();
+  return value.hasVariant()&&value.getVariant().getConstructor().equals("AV_Bool")
+    &&value.getVariant().getValue().hasBool()&&value.getVariant().getValue().getBool();
+ }
+ /** Parent approval state of one proposal number. */
+ public ParentState parentState(long parent)throws IOException {return parentStates(Set.of(parent)).get(parent);}
+ /**
+  * Approval state of every requested parent proposal, from four bounded ledger reads and no GitHub
+  * request. Matching is exact on the proposal number carried by the contract's own source snapshot,
+  * never on a URL substring or title.
+  *
+  * <p>The four reads are separate calls at separate offsets, so the ledger may advance between
+  * them. They are therefore issued in LIFECYCLE ORDER, oldest stage first: receipts, proposals,
+  * executions, approvals. A round only ever moves forward through that sequence, so a later stage
+  * is read at a later moment than the earlier stage it replaces, and concurrent progress can only
+  * make a parent look MORE advanced, never make an advancing parent look terminal.
+  *
+  * <p>That ordering closes the window because each transition is one atomic Daml choice.
+  * {@code ProposeAgenda} creates the proposal and its receipt together, so a receipt seen first
+  * means its proposal already existed. {@code ResolveAgenda} archives the proposal and creates the
+  * execution together. {@code Executable_Execute} archives the execution and creates the approval
+  * together, so an execution that has vanished by the third read has already produced the approval
+  * the fourth read observes. REJECTED therefore rests on positive evidence: a Grant receipt
+  * observed BEFORE the later reads, with no proposal, no affirmative execution and no approval
+  * found after it. Absence alone at one instant never yields REJECTED, because a parent whose
+  * receipt does not yet exist is ABSENT, which is retryable.
+  */
+ public Map<Long,ParentState> parentStates(Set<Long> parents)throws IOException {
+  for(long parent:parents)if(parent<1)throw new IOException("invalid parent proposal number");
+  if(parents.isEmpty())return Map.of();
+  // 1. Receipts first. A receipt is the durable record of a round that was opened, and it is
+  // created atomically with its proposal, so reading it first can only understate progress.
+  var resolved=new HashSet<Long>();
+  for(var event:rpc.active(RULE,"AgendaRoundReceipt")) {
+   var args=event.getCreateArguments();
+   Long number=proposalNumber(IntakeLedger.field(args,"sourceSnapshot"));
+   if(number==null||!parents.contains(number))continue;
+   var agenda=IntakeLedger.field(args,"agenda");
+   if(agenda.hasVariant()&&agenda.getVariant().getConstructor().equals("Grant"))resolved.add(number);
+  }
+  // 2. Then active proposals: a round still open has no verdict yet.
+  var pending=new HashSet<Long>();
+  for(var event:rpc.active(RULE,"AgendaProposal")) {
+   Long number=proposalNumber(IntakeLedger.field(event.getCreateArguments(),"sourceSnapshot"));
+   if(number!=null&&parents.contains(number))pending.add(number);
+  }
+  // 3. Then affirmative executions: resolved yes, awaiting the Executor.
+  for(var event:rpc.active(RULE,"AgendaExecution")) {
+   var args=event.getCreateArguments();
+   Long number=proposalNumber(IntakeLedger.field(args,"sourceSnapshot"));
+   if(number==null||!parents.contains(number))continue;
+   var agenda=IntakeLedger.field(args,"agenda");
+   if(!agenda.hasVariant()||!agenda.getVariant().getConstructor().equals("Grant"))continue;
+   if(affirmative(IntakeLedger.field(args,"outcome")))pending.add(number);
+  }
+  // 4. Approvals last, the newest stage, so an approval created during this scan is still seen.
+  var approved=new HashSet<Long>();var malformed=new HashSet<Long>();
+  for(var event:rpc.active(RULE,"ApprovedGrantProposal")) {
+   var args=event.getCreateArguments();
+   Long number=proposalNumber(IntakeLedger.field(args,"sourceSnapshot"));
+   if(number==null||!parents.contains(number))continue;
+   // An approval whose own subject disagrees with its snapshot is never evidence of approval, and
+   // never fatal for the cycle: that parent is held ABSENT so every other milestone keeps running.
+   var subject=IntakeLedger.field(args,"proposal");
+   String url="https://github.com/"+SourceEvidenceCollector.REPO+"/pull/"+number;
+   if(!subject.hasRecord()||!IntakeLedger.text(subject.getRecord(),"kind").equals("proposal")
+     ||!url.equals(IntakeLedger.text(subject.getRecord(),"url"))) {
+    if(malformed.add(number))System.err.println("[Intake] parent approval subject mismatch parent="+number
+      +" expected="+url+"; treated as parent_absent, never as approved");
+    continue;
+   }
+   approved.add(number);
+  }
+  var states=new HashMap<Long,ParentState>();
+  for(long parent:parents)states.put(parent,
+    malformed.contains(parent)&&!approved.contains(parent)?ParentState.ABSENT
+    :approved.contains(parent)?ParentState.APPROVED
+    :pending.contains(parent)?ParentState.PENDING
+    :resolved.contains(parent)?ParentState.REJECTED:ParentState.ABSENT);
+  return Map.copyOf(states);
+ }
  public Map<Long,Instant> sourceUpdates()throws IOException {
   var updates=new HashMap<Long,Instant>();long bytes=0;int seen=0;
   for(var event:rpc.active(CREDENTIAL,"SourceObservationCredential")){
@@ -216,7 +349,9 @@ public final class SourceOpenerLedger implements SourceOpenerQueue.Ledger,AutoCl
    if(receipts.size()!=1)throw new IOException("milestone predecessor missing/conflicting");
    var prior=SourceSnapshotWire.expand(IntakeLedger.field(receipts.getFirst().getCreateArguments(),"sourceSnapshot").getOptional().getValue().getRecord());
    var observation=IntakeLedger.field(prior,"observation").getRecord();
-   if(IntakeLedger.number(prior,"originalProposal")!=Long.parseLong(b.amendmentOriginal())||IntakeLedger.number(observation,"number")!=b.number()||!IntakeLedger.field(observation,"kind").getEnum().getConstructor().equals("SourceMilestone"))throw new IOException("milestone predecessor lineage mismatch");
+   // A corrupted predecessor is this row's problem alone. Raising LineageMismatch instead of a bare
+   // IOException lets the queue block only this round, so one bad head cannot wedge the whole queue.
+   if(IntakeLedger.number(prior,"originalProposal")!=Long.parseLong(b.amendmentOriginal())||IntakeLedger.number(observation,"number")!=b.number()||!IntakeLedger.field(observation,"kind").getEnum().getConstructor().equals("SourceMilestone"))throw new SourceOpenerQueue.LineageMismatch("milestone predecessor lineage mismatch");
   }
   return new SourceOpenerQueue.Binding(b.repo(),b.number(),b.kind(),b.credentialCid(),b.version(),b.fingerprint(),b.evidenceDigest(),b.roundId(),b.eventAt(),b.sourceId(),b.pinJson(),previous,b.amendmentOriginal());
  }

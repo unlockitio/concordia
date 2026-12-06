@@ -31,6 +31,8 @@ rows.put("RegisteredVotingRight",PrimaryRightsFixtures.rights("opener","test-cdf
    new JavaSourceIngestion(catalogue,c->new JavaSourceIngestion.Page(List.copyOf(observations.values()),"",true),s->{}).cycle();
   }
   rows.put("SourceObservationCredential",server.active.stream().filter(e->e.getTemplateId().getEntityName().equals("SourceObservationCredential")).toList());
+  // Milestone 540 opens only once its parent proposal 184 is approved on the demo ledger.
+  rows.put("ApprovedGrantProposal",List.of(ParentApprovalFixtures.approval(184L,now)));
   var collector=new SourceEvidenceCollector(new SourceEvidenceFetch((u,e)->{
    String path=u.getPath();String body;
    if(path.endsWith("comments"))body="[{\"id\":1,\"issue_url\":\"https://api.github.com/repos/"+repo+"/issues/540\",\"html_url\":\"https://github.com/"+repo+"/issues/540#issuecomment-1\",\"body\":\""+head+"\",\"created_at\":\"2026-11-22T01:00:00Z\",\"updated_at\":\"2026-11-22T01:00:00Z\"},{\"id\":2,\"issue_url\":\"https://api.github.com/repos/"+repo+"/issues/540\",\"html_url\":\"https://github.com/"+repo+"/issues/540#issuecomment-2\",\"body\":\"/vote\",\"created_at\":\"2026-11-22T02:00:00Z\",\"updated_at\":\"2026-11-22T02:00:00Z\"}]";
