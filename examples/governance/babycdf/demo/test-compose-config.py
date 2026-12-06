@@ -21,6 +21,23 @@ def config(env, auth=False, llm=False):
         command += ['-f', str(compose.parent / 'llm-auth.yaml')]
     return json.loads(subprocess.check_output(
         command + ["config", "--format", "json"], text=True, env=env))
+def batch_command(profiles=('batch',), auth=False):
+    command = ["docker", "compose"]
+    for profile in profiles:
+        command += ["--profile", profile]
+    command += ["-f", str(compose), "-f", str(compose.parent / 'intake-batch.yaml')]
+    if auth:
+        command += ["-f", str(compose.parent / 'intake-batch-auth.yaml')]
+    return command
+def batch_config(env, profiles=('batch',), auth=False):
+    return json.loads(subprocess.check_output(
+        batch_command(profiles, auth) + ["config", "--format", "json"], text=True, env=env))
+def batch_refusal(env, auth=False):
+    """Config must FAIL, and say which variable is missing, without starting anything."""
+    done = subprocess.run(batch_command(auth=auth) + ["config"], text=True,
+                          capture_output=True, env=env)
+    assert done.returncode != 0, done.stdout
+    return done.stderr
 reader = json.loads(subprocess.check_output(
     ['docker', 'compose', '-f', str(compose.parent / 'journal-reader.yaml'), 'config', '--format', 'json'],
     text=True, env=dict(environment, BABYCDF_JOURNAL_IMAGE='sha256:' + 'a' * 64)))
@@ -111,6 +128,21 @@ with tempfile.TemporaryDirectory() as tmp:
         assert not llm_model['services'][agent].get('secrets')
         assert 'LLM_API_KEY_FILE' not in llm_model['services'][agent].get('environment', {})
     assert llm_model['secrets']['llm_api_key']['file'] == str(synthetic)
+    # Batch credentials: the same validated host file secret, never an inlined value.
+    secret_text = synthetic.read_text().strip()
+    authenticated_batch = batch_config(dict(environment, INTAKE_BATCH_KIND='proposals',
+                                            INTAKE_BATCH_INDEX='2',
+                                            INTAKE_GITHUB_TOKEN_FILE=str(synthetic)), auth=True)
+    batch_authenticated = authenticated_batch['services']['intake-batch']
+    assert batch_authenticated['environment']['INTAKE_GITHUB_TOKEN_FILE'] == '/run/secrets/intake_github_token'
+    assert batch_authenticated['secrets'] == [{'source': 'intake_github_token',
+                                               'target': '/run/secrets/intake_github_token'}]
+    assert authenticated_batch['secrets']['intake_github_token']['file'] == str(synthetic)
+    assert secret_text not in json.dumps(authenticated_batch)
+    assert secret_text not in (compose.parent / 'intake-batch.yaml').read_text()
+    assert secret_text not in (compose.parent / 'intake-batch-auth.yaml').read_text()
+    # The batch auth overlay must never be needed by, or leak into, a non-batch command.
+    assert 'intake-batch' not in config(dict(environment, INTAKE_GITHUB_TOKEN_FILE=str(synthetic)), auth=True)['services']
     combined = config(dict(environment, INTAKE_GITHUB_TOKEN_FILE=str(synthetic), LLM_API_KEY_FILE=str(synthetic), BABYCDF_LLM_ENABLED='1'), auth=True, llm=True)
     for variant in (model, fixture, budget_model, mode_model, authenticated, llm_model, combined):
         assert set(variant['services']) == {'canton','intake-full','intake','reviewer','resolver','executor'}
@@ -139,6 +171,102 @@ for side_by_side, other in (('reviewer', 'intake'), ('intake', 'reviewer')):
     assert other not in (model['services'][side_by_side].get('depends_on') or {})
 assert model['services']['intake-full']['build'] == model['services']['intake']['build']
 assert model['services']['intake-full']['volumes'] == model['services']['intake']['volumes']
+assert model['services']['intake']['environment']['INTAKE_INCREMENTAL_ADMIT'] == 'none'
+for variant in (model, fixture, budget_model, mode_model):
+    assert variant['services']['intake']['environment']['INTAKE_INCREMENTAL_ADMIT'] == 'none'
+# A batch run is a separate container behind its own profile: never in a default
+# `up`, never in the agents bring-up, and it must not require the batch variables
+# of anybody who is not running a batch.
+batch_environment = dict(environment)
+for key in ('INTAKE_BATCH_KIND', 'INTAKE_BATCH_INDEX', 'INTAKE_BATCH_SIZE'):
+    batch_environment.pop(key, None)
+# The batch service is absent from the base project entirely: a demo that never
+# runs a batch neither selects it nor has to supply its variables.
+assert 'intake-batch' not in model['services']
+assert 'intake-batch' not in (compose).read_text()
+# Even with the overlay explicitly loaded AND the variables supplied, the service
+# stays out of a default `up` and out of the agents bring-up; only --profile batch
+# selects it.
+selected = dict(batch_environment, INTAKE_BATCH_KIND='proposals', INTAKE_BATCH_INDEX='2')
+def services(profiles=()):
+    command = ['docker', 'compose']
+    for profile in profiles:
+        command += ['--profile', profile]
+    command += ['-f', str(compose), '-f', str(compose.parent / 'intake-batch.yaml'),
+                'config', '--services']
+    return set(subprocess.check_output(command, text=True, env=selected).split())
+default_up = services()
+assert 'intake-batch' not in default_up, default_up
+agents_only = services(('agents',))
+assert 'intake-batch' not in agents_only, agents_only
+assert agents_only == {'intake', 'intake-full', 'reviewer', 'resolver', 'executor', 'canton'}
+assert 'intake-batch' in services(('batch',))
+# Required kind and index: a missing OR EMPTY one fails at config time, naming the
+# variable. Empty is checked separately because `${VAR:-default}` would still
+# satisfy a missing-variable check while silently inventing a chunk.
+for missing, present in (('INTAKE_BATCH_KIND', {'INTAKE_BATCH_INDEX': '2'}),
+                         ('INTAKE_BATCH_INDEX', {'INTAKE_BATCH_KIND': 'proposals'})):
+    for supplied in ({}, {missing: ''}):
+        message = batch_refusal(dict(batch_environment, **present, **supplied))
+        assert missing in message, (missing, supplied, message)
+        # The SERVICE environment itself must refuse, not merely the journal name:
+        # a `${VAR:-default}` there would invent a chunk while the volume still
+        # complained, so the run would be refused for the wrong reason.
+        assert 'services.intake-batch.environment.' + missing in message, (missing, supplied, message)
+    assert 'intake-batch' not in subprocess.check_output(
+        ['docker', 'compose', '-f', str(compose), 'config', '--services'],
+        text=True, env=batch_environment).split()
+batch_selected = ('batch',)
+both_profiles = ('agents', 'batch')
+batch_model = batch_config(dict(batch_environment, INTAKE_BATCH_KIND='proposals', INTAKE_BATCH_INDEX='2'))
+assert set(batch_model['services']) == {'canton', 'intake-batch'}, set(batch_model['services'])
+batch_service = batch_model['services']['intake-batch']
+assert batch_service['profiles'] == ['batch'], batch_service['profiles']
+assert batch_service['environment']['INTAKE_LIFECYCLE'] == 'batch'
+assert batch_service['environment']['INTAKE_BATCH_KIND'] == 'proposals'
+assert batch_service['environment']['INTAKE_BATCH_INDEX'] == '2'
+# Default chunk size mirrors IntakeBatchPartition.DEFAULT_BATCH_SIZE.
+assert batch_service['environment']['INTAKE_BATCH_SIZE'] == '50'
+assert batch_config(dict(batch_environment, INTAKE_BATCH_KIND='proposals', INTAKE_BATCH_INDEX='2',
+                         INTAKE_BATCH_SIZE='10'))['services']['intake-batch']['environment']['INTAKE_BATCH_SIZE'] == '10'
+# One-shot: the exit code is the run's result, so it must never be restarted.
+assert batch_service['restart'] == 'no'
+assert batch_service['command'] == ['intake']
+# Same image and build definition as intake; never a duplicated one.
+assert batch_service['read_only'] is True
+assert 'ALL' in batch_service['cap_drop']
+assert 'no-new-privileges:true' in batch_service['security_opt']
+assert batch_service['network_mode'] == 'service:canton'
+assert any(v['target'] == '/state' and v['read_only'] for v in batch_service['volumes'])
+assert 'container_name' not in batch_service
+assert not any(key.startswith(('LLM_', 'BABYCDF_LLM')) for key in batch_service['environment'])
+side_by_side = batch_config(dict(batch_environment, INTAKE_BATCH_KIND='proposals',
+                                 INTAKE_BATCH_INDEX='2'), profiles=both_profiles)
+assert batch_service['build'] == side_by_side['services']['intake']['build']
+# Journal isolation: own volume, keyed by kind and index, never INCREMENTAL's.
+def batch_journal(model_json):
+    mounts = [v for v in model_json['services']['intake-batch']['volumes'] if v['target'] == '/journal']
+    assert len(mounts) == 1 and mounts[0]['type'] == 'volume', mounts
+    return model_json['volumes'][mounts[0]['source']]['name']
+incremental_journal = side_by_side['volumes'][
+    [v for v in side_by_side['services']['intake']['volumes'] if v['target'] == '/journal'][0]['source']]['name']
+assert incremental_journal == 'babycdf-live_intake-journal'
+assert batch_journal(side_by_side) != incremental_journal
+observed = {}
+for kind, index in (('proposals', '1'), ('proposals', '2'), ('milestones', '1'), ('milestones', '2')):
+    keyed = batch_journal(batch_config(dict(batch_environment, INTAKE_BATCH_KIND=kind, INTAKE_BATCH_INDEX=index)))
+    assert kind in keyed and index in keyed, keyed
+    assert keyed != incremental_journal, keyed
+    observed[(kind, index)] = keyed
+# Distinct per chunk, so concurrent batches never contend for one opener lock.
+assert len(set(observed.values())) == len(observed), observed
+# Deterministic: the same chunk resolves to the same journal, which is what makes
+# the S5 idempotent re-run reuse it and finish leftover rows.
+assert batch_journal(batch_config(dict(batch_environment, INTAKE_BATCH_KIND='proposals',
+                                       INTAKE_BATCH_INDEX='2'))) == observed[('proposals', '2')]
+assert batch_journal(batch_config(dict(batch_environment, INTAKE_BATCH_KIND='proposals',
+                                       INTAKE_BATCH_INDEX='2', INTAKE_BATCH_SIZE='7'))) == observed[('proposals', '2')]
+assert not batch_service.get('secrets')
 print("Compose lifecycle wiring, separate journals and secret isolation passed")
 
 # Integrated startup has exactly the existing two processes; source rounds add no voter.

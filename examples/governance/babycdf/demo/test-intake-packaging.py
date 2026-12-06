@@ -135,6 +135,8 @@ class IntakePackaging(unittest.TestCase):
         for required in ['intake-journal:/journal','read_only: true','cap_drop: [ALL]','no-new-privileges:true','restart: "no"','network_mode: "service:canton"']:
             self.assertIn(required,compose)
         self.assertNotIn('LLM_API_KEY',compose)
+        # Batches open rounds; INCREMENTAL maintains them, so it admits nothing new.
+        self.assertIn('INTAKE_INCREMENTAL_ADMIT: none',compose)
         self.assertIn('compose down --volumes',runner)
         self.assertLess(runner.index('docker volume inspect "babycdf-live_${writer}-journal"'),runner.index('up_stage canton'))
         self.assertIn('"$STATE/readback-intake" "$STATE/intake-demo-package"',runner)
@@ -142,5 +144,43 @@ class IntakePackaging(unittest.TestCase):
         dockerfile=(HERE/'../java/Dockerfile').read_text()
         self.assertIn('chown 65532:65532 /journal',dockerfile)
         self.assertIn('chmod 700 /journal',dockerfile)
+    def test_batch_overlay_is_explicit_and_never_shares_the_incremental_journal(self):
+        overlay=(HERE/'compose/intake-batch.yaml').read_text()
+        # Reuses the intake image/build rather than duplicating it.
+        self.assertIn('extends:',overlay)
+        self.assertIn('service: intake',overlay)
+        self.assertNotIn('dockerfile:',overlay)
+        # `extends` merges list fields, so the agents profile must be overridden away.
+        self.assertIn('profiles: !override [batch]',overlay)
+        self.assertIn('INTAKE_LIFECYCLE: batch',overlay)
+        self.assertIn('restart: "no"',overlay)
+        # Required kind and index, fail-fast at interpolation time, in the service
+        # environment itself and not only in the derived journal name.
+        environment=overlay.split('    environment:\n')[1].split('    restart:')[0]
+        for variable in ('INTAKE_BATCH_KIND','INTAKE_BATCH_INDEX'):
+            self.assertIn(variable+':?',overlay)
+            self.assertIn('${'+variable+':?',environment)
+            self.assertNotIn('${'+variable+':-',environment)
+        # Its own journal, keyed by kind and index; never INCREMENTAL's volume.
+        self.assertIn('intake-batch-journal:/journal',overlay)
+        self.assertIn('volumes: !override',overlay)
+        self.assertNotIn('- intake-journal:/journal',overlay)
+        journal=overlay.split('  intake-batch-journal:\n')[1]
+        self.assertIn('babycdf-live_intake-batch-',journal)
+        for keyed in ('${INTAKE_BATCH_KIND','${INTAKE_BATCH_INDEX'):
+            self.assertIn(keyed,journal)
+        # The batch service must not exist in the always-loaded base project, and
+        # must not be named by the overlays every other command loads.
+        self.assertNotIn('intake-batch',(HERE/'compose/compose.yaml').read_text())
+        for shared in ('compose/intake-auth.yaml','compose/agents-github-auth.yaml','compose/llm-auth.yaml','compose/journal-reader.yaml'):
+            self.assertNotIn('intake-batch',(HERE/shared).read_text(),shared)
+        # Credentials stay a validated host file secret; never an inlined value.
+        auth=(HERE/'compose/intake-batch-auth.yaml').read_text()
+        self.assertIn('INTAKE_GITHUB_TOKEN_FILE: /run/secrets/intake_github_token',auth)
+        self.assertIn('${INTAKE_GITHUB_TOKEN_FILE:?',auth)
+        for forbidden in ('ghp_','github_pat_','LLM_API_KEY'):
+            self.assertNotIn(forbidden,overlay+auth)
+        # S8 owns the runner subcommand; S7 must not have wired one.
+        self.assertNotIn('intake-batch',(HERE/'run-demo.sh').read_text())
 
 if __name__=='__main__': unittest.main()

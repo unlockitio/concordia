@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: Apache-2.0
+# Explicitly selected batch overlay: never part of the default `up`.
+#
+# Kept in a SEPARATE file rather than added to compose.yaml because `${VAR:?}`
+# interpolation is evaluated for EVERY compose invocation regardless of profile.
+# A required batch variable living in compose.yaml would therefore break `up`,
+# `down`, `config` and the guards for the whole demo whenever the operator is
+# not running a batch. A profile hides a service from selection, not from
+# interpolation.
+name: babycdf-live
+services:
+  intake-batch:
+    # Reuse the Intake image, build definition and hardening verbatim; never a
+    # second copy of them.
+    extends:
+      file: compose.yaml
+      service: intake
+    # `extends` MERGES list fields, so without !override this service would
+    # inherit `agents` and start with the ordinary agents bring-up.
+    profiles: !override [batch]
+    # The journal is the one thing a batch must NOT share with INCREMENTAL:
+    # SourceOpenerQueue takes an exclusive, fail-fast `source-opener.lock` on its
+    # journal root, and INCREMENTAL holds that lock for its whole lifetime.
+    volumes: !override
+      - ./state:/state:ro
+      - intake-batch-journal:/journal
+    environment:
+      INTAKE_LIFECYCLE: batch
+      INTAKE_BATCH_KIND: ${INTAKE_BATCH_KIND:?Set INTAKE_BATCH_KIND to proposals or milestones}
+      INTAKE_BATCH_INDEX: ${INTAKE_BATCH_INDEX:?Set INTAKE_BATCH_INDEX to the 1-based chunk index}
+      # Mirrors IntakeBatchPartition.DEFAULT_BATCH_SIZE; a guard asserts the two agree.
+      INTAKE_BATCH_SIZE: ${INTAKE_BATCH_SIZE:-50}
+    # One-shot: the run must exit and surface summary.exitCode() (0/2/3/4/5) to
+    # the caller, so it must never be restarted.
+    restart: "no"
+volumes:
+  # One journal per (kind, index), derived deterministically from the two
+  # required variables. Re-running the same batch therefore reuses its own
+  # journal, which is what makes the S5 idempotent re-run able to finish
+  # leftover `queued` or `submission_uncertain` rows. A different chunk gets a
+  # different volume, so concurrent batches never contend for one lock, and no
+  # batch can ever name babycdf-live_intake-journal.
+  intake-batch-journal:
+    name: babycdf-live_intake-batch-${INTAKE_BATCH_KIND:?Set INTAKE_BATCH_KIND to proposals or milestones}-${INTAKE_BATCH_INDEX:?Set INTAKE_BATCH_INDEX to the 1-based chunk index}-journal

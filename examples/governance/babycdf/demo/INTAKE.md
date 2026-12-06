@@ -328,6 +328,79 @@ caller's own `requestBudget` like any other, so an exhausted budget forbids the 
 and a 5xx is not a secondary limit. The retry is explicitly enabled by the production collector;
 the default fetch keeps the exact one-request-then-backoff behaviour.
 
+**Switching `all` back to `none` with amending rows queued.** One rare combination fails closed
+until it is resolved. Under `all` a cycle may enqueue an amending proposal whose counterpart side is
+not admitted under `none`; switch to `none` while such a row is still `queued`, and the manifest
+then has an entry with one side unknown, so every cycle drops that manifest and counts
+`amendment_outside_chunk`. The queued amending row is still never watermark-skipped, so it is
+re-collected each cycle and the amendment round never opens: the cycle keeps succeeding at
+maintenance while that one round stays stuck. Recovery is to switch back to `INTAKE_INCREMENTAL_ADMIT=all`
+for long enough to drain the row, or to run the batch that holds all of the manifest entry's sides,
+which opens it with the authentic digest. Nothing is lost either way, and no journal surgery is
+involved.
+
+## Running a batch container
+
+A batch is a separate, explicitly selected container, so several can run at once, ad hoc. It is
+behind the `batch` Compose profile and lives in its own overlay, `compose/intake-batch.yaml`, which
+no other command loads. It reuses the Intake image, build definition and hardening through
+`extends`, so there is no second copy of them. Two consequences are deliberate:
+
+- **It never starts with the default `up`.** `up` selects the `agents` profile and does not load the
+  overlay at all. Because `extends` MERGES list fields, the overlay also has to override the
+  inherited profile (`profiles: !override [batch]`); without that the service would join the agents
+  bring-up.
+- **The overlay is a separate file, not part of `compose.yaml`.** `${VAR:?}` interpolation is
+  evaluated for EVERY compose invocation regardless of which profile is selected, so a required
+  batch variable in `compose.yaml` would break `up`, `down` and `config` for everyone who is not
+  running a batch.
+
+`INTAKE_BATCH_KIND` and `INTAKE_BATCH_INDEX` are required and fail at configuration time, before
+anything starts, naming the missing variable. `INTAKE_BATCH_SIZE` defaults to 50. One batch:
+
+```sh
+cd examples/governance/babycdf/demo
+INTAKE_BATCH_KIND=proposals INTAKE_BATCH_INDEX=1 \
+  docker compose -p babycdf-live --profile batch \
+    -f compose/compose.yaml -f compose/intake-batch.yaml \
+    run --rm --no-deps intake-batch
+```
+
+`run --rm` is what makes concurrency work: it generates a per-invocation container name, so nothing
+clashes, and it surfaces the container's exit status as the command's own, which is the S2 contract
+(0 complete, 2 uncertain, 3 failed, 4 incomplete, 5 receipt identity mismatch). `restart: "no"` keeps
+that code meaningful. Several concurrent batches are just several such commands, each in its own
+shell:
+
+```sh
+INTAKE_BATCH_KIND=proposals  INTAKE_BATCH_INDEX=1 docker compose -p babycdf-live --profile batch -f compose/compose.yaml -f compose/intake-batch.yaml run --rm --no-deps intake-batch &
+INTAKE_BATCH_KIND=proposals  INTAKE_BATCH_INDEX=37 docker compose -p babycdf-live --profile batch -f compose/compose.yaml -f compose/intake-batch.yaml run --rm --no-deps intake-batch &
+INTAKE_BATCH_KIND=milestones INTAKE_BATCH_INDEX=1 docker compose -p babycdf-live --profile batch -f compose/compose.yaml -f compose/intake-batch.yaml run --rm --no-deps intake-batch &
+wait
+```
+
+**Why the journal lock can never be shared.** `SourceOpenerQueue` takes an exclusive, fail-fast
+`source-opener.lock` on its journal root at construction, so two openers on one journal directory
+means all but the first die immediately. The overlay therefore gives each run its own volume, named
+`babycdf-live_intake-batch-<kind>-<index>-journal`, derived from the two required variables. Distinct
+chunks are distinct names by construction, so concurrent batches cannot contend; the name can never
+be `babycdf-live_intake-journal`, so a batch can never take the lock INCREMENTAL holds for its whole
+lifetime; and the same chunk always resolves to the SAME volume, which is what makes the idempotent
+re-run above reuse its journal and finish leftover `queued` or `submission_uncertain` rows. Concurrent
+batches coordinate through the LEDGER, not through a shared file, which is what S3 reconciliation is
+for.
+
+For a GitHub credential, add `-f compose/intake-batch-auth.yaml` and set `INTAKE_GITHUB_TOKEN_FILE`
+to an absolute host path. It is the same validated file secret Intake uses, mounted at
+`/run/secrets/intake_github_token`; no token value is ever written into a compose file. That overlay
+is separate from `intake-auth.yaml` on purpose, because `intake-auth.yaml` is loaded by commands
+that do not load the batch overlay, and naming an undefined service there would make Compose reject
+the whole project.
+
+Running INCREMENTAL alongside batches needs no extra flag: the `intake` service sets
+`INTAKE_INCREMENTAL_ADMIT=none` explicitly, so it maintains rounds and admits nothing new, and it
+keeps its own `babycdf-live_intake-journal`.
+
 ## Milestones open only after their parent proposal is approved
 
 A milestone round opens only when the demo ledger holds an `ApprovedGrantProposal`

@@ -74,4 +74,36 @@ STOPPED=0
                 (root/(stem+'.receipt')).write_text('actual exercise proof')
                 self.assertEqual(0,subprocess.run(command,capture_output=True).returncode)
 
+    def test_concurrent_batches_never_share_a_journal_or_a_container_name(self):
+        """Config-only: distinct chunks resolve to distinct journal volumes.
+
+        SourceOpenerQueue takes an exclusive fail-fast lock on its journal root, so
+        two openers sharing one journal directory means all but the first die at
+        startup. Isolation therefore has to hold at the volume level, and no
+        container_name may pin a single instance.
+        """
+        compose = HERE/'compose/compose.yaml'
+        overlay = HERE/'compose/intake-batch.yaml'
+        env = os.environ.copy()
+        for key in ('INTAKE_BATCH_KIND','INTAKE_BATCH_INDEX','INTAKE_BATCH_SIZE','INTAKE_GITHUB_TOKEN_FILE','LLM_API_KEY_FILE','BABYCDF_LLM_ENABLED'):
+            env.pop(key,None)
+        import json
+        def journal(kind,index):
+            model=json.loads(subprocess.check_output(
+                ['docker','compose','--profile','batch','-f',str(compose),'-f',str(overlay),
+                 'config','--format','json'],text=True,
+                env=dict(env,INTAKE_BATCH_KIND=kind,INTAKE_BATCH_INDEX=index)))
+            service=model['services']['intake-batch']
+            self.assertNotIn('container_name',service)
+            mounts=[v for v in service['volumes'] if v['target']=='/journal']
+            self.assertEqual(1,len(mounts))
+            return model['volumes'][mounts[0]['source']]['name']
+        chunks=[('proposals','1'),('proposals','2'),('milestones','1')]
+        names={chunk:journal(*chunk) for chunk in chunks}
+        self.assertEqual(len(chunks),len(set(names.values())),names)
+        for name in names.values():
+            self.assertNotEqual('babycdf-live_intake-journal',name)
+        # Deterministic, so re-running the same chunk reuses its own journal.
+        self.assertEqual(names[('proposals','2')],journal('proposals','2'))
+
 if __name__ == '__main__': unittest.main()
