@@ -218,6 +218,11 @@ public final class Intake {
                 Path.of(args[7]),manifest,args[0],environment,java.time.Clock.systemUTC());
         // Validated before the adapters open, so a bad kind or index costs no connection.
         var batchConfig=lifecycle==IntakeLifecycle.BATCH?IntakeBatchConfig.configured(environment):null;
+        // The BATCH exit code is applied AFTER the try-with-resources block. In production
+        // exit.code is System::exit, which never returns, so calling it inside the block would
+        // terminate the JVM before adapters.close() ran and leave the opener journal lock and the
+        // ledger channel behind. Recording it here and exiting below keeps close strictly first.
+        Integer batchExit=null;
         try (var adapters=wiring.open(config)) {
             if (lifecycle == IntakeLifecycle.BATCH) {
                 // A batch is self-contained: it neither requires nor writes the FULL checkpoint, so
@@ -225,40 +230,79 @@ public final class Intake {
                 // a batch never satisfies INCREMENTAL's requireCompleted().
                 var summary=adapters.batch(batchConfig);
                 System.out.println(summary.summaryLine());
-                exit.code(summary.exitCode());
-                return true;
-            }
-            // State is bound to the connected ledger, so it is created after the adapters exist and
-            // checked before the catalogue performs any mutation.
-            var state=new IntakeLifecycleState(config.journal(),
-                    config.party()+"\n"+config.impl()+"\n"+config.demo()+"\n"+config.governor(),adapters.anchor());
-            if (lifecycle == IntakeLifecycle.INCREMENTAL) state.requireCompleted();
-            else state.beginFull();
-            IntakeActions.Catalogue catalogue=()->{
-                adapters.sweep();
-                String result=lifecycle==IntakeLifecycle.FULL?adapters.fullOpenCycle():adapters.openCycle();
-                if (result.equals("proof-pending") || result.equals("blocked"))
-                    throw new IOException("catalogue opening incomplete: "+result+"; reconcile existing queue before FULL completion");
-                return result;
-            };
-            if (lifecycle == IntakeLifecycle.FULL) {
-                IntakeComposition.runLifecycle(lifecycle,state,catalogue,pause,sourceInterval(environment),System.out::println);
-            } else try (var composition=adapters.composition(catalogue)) {
-                // Plain startup narration: the live INCREMENTAL path previously never said whether
-                // delegated vote registration was active, so a delegation problem stayed silent.
-                System.out.println("Delegated vote registration: "+composition.voteStatus());
-                var voteVisibility=new IntakeLogState();
-                IntakeComposition.runLifecycle(lifecycle,state,()->{
-                    var cycle=composition.cycle();
-                    // Additive, separate from the terse summary tokens, logged only when changed.
-                    if (cycle.votesVisibility()!=null) voteVisibility.observed(cycle.votesVisibility(),System.out::println);
-                    else if (cycle.votesFailed()) voteVisibility.observed("[Intake] delegated votes paused: "+cycle.votesFailure(),System.err::println);
-                    if (cycle.catalogueFailed()) throw new IOException(cycle.catalogueFailure());
-                    return cycle.summary();
-                },pause,sourceInterval(environment),System.out::println);
+                batchExit=summary.exitCode();
+            } else {
+                // State is bound to the connected ledger, so it is created after the adapters exist and
+                // checked before the catalogue performs any mutation.
+                var state=new IntakeLifecycleState(config.journal(),
+                        config.party()+"\n"+config.impl()+"\n"+config.demo()+"\n"+config.governor(),adapters.anchor());
+                if (lifecycle == IntakeLifecycle.INCREMENTAL) incrementalStart(state,environment,System.out::println);
+                else state.beginFull();
+                IntakeActions.Catalogue catalogue=()->{
+                    adapters.sweep();
+                    String result=lifecycle==IntakeLifecycle.FULL?adapters.fullOpenCycle():adapters.openCycle();
+                    if (result.equals("proof-pending") || result.equals("blocked"))
+                        throw new IOException("catalogue opening incomplete: "+result+"; reconcile existing queue before FULL completion");
+                    return result;
+                };
+                if (lifecycle == IntakeLifecycle.FULL) {
+                    IntakeComposition.runLifecycle(lifecycle,state,catalogue,pause,sourceInterval(environment),System.out::println);
+                } else try (var composition=adapters.composition(catalogue)) {
+                    // Plain startup narration: the live INCREMENTAL path previously never said whether
+                    // delegated vote registration was active, so a delegation problem stayed silent.
+                    System.out.println("Delegated vote registration: "+composition.voteStatus());
+                    var voteVisibility=new IntakeLogState();
+                    IntakeComposition.runLifecycle(lifecycle,state,()->{
+                        var cycle=composition.cycle();
+                        // Additive, separate from the terse summary tokens, logged only when changed.
+                        if (cycle.votesVisibility()!=null) voteVisibility.observed(cycle.votesVisibility(),System.out::println);
+                        else if (cycle.votesFailed()) voteVisibility.observed("[Intake] delegated votes paused: "+cycle.votesFailure(),System.err::println);
+                        if (cycle.catalogueFailed()) throw new IOException(cycle.catalogueFailure());
+                        return cycle.summary();
+                    },pause,sourceInterval(environment),System.out::println);
+                }
             }
         }
+        if (batchExit!=null) exit.code(batchExit);
         return true;
+    }
+
+    /**
+     * INCREMENTAL's start gate, replacing the bare {@code requireCompleted()}.
+     *
+     * <p>WITH a FULL checkpoint the behaviour is unchanged: {@code requireCompleted()} validates the
+     * configuration binding and re-verifies the recorded anchor against the connected ledger, and a
+     * mismatch still refuses before any mutation. The only addition is the monotone anchor upgrade,
+     * which re-records the SAME receipt over a superset of its rounds so receipts adopted from
+     * another container (S3 {@code adopted_existing_receipt}) stop failing the second start. A
+     * non-monotone candidate is refused, so tampering still fails closed.
+     *
+     * <p>WITHOUT a FULL checkpoint INCREMENTAL now BOOTSTRAPS instead of refusing. Batches replace
+     * the cold FULL: a cold FULL is about 3500 requests and exceeds the 1800 s startup bound, so
+     * demanding one after batch runs would mean either a run that cannot finish or a lifecycle that
+     * can never start. The bootstrap writes the checkpoint from the ledger's current attested state
+     * through the same anchor path FULL uses, including the bound-governor check for an empty
+     * anchor. It performs NO catalogue collection and NO opening of its own, so it cannot degrade
+     * into an unbounded cold FULL: the work each later cycle does is bounded by the existing
+     * request budget, the watermark selector and, for opening, {@code INTAKE_INCREMENTAL_ADMIT}.
+     */
+    static void incrementalStart(IntakeLifecycleState state,java.util.Map<String,String> environment,
+            java.util.function.Consumer<String> log) throws IOException {
+        var admit=IntakeIncrementalAdmit.configured(environment);
+        if (!state.checkpointPresent()) {
+            // No FULL has ever completed in this journal: adopt the ledger's current state as the
+            // checkpoint rather than refusing to start. Bounded: no collection happens here.
+            state.bootstrapFromLedger();
+            log.accept("[Intake] INCREMENTAL bootstrap: no FULL checkpoint existed, adopted the connected ledger's"
+                    + " attested catalogue state as the checkpoint; admit="+admit.key()
+                    + "; opening new rounds remains the batches' job");
+            return;
+        }
+        state.requireCompleted();
+        if (state.upgradeAnchor())
+            log.accept("[Intake] INCREMENTAL anchor upgraded: the FULL checkpoint now records every round the"
+                    + " connected ledger attests, including rounds adopted from another opener");
+        log.accept("[Intake] INCREMENTAL admit="+admit.key());
     }
 
     /** Production wiring: the real ledger, GitHub and queue adapters. */
@@ -279,7 +323,14 @@ public final class Intake {
             for (var commitment : queue.commitments().entrySet())
                 opener.restoreCommitment(commitment.getKey(),commitment.getValue());
             var ingestion=new JavaSourceIngestion(sources,pages,System.out::println);
+            // O4: the admission mode is PARSED only when the lifecycle that consults it is running.
+            // The mode governs INCREMENTAL alone, so an empty or misspelled value must not stop FULL
+            // or BATCH from starting: a strict parse there would fail a run the setting cannot
+            // affect. INCREMENTAL still rejects a bad value, and does so before any adapter work,
+            // through incrementalStart.
             var scheduler=new SourceOpenerScheduler(collector,opener,queue,config.clock(),SourceOpenerScheduler.callerScope(config.caller()));
+            if (IntakeLifecycle.configured(config.environment())==IntakeLifecycle.INCREMENTAL)
+                scheduler.admit(IntakeIncrementalAdmit.configured(config.environment()));
             return adapters(config,sources,opener,queue,ingestion,scheduler);
         } catch (IOException | RuntimeException failure) {
             closeQuietly(queue); closeQuietly(opener); closeQuietly(sources);

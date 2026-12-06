@@ -99,7 +99,14 @@ public final class SourceEvidenceCollector {
  boolean requestsAvailable(){return fetch.requestsAvailable();}
  /** Runtime credential provisioning is explicit and uses the existing file-backed helper. */
  public static SourceEvidenceCollector configured(Map<String,String> env,Clock clock)throws IOException {
-  return new SourceEvidenceCollector(new SourceEvidenceFetch(IntakeGitHub.configured(env).evidenceTransport(),clock));
+  // Production enables the bounded Retry-After retry: a GitHub secondary rate limit names an
+  // authoritative short wait, and abandoning the whole collection instead of waiting it out cost a
+  // cycle for no reason. The wait uses the real-clock pause below; tests inject their own.
+  return new SourceEvidenceCollector(new SourceEvidenceFetch(IntakeGitHub.configured(env).evidenceTransport(),clock,
+    reset->{
+     while(clock.instant().isBefore(reset))try{Thread.sleep(Math.min(1000,Math.max(1,java.time.Duration.between(clock.instant(),reset).toMillis())));}
+     catch(InterruptedException interrupted){Thread.currentThread().interrupt();throw new IOException("evidence retry wait interrupted",interrupted);}
+    },System.out::println,true));
  }
  private Capture object(String path)throws IOException {
   var pages=fetch.pages(ROOT+path,1,1,Duration.ofSeconds(10));

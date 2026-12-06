@@ -31,6 +31,24 @@ public final class SourceOpenerScheduler {
  static Scope callerScope(String command){return switch(command){case "--integrated-demo"->Scope.GENERIC;case "--automatic-source"->Scope.GENERIC;default->throw new IllegalArgumentException("unknown automatic caller");};}
  public String automaticCycle(java.nio.file.Path manifest)throws IOException {return automaticCycle(manifest,false,null,null,false);}
  public String fullCycle(java.nio.file.Path manifest)throws IOException {return automaticCycle(manifest,true,null,null,false);}
+ /**
+  * Admission mode for an unrestricted INCREMENTAL cycle. Defaults to {@link
+  * IntakeIncrementalAdmit#ALL}, which is the pre-batch behaviour, so FULL, BATCH and every existing
+  * caller are unaffected; only an INCREMENTAL run configured with {@code none} withholds admission.
+  */
+ private IntakeIncrementalAdmit admit=IntakeIncrementalAdmit.ALL;
+ /** Selects the INCREMENTAL admission mode for this scheduler. */
+ public SourceOpenerScheduler admit(IntakeIncrementalAdmit mode){this.admit=Objects.requireNonNull(mode,"admit mode");return this;}
+ /**
+  * True when this cycle must NOT enqueue a source that the journal does not already know.
+  *
+  * <p>Restricted (BATCH) and draining (FULL) cycles are never affected: a batch exists precisely to
+  * open rounds, and FULL is the cold catalogue pass. Only an unrestricted non-draining cycle, which
+  * is INCREMENTAL, consults the mode.
+  */
+ private boolean admissionWithheld(boolean drain,Set<Long> restriction){
+  return !drain&&restriction==null&&!admit.admitsNew();
+ }
  /** One batch collection: the tick result plus why each chunk source produced no openable round. */
  public record BatchCollection(String tick,Map<Long,IntakeBatchOutcome.SkipReason> skips) {
   public BatchCollection {skips=Map.copyOf(skips);}
@@ -77,6 +95,30 @@ public final class SourceOpenerScheduler {
    proposals=proposals.stream().filter(restriction::contains).toList();
    milestones=milestones.stream().filter(restriction::contains).toList();
   }
+  // INCREMENTAL with admit=none maintains only what the journal already knows, so the inventories
+  // are narrowed to sources that ALREADY have a journal row, HERE, before any collection, for the
+  // same reason the chunk restriction above is applied here: a source this cycle will not open must
+  // cost zero evidence requests AND record no collection watermark. Recording one would mark the
+  // source unchanged, so a later switch to admit=all, or a later FULL, would skip it until its
+  // GitHub updated_at happened to move. On a fresh journal this also avoids collecting the whole
+  // catalogue (about 3500 requests) only to withhold every source of it.
+  boolean withheld=admissionWithheld(drain,restriction);
+  // Membership is by ROUND, taken from the queue's own persisted bindings, never parsed out of a
+  // round identifier. The number set used for the restriction comes from those same bindings.
+  var knownRounds=withheld?queue.snapshot().stream().map(row->row.binding().roundId()).collect(java.util.stream.Collectors.toSet()):Set.<String>of();
+  var withheldSources=new java.util.TreeSet<Long>();
+  // The numbers a withheld cycle may own: exactly those already carrying a journal row. Empty for
+  // every other mode, where it is unused. This doubles as the amendment restriction below, which is
+  // why it is computed once here rather than re-derived.
+  var knownAdmissible=withheld
+    ?queue.snapshot().stream().map(row->row.binding().number()).collect(java.util.stream.Collectors.toSet())
+    :Set.<Long>of();
+  if(withheld) {
+   for(long number:proposals)if(!knownAdmissible.contains(number))withheldSources.add(number);
+   for(long number:milestones)if(!knownAdmissible.contains(number))withheldSources.add(number);
+   proposals=proposals.stream().filter(knownAdmissible::contains).toList();
+   milestones=milestones.stream().filter(knownAdmissible::contains).toList();
+  }
   if(proposals.size()>INVENTORY_HARD_BOUND||milestones.size()>INVENTORY_HARD_BOUND)
    throw new IOException("catalogued source inventory exceeds the opener safety bound of "+INVENTORY_HARD_BOUND+"; partition the inventory");
   var proposalSkips=new LinkedHashMap<String,Integer>();var milestoneSkips=new LinkedHashMap<String,Integer>();
@@ -113,7 +155,15 @@ public final class SourceOpenerScheduler {
     // same way, so no conflict can arise.
     manifestAmendingSides.add(numbers.get(1));
     // A milestone batch owns no proposal pin, so it never parses a proposal amendment at all.
-    if(restriction!=null&&(milestonesOnly||!restriction.containsAll(numbers)))amendmentsOutsideChunk++;
+    //
+    // F1: the chunk-closed rule applies to a WITHHELD cycle too, with the known-row numbers acting
+    // as the restriction. Without this, admit=none narrowed `proposals` (and therefore `pins`) to
+    // known rows but left manifestBytes set, so once the manifest digest changed
+    // VerifiedAmendment.parse threw "invalid checked amendment manifest" on the first entry whose
+    // side had no ready pin (VerifiedAmendment.java:27), and Intake failed the cycle every cycle.
+    // The restriction is the set of numbers this cycle may own, whichever mode produced it.
+    Set<Long> ownable=restriction!=null?restriction:withheld?knownAdmissible:null;
+    if(ownable!=null&&(milestonesOnly||!ownable.containsAll(numbers)))amendmentsOutsideChunk++;
     else manifestSources.addAll(numbers);
    }
    if(amendmentsOutsideChunk>0){
@@ -131,12 +181,26 @@ public final class SourceOpenerScheduler {
   var reservedAmending=manifestBytes==null?Set.copyOf(manifestAmendingSides):Set.<Long>of();
   // The dropped entries are always reported, even when none of their amending sides is ready
   // enough to reach the enqueue loop below.
+  //
+  // F1: this aggregate counter is REUSED for a withheld (admit=none) cycle rather than given a new
+  // reason. It means exactly "the manifest was dropped because not every entry was wholly ownable
+  // by this cycle", which is precisely what happened; only the restriction differs (a chunk for
+  // BATCH, the known-row set for admit=none). A new constant would add a term to every batch
+  // summary line for a condition batches cannot reach, and would split one fact across two names.
+  // Per-SOURCE attribution is separate and does use the admit reason, because for an individual
+  // source the actionable fact is the admission mode, not the manifest.
   if(amendmentsOutsideChunk>0)skipped(proposalSkips,"amendment_outside_chunk");
   var needsValidation=queue.snapshot().stream().filter(row->row.state()==SourceOpenerQueue.State.queued||row.state()==SourceOpenerQueue.State.submission_uncertain).map(row->row.binding().number()).collect(java.util.stream.Collectors.toSet());
+  // Every withheld source is still REPORTED, per-source and in the aggregate, so a cycle that
+  // opens nothing new is honest about what it declined rather than silently narrow.
+  for(long number:withheldSources) {
+   skipped(proposalSkips,"incremental_admit_disabled");
+   if(perSource!=null)perSource.put(number,IntakeBatchOutcome.SkipReason.INCREMENTAL_ADMIT_DISABLED);
+  }
   var unchanged=new HashSet<Long>();
   // A batch never watermark-skips a chunk source. The driver's drain submits only rows that this
   // process collected, because tick() demands collector revalidation for a queued row
-  // (SourceOpenerQueue.java:351, verifiedThisProcess is process-local and empty after restart).
+  // (SourceOpenerQueue.java:380, verifiedThisProcess is process-local and empty after restart).
   // Skipping a chunk source would leave its row queued but unverified, so the batch could neither
   // open it nor report it honestly. FULL and INCREMENTAL keep their existing behaviour.
   if(!drain&&restriction==null)for(var update:updates.entrySet())if(!needsValidation.contains(update.getKey())&&watermarks.unchanged(update.getKey(),update.getValue()))unchanged.add(update.getKey());
@@ -157,10 +221,21 @@ public final class SourceOpenerScheduler {
   var scopeJson=new com.fasterxml.jackson.databind.ObjectMapper();
   if(scope==Scope.STATIC_DEMO)ready.entrySet().removeIf(e->{try{boolean out=!ConcordiaDemoScope.proposal(e.getKey(),SourceEvidenceCollector.REPO,scopeJson.readTree(e.getValue().pinJson()));if(out)skipped(proposalSkips,"outside_curated_demo_scope");return out;}catch(IOException invalid){skipped(proposalSkips,"unreadable_pin");return true;}});
   // Both sides must be inside the chunk; an amendment straddling the boundary is skipped here.
+  // Both sides must be inside whatever this cycle may own; an amendment straddling the boundary is
+  // skipped here. Under admit=none the ownable set is the known-row numbers, so a manifest entry
+  // whose amending side has not opened yet is dropped rather than parsed.
   if(restriction!=null)amendments=amendments.stream()
     .filter(a->restriction.contains(a.original())&&restriction.contains(a.amending())).toList();
+  else if(withheld)amendments=amendments.stream()
+    .filter(a->knownAdmissible.contains(a.original())&&knownAdmissible.contains(a.amending())).toList();
   var amended=amendments.stream().map(VerifiedAmendment::amending).collect(java.util.stream.Collectors.toSet());
-  for(var amendment:amendments){if(!ready.containsKey(amendment.amending()))continue;var capability=collector.readyAmendment(amendment,clock.instant());var batch=collector.lastProposalBatch(amendment.amending());if(batch!=null)queue.retainEvidence(batch);if(capability.isPresent()){var binding=ledger.bindAmendment(capability.get(),amendment);queue.commitAmendment(binding.roundId(),ledger.commitment(binding.roundId()));var admission=enqueueObserved(capability.get(),binding);if(admission==Admission.accepted)acceptedForOpening++;else if(admission==Admission.already_known)alreadyKnown++;else if(admission==Admission.invalid_pin_schema)skipped(proposalSkips,"invalid_pin_schema");else if(admission==Admission.conflict)skipped(proposalSkips,"round_evidence_conflict");}}
+  for(var amendment:amendments){if(!ready.containsKey(amendment.amending()))continue;var capability=collector.readyAmendment(amendment,clock.instant());var batch=collector.lastProposalBatch(amendment.amending());if(batch!=null)queue.retainEvidence(batch);if(capability.isPresent()){var binding=ledger.bindAmendment(capability.get(),amendment);
+   if(withheld&&!knownRounds.contains(binding.roundId())){
+    skipped(proposalSkips,"incremental_admit_disabled");
+    if(perSource!=null)perSource.put(amendment.amending(),IntakeBatchOutcome.SkipReason.INCREMENTAL_ADMIT_DISABLED);
+    continue;
+   }
+   queue.commitAmendment(binding.roundId(),ledger.commitment(binding.roundId()));var admission=enqueueObserved(capability.get(),binding);if(admission==Admission.accepted)acceptedForOpening++;else if(admission==Admission.already_known)alreadyKnown++;else if(admission==Admission.invalid_pin_schema){skipped(proposalSkips,"invalid_pin_schema");if(perSource!=null)perSource.put(amendment.amending(),IntakeBatchOutcome.SkipReason.INVALID_PIN_SCHEMA);}else if(admission==Admission.conflict){skipped(proposalSkips,"round_evidence_conflict");if(perSource!=null)perSource.put(amendment.amending(),IntakeBatchOutcome.SkipReason.ROUND_EVIDENCE_CONFLICT);}}}
   for(var r:ready.values()){
    if(amended.contains(r.number()))continue;
    // A reserved amending side is skipped rather than opened as a plain proposal, so the amendment
@@ -170,7 +245,15 @@ public final class SourceOpenerScheduler {
     if(perSource!=null)perSource.put(r.number(),IntakeBatchOutcome.SkipReason.AMENDMENT_OUTSIDE_CHUNK);
     continue;
    }
-   var admission=enqueueObserved(r,ledger.bind(r));if(admission==Admission.accepted)acceptedForOpening++;else if(admission==Admission.already_known)alreadyKnown++;else if(admission==Admission.invalid_pin_schema)skipped(proposalSkips,"invalid_pin_schema");else if(admission==Admission.conflict)skipped(proposalSkips,"round_evidence_conflict");}
+   var proposalBinding=ledger.bind(r);
+   // Admission withheld: this round has no journal row, so opening it is a batch's job. The
+   // evidence stays collected and the source is reported, never silently dropped.
+   if(withheld&&!knownRounds.contains(proposalBinding.roundId())){
+    skipped(proposalSkips,"incremental_admit_disabled");
+    if(perSource!=null)perSource.put(r.number(),IntakeBatchOutcome.SkipReason.INCREMENTAL_ADMIT_DISABLED);
+    continue;
+   }
+   var admission=enqueueObserved(r,proposalBinding);if(admission==Admission.accepted)acceptedForOpening++;else if(admission==Admission.already_known)alreadyKnown++;else if(admission==Admission.invalid_pin_schema){skipped(proposalSkips,"invalid_pin_schema");if(perSource!=null)perSource.put(r.number(),IntakeBatchOutcome.SkipReason.INVALID_PIN_SCHEMA);}else if(admission==Admission.conflict){skipped(proposalSkips,"round_evidence_conflict");if(perSource!=null)perSource.put(r.number(),IntakeBatchOutcome.SkipReason.ROUND_EVIDENCE_CONFLICT);}}
   int seenMilestones=0;int eligibleMilestones=0;
   var completeMilestones=new HashSet<Long>();
   // The parent gate runs off two bounded ledger reads, BEFORE any milestone GitHub request, so a
@@ -199,7 +282,19 @@ public final class SourceOpenerScheduler {
    if(collection.batch().gaps().isEmpty())completeMilestones.add(number);
    if(collection.ready().isEmpty()){skipped(milestoneSkips,"no_recognized_milestone_vote_comment");if(perSource!=null)perSource.put(number,IntakeBatchOutcome.SkipReason.NO_RECOGNIZED_MILESTONE_VOTE_COMMENT);}
    for(var capability:collection.ready()){var binding=ledger.bind(capability);
-    if(scope==Scope.GENERIC||ConcordiaDemoScope.milestone(binding.repo(),Long.parseLong(binding.amendmentOriginal()))){eligibleMilestones++;var admission=enqueueObserved(capability,binding);if(admission==Admission.accepted)acceptedForOpening++;else if(admission==Admission.already_known)alreadyKnown++;else if(admission==Admission.invalid_pin_schema)skipped(milestoneSkips,"invalid_pin_schema");else if(admission==Admission.conflict)skipped(milestoneSkips,"round_evidence_conflict");}
+    if(withheld&&!knownRounds.contains(binding.roundId())){
+     skipped(milestoneSkips,"incremental_admit_disabled");
+     if(perSource!=null)perSource.put(number,IntakeBatchOutcome.SkipReason.INCREMENTAL_ADMIT_DISABLED);
+     // F2: a KNOWN milestone number can still yield a NEW round id, when a newer vote command
+     // appears on the same issue. That round is withheld here, but the number was collected
+     // completely, so completeMilestones would advance its watermark and the new round would stay
+     // invisible to a later admit=all cycle until the issue's updated_at moved again. Withdraw the
+     // number from the complete set: the collection happened, but the accounting of it does not get
+     // to claim the source is finished while one of its rounds was declined.
+     completeMilestones.remove(number);
+     continue;
+    }
+    if(scope==Scope.GENERIC||ConcordiaDemoScope.milestone(binding.repo(),Long.parseLong(binding.amendmentOriginal()))){eligibleMilestones++;var admission=enqueueObserved(capability,binding);if(admission==Admission.accepted)acceptedForOpening++;else if(admission==Admission.already_known)alreadyKnown++;else if(admission==Admission.invalid_pin_schema){skipped(milestoneSkips,"invalid_pin_schema");if(perSource!=null)perSource.put(number,IntakeBatchOutcome.SkipReason.INVALID_PIN_SCHEMA);}else if(admission==Admission.conflict){skipped(milestoneSkips,"round_evidence_conflict");if(perSource!=null)perSource.put(number,IntakeBatchOutcome.SkipReason.ROUND_EVIDENCE_CONFLICT);}}
     else skipped(milestoneSkips,"outside_curated_demo_scope");}
    if(++seenMilestones%INVENTORY_CHUNK==0||seenMilestones==milestones.size())log.accept("[Intake] catalogue "+seenMilestones+"/"+milestones.size()+" milestones");}
   boolean completeProposals=true;
@@ -245,6 +340,7 @@ public final class SourceOpenerScheduler {
     +" accepted_for_opening="+acceptedForOpening+" already_known="+alreadyKnown
     +" collected="+collected+" unchanged_skipped="+unchanged.size()
     +" opened="+provenOpen
+    +(withheld?" admit=none":"")
     +" parent_pending="+gated.values().stream().filter(s->s==SourceOpenerLedger.ParentState.PENDING).count()
     +" parent_absent="+gated.values().stream().filter(s->s==SourceOpenerLedger.ParentState.ABSENT).count()
     +" parent_rejected="+gated.values().stream().filter(s->s==SourceOpenerLedger.ParentState.REJECTED).count()

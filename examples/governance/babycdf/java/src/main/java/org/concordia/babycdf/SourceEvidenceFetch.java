@@ -35,15 +35,80 @@ public final class SourceEvidenceFetch {
  static final long MAX_CACHE_BYTES=64L*1024*1024;
  @FunctionalInterface public interface Pause {void until(Instant reset)throws IOException;}
  private static final long RATE_RESERVE=200;
+ /**
+  * Bounded secondary-limit retries within one call.
+  *
+  * <p>GitHub answers a secondary rate limit with 403 or 429 plus {@code Retry-After}, meaning "wait
+  * exactly this long and the same request will succeed". Previously that only armed {@code
+  * blockedUntil} and abandoned the cycle, so a single secondary limit cost a whole collection even
+  * though the provider had named a short, authoritative wait. The retry waits for the delay
+  * {@link SourceHttpFailure} already validated (bounded, never unbounded or provider-guessed),
+  * through the injected {@link Pause}, so tests never really sleep.
+  *
+  * <p>A suspended policy, meaning missing or invalid retry evidence, is NEVER retried: it keeps
+  * failing closed exactly as before.
+  */
+ static final int SECONDARY_LIMIT_RETRIES=2;
+ /**
+  * Hard cap on a SINGLE retry wait, independent of what the provider asked for.
+  *
+  * <p>{@link SourceHttpFailure} exists to decide how long to STAY BACKED OFF, so it accepts delays
+  * up to {@link SourceHttpFailure#MAX_DELAY_SECONDS} (24 h) and also derives a delay from the
+  * PRIMARY limit's {@code X-RateLimit-Reset}. Those are the right bounds for abandoning a cycle, and
+  * the wrong bounds for sleeping inside one: with the retry enabled for every production collector,
+  * one call could otherwise block for up to {@link #SECONDARY_LIMIT_RETRIES} × 24 h, stalling
+  * cataloguing, votes, batches and FULL alike.
+  *
+  * <p>A delay above this cap is therefore NOT waited out and NOT retried. Such a response takes the
+  * pre-existing path unchanged: {@code blockedUntil} is armed from the provider's full delay and the
+  * cycle is abandoned, so a genuine long outage is still respected rather than slept through.
+  */
+ static final Duration RETRY_WAIT_MAX=Duration.ofMinutes(5);
  private Instant blockedUntil=Instant.EPOCH;private boolean suspended;
  private Instant paceUntil=Instant.EPOCH;private long paceRemaining;
  private final Pause pause;private final java.util.function.Consumer<String> log;
+ /**
+  * Whether a bounded {@code Retry-After} wait-and-retry is active. Off by default so every existing
+  * caller and test keeps the exact one-request-then-backoff behaviour; the production collector
+  * turns it on.
+  */
+ private final boolean retryAfterEnabled;
  public SourceEvidenceFetch(Transport transport,Clock clock){this(transport,clock,reset->{
   while(clock.instant().isBefore(reset))try{Thread.sleep(Math.min(1000,Math.max(1,Duration.between(clock.instant(),reset).toMillis())));}
   catch(InterruptedException interrupted){Thread.currentThread().interrupt();throw new IOException("evidence pacing interrupted",interrupted);}
  },System.out::println);}
  public SourceEvidenceFetch(Transport transport,Clock clock,Pause pause,java.util.function.Consumer<String> log){
+  this(transport,clock,pause,log,false);
+ }
+ /** Same fetch with the bounded secondary-limit {@code Retry-After} retry explicitly selected. */
+ public SourceEvidenceFetch(Transport transport,Clock clock,Pause pause,java.util.function.Consumer<String> log,boolean retryAfter){
   this.transport=Objects.requireNonNull(transport);this.clock=Objects.requireNonNull(clock);this.pause=Objects.requireNonNull(pause);this.log=Objects.requireNonNull(log);
+  this.retryAfterEnabled=retryAfter;
+ }
+ /**
+  * One bounded secondary-limit retry decision.
+  *
+  * <p>Returns true when the caller should wait and reissue THE SAME request: the retry is enabled,
+  * the response is a 403/429 whose policy produced validated, bounded retry evidence rather than a
+  * suspension, and the per-call retry allowance is not yet spent. The wait itself goes through
+  * {@link Pause}, so it consumes no request budget: only the reissued request counts, and the
+  * caller's own {@code requestBudget} still bounds how many requests may be made.
+  */
+ private boolean retryAfterRetry(Response response,int[] spent)throws IOException {
+  if(!retryAfterEnabled||(response.status()!=403&&response.status()!=429))return false;
+  if(spent[0]>=SECONDARY_LIMIT_RETRIES)return false;
+  var policy=new SourceHttpFailure(new GitHubDiscovery.Response(response.status(),List.of(),new java.io.ByteArrayInputStream(new byte[0]),response.headers()),clock);
+  // A suspended policy means absent or invalid retry evidence: never retried, always fail closed.
+  if(policy.suspended||policy.delayNanos<=0)return false;
+  // Longer than a retry may block for: leave it to the unchanged backoff-and-abandon path. The
+  // policy's own delay still arms blockedUntil at the call site, so the wait is deferred, not lost.
+  if(policy.delayNanos>RETRY_WAIT_MAX.toNanos())return false;
+  Instant until=clock.instant().plusNanos(policy.delayNanos);
+  spent[0]++;
+  log.accept("[Intake] secondary rate limit retry "+spent[0]+"/"+SECONDARY_LIMIT_RETRIES+" status="+response.status()+" until="+until);
+  pause.until(until);
+  if(clock.instant().isBefore(until))throw new IOException("secondary rate limit wait did not reach the retry deadline");
+  return true;
  }
  private void rateMetadata(Response response){
   if(response.status()!=200&&response.status()!=304)return;
@@ -78,6 +143,10 @@ public final class SourceEvidenceFetch {
  public synchronized Page fresh(String source)throws IOException {
   URI uri=safe(source);if(suspended||clock.instant().isBefore(blockedUntil))throw new IOException("evidence backoff");
   awaitRate();var response=transport.get(uri,"");rateMetadata(response);
+  // Bounded secondary-limit retry: wait the provider's own Retry-After and reissue this request.
+  // Only the reissued request itself counts; the wait consumes no budget.
+  int[] retried={0};
+  while(retryAfterRetry(response,retried)){response=transport.get(uri,"");rateMetadata(response);}
   if(response.status()==403||response.status()==429){
    var policy=new SourceHttpFailure(new GitHubDiscovery.Response(response.status(),List.of(),new java.io.ByteArrayInputStream(new byte[0]),response.headers()),clock);
    suspended=policy.suspended;blockedUntil=clock.instant().plusNanos(policy.delayNanos);
@@ -90,12 +159,25 @@ public final class SourceEvidenceFetch {
   if(requestBudget<1||requestBudget>60||pageBudget<1||pageBudget>100||totalTime.isNegative()||totalTime.compareTo(Duration.ofMinutes(5))>0)throw new IllegalArgumentException("invalid evidence bounds");
   if(suspended||clock.instant().isBefore(blockedUntil))return new Partial(List.of(),first,"backoff");
   var pages=new ArrayList<Page>();var seen=new HashSet<String>();String next=first;Instant deadline=clock.instant().plus(totalTime);
+  // Secondary-limit retries are bounded PER CALL, not per page, so a pathological sequence of
+  // limited pages cannot multiply the waits across one collection.
+  int[] retried={0};
   for(int count=0;!next.isEmpty();count++) {
    if(count>=requestBudget||pages.size()>=pageBudget||!clock.instant().isBefore(deadline))return new Partial(pages,next,"partial");
    if(!seen.add(next))throw new IOException("evidence pagination cycle");URI uri=safe(next);var previous=cache.get(next);
    if(suspended)return new Partial(pages,next,"backoff");
    deadline=deadline.plus(awaitRate());
    Response response=transport.get(uri,previous==null?"":previous.etag());rateMetadata(response);
+   // The Retry-After wait is deliberately excluded from the page deadline, exactly as pacing is:
+   // a provider-mandated wait must not make the cycle report a deadline it did not really miss.
+   // The reissued request DOES consume the request budget; the wait itself does not.
+   while(true) {
+    Instant beforeWait=clock.instant();
+    if(!retryAfterRetry(response,retried))break;
+    deadline=deadline.plus(Duration.between(beforeWait,clock.instant()));
+    if(++count>=requestBudget)return new Partial(pages,next,"partial");
+    response=transport.get(uri,previous==null?"":previous.etag());rateMetadata(response);
+   }
    if(clock.instant().isAfter(deadline))return new Partial(pages,next,"deadline");
    if(response.status()==403||response.status()==429){
     var policy=new SourceHttpFailure(new GitHubDiscovery.Response(response.status(),List.of(),new java.io.ByteArrayInputStream(new byte[0]),response.headers()),clock);

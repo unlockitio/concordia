@@ -65,6 +65,12 @@ public enum IntakeBatchOutcome {
         AMENDMENT_OUTSIDE_CHUNK,
         OUTSIDE_CURATED_DEMO_SCOPE,
         UNREADABLE_PIN,
+        /**
+         * An eligible source that INCREMENTAL did not admit for opening because
+         * {@code INTAKE_INCREMENTAL_ADMIT=none} is in force and the source has no journal row yet.
+         * Opening it is a batch's job; the source is neither failed nor lost.
+         */
+        INCREMENTAL_ADMIT_DISABLED,
         /** A parent round is open on the demo ledger without a resolution; retried each cycle. */
         PARENT_PENDING,
         /** No parent round exists on the demo ledger; retried each cycle. */

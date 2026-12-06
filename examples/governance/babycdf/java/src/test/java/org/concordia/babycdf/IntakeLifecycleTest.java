@@ -429,13 +429,17 @@ class IntakeLifecycleTest {
             assertEquals(failure,error.getMessage());
         }
     }
-    @Test void mainFactoryKeepsUnsetInvocationAndRejectsMissingCheckpointBeforeAdapters() throws Exception {
+    @Test void mainFactoryKeepsUnsetInvocationAndBootstrapsMissingCheckpoint() throws Exception {
         assertFalse(Intake.explicitLifecycle(new String[0],Map.of()));
         String[] args={"--integrated-demo","6865","opener","impl","demo","governor","user",journal.toRealPath().toString()};
-        var unused=wiring(java.util.List.of("idle"));
-        var failure=assertThrows(IOException.class,()->Intake.explicitLifecycle(args,lifecycleEnv("incremental"),
-                config->unused,millis->fail("no cycle may run")));
-        assertTrue(failure.getMessage().contains("completed FULL"),failure.getMessage());
+        // S6: INCREMENTAL no longer refuses without a FULL checkpoint. Batches replace the cold
+        // FULL, so a cold journal bootstraps from the ledger's attested state and then runs its
+        // ordinary bounded cycle. It is the cycle's pause that stops this test, not a refusal.
+        var bootstrapping=wiring(java.util.List.of("idle"));
+        assertThrows(InterruptedException.class,()->Intake.explicitLifecycle(args,lifecycleEnv("incremental"),
+                config->bootstrapping,millis->{throw new InterruptedException("stop fake worker");}));
+        // The bootstrap wrote a real checkpoint, so the ordinary strict path now accepts it.
+        productionState().requireCompleted();
         // Fixture discovery is refused for explicit lifecycles before any checkpoint work.
         var fixture=assertThrows(IllegalArgumentException.class,()->Intake.explicitLifecycle(args,
                 Map.of("INTAKE_LIFECYCLE","incremental","INTAKE_DISCOVERY_MODE","fixture"),

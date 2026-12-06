@@ -46,8 +46,10 @@ Failure stops `up`. Resolver and Executor then start; bounded health readiness
 requires their first successful cycle, even with no rounds, before the remaining
 agents start. Reviewer and Intake INCREMENTAL then start together, side by side;
 INCREMENTAL never waits for a review pass.
-INCREMENTAL requires the completed FULL checkpoint and continuously catalogues
-and registers authorized delegated votes. Both use the same image, Intake journal
+INCREMENTAL continuously catalogues and registers authorized delegated votes. In the `up` sequence
+it consumes the FULL checkpoint that run just wrote; it no longer REQUIRES one, because a journal
+that only ran batches bootstraps instead, and `INTAKE_INCREMENTAL_ADMIT` decides whether it opens new
+rounds at all. See [INCREMENTAL after batches](#incremental-after-batches). Both use the same image, Intake journal
 and dedicated user, with `/state/delegated-identities.json` and
 `/state/delegated-governor` mounted read-only. Discovery remains live.
 
@@ -69,6 +71,11 @@ with three environment variables:
 
 All three are validated before any adapter opens, so a typo costs no connection, no ledger read and
 no GitHub request.
+
+A batch run is NOT free before it selects. Like every lifecycle it first runs the catalogue list
+sweep, about 35 list pages, to bring the ledger catalogue up to date; that cost is paid once per run
+regardless of chunk size. Only after that sweep does it select its chunk, and the selection itself
+is where the zero-cost claim applies.
 
 Chunks are 1-based and ordered oldest first by catalogue `updated_at`, then by number. The partition
 is built from ledger data alone, `inventory()` joined with `sourceUpdates()`, so **selecting a chunk
@@ -164,10 +171,162 @@ already proven open are reported `ALREADY_OPEN`, nothing is resubmitted, and no 
 `verifiedThisProcess` still requires fresh collector revalidation before any resubmission, so a
 deserialized queue row can never be trusted as ready on its own.
 
-**No FULL checkpoint.** A batch run writes NO FULL checkpoint and requires none. Its journal is its
-own, and completing any number of batches never satisfies INCREMENTAL's `requireCompleted()`
-precondition; only FULL does that. A batch therefore touches `IntakeLifecycleState` not at all. How
-INCREMENTAL starts after batch runs is a separate question and is not settled here.
+**No FULL checkpoint.** A batch run writes NO FULL checkpoint and requires none. A batch therefore
+touches `IntakeLifecycleState` not at all. Completing any number of batches still does not WRITE a
+checkpoint; what changed is that INCREMENTAL no longer demands one. See
+[INCREMENTAL after batches](#incremental-after-batches).
+
+## INCREMENTAL after batches
+
+Batches open rounds; INCREMENTAL maintains them. That split is what this section settles, and it
+replaces the open question the batch section used to end with.
+
+**Bootstrap without a FULL checkpoint.** INCREMENTAL used to call `requireCompleted()` and refuse to
+start unless a FULL run had completed in the same journal. After batch runs that was unsatisfiable
+in practice: a cold FULL is about 3500 requests and takes longer than the 1800 s startup bound, so
+requiring one meant either a run that cannot finish or a lifecycle that can never start. INCREMENTAL
+now starts in both cases:
+
+- **A FULL checkpoint exists.** Behaviour is unchanged. The configuration binding must match and the
+  recorded anchor is re-verified against the connected ledger, so a restored, cloned or reset stack
+  is still refused before any mutation. The only addition is the anchor upgrade below.
+- **No FULL checkpoint exists**, meaning a cold journal or one that only ever ran batches.
+  INCREMENTAL BOOTSTRAPS: it takes the anchor through the same `snapshot()` path FULL uses and writes
+  the checkpoint from the ledger's currently attested catalogue state, logging
+  `[Intake] INCREMENTAL bootstrap`. The receipt is identical in shape to a FULL one, and the
+  bound-governor check for an empty anchor still applies, so a bootstrap against a ledger that does
+  not expose the bound governor is refused and writes nothing.
+
+The bootstrap is deliberately cheap: it performs ONE ledger anchor read and ONE receipt write. It
+collects nothing, sweeps nothing and opens nothing, so it cannot degrade into an unbounded cold
+FULL. Every cycle after it is the ordinary INCREMENTAL cycle, bounded by the existing request
+budget, the `updated_at` watermark selector, the verdict-refresh cap of ten per cycle and the
+pacing rules above. Opening new rounds is bounded separately, by the admit mode.
+
+**Journals: one per container.** `SourceOpenerQueue` takes an exclusive `source-opener.lock` on its
+journal root at construction and fails immediately with `opener writer already active`. The lock is
+fail-fast, not queueing, and INCREMENTAL holds it for its entire lifetime. Two facts follow, and
+they decide the topology:
+
+- **Each batch container gets its OWN journal.** Batches run concurrently in separate containers, so
+  sharing one journal directory would make all but the first fail at startup. Concurrent batches
+  coordinate through the LEDGER, not through a shared file: the S3 reconciliation path classifies a
+  round another container already opened as `OPENED_ELSEWHERE`, or `OPENED_ELSEWHERE_DIVERGED` when
+  the evidence differs, and adopts an existing receipt as `ALREADY_OPEN`. That is the whole point of
+  S3, and it is what makes per-container journals safe rather than merely tolerable.
+- **INCREMENTAL gets its own journal too.** Because it holds the lock continuously, no batch can run
+  against its journal while it is up. "Run batches, then start INCREMENTAL in the same directory" is
+  therefore NOT the recommended topology: it forces a stop-start cycle and it serializes work that
+  is meant to be concurrent.
+
+A journal is private per writer; the ledger is the shared truth. Rounds opened by any batch are
+visible to INCREMENTAL through the ledger regardless of which journal opened them.
+
+What an INCREMENTAL on its own journal does and does not maintain, under `admit=none`, is worth
+being exact about, because only ONE of its duties is journal-bound:
+
+- **Vote registration and verdict refresh still run.** They are driven by the ledger:
+  `DelegatedVoteTopics.open()` reads the active contract set to discover open rounds, so it finds
+  rounds opened by any batch, in any journal. Delegated votes are registered and verdicts refreshed
+  for those rounds normally.
+- **Opener-queue maintenance is the journal-bound part.** Revalidating, reconciling and draining
+  `queued` or `submission_uncertain` rows only applies to rows in INCREMENTAL's OWN journal, because
+  those rows are what that journal holds.
+
+So an INCREMENTAL with its own journal and `admit=none` is not idle: it maintains the ledger-driven
+duties for every round, and has no opener rows of its own to drain. Rows left `queued` or
+`submission_uncertain` in a BATCH journal are finished by RE-RUNNING THAT SAME BATCH against its own
+journal, which is idempotent as established in S5: rounds already proven open report `ALREADY_OPEN`,
+nothing is resubmitted and no vote is recast. They are not INCREMENTAL's to finish, and INCREMENTAL
+cannot reach them.
+
+**`INTAKE_INCREMENTAL_ADMIT`.** Whether a running INCREMENTAL cycle may admit NEW sources for
+opening. It is an admission setting only: it never changes collection, the selector, the parent
+gate, proof requirements, vote registration or failure handling.
+
+- `none` (the DEFAULT, and what an unset variable means). No source without an existing journal row
+  is enqueued for opening. Sources already known are still collected, revalidated, reconciled and
+  drained; `queued` and `submission_uncertain` rows are still never watermark-skipped; verdicts are
+  still refreshed; delegated votes are still registered. A withheld source is reported, not dropped:
+  the cycle counts `incremental_admit_disabled` and the summary line carries `admit=none`.
+
+  A withheld source costs **zero evidence requests and records no collection watermark**. The
+  inventories are narrowed to sources that already have a journal row BEFORE any collection, in the
+  same place and for the same reason as the batch chunk restriction. Both halves matter: collecting
+  a source this cycle will not open is pure waste, about 3500 requests per cycle on a fresh journal,
+  and recording its watermark would mark it unchanged, so a later switch to `all`, or a later FULL,
+  would skip it until its GitHub `updated_at` happened to move. The round-id check at each enqueue
+  site is retained as a backstop.
+
+  **Amendment manifests under `none`.** The chunk-closed rule applies here too, with the known-row
+  numbers acting as the restriction. A manifest entry is processed only when BOTH its sides are
+  already known; if any side is not, the manifest is dropped for that cycle exactly as a batch drops
+  one it cannot wholly own, counting `amendment_outside_chunk`, and the amending sides stay reserved
+  so none of them can open as a plain proposal. This is not cosmetic: `VerifiedAmendment.parse`
+  requires a ready pin for every side it sees, and under `none` the pins are narrowed to known rows,
+  so leaving the manifest in place made the parse throw `invalid checked amendment manifest` and
+  fail every cycle. The dropped entry's numbers are never requested, so `observedSourceIds` is not
+  called for them either.
+
+  **One milestone number, several rounds.** A known milestone number can still produce a NEW round
+  id when a newer vote command appears on its issue. That round is withheld like any other, and the
+  number then records no completion watermark for the cycle, so the new round stays visible to a
+  later `all` cycle instead of being hidden until the issue's `updated_at` moves again.
+- `all`. Every eligible catalogued source is admitted, which is exactly what INCREMENTAL did before
+  batches existed. Retained for a deployment that runs no batches and wants one continuous opener.
+
+Any other value, including an empty one, is a configuration error that fails before the checkpoint
+is touched. A typo can never silently re-enable opening. Membership is decided by ROUND, resolved
+through the queue's own persisted bindings, so a changed round-ID convention cannot quietly change
+what is maintained.
+
+FULL and BATCH are unaffected twice over. The mode is consulted only by an unrestricted,
+non-draining cycle, and the variable is PARSED only when the lifecycle is `incremental`, so an
+empty or misspelled value does not stop FULL or BATCH from starting: refusing to run them over a
+setting that cannot affect them would be a failure for nothing.
+
+**Anchor upgrade.** The anchor was write-once per FULL run. A round whose receipt this container
+ADOPTED from another opener (`adopted_existing_receipt`, S3) therefore appeared only after the
+checkpoint was written, and the next start compared the old recorded token against a larger ledger
+and refused. The checkpoint is now upgraded MONOTONE: once the recorded anchor has verified, it is
+re-recorded over a SUPERSET of the rounds it already names, logging
+`[Intake] INCREMENTAL anchor upgraded`. Monotone is the whole safety property. A candidate token
+that would DROP a recorded round is refused, and `requireCompleted()` runs first in any case, so an
+upgrade can only ever add rounds the connected ledger currently attests. Tampering, a foreign
+configuration binding and a journal carried to ledger state that never opened the recorded rounds
+all still fail closed, and the receipt is preserved rather than repaired.
+
+One pre-existing non-detection is worth stating plainly: an anchor body of `none` is what a FULL
+that opened no rounds legitimately records, so a receipt rewritten to `none` is indistinguishable
+from that legitimate case and is accepted whenever the bound governor is active. That was already
+true before this change; the bound governor remains the fact such a receipt rests on. Recording the
+ledger end offset was considered as a stronger binding and NOT adopted: the anchor deliberately
+re-derives from currently attested state on every use, and an offset would add a durable write and a
+second crash window on the hot path for a fact the attestation already covers.
+
+**`Retry-After`.** A GitHub secondary rate limit answers 403 or 429 with `Retry-After`, meaning
+"wait this long and the same request will succeed". Previously that only armed the backoff and
+abandoned the collection. The evidence fetch now waits out the delay and reissues the SAME request,
+at most twice per call, logging `[Intake] secondary rate limit retry n/2`. The wait goes through an
+injected pause seam, so tests observe it without sleeping, and it does not consume the page
+deadline, exactly as pacing does not.
+
+The retry has its own cap, `RETRY_WAIT_MAX` = **5 minutes**, which is deliberately much tighter than
+what the backoff policy accepts. `SourceHttpFailure` decides how long to stay BACKED OFF, so it
+accepts delays up to 24 hours and also derives a delay from the PRIMARY limit's
+`X-RateLimit-Reset`, typically an hour away. Those are the right bounds for abandoning a cycle and
+the wrong bounds for sleeping inside one: the retry is enabled for every production collector
+(catalogue, votes, batch, FULL), so without a separate cap a single call could block for up to two
+times 24 hours. A delay ABOVE the cap is therefore not waited out and not retried; such a response
+takes the pre-existing path unchanged, arming `blockedUntil` from the provider's full delay and
+abandoning the cycle, so a genuine long outage is respected rather than slept through. The worst
+case one call can now block for is 2 × 5 minutes.
+
+Accounting is exact: the WAIT costs no request, while each reissued request is charged against the
+caller's own `requestBudget` like any other, so an exhausted budget forbids the reissue and reports
+`partial`. Absent or invalid retry evidence is never retried: that still suspends and fails closed,
+and a 5xx is not a secondary limit. The retry is explicitly enabled by the production collector;
+the default fetch keeps the exact one-request-then-backoff behaviour.
 
 ## Milestones open only after their parent proposal is approved
 
