@@ -146,9 +146,13 @@ public final class SourceOpenerLedger implements SourceOpenerQueue.Ledger,AutoCl
   * <p>That ordering closes the window because each transition is one atomic Daml choice.
   * {@code ProposeAgenda} creates the proposal and its receipt together, so a receipt seen first
   * means its proposal already existed. {@code ResolveAgenda} archives the proposal and creates the
-  * execution together. {@code Executable_Execute} archives the execution and creates the approval
-  * together, so an execution that has vanished by the third read has already produced the approval
-  * the fourth read observes. REJECTED therefore rests on positive evidence: a Grant receipt
+  * execution together. {@code Executable_Execute} is a consuming choice
+  * ({@code cap-governance/interfaces/executable/daml/Cap/Governance/ExecutableV1.daml:46}, declared
+  * {@code choice}, not {@code nonconsuming}), and its BabyCDF implementation creates the approval in
+  * the same transaction ({@code impl/daml/Cap/Examples/BabyCdf/RuleVote.daml:388}). Consuming the
+  * execution and creating the approval are therefore atomic, so an execution absent from the third
+  * read has already produced the approval the fourth read observes.
+  * REJECTED therefore rests on positive evidence: a Grant receipt
   * observed BEFORE the later reads, with no proposal, no affirmative execution and no approval
   * found after it. Absence alone at one instant never yields REJECTED, because a parent whose
   * receipt does not yet exist is ABSENT, which is retryable.

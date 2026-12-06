@@ -29,11 +29,54 @@ public final class SourceOpenerScheduler {
  // repository identity, pin, lineage, capability and proof guards are unchanged; only the
  // curated proposal/milestone allowlist is gone. STATIC_DEMO remains for explicit curated use.
  static Scope callerScope(String command){return switch(command){case "--integrated-demo"->Scope.GENERIC;case "--automatic-source"->Scope.GENERIC;default->throw new IllegalArgumentException("unknown automatic caller");};}
- public String automaticCycle(java.nio.file.Path manifest)throws IOException {return automaticCycle(manifest,false);}
- public String fullCycle(java.nio.file.Path manifest)throws IOException {return automaticCycle(manifest,true);}
- private String automaticCycle(java.nio.file.Path manifest,boolean drain)throws IOException {
+ public String automaticCycle(java.nio.file.Path manifest)throws IOException {return automaticCycle(manifest,false,null,null,false);}
+ public String fullCycle(java.nio.file.Path manifest)throws IOException {return automaticCycle(manifest,true,null,null,false);}
+ /** One batch collection: the tick result plus why each chunk source produced no openable round. */
+ public record BatchCollection(String tick,Map<Long,IntakeBatchOutcome.SkipReason> skips) {
+  public BatchCollection {skips=Map.copyOf(skips);}
+ }
+ /**
+  * Collects and admits ONE CHUNK of the catalogue. It does NOT drain.
+  *
+  * <p>The chunk restricts both inventories before any evidence request, so a batch issues no
+  * GitHub request for a source outside its chunk.
+  *
+  * <p>Draining is deliberately NOT done here. The scheduler's own drain loop
+  * ({@code do{tick()}while("opened")}) is unbounded and unscoped: it would tick over the whole
+  * journal, so it could open a row outside the chunk, and a stale out-of-chunk {@code queued} row
+  * would raise "queued evidence needs collector revalidation" and abort the batch. The bounded,
+  * chunk-scoped drain in {@link IntakeBatchDriver} is the only drain for a batch.
+  *
+  * <p>AMENDMENT REFERENCES: a batch opens an amendment round only when every manifest entry is
+  * chunk-closed. Otherwise it opens no amendment round this cycle and counts
+  * {@code amendment_outside_chunk}, because the manifest bytes must stay authentic: see the
+  * comment at the manifest-restriction site.
+  */
+ public BatchCollection batchCycle(Collection<Long> chunk,java.nio.file.Path manifest)throws IOException {
+  return batchCycleOfKind(chunk,manifest,false);
+ }
+ /** Batch collection over one kind; {@code milestonesOnly} suppresses proposal amendment parsing. */
+ public BatchCollection batchCycleOfKind(Collection<Long> chunk,java.nio.file.Path manifest,boolean milestonesOnly)throws IOException {
+  var restriction=Set.copyOf(chunk);
+  var skips=new LinkedHashMap<Long,IntakeBatchOutcome.SkipReason>();
+  String tick=automaticCycle(manifest,false,restriction,skips,milestonesOnly);
+  return new BatchCollection(tick,skips);
+ }
+ /** Bounded reason-string to batch skip-reason mapping; an unknown reason is an incomplete pin. */
+ static IntakeBatchOutcome.SkipReason skipReason(String reason) {
+  if(reason==null)return IntakeBatchOutcome.SkipReason.NO_COMPLETE_READY_PIN;
+  for(var candidate:IntakeBatchOutcome.SkipReason.values())if(candidate.key().equals(reason))return candidate;
+  return IntakeBatchOutcome.SkipReason.NO_COMPLETE_READY_PIN;
+ }
+ private String automaticCycle(java.nio.file.Path manifest,boolean drain,Set<Long> restriction,
+   Map<Long,IntakeBatchOutcome.SkipReason> perSource,boolean milestonesOnly)throws IOException {
   for(var c:queue.commitments().entrySet())ledger.restoreCommitment(c.getKey(),c.getValue());
   var proposals=scope==Scope.STATIC_DEMO?ledger.demoInventory("proposal"):ledger.inventory("proposal");var milestones=scope==Scope.STATIC_DEMO?ledger.demoInventory("milestone"):ledger.inventory("milestone");var pins=new HashMap<Long,SourceEvidence.Proposal>();
+  if(restriction!=null) {
+   // Restrict BEFORE any collection: a source outside the chunk costs zero GitHub requests.
+   proposals=proposals.stream().filter(restriction::contains).toList();
+   milestones=milestones.stream().filter(restriction::contains).toList();
+  }
   if(proposals.size()>INVENTORY_HARD_BOUND||milestones.size()>INVENTORY_HARD_BOUND)
    throw new IOException("catalogued source inventory exceeds the opener safety bound of "+INVENTORY_HARD_BOUND+"; partition the inventory");
   var proposalSkips=new LinkedHashMap<String,Integer>();var milestoneSkips=new LinkedHashMap<String,Integer>();
@@ -43,17 +86,60 @@ public final class SourceOpenerScheduler {
   var watermarks=queue.collectionJournal();var updates=ledger.sourceUpdates();
   boolean manifestChanged=!watermarks.manifestUnchanged(manifestDigest);
   var manifestSources=new HashSet<Long>();
+  // A batch rewrites the manifest down to its chunk-closed entries BEFORE anything parses it.
+  // VerifiedAmendment.parse requires a ready pin for BOTH sides of every entry it sees
+  // (VerifiedAmendment.java:26-27) and those pins come from this chunk only, so a straddling or
+  // wholly-outside entry would make parse throw and abort the batch. Dropping such entries here
+  // keeps parse strict for FULL and INCREMENTAL while a batch merely skips what it cannot own.
+  int amendmentsOutsideChunk=0;
+  // EVERY amending-side number named by the raw manifest, whether or not its entry is chunk-closed.
+  // These may never open as PLAIN proposals: ledger.bind gives amendmentOriginal="" and validate
+  // accepts it, so the round would open through ProposeAgenda; a later FULL binding the same
+  // roundId WITH the amendment lineage then hits RoundEvidenceConflict
+  // (SourceOpenerQueue.java:267-268), which is only logged, leaving the amendment round blocked
+  // for good behind a round of the wrong kind.
+  var manifestAmendingSides=new HashSet<Long>();
   if(manifestBytes!=null){
    var document=new com.fasterxml.jackson.databind.ObjectMapper(com.fasterxml.jackson.core.JsonFactory.builder().enable(com.fasterxml.jackson.core.StreamReadFeature.STRICT_DUPLICATE_DETECTION).build()).enable(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(manifestBytes);
    if(document==null||!document.path("amendments").isArray())throw new IOException("invalid amendment manifest");
-   for(var amendment:document.path("amendments"))for(String side:List.of("original","amending")){
-    var number=amendment.path(side).path("number");if(!number.isIntegralNumber()||!number.canConvertToLong()||number.longValue()<1)throw new IOException("invalid amendment reference");
-    manifestSources.add(number.longValue());
+   for(var amendment:document.path("amendments")){
+    var numbers=new ArrayList<Long>();
+    for(String side:List.of("original","amending")){
+     var number=amendment.path(side).path("number");if(!number.isIntegralNumber()||!number.canConvertToLong()||number.longValue()<1)throw new IOException("invalid amendment reference");
+     numbers.add(number.longValue());
+    }
+    // Only the amending side is reserved. An ORIGINAL inside the chunk whose amendment lies
+    // outside is still legitimately a plain proposal: it IS the original, and FULL binds it the
+    // same way, so no conflict can arise.
+    manifestAmendingSides.add(numbers.get(1));
+    // A milestone batch owns no proposal pin, so it never parses a proposal amendment at all.
+    if(restriction!=null&&(milestonesOnly||!restriction.containsAll(numbers)))amendmentsOutsideChunk++;
+    else manifestSources.addAll(numbers);
+   }
+   if(amendmentsOutsideChunk>0){
+    // The manifest BYTES are never rewritten. parse() stamps SourceEvidence.digest(bytes) into the
+    // durable amendment commitment, so a chunk-trimmed manifest would record a digest that FULL
+    // could never reproduce and the later proof would read as "commitment mismatch". A batch that
+    // cannot own every entry therefore opens NO amendment round this cycle and reports the skip;
+    // the batch holding all of an entry's sides, or FULL, opens it with the authentic digest.
+    manifestSources.clear();
+    manifestBytes=null;
    }
   }
+  // When no manifest is parsed, no amending side may open at all. When one IS parsed, the parsed
+  // amended set already covers its entries and this reservation is redundant but harmless.
+  var reservedAmending=manifestBytes==null?Set.copyOf(manifestAmendingSides):Set.<Long>of();
+  // The dropped entries are always reported, even when none of their amending sides is ready
+  // enough to reach the enqueue loop below.
+  if(amendmentsOutsideChunk>0)skipped(proposalSkips,"amendment_outside_chunk");
   var needsValidation=queue.snapshot().stream().filter(row->row.state()==SourceOpenerQueue.State.queued||row.state()==SourceOpenerQueue.State.submission_uncertain).map(row->row.binding().number()).collect(java.util.stream.Collectors.toSet());
   var unchanged=new HashSet<Long>();
-  if(!drain)for(var update:updates.entrySet())if(!needsValidation.contains(update.getKey())&&watermarks.unchanged(update.getKey(),update.getValue()))unchanged.add(update.getKey());
+  // A batch never watermark-skips a chunk source. The driver's drain submits only rows that this
+  // process collected, because tick() demands collector revalidation for a queued row
+  // (SourceOpenerQueue.java:351, verifiedThisProcess is process-local and empty after restart).
+  // Skipping a chunk source would leave its row queued but unverified, so the batch could neither
+  // open it nor report it honestly. FULL and INCREMENTAL keep their existing behaviour.
+  if(!drain&&restriction==null)for(var update:updates.entrySet())if(!needsValidation.contains(update.getKey())&&watermarks.unchanged(update.getKey(),update.getValue()))unchanged.add(update.getKey());
   if(manifestChanged)unchanged.removeAll(proposals);
   unchanged.removeAll(manifestSources);
   int collected=0;
@@ -62,7 +148,7 @@ public final class SourceOpenerScheduler {
   var ready=new HashMap<Long,SourceEvidenceCollector.Ready>();
   int seenProposals=0;
   for(long number:proposals){if(unchanged.contains(number))continue;collected++;var result=collector.readyProposal(number,clock.instant());var batch=collector.lastProposalBatch(number);if(batch!=null)queue.retainEvidence(batch);if(result.isPresent()){var r=result.get();ready.put(number,r);var json=new com.fasterxml.jackson.databind.ObjectMapper().readTree(r.pinJson());var files=new ArrayList<SourceEvidence.FilePin>();for(var f:json.get(1))files.add(new SourceEvidence.FilePin(f.get(0).asText(),f.get(1).asText(),f.get(2).asText(),f.get(3).asText()));pins.put(number,new SourceEvidence.Proposal(number,json.get(0).asText(),files,true,"ready"));}
-   else {String reason=collector.proposalRejection(number);skipped(proposalSkips,reason);if(reason.equals("pin_too_large")||reason.equals("unsafe_pin_path"))log.accept("[Intake] skipped round="+SourceEvidenceCollector.REPO+"/pull/"+number+" subject="+number+" reason="+reason+" rule="+(reason.equals("pin_too_large")?"pin.max_length_131072":"proposal.file_path"));}
+   else {String reason=collector.proposalRejection(number);skipped(proposalSkips,reason);if(perSource!=null)perSource.put(number,skipReason(reason));if(reason.equals("pin_too_large")||reason.equals("unsafe_pin_path"))log.accept("[Intake] skipped round="+SourceEvidenceCollector.REPO+"/pull/"+number+" subject="+number+" reason="+reason+" rule="+(reason.equals("pin_too_large")?"pin.max_length_131072":"proposal.file_path"));}
    if(++seenProposals%INVENTORY_CHUNK==0||seenProposals==proposals.size())log.accept("[Intake] catalogue "+seenProposals+"/"+proposals.size()+" proposals");}
   List<VerifiedAmendment> amendments=List.of();
   if(manifestBytes!=null&&(!ready.isEmpty()||manifestChanged)){byte[] bytes=manifestBytes;
@@ -70,9 +156,21 @@ public final class SourceOpenerScheduler {
    var sourceIds=new HashSet<Long>();for(long number:manifestSources)sourceIds.addAll(collector.observedSourceIds(number));amendments=VerifiedAmendment.parse(bytes,pins,sourceIds);}
   var scopeJson=new com.fasterxml.jackson.databind.ObjectMapper();
   if(scope==Scope.STATIC_DEMO)ready.entrySet().removeIf(e->{try{boolean out=!ConcordiaDemoScope.proposal(e.getKey(),SourceEvidenceCollector.REPO,scopeJson.readTree(e.getValue().pinJson()));if(out)skipped(proposalSkips,"outside_curated_demo_scope");return out;}catch(IOException invalid){skipped(proposalSkips,"unreadable_pin");return true;}});
+  // Both sides must be inside the chunk; an amendment straddling the boundary is skipped here.
+  if(restriction!=null)amendments=amendments.stream()
+    .filter(a->restriction.contains(a.original())&&restriction.contains(a.amending())).toList();
   var amended=amendments.stream().map(VerifiedAmendment::amending).collect(java.util.stream.Collectors.toSet());
   for(var amendment:amendments){if(!ready.containsKey(amendment.amending()))continue;var capability=collector.readyAmendment(amendment,clock.instant());var batch=collector.lastProposalBatch(amendment.amending());if(batch!=null)queue.retainEvidence(batch);if(capability.isPresent()){var binding=ledger.bindAmendment(capability.get(),amendment);queue.commitAmendment(binding.roundId(),ledger.commitment(binding.roundId()));var admission=enqueueObserved(capability.get(),binding);if(admission==Admission.accepted)acceptedForOpening++;else if(admission==Admission.already_known)alreadyKnown++;else if(admission==Admission.invalid_pin_schema)skipped(proposalSkips,"invalid_pin_schema");else if(admission==Admission.conflict)skipped(proposalSkips,"round_evidence_conflict");}}
-  for(var r:ready.values())if(!amended.contains(r.number())){var admission=enqueueObserved(r,ledger.bind(r));if(admission==Admission.accepted)acceptedForOpening++;else if(admission==Admission.already_known)alreadyKnown++;else if(admission==Admission.invalid_pin_schema)skipped(proposalSkips,"invalid_pin_schema");else if(admission==Admission.conflict)skipped(proposalSkips,"round_evidence_conflict");}
+  for(var r:ready.values()){
+   if(amended.contains(r.number()))continue;
+   // A reserved amending side is skipped rather than opened as a plain proposal, so the amendment
+   // round stays openable later instead of being permanently blocked by an evidence conflict.
+   if(reservedAmending.contains(r.number())){
+    skipped(proposalSkips,"amendment_outside_chunk");
+    if(perSource!=null)perSource.put(r.number(),IntakeBatchOutcome.SkipReason.AMENDMENT_OUTSIDE_CHUNK);
+    continue;
+   }
+   var admission=enqueueObserved(r,ledger.bind(r));if(admission==Admission.accepted)acceptedForOpening++;else if(admission==Admission.already_known)alreadyKnown++;else if(admission==Admission.invalid_pin_schema)skipped(proposalSkips,"invalid_pin_schema");else if(admission==Admission.conflict)skipped(proposalSkips,"round_evidence_conflict");}
   int seenMilestones=0;int eligibleMilestones=0;
   var completeMilestones=new HashSet<Long>();
   // The parent gate runs off two bounded ledger reads, BEFORE any milestone GitHub request, so a
@@ -88,15 +186,18 @@ public final class SourceOpenerScheduler {
    var state=parent==null?SourceOpenerLedger.ParentState.ABSENT:parentStates.get(parent);
    if(state!=SourceOpenerLedger.ParentState.APPROVED)gated.put(number,state);
   }
-  for(var entry:gated.entrySet())skipped(milestoneSkips,switch(entry.getValue()) {
+  for(var entry:gated.entrySet()){skipped(milestoneSkips,switch(entry.getValue()) {
    case PENDING->"parent_pending";
    case ABSENT->"parent_absent";
    case REJECTED->"parent_rejected";
    case APPROVED->throw new IllegalStateException("an approved parent is never a skip");
   });
+   // Defence in depth: BATCH pre-filters to approved parents, but a parent can change state
+   // between the partition read and this gate, so the gate still decides and still reports.
+   if(perSource!=null)perSource.put(entry.getKey(),entry.getValue().skipReason());}
   for(long number:milestones){if(unchanged.contains(number)||gated.containsKey(number))continue;collected++;var collection=collector.collectMilestones(number,clock.instant());queue.retainEvidence(collection.batch());ledger.retainMilestoneEvidence(collection.batch());
    if(collection.batch().gaps().isEmpty())completeMilestones.add(number);
-   if(collection.ready().isEmpty())skipped(milestoneSkips,"no_recognized_milestone_vote_comment");
+   if(collection.ready().isEmpty()){skipped(milestoneSkips,"no_recognized_milestone_vote_comment");if(perSource!=null)perSource.put(number,IntakeBatchOutcome.SkipReason.NO_RECOGNIZED_MILESTONE_VOTE_COMMENT);}
    for(var capability:collection.ready()){var binding=ledger.bind(capability);
     if(scope==Scope.GENERIC||ConcordiaDemoScope.milestone(binding.repo(),Long.parseLong(binding.amendmentOriginal()))){eligibleMilestones++;var admission=enqueueObserved(capability,binding);if(admission==Admission.accepted)acceptedForOpening++;else if(admission==Admission.already_known)alreadyKnown++;else if(admission==Admission.invalid_pin_schema)skipped(milestoneSkips,"invalid_pin_schema");else if(admission==Admission.conflict)skipped(milestoneSkips,"round_evidence_conflict");}
     else skipped(milestoneSkips,"outside_curated_demo_scope");}
@@ -105,7 +206,11 @@ public final class SourceOpenerScheduler {
   for(long number:proposals)if(!unchanged.contains(number)){
    var batch=collector.lastProposalBatch(number);if(batch==null||!batch.gaps().isEmpty())completeProposals=false;
   }
-  if(completeProposals)watermarks.manifest(manifestDigest);
+  // C4: the manifest watermark is a SHARED signal meaning "manifest changed, recollect every
+  // proposal". A batch only ever sees its own chunk, so recording it here would consume that
+  // signal on INCREMENTAL's behalf and the proposals outside this chunk would never be
+  // recollected. Only an unrestricted cycle may advance it.
+  if(completeProposals&&restriction==null)watermarks.manifest(manifestDigest);
   for(long number:proposals)if(!unchanged.contains(number)&&updates.containsKey(number)){
    var batch=collector.lastProposalBatch(number);
    if(batch!=null&&batch.gaps().isEmpty())watermarks.collected(number,updates.get(number));
@@ -125,7 +230,13 @@ public final class SourceOpenerScheduler {
     .map(row->row.binding().roundId()).collect(java.util.stream.Collectors.toSet());
   String tick;int opened=0;
   long total=queue.snapshot().stream().filter(row->row.state()==SourceOpenerQueue.State.queued).count();
-  do{tick=queue.tick();if(tick.equals("opened")){opened++;if(drain)log.accept("[Intake] opening "+opened+"/"+total);}}while(drain&&tick.equals("opened"));
+  if(restriction!=null) {
+   // A batch does not tick here at all. Ticking even once would consider the whole journal and
+   // could submit an out-of-chunk row or raise on a stale one. IntakeBatchDriver drains instead,
+   // bounded and scoped to the chunk's rounds.
+   tick=queue.snapshot().stream().anyMatch(row->row.state()==SourceOpenerQueue.State.queued)?"collected":"idle";
+  }
+  else do{tick=queue.tick();if(tick.equals("opened")){opened++;if(drain)log.accept("[Intake] opening "+opened+"/"+total);}}while(drain&&tick.equals("opened"));
   long provenOpen=queue.snapshot().stream()
     .filter(row->row.state()==SourceOpenerQueue.State.proven_open)
     .filter(row->!openBeforeTick.contains(row.binding().roundId())).count();
@@ -146,6 +257,16 @@ public final class SourceOpenerScheduler {
   for(var amendment:inventory){var ready=collector.readyAmendment(amendment,clock.instant());if(ready.isPresent()){var binding=ledger.bindAmendment(ready.get(),amendment);queue.commitAmendment(binding.roundId(),ledger.commitment(binding.roundId()));queue.enqueue(ready.get(),binding);}}
   return queue.tick();
  }
+ /**
+  * WARNING: this public entry point BYPASSES THE PARENT APPROVAL GATE. It opens milestone rounds
+  * from the supplied inventory without consulting {@code ledger.milestoneParents()} or
+  * {@code ledger.parentStates(...)}, so it can open a milestone whose parent proposal is not
+  * APPROVED on the ledger. {@code automaticCycle} (FULL, INCREMENTAL and BATCH) applies that gate;
+  * this method does not.
+  *
+  * <p>It has NO CALLERS anywhere in this repository, production or test. It is retained
+  * deliberately rather than removed. Do not wire it into a lifecycle without adding the gate.
+  */
  public String cycleMilestones(List<Long> inventory)throws IOException {
   if(inventory.size()>50)throw new IOException("milestone inventory bound");
   for(long number:inventory){var collection=collector.collectMilestones(number,clock.instant());
@@ -156,6 +277,15 @@ public final class SourceOpenerScheduler {
   }
   return queue.tick();
  }
+ /**
+  * WARNING: this public entry point BYPASSES THE PARENT APPROVAL GATE for the milestones it is
+  * given, exactly as {@link #cycleMilestones} does: no {@code parentStates} read runs, so a
+  * milestone whose parent is not APPROVED can be opened. {@code automaticCycle} applies that gate;
+  * this method does not.
+  *
+  * <p>It has NO CALLERS anywhere in this repository, production or test. It is retained
+  * deliberately rather than removed. Do not wire it into a lifecycle without adding the gate.
+  */
  public String cycleInventory(List<Long> proposals,List<Long> milestones,List<VerifiedAmendment> amendments)throws IOException {
   if(proposals.size()+milestones.size()+amendments.size()>50)throw new IOException("total inventory bound");
   var amended=amendments.stream().map(VerifiedAmendment::amending).collect(java.util.stream.Collectors.toSet());

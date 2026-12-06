@@ -56,6 +56,119 @@ round; Reviewer only reviews rounds without a conclusive ledger decision.
 Startup fails closed on FULL failure or bounded service-readiness failure.
 No live acceptance has been performed.
 
+## Batch lifecycle
+
+`INTAKE_LIFECYCLE=batch` runs ONE self-contained chunk of the catalogue and exits. It is selected
+with three environment variables:
+
+- `INTAKE_BATCH_KIND`: `proposals` or `milestones`. Required. The singular inventory tokens
+  (`proposal`, `milestone`) are deliberately not accepted.
+- `INTAKE_BATCH_INDEX`: the 1-based chunk index. Required. An out-of-range index prints the valid
+  range and the batch count and runs nothing.
+- `INTAKE_BATCH_SIZE`: chunk size, default 50, bounded 1..1000.
+
+All three are validated before any adapter opens, so a typo costs no connection, no ledger read and
+no GitHub request.
+
+Chunks are 1-based and ordered oldest first by catalogue `updated_at`, then by number. The partition
+is built from ledger data alone, `inventory()` joined with `sourceUpdates()`, so **selecting a chunk
+costs zero GitHub requests**. For `milestones` the inventory is first restricted to milestones whose
+parent proposal is already `APPROVED`, so a milestone batch actually opens rounds instead of filling
+with gated skips; partitioning the full milestone inventory would leave most chunks entirely gated.
+The S4 parent gate still runs inside the collection path as defence in depth, because a parent can
+change state between the partition read and the gate.
+
+Each run prints one start line before collecting:
+
+```
+[Intake] batch kind=proposals index=2/37 size=50 digest=<hex> sources=[101,102,...]
+```
+
+The source list is exact, not a sample. A batch collects evidence for those numbers only. Collection
+does NOT drain: the scheduler's own drain loop is unscoped and unbounded, so it would consider the
+whole journal, and a stale `queued` row from an earlier run would abort the batch. The single drain
+is the one in the batch driver, bounded to one tick per chunk entry plus a small constant and scoped
+to the chunk's rounds through `tickScoped`. A row outside the chunk is never submitted and can never
+abort the batch, and the unrestricted `tick()` keeps its existing fail-closed behaviour for
+FULL and INCREMENTAL.
+
+`tick` may rethrow an `IOException` after it has already durably persisted success (a lost
+acknowledgement, or classification after a failed `openAt`), and may return `blocked` early; both
+are per-source conditions. The driver logs them, re-reads the snapshot and keeps ticking while any
+in-scope row is still `queued`, deciding progress from persisted row state rather than from the
+return value of the call that failed. It never resubmits a terminal row. On budget exhaustion it
+stops and reports the remaining rows from their actual state, as `SUBMISSION_UNCERTAIN` or
+`BLOCKED`. A collection-phase failure is also contained: the batch still prints a summary, reports
+the affected sources as `BLOCKED`, registers no votes and exits non-zero, rather than dying
+silently.
+
+Because the driver's drain requires rows this process collected (`tick` demands collector
+revalidation for a `queued` row), a batch never watermark-skips a chunk source: every chunk source
+is re-collected on every run. FULL and INCREMENTAL keep their existing watermark behaviour.
+
+**Amendment references.** A batch opens an amendment round only when EVERY entry in the manifest is
+chunk-closed, meaning both its original and its amending number lie inside the chunk. Otherwise the
+batch opens no amendment round for that cycle and counts `amendment_outside_chunk`. The manifest
+bytes are never rewritten to fit a chunk: the parsed amendment stamps the digest of those exact
+bytes into its durable ledger commitment, so a trimmed manifest would record a digest FULL could
+never reproduce and the later proof would read as a commitment mismatch. A milestone batch never
+parses proposal amendments at all. The entries a batch cannot own are opened by the batch that
+holds all of their sides, or by FULL, with the authentic digest. A partial batch also never
+advances the shared manifest watermark, which is INCREMENTAL's "manifest changed, recollect every
+proposal" signal.
+
+When the manifest is dropped, the proposals it names as an **amending** side are not opened as
+plain proposals either. They are skipped and reported as `amendment_outside_chunk`. This matters:
+a plain binding carries an empty `amendmentOriginal`, so the round would open through
+`ProposeAgenda`, and a later FULL binding the same round id WITH the amendment lineage would hit a
+round-evidence conflict that is only logged. The amendment round would then stay blocked
+permanently behind a round of the wrong kind. Only the amending side is reserved; a proposal that
+is the **original** of an amendment whose other side lies outside the chunk still opens normally,
+because it genuinely is a plain proposal and FULL binds it the same way.
+
+**Votes.** Unlike FULL, a batch DOES register delegated votes, for its own chunk. It opens its
+rounds and then registers the delegated votes that already exist on GitHub for them; it never
+synthesizes a vote, and the existing GitHub-derived path, unmapped-voter handling (counted only) and
+fail-closed parser are unchanged. Topic filtering is by chunk membership, resolved through the
+queue's own bindings, not by "rounds this process opened", so a crash between opening and voting
+still lets a re-run finish the voting. A vote binds to the `AgendaProposal` discovered live from the
+ledger, never to our own pin, so a round classified `opened_elsewhere_diverged` has its votes cast
+on the winner's ledger proposal. Duplicate casts across processes are prevented by the deterministic
+command ID plus the reconcile-before-cast step, so a second run of the same batch casts nothing new.
+
+**Outcome accounting.** Every chunk source maps to exactly one outcome:
+
+| Queue or gate result | Outcome |
+| --- | --- |
+| `proven_open`, empty reason | `OPENED` |
+| `proven_open` with `adopted_existing_receipt`, or already open before this run | `ALREADY_OPEN` |
+| `opened_elsewhere` | `OPENED_ELSEWHERE` |
+| `opened_elsewhere_diverged` | `OPENED_ELSEWHERE_DIVERGED` |
+| `identityMismatches()` | `IDENTITY_MISMATCH` |
+| `submission_uncertain`, or still queued after the drain | `SUBMISSION_UNCERTAIN` |
+| `blocked`, any reason | `BLOCKED` |
+| parent gate skip reason | `PARENT_PENDING`, `PARENT_ABSENT`, `PARENT_REJECTED` |
+| any other collector skip | `SKIPPED(reason)` |
+
+A gated milestone creates no queue row, so the parent verdicts arrive as per-source skip reasons
+from the collection phase and are mapped to their own outcomes there. A `blocked` row is therefore
+always a real opening failure, whatever its reason text says.
+
+The run prints `summaryLine()` once at the end and exits with `summary.exitCode()`: 0 complete
+without uncertainty or failure, including an all-skipped batch and reported divergence; 2 uncertain;
+3 failed; 4 incomplete; 5 receipt identity mismatch, which outranks the other failures. Parent
+verdicts are gate results, not execution failures, and do not fail the run.
+
+**Idempotent re-run.** Re-running the same batch against the same journal is idempotent: rounds
+already proven open are reported `ALREADY_OPEN`, nothing is resubmitted, and no vote is recast.
+`verifiedThisProcess` still requires fresh collector revalidation before any resubmission, so a
+deserialized queue row can never be trusted as ready on its own.
+
+**No FULL checkpoint.** A batch run writes NO FULL checkpoint and requires none. Its journal is its
+own, and completing any number of batches never satisfies INCREMENTAL's `requireCompleted()`
+precondition; only FULL does that. A batch therefore touches `IntakeLifecycleState` not at all. How
+INCREMENTAL starts after batch runs is a separate question and is not settled here.
+
 ## Milestones open only after their parent proposal is approved
 
 A milestone round opens only when the demo ledger holds an `ApprovedGrantProposal`
@@ -90,6 +203,16 @@ milestones every cycle, which costs the bounded ledger reads but no GitHub reque
 and collects evidence only once the parent becomes `APPROVED`. A `REJECTED` parent is
 permanent, so that watermark may advance and the source stops being re-read.
 
+That permanence has a consequence worth stating plainly. `REJECTED` is treated as
+final, and the gated milestone's own collection watermark advances with it. If the
+parent is later proposed again in a second round and that round IS approved, the
+milestone is already marked unchanged, so INCREMENTAL does not reconsider it and the
+milestone stays closed until the milestone's own GitHub `updated_at` moves. Approval
+happens on the ledger and never touches GitHub, so nothing in the second round's
+success changes that timestamp by itself. Re-opening such a milestone needs an actual
+GitHub-visible update to the milestone source, or an explicit FULL run, which
+deliberately recollects regardless of watermarks.
+
 The catalogue summary carries `parent_pending`, `parent_absent` and `parent_rejected`
 counts. Per-milestone logging stays change-only; there is no line per milestone per
 cycle.
@@ -111,7 +234,10 @@ The state is read from four separate bounded ledger calls, not one snapshot, so 
 ledger can advance mid-scan. The calls therefore run in lifecycle order, receipts
 first and approvals last, which is why concurrent progress can only make a parent
 look further along and never terminal: each transition is a single atomic choice, and
-an `ApprovedGrantProposal` is never archived. `REJECTED` needs positive evidence, a
+no workflow choice archives `ApprovedGrantProposal`. Daml's built-in `Archive`
+choice still exists for that template, so this is a statement about the workflow,
+not a ledger-level impossibility.
+`REJECTED` needs positive evidence, a
 Grant receipt seen before the later calls with no proposal, no affirmative execution
 and no approval found after it; a parent with no receipt yet is `ABSENT`, which is
 retried. An `ApprovedGrantProposal` whose own subject disagrees with its snapshot is

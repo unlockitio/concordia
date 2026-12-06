@@ -54,6 +54,15 @@ public enum IntakeBatchOutcome {
         PIN_TOO_LARGE,
         NO_RECOGNIZED_MILESTONE_VOTE_COMMENT,
         ROUND_EVIDENCE_CONFLICT,
+        /**
+         * A proposal the amendment manifest names as an AMENDING side, in a batch that does not own
+         * every manifest entry. It must not open as a plain proposal: the plain binding carries an
+         * empty {@code amendmentOriginal}, so a later FULL that binds the same round with the
+         * amendment lineage would collide on {@code RoundEvidenceConflict} and the amendment round
+         * would stay blocked permanently. The source is skipped and retried by the batch that owns
+         * the whole entry, or by FULL.
+         */
+        AMENDMENT_OUTSIDE_CHUNK,
         OUTSIDE_CURATED_DEMO_SCOPE,
         UNREADABLE_PIN,
         /** A parent round is open on the demo ledger without a resolution; retried each cycle. */

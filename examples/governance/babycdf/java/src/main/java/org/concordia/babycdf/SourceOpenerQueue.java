@@ -324,8 +324,37 @@ public final class SourceOpenerQueue implements AutoCloseable {
   }
   return true;
  }
- public synchronized String tick()throws IOException {
+ /**
+  * Scope marker for an unrestricted tick. Reference-compared, never a membership test, so the
+  * unrestricted path cannot depend on the contents of any set.
+  *
+  * <p>Deliberately NOT {@code Set.of()}: that returns a cached singleton, so every caller-supplied
+  * empty set would be reference-equal to this marker and an EMPTY chunk scope would silently mean
+  * "tick the whole journal". This is a unique instance, so only this constant matches.
+  */
+ public static final Set<String> ALL_ROUNDS=
+   java.util.Collections.unmodifiableSet(new java.util.LinkedHashSet<>(List.of("\u0000all-rounds")));
+ /**
+  * Unrestricted tick: considers every row in the journal, exactly as before.
+  *
+  * <p>Delegates to {@link #tickScoped(Set)} with {@link #ALL_ROUNDS}. The scope test there is the pure
+  * filter {@code scope==ALL_ROUNDS||scope.contains(roundId)}, whose left branch short-circuits for
+  * this call, so FULL and INCREMENTAL take the same path through the same statements as before.
+  * This is behavioural identity, not an unchanged method body.
+  */
+ public synchronized String tick()throws IOException {return tickScoped(ALL_ROUNDS);}
+ /**
+  * Tick restricted to the supplied rounds.
+  *
+  * <p>A BATCH run owns only its chunk. An out-of-scope row is left entirely alone: it is neither
+  * submitted nor validated nor allowed to raise, so a stale {@code queued} row from an earlier run
+  * (whose round is absent from the process-local {@code verifiedThisProcess}) cannot abort a batch
+  * that has nothing to do with it.
+  */
+ public synchronized String tickScoped(Set<String> scope)throws IOException {
+  Objects.requireNonNull(scope,"tick scope");
   for(var row:ordered()) {
+   if(!inScope(scope,row.binding().roundId()))continue;
    if(row.state()==State.blocked||row.state()==State.opened_elsewhere||row.state()==State.opened_elsewhere_diverged)continue;
    if((row.state()==State.queued||row.state()==State.submission_uncertain)&&reconcile(row))continue;
    if(row.state()==State.submission_uncertain&&retryHead(row))continue;
@@ -345,7 +374,7 @@ public final class SourceOpenerQueue implements AutoCloseable {
    if(row.state()==State.submission_uncertain||row.state()==State.proven_open)continue;
   }
   // Each submission remains serialized; pending independent subjects do not gate the queue.
-  for(var row:ordered())if(row.state()==State.queued) {
+  for(var row:ordered())if(row.state()==State.queued&&inScope(scope,row.binding().roundId())) {
     Binding candidate=row.binding();
     if(rows.values().stream().anyMatch(other->!other.binding().roundId().equals(candidate.roundId())&&other.binding().repo().equals(candidate.repo())&&other.binding().number()==candidate.number()&&other.binding().kind().equals(candidate.kind())&&(other.state()==State.submission_uncertain||other.state()==State.proven_open||(candidate.kind().equals("milestone")&&other.state()==State.completed))))continue;
    if(!verifiedThisProcess.contains(row.binding().roundId()))throw new IOException("queued evidence needs collector revalidation, not deserialized ready trust");
@@ -370,6 +399,11 @@ public final class SourceOpenerQueue implements AutoCloseable {
    }
    if(!reconcile(rows.get(row.binding().roundId())))throw new IOException("submission uncertain; authoritative receipt/action proof required");
    return "opened";
-  }return rows.values().stream().anyMatch(row->row.state()==State.submission_uncertain)?"proof-pending":rows.values().stream().anyMatch(row->row.state()==State.proven_open)?"proven-open":"idle";
+  }return rows.values().stream().filter(row->inScope(scope,row.binding().roundId())).anyMatch(row->row.state()==State.submission_uncertain)?"proof-pending":rows.values().stream().filter(row->inScope(scope,row.binding().roundId())).anyMatch(row->row.state()==State.proven_open)?"proven-open":"idle";
  }
+ /**
+  * Pure scope filter. {@link #ALL_ROUNDS} short-circuits on identity before any set membership is
+  * consulted, so an unrestricted tick behaves exactly as it did before the scope existed.
+  */
+ private static boolean inScope(Set<String> scope,String roundId){return scope==ALL_ROUNDS||scope.contains(roundId);}
 }

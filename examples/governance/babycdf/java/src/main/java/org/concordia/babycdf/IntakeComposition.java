@@ -20,14 +20,29 @@ import java.util.Set;
  * is never blocked by a delegation problem.
  */
 public final class IntakeComposition implements AutoCloseable {
-    private final IntakeActions actions;
+    /** Set once at construction; non-final only so the vote action can capture this instance. */
+    private IntakeActions actions;
     private final AutoCloseable rpc;
     private final String voteStatus;
+    /**
+     * Structured result of the most recent vote action, which {@link IntakeActions.Cycle} reduces
+     * to summary strings. BATCH needs the per-round outcomes to feed its tallies; FULL and
+     * INCREMENTAL keep using the strings and ignore this.
+     */
+    private volatile DelegatedVoteScanner.Result lastVoteResult = new DelegatedVoteScanner.Result(java.util.List.of());
 
     private IntakeComposition(IntakeActions actions, AutoCloseable rpc, String voteStatus) {
         this.actions = actions;
         this.rpc = rpc;
         this.voteStatus = voteStatus;
+    }
+
+    /** Per-round outcomes of the last vote cycle; empty when the vote action is disabled. */
+    public DelegatedVoteScanner.Result lastVoteResult() { return lastVoteResult; }
+
+    private IntakeComposition withActions(IntakeActions bound) {
+        this.actions = Objects.requireNonNull(bound, "actions");
+        return this;
     }
 
     /** Why Action 2 is or is not active, for honest startup narration. */
@@ -39,6 +54,9 @@ public final class IntakeComposition implements AutoCloseable {
             IntakeActions.Catalogue catalogue, Intake.Pause pause, long interval,
             java.util.function.Consumer<String> log) throws IOException, InterruptedException {
         if (lifecycle == IntakeLifecycle.DEFAULT) throw new IllegalArgumentException("explicit lifecycle required");
+        if (lifecycle == IntakeLifecycle.BATCH)
+            throw new IllegalArgumentException("BATCH runs one bounded chunk through IntakeBatchDriver,"
+                    + " not the FULL/INCREMENTAL checkpoint loop");
         if (lifecycle == IntakeLifecycle.INCREMENTAL) state.requireCompleted();
         else state.beginFull();
         do {
@@ -72,10 +90,27 @@ public final class IntakeComposition implements AutoCloseable {
     @FunctionalInterface interface RpcFactory { DelegatedVoteLedger.Rpc open() throws IOException; }
     @FunctionalInterface interface CollectorFactory { SourceEvidenceCollector open() throws IOException; }
 
+    /**
+     * Narrows the discovered open topics before they reach the scanner. BATCH supplies a
+     * chunk-membership filter here; FULL and INCREMENTAL supply identity.
+     */
+    @FunctionalInterface interface TopicScope {
+        DelegatedVoteScanner.Topics apply(DelegatedVoteScanner.Topics topics);
+        static TopicScope all() { return topics -> topics; }
+    }
+
     static IntakeComposition configured(Map<String, String> environment, String opener,
             String impl, String governorCid, String user, Path journal, IntakeActions.Catalogue catalogue,
             RpcFactory rpcFactory, CollectorFactory collectorFactory, Clock clock) {
+        return configured(environment, opener, impl, governorCid, user, journal, catalogue,
+                rpcFactory, collectorFactory, clock, TopicScope.all());
+    }
+
+    static IntakeComposition configured(Map<String, String> environment, String opener,
+            String impl, String governorCid, String user, Path journal, IntakeActions.Catalogue catalogue,
+            RpcFactory rpcFactory, CollectorFactory collectorFactory, Clock clock, TopicScope scope) {
         Objects.requireNonNull(catalogue, "catalogue action required");
+        Objects.requireNonNull(scope, "topic scope required");
         if (IntakeLifecycle.configured(environment) == IntakeLifecycle.FULL) {
             String reason = "disabled during FULL catalogue lifecycle";
             return new IntakeComposition(new IntakeActions(catalogue, disabled(reason)), null, reason);
@@ -99,9 +134,16 @@ public final class IntakeComposition implements AutoCloseable {
             var collector = collectorFactory.open();
             var evidence = new DelegatedVoteEvidence(collector, clock, validated).journal(journal).gating(journal,topics::sourceUpdates).interval(Long.parseLong(environment.getOrDefault("INTAKE_POLL_MILLIS","1000"))).sourceInterval(Intake.sourceInterval(environment));
             var service = new DelegatedVoteService(ledger, voteJournal);
-            var scanner = new DelegatedVoteScanner(topics, evidence, service, validated, opener);
-            return new IntakeComposition(new IntakeActions(catalogue, scanner::cycle), closeable(rpc),
-                    "configured (electorate matched)");
+            // The scope only narrows WHICH open rounds are in scope. Each topic still carries the
+            // live ledger proposal that DelegatedVoteTopics discovered, so votes keep binding to
+            // the ledger's AgendaProposal and never to one of our stored pins.
+            var scanner = new DelegatedVoteScanner(scope.apply(topics), evidence, service, validated, opener);
+            var composition = new IntakeComposition(null, closeable(rpc), "configured (electorate matched)");
+            return composition.withActions(new IntakeActions(catalogue, () -> {
+                var result = scanner.cycle();
+                composition.lastVoteResult = result;
+                return result;
+            }));
         } catch (IOException | RuntimeException unavailable) {
             if (rpc != null) closeResource(closeable(rpc));
             // Action 1 continues regardless; only delegated registration is withheld.

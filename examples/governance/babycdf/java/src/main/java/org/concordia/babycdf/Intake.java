@@ -178,17 +178,35 @@ public final class Intake {
         default String fullOpenCycle() throws IOException {
             String result;do{result=openCycle();}while(result.equals("opened"));return result;
         }
+        /**
+         * One self-contained BATCH run over the selected chunk, returning its completed accounting.
+         * Only the BATCH lifecycle calls this; FULL and INCREMENTAL never do.
+         */
+        default IntakeBatchOutcome.Summary batch(IntakeBatchConfig config) throws IOException {
+            throw new IOException("batch lifecycle unsupported by these adapters");
+        }
         /** Authoritative ledger-derived anchor: catalogue state the FULL run actually created. */
         IntakeLifecycleState.LedgerAnchor anchor();
         IntakeComposition composition(IntakeActions.Catalogue catalogue) throws IOException;
     }
     @FunctionalInterface interface LifecycleWiring { LifecycleAdapters open(LifecycleConfig config) throws IOException; }
 
+    /**
+     * Process-exit seam. Production terminates the JVM with the batch's exit code; tests substitute
+     * a recorder, so the exit path itself stays under test without ending the test JVM.
+     */
+    @FunctionalInterface interface Exit { void code(int status); }
+    static final Exit SYSTEM_EXIT = System::exit;
+
     static boolean explicitLifecycle(String[] args, java.util.Map<String,String> environment) throws Exception {
-        return explicitLifecycle(args,environment,Intake::liveAdapters,Thread::sleep);
+        return explicitLifecycle(args,environment,Intake::liveAdapters,Thread::sleep,SYSTEM_EXIT);
     }
     static boolean explicitLifecycle(String[] args, java.util.Map<String,String> environment,
             LifecycleWiring wiring, Pause pause) throws Exception {
+        return explicitLifecycle(args,environment,wiring,pause,SYSTEM_EXIT);
+    }
+    static boolean explicitLifecycle(String[] args, java.util.Map<String,String> environment,
+            LifecycleWiring wiring, Pause pause, Exit exit) throws Exception {
         var lifecycle = IntakeLifecycle.configured(environment);
         if (lifecycle == IntakeLifecycle.DEFAULT) return false;
         if (args.length < 8 || !(args[0].equals("--integrated-demo") || args[0].equals("--automatic-source")))
@@ -198,7 +216,18 @@ public final class Intake {
         Path manifest=args[0].equals("--automatic-source") && args.length>8 && !args[8].equals("-")?Path.of(args[8]):null;
         var config=new LifecycleConfig(Integer.parseInt(args[1]),args[2],args[3],args[4],args[5],args[6],
                 Path.of(args[7]),manifest,args[0],environment,java.time.Clock.systemUTC());
+        // Validated before the adapters open, so a bad kind or index costs no connection.
+        var batchConfig=lifecycle==IntakeLifecycle.BATCH?IntakeBatchConfig.configured(environment):null;
         try (var adapters=wiring.open(config)) {
+            if (lifecycle == IntakeLifecycle.BATCH) {
+                // A batch is self-contained: it neither requires nor writes the FULL checkpoint, so
+                // it touches IntakeLifecycleState not at all. Its journal is its own, and finishing
+                // a batch never satisfies INCREMENTAL's requireCompleted().
+                var summary=adapters.batch(batchConfig);
+                System.out.println(summary.summaryLine());
+                exit.code(summary.exitCode());
+                return true;
+            }
             // State is bound to the connected ledger, so it is created after the adapters exist and
             // checked before the catalogue performs any mutation.
             var state=new IntakeLifecycleState(config.journal(),
@@ -265,6 +294,10 @@ public final class Intake {
             public void sweep() throws IOException { ingestion.completeSweep(); }
             public String openCycle() throws IOException { return scheduler.automaticCycle(config.amendmentManifest()); }
             public String fullOpenCycle() throws IOException { return scheduler.fullCycle(config.amendmentManifest()); }
+            public IntakeBatchOutcome.Summary batch(IntakeBatchConfig batchConfig) throws IOException {
+                ingestion.completeSweep();
+                return batchDriver(config,batchConfig,opener,queue,scheduler).run();
+            }
             public IntakeLifecycleState.LedgerAnchor anchor() { return ledgerAnchor(catalogueState(opener,queue)); }
             public IntakeComposition composition(IntakeActions.Catalogue catalogue) {
                 return IntakeComposition.configured(config.environment(),config.port(),config.party(),
@@ -272,6 +305,60 @@ public final class Intake {
             }
             public void close() { closeQuietly(queue); closeQuietly(opener); closeQuietly(sources); }
         };
+    }
+
+    /**
+     * Production BATCH wiring: the real opener ledger supplies the partition, the real scheduler
+     * collects the chunk, the real queue drains it, and delegated votes are restricted to the
+     * chunk's rounds.
+     *
+     * <p>Vote scoping uses CHUNK MEMBERSHIP, resolved through the queue's own bindings, rather than
+     * "rounds this process opened". A crash between opening and voting therefore still lets a
+     * re-run finish voting for the chunk.
+     */
+    static IntakeBatchDriver batchDriver(LifecycleConfig config,IntakeBatchConfig batchConfig,
+            SourceOpenerLedger opener,SourceOpenerQueue queue,SourceOpenerScheduler scheduler) {
+        var catalogue=new IntakeBatchDriver.Catalogue() {
+            public List<Long> inventory(String kind) throws IOException { return opener.inventory(kind); }
+            public java.util.Map<Long,java.time.Instant> sourceUpdates() throws IOException { return opener.sourceUpdates(); }
+            public java.util.Map<Long,Long> milestoneParents() throws IOException { return opener.milestoneParents(); }
+            public java.util.Map<Long,SourceOpenerLedger.ParentState> parentStates(java.util.Set<Long> parents)
+                    throws IOException { return opener.parentStates(parents); }
+        };
+        IntakeBatchDriver.ChunkCycle chunk=numbers->
+                scheduler.batchCycleOfKind(numbers,config.amendmentManifest(),batchConfig.milestones()).skips();
+        var queueView=new IntakeBatchDriver.Queue() {
+            public List<SourceOpenerQueue.Row> snapshot() { return queue.snapshot(); }
+            public String tick(java.util.Set<String> roundScope) throws IOException { return queue.tickScoped(roundScope); }
+            public List<SourceOpenerQueue.Row> identityMismatches() { return queue.identityMismatches(); }
+        };
+        IntakeBatchDriver.Votes votes=members->{
+            // Round-to-source mapping comes from the queue's persisted bindings, never from parsing
+            // the round identifier, so a changed round-ID convention cannot silently change scope.
+            var scope=chunkScope(queue,members);
+            try (var composition=IntakeComposition.configured(config.environment(),config.party(),
+                    config.impl(),config.governor(),config.user(),config.journal(),()->"batch",
+                    ()->new DelegatedVoteRpc(config.port(),config.impl()),
+                    ()->SourceEvidenceCollector.configured(config.environment(),config.clock()),
+                    config.clock(),scope)) {
+                System.out.println("Delegated vote registration: "+composition.voteStatus());
+                var cycle=composition.cycle();
+                if (cycle.votesFailed()) throw new IOException(cycle.votesFailure());
+                return composition.lastVoteResult();
+            }
+        };
+        return new IntakeBatchDriver(batchConfig,catalogue,chunk,queueView,votes,System.out::println);
+    }
+
+    /** Chunk membership for a discovered round, resolved through the queue's own bindings. */
+    static IntakeComposition.TopicScope chunkScope(SourceOpenerQueue queue,java.util.Set<Long> members) {
+        var rounds=new java.util.HashMap<String,Long>();
+        for (var row : queue.snapshot()) rounds.put(row.binding().roundId(),row.binding().number());
+        return topics->new ChunkScopedTopics(topics,roundId->{
+            Long number=rounds.get(roundId);
+            // An unknown round is out of scope: a batch never votes on a round it cannot attribute.
+            return number!=null&&members.contains(number);
+        });
     }
 
     /**
