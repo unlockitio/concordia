@@ -138,5 +138,496 @@ up_stage intake-full 'Completing Intake FULL catalogue and checkpoint' fail_full
         self.assertIn('first-cycle', result.stderr)
         self.assertNotIn('reviewer intake', '\n'.join(calls))
 
+    def function(self, name):
+        """One shell function, newline-terminated so several can be concatenated."""
+        source = (HERE / 'run-demo.sh').read_text()
+        start = source.index(name + '() {')
+        return source[start:source.index('\n}', start) + 2] + '\n'
+
+    def run_batches(self, count='37', approval=0, force=0):
+        """The default `up` batch sequence, with run_batch and the wait stubbed.
+
+        The real start_batches and start_batch_pair run; only the container
+        invocation and the ledger read are replaced, so the ORDER, the N=1
+        collapse and the non-fatal handling are the actual ones.
+        """
+        script = '''set -eu
+BATCH_LAST_LOG=""
+run_batch() { printf 'RAN %s %s\\n' "$1" "$2" >> "$ORDER"; BATCH_LAST_LOG=$LOGF; return "$FORCE"; }
+batch_count_from_log() { printf '%s\\n' "$NCOUNT"; }
+wait_for_approved_parent() { return "$APPROVAL"; }
+''' + self.function('start_batch_pair') + self.function('start_batches') + '\nstart_batches\n'
+        with tempfile.TemporaryDirectory() as directory:
+            order = Path(directory) / 'order'
+            order.touch()
+            result = subprocess.run(['sh', '-c', script], text=True, capture_output=True,
+                                    env=dict(os.environ, ORDER=str(order), NCOUNT=count,
+                                             APPROVAL=str(approval), FORCE=str(force),
+                                             LOGF=str(Path(directory) / 'batch.log')))
+            return result, order.read_text().splitlines()
+
+    def test_default_up_runs_oldest_and_newest_proposals_then_milestones(self):
+        result, ran = self.run_batches(count='37')
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(['RAN proposals 1', 'RAN proposals 37',
+                          'RAN milestones 1', 'RAN milestones 37'], ran)
+        # The milestone batches must come after the approval wait, never before.
+        self.assertLess(result.stdout.index('proposals batch count'),
+                        result.stdout.index('milestones batch count'))
+
+    def test_approval_timeout_skips_milestone_batches_without_failing_up(self):
+        result, ran = self.run_batches(count='37', approval=2)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(['RAN proposals 1', 'RAN proposals 37'], ran)
+        self.assertIn('Milestone batches SKIPPED', result.stderr)
+        self.assertIn('not a failure', result.stderr)
+
+    def test_single_chunk_runs_once_rather_than_twice(self):
+        result, ran = self.run_batches(count='1')
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(['RAN proposals 1', 'RAN milestones 1'], ran)
+
+    def test_failing_batch_is_reported_without_crashing_up(self):
+        result, ran = self.run_batches(count='37', force=3)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(4, len(ran))
+        self.assertIn('exited 3; continuing', result.stderr)
+
+    def test_batches_run_after_the_bounded_agents_bring_up(self):
+        """Batches must not consume the service-readiness bound."""
+        source = (HERE / 'run-demo.sh').read_text()
+        up = source.split('  up)', 1)[1].split('  batch)', 1)[0]
+        self.assertLess(up.index('    start_agents'), up.index('    start_batches'))
+        agents = self.function('start_agents')
+        self.assertNotIn('run_batch', agents)
+        self.assertNotIn('start_batches', agents)
+
+    def run_approval_wait(self, votes_output, votes_status=0, timeout='1', poll='1'):
+        """T7: the real wait_for_approved_parent against a stubbed ledger.sh.
+
+        A stub ledger.sh is placed in a private HERE, so nothing contacts a
+        ledger and the bound is exercised in well under a second.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'ledger.sh').write_text(
+                '#!/bin/sh\nprintf \'%s\\n\' "$VOTES_OUTPUT"\nexit %s\n' % votes_status
+                if False else
+                '#!/bin/sh\nprintf \'%%s\\n\' "$VOTES_OUTPUT"\nexit %s\n' % votes_status)
+            script = '''set -eu
+HERE=''' + str(root) + '''
+''' + self.function('wait_for_approved_parent') + '''
+rc=0
+wait_for_approved_parent || rc=$?
+printf 'WAIT_RC=%s\\n' "$rc"
+'''
+            return subprocess.run(['sh', '-c', script], text=True, capture_output=True,
+                                  env=dict(os.environ, VOTES_OUTPUT=votes_output,
+                                           BABYCDF_BATCH_APPROVAL_TIMEOUT=timeout,
+                                           BABYCDF_BATCH_APPROVAL_POLL=poll))
+
+    APPROVALS = 'Counts:\n  AgendaProposal         4\n  ApprovedGrantProposal  %s\n'
+
+    def test_approval_wait_returns_zero_when_an_approval_exists(self):
+        result = self.run_approval_wait(self.APPROVALS % '2')
+        self.assertIn('WAIT_RC=0', result.stdout)
+        self.assertIn('2 approved grant proposal(s)', result.stdout)
+
+    def test_approval_wait_times_out_on_a_genuine_zero(self):
+        result = self.run_approval_wait(self.APPROVALS % '0', timeout='0')
+        self.assertIn('WAIT_RC=2', result.stdout)
+        self.assertIn('the ledger reported zero', result.stderr)
+
+    def test_approval_wait_distinguishes_a_read_error_from_zero(self):
+        """N5: a failing ledger.sh must not read as "no approval"."""
+        failed = self.run_approval_wait('', votes_status=1)
+        self.assertIn('WAIT_RC=3', failed.stdout)
+        self.assertIn('ledger.sh votes exited 1', failed.stderr)
+        self.assertNotIn('reported zero', failed.stderr)
+        # A successful call whose output carries no usable count is also a read
+        # error, not a zero.
+        unusable = self.run_approval_wait('Counts:\n  AgendaProposal 4\n')
+        self.assertIn('WAIT_RC=3', unusable.stdout)
+        self.assertIn('no usable ApprovedGrantProposal line', unusable.stderr)
+
+    def test_approval_wait_reports_misconfiguration_as_configuration_error(self):
+        """N5: an invalid bound is code 4, never "no approved parent"."""
+        for timeout in ('abc', '', '9999999'):
+            with self.subTest(timeout=timeout):
+                result = self.run_approval_wait(self.APPROVALS % '1', timeout=timeout)
+                self.assertIn('WAIT_RC=4', result.stdout)
+                self.assertIn('BABYCDF_BATCH_APPROVAL_TIMEOUT', result.stderr)
+                self.assertNotIn('No approved grant proposal', result.stderr)
+        bad_poll = self.run_approval_wait(self.APPROVALS % '0', timeout='1', poll='0')
+        self.assertIn('WAIT_RC=4', bad_poll.stdout)
+        self.assertIn('BABYCDF_BATCH_APPROVAL_POLL', bad_poll.stderr)
+
+    def test_start_batches_narrates_each_wait_outcome_distinctly(self):
+        """N5/T7: a read error is a distinct, honest skip message."""
+        for code, expected in ((2, 'no approved parent proposal yet'),
+                               (3, 'could not be read'),
+                               (4, 'misconfigured')):
+            with self.subTest(code=code), tempfile.TemporaryDirectory() as directory:
+                order = Path(directory) / 'order'
+                order.touch()
+                script = '''set -eu
+start_batch_pair() { printf 'PAIR %s\\n' "$1" >> "$ORDER"; }
+wait_for_approved_parent() { return ''' + str(code) + ''' ; }
+''' + self.function('start_batches') + '\nstart_batches\n'
+                result = subprocess.run(['sh', '-c', script], text=True, capture_output=True,
+                                        env=dict(os.environ, ORDER=str(order)))
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertEqual(['PAIR proposals'], order.read_text().split('\n')[:-1])
+                self.assertIn(expected, result.stderr)
+        if True:
+            # And code 3 must not claim that no approval exists.
+            script = '''set -eu
+start_batch_pair() { :; }
+wait_for_approved_parent() { return 3; }
+''' + self.function('start_batches') + '\nstart_batches\n'
+            result = subprocess.run(['sh', '-c', script], text=True, capture_output=True)
+            self.assertIn('UNKNOWN', result.stderr)
+            self.assertIn('not evidence that no approval exists', result.stderr)
+
+    def run_pair_with_log(self, log_text, code=0, count_ok=True):
+        """T7: start_batch_pair against a real log file written by a stub run_batch."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            log = root / 'batch.log'
+            log.write_text(log_text)
+            order = root / 'order'
+            order.touch()
+            script = '''set -eu
+BATCH_LAST_LOG=""
+run_batch() { printf 'RAN %s %s\\n' "$1" "$2" >> "$ORDER"; BATCH_LAST_LOG=$LOGF; return "$CODE"; }
+''' + (self.function('batch_count_from_log') if count_ok else '') + \
+                self.function('start_batch_pair') + '\nstart_batch_pair proposals\n'
+            result = subprocess.run(['sh', '-c', script], text=True, capture_output=True,
+                                    env=dict(os.environ, ORDER=str(order), LOGF=str(log),
+                                             CODE=str(code)))
+            return result, order.read_text().splitlines()
+
+    def test_missing_start_line_skips_the_newest_chunk_without_an_empty_index(self):
+        """T7: chunk-1 failure must never call run_batch with an empty index."""
+        result, ran = self.run_pair_with_log('container died before printing a start line\n',
+                                             code=3)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(['RAN proposals 1'], ran)
+        self.assertIn('Could not read the proposals batch count', result.stderr)
+        for line in ran:
+            self.assertNotEqual('RAN proposals ', line)
+            self.assertNotEqual('RAN proposals', line.rstrip())
+
+    def test_empty_partition_is_narrated_as_no_batches_not_as_a_failure(self):
+        """FYI 8: 0 batches is a legitimate state, not an error."""
+        result, ran = self.run_pair_with_log(
+            'INTAKE_BATCH_INDEX 1: no valid batch indexes (0 batches) for kind=milestones\n',
+            code=1)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(['RAN proposals 1'], ran)
+        self.assertIn('No proposals batches to run', result.stdout)
+        self.assertNotIn('exited 1; continuing', result.stderr)
+
+    def run_batch_auth(self, token=None):
+        """T7: auth-overlay gating, absent and present."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cips = root / 'compose/.cips/8e36c20e5106014efb8348f749d9535afbc48921/cn-credentials-standard/demo'
+            cips.mkdir(parents=True)
+            (cips / 'compose.yaml').write_text('{}\n')
+            script = '''set -eu
+HERE=''' + str(root) + '''
+COMPOSE=''' + str(root) + '''/compose/compose.yaml
+BATCH_OVERLAY=''' + str(root) + '''/compose/intake-batch.yaml
+BATCH_AUTH_OVERLAY=''' + str(root) + '''/compose/intake-batch-auth.yaml
+docker() { printf '%s\\n' "$*"; }
+''' + self.function('batch_compose') + '\nbatch_compose config\n'
+            env = dict(os.environ)
+            env.pop('INTAKE_GITHUB_TOKEN_FILE', None)
+            if token is not None:
+                env['INTAKE_GITHUB_TOKEN_FILE'] = token
+            return subprocess.run(['sh', '-c', script], text=True, capture_output=True, env=env)
+
+    def test_batch_auth_overlay_absent_and_present(self):
+        absent = self.run_batch_auth()
+        self.assertEqual(0, absent.returncode, absent.stderr)
+        self.assertIn('--profile batch', absent.stdout)
+        self.assertIn('intake-batch.yaml', absent.stdout)
+        self.assertNotIn('intake-batch-auth.yaml', absent.stdout)
+        present = self.run_batch_auth('/absolute/token')
+        self.assertEqual(0, present.returncode, present.stderr)
+        self.assertIn('intake-batch-auth.yaml', present.stdout)
+        # The overlay that DEFINES the service must precede the auth overlay.
+        self.assertLess(present.stdout.index('intake-batch.yaml'),
+                        present.stdout.index('intake-batch-auth.yaml'))
+        # A relative credential path is refused rather than passed to compose.
+        relative = self.run_batch_auth('relative/token')
+        self.assertNotEqual(0, relative.returncode)
+        self.assertIn('absolute host path', relative.stderr)
+
+    def test_batch_variables_are_exported_not_prefixed_on_a_function(self):
+        """N3/N4: POSIX leaves a function-prefixed assignment unspecified."""
+        run = self.function('run_batch')
+        self.assertIn('export INTAKE_BATCH_KIND=', run)
+        self.assertIn('export INTAKE_BATCH_INDEX=', run)
+        self.assertIn('export INTAKE_BATCH_SIZE=', run)
+        self.assertNotIn('INTAKE_BATCH_KIND="$_bkind" INTAKE_BATCH_INDEX=', run)
+        self.assertIn('-T intake-batch < /dev/null', run)
+
+    def run_batch_argument(self, *arguments, holder='', running='running-canton'):
+        """Real run_batch argument validation; docker/compose stubbed out."""
+        script = '''set -eu
+HERE=/nonexistent
+COMPOSE=/nonexistent/compose.yaml
+BATCH_DEFAULT_SIZE=50
+BATCH_MAX_SIZE=1000
+compose() { printf '%s' "$RUNNING"; }
+docker() { case "$*" in ps*) printf '%s' "$HOLDER" ;; esac; return 0; }
+batch_compose() { echo 'STARTED A CONTAINER'; return 0; }
+''' + self.function('batch_valid_index') + self.function('batch_journal_volume') \
+            + self.function('run_batch') + '\nrun_batch "$@"\n'
+        result = subprocess.run(['sh', '-c', script, 'harness', *arguments],
+                                text=True, capture_output=True,
+                                env=dict(os.environ, HOLDER=holder, RUNNING=running))
+        return result
+
+    def test_batch_refuses_non_canonical_index_before_touching_compose(self):
+        for index in ('01', '007', '0', 'abc', '', '-1', '1.0'):
+            with self.subTest(index=index):
+                result = self.run_batch_argument('proposals', index)
+                self.assertEqual(2, result.returncode, (index, result.stdout))
+                self.assertNotIn('STARTED A CONTAINER', result.stdout)
+        # The refusal of a leading zero must name the canonical form.
+        self.assertIn('use 1, not 01', self.run_batch_argument('proposals', '01').stderr)
+
+    def test_batch_validates_kind_and_size(self):
+        for kind in ('proposal', 'milestone', 'bogus', ''):
+            with self.subTest(kind=kind):
+                result = self.run_batch_argument(kind, '1')
+                self.assertEqual(2, result.returncode)
+                self.assertNotIn('STARTED A CONTAINER', result.stdout)
+        for size in ('0', '1001', 'x', ''):
+            with self.subTest(size=size):
+                result = self.run_batch_argument('proposals', '1', '--size', size)
+                self.assertEqual(2, result.returncode)
+                self.assertNotIn('STARTED A CONTAINER', result.stdout)
+        self.assertEqual(2, self.run_batch_argument('proposals', '1', '--bogus', '5').returncode)
+
+    def test_batch_requires_a_running_stack(self):
+        result = self.run_batch_argument('proposals', '1', running='')
+        self.assertEqual(2, result.returncode)
+        self.assertNotIn('STARTED A CONTAINER', result.stdout)
+        self.assertIn('not up', result.stderr)
+
+    def test_batch_refuses_a_duplicate_run_of_the_same_chunk(self):
+        result = self.run_batch_argument('proposals', '1', holder='existing-batch-container')
+        self.assertEqual(2, result.returncode)
+        self.assertNotIn('STARTED A CONTAINER', result.stdout)
+        self.assertIn('already holds its journal', result.stderr)
+        self.assertIn('babycdf-live_intake-batch-proposals-1-journal', result.stderr)
+
+    def run_batch_exit(self, code, extra='[Intake] batch kind=proposals index=1/37 size=50'):
+        with tempfile.TemporaryDirectory() as directory:
+            script = '''set -eu
+HERE=''' + directory + '''
+COMPOSE=''' + directory + '''/compose.yaml
+BATCH_DEFAULT_SIZE=50
+BATCH_MAX_SIZE=1000
+RAW_DIR=''' + directory + '''/raw
+compose() { echo running-canton; }
+docker() { return 0; }
+batch_compose() { printf '%s\\n' "$EXTRA"; return "$RC"; }
+''' + self.function('batch_valid_index') + self.function('batch_journal_volume') \
+                + self.function('run_batch') + self.function('batch_count_from_log') + '''
+rc=0
+run_batch proposals 1 || rc=$?
+printf 'RETURNED=%s\\n' "$rc"
+printf 'COUNT=%s\\n' "$(batch_count_from_log "$BATCH_LAST_LOG")"
+'''
+            return subprocess.run(['sh', '-c', script], text=True, capture_output=True,
+                                  env=dict(os.environ, RC=str(code), EXTRA=extra))
+
+    def test_batch_returns_the_container_exit_code_unchanged(self):
+        for code in (0, 2, 3, 4, 5):
+            with self.subTest(code=code):
+                result = self.run_batch_exit(code)
+                self.assertIn('RETURNED=%d' % code, result.stdout)
+                self.assertIn('finished: exit %d' % code, result.stdout)
+        # The chunk count comes from the batch's own start line.
+        self.assertIn('COUNT=37', self.run_batch_exit(0).stdout)
+
+    def test_batch_reports_a_lock_exit_as_outside_the_contract(self):
+        result = self.run_batch_exit(1, extra='opener writer already active')
+        self.assertIn('RETURNED=1', result.stdout)
+        self.assertIn('journal lock', result.stderr)
+        self.assertIn('NOT a batch outcome', result.stderr)
+
+    def run_down_tail(self, volumes, leftovers='', running='', gate=0):
+        """The real down tail: running-batch refusal, exited cleanup, gate, removal.
+
+        `gate` is the exit status the journal-reader stub returns for a BATCH
+        journal, so an unresolved intent in a batch journal can be simulated
+        without a container.
+        """
+        source = (HERE / 'run-demo.sh').read_text()
+        marker = '    # A RUNNING batch is live work'
+        tail = marker + source.split(marker, 1)[1]
+        tail = tail.split('    rm -f -- "$HERE/compose/state/readback"', 1)[0]
+        script = '''set -eu
+HERE=''' + str(HERE) + '''
+journal_volumes=$(printf '%s\\n' "$VOLS")
+compose() {
+  printf 'COMPOSE %s\\n' "$*" >> "$ACT"
+  case "$1" in images) printf 'abc123\\n' ;; esac
+}
+docker() {
+  case "$1 $2" in
+    "ps -a") printf '%s\\n' "$LEFTOVERS"; printf 'PS_ALL %s\\n' "$*" >> "$ACT" ;;
+    "ps --filter") printf '%s\\n' "$RUNNING"; printf 'PS_RUNNING %s\\n' "$*" >> "$ACT" ;;
+    "volume ls") printf '%s\\n' "$VOLS" ;;
+    "volume rm") printf 'VOLUME_RM %s\\n' "$3" >> "$ACT" ;;
+    "volume inspect") printf 'VOLUME_INSPECT %s\\n' "$3" >> "$ACT" ;;
+    "rm "*|"rm") printf 'CONTAINER_RM %s\\n' "$2" >> "$ACT" ;;
+    "compose -p")
+      printf 'GATE %s\\n' "$BABYCDF_JOURNAL_VOLUME" >> "$ACT"
+      case "$BABYCDF_JOURNAL_VOLUME" in
+        *intake-batch*) return "$GATE" ;;
+      esac
+      return 0 ;;
+  esac
+  return 0
+}
+''' + tail
+        with tempfile.TemporaryDirectory() as directory:
+            act = Path(directory) / 'acts'
+            act.touch()
+            result = subprocess.run(['sh', '-c', script], text=True, capture_output=True,
+                                    env=dict(os.environ, ACT=str(act), VOLS='\n'.join(volumes),
+                                             LEFTOVERS=leftovers, RUNNING=running,
+                                             GATE=str(gate), BABYCDF_JOURNAL_VOLUME=''))
+            return result, act.read_text()
+
+    ALL_VOLUMES = ('babycdf-live_intake-journal', 'babycdf-live_resolver-journal',
+                   'babycdf-live_executor-journal',
+                   'babycdf-live_intake-batch-proposals-1-journal',
+                   'babycdf-live_intake-batch-proposals-37-journal',
+                   'babycdf-live_intake-batch-milestones-1-journal',
+                   'other-project_intake-batch-proposals-1-journal')
+    BATCH_VOLUMES = {'babycdf-live_intake-batch-proposals-1-journal',
+                     'babycdf-live_intake-batch-proposals-37-journal',
+                     'babycdf-live_intake-batch-milestones-1-journal'}
+
+    def removed_volumes(self, acts):
+        return {line.split(' ', 1)[1] for line in acts.splitlines()
+                if line.startswith('VOLUME_RM ')}
+
+    def test_down_removes_batch_journals_only_after_the_gate_passes(self):
+        """R1: a batch journal is cleared with the other writer journals."""
+        result, acts = self.run_down_tail(self.ALL_VOLUMES, gate=0)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(self.BATCH_VOLUMES, self.removed_volumes(acts))
+        # Every removed batch journal was gated FIRST.
+        gated = {line.split(' ', 1)[1] for line in acts.splitlines()
+                 if line.startswith('GATE ')}
+        self.assertTrue(self.BATCH_VOLUMES.issubset(gated), gated)
+        for volume in self.BATCH_VOLUMES:
+            self.assertLess(acts.index('GATE ' + volume), acts.index('VOLUME_RM ' + volume))
+        # And the gate ran before the project teardown.
+        self.assertLess(acts.index('GATE babycdf-live_intake-batch'),
+                        acts.index('COMPOSE down --volumes'))
+
+    def test_unresolved_intent_in_a_batch_journal_blocks_down(self):
+        """R1: the same fail-closed gate the writer journals get."""
+        result, acts = self.run_down_tail(self.ALL_VOLUMES, gate=2)
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn('unresolved or unreadable batch journal', result.stderr)
+        self.assertIn('all volumes retained', result.stderr)
+        # Nothing removed and the project never torn down.
+        self.assertEqual(set(), self.removed_volumes(acts))
+        self.assertNotIn('COMPOSE down --volumes', acts)
+
+    def test_down_removal_scope_stays_exactly_the_batch_journals(self):
+        """R1: never another project's volume, never a writer journal."""
+        removed = self.removed_volumes(self.run_down_tail(self.ALL_VOLUMES, gate=0)[1])
+        for preserved in ('babycdf-live_intake-journal', 'babycdf-live_resolver-journal',
+                          'babycdf-live_executor-journal',
+                          'other-project_intake-batch-proposals-1-journal'):
+            self.assertNotIn(preserved, removed)
+
+    def test_down_tolerates_no_batch_journals(self):
+        result, acts = self.run_down_tail(self.ALL_VOLUMES[:3])
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(set(), self.removed_volumes(acts))
+        self.assertNotIn('GATE babycdf-live_intake-batch', acts)
+        self.assertIn('No batch journal volumes to remove', result.stdout)
+
+    def test_down_refuses_while_a_batch_container_is_running(self):
+        """C2: live work is never killed, and it is named."""
+        result, acts = self.run_down_tail(self.ALL_VOLUMES,
+                                          running='abc123 babycdf-live-intake-batch-run-1')
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn('still running', result.stderr)
+        self.assertIn('babycdf-live-intake-batch-run-1', result.stderr)
+        self.assertNotIn('CONTAINER_RM', acts)
+        self.assertEqual(set(), self.removed_volumes(acts))
+        self.assertNotIn('COMPOSE down --volumes', acts)
+
+    def test_down_removes_only_exited_leftover_batch_containers(self):
+        """C2: exited leftovers go, with rm and never rm -f."""
+        result, acts = self.run_down_tail(self.ALL_VOLUMES, leftovers='abc123\ndef456')
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn('CONTAINER_RM abc123', acts)
+        self.assertIn('CONTAINER_RM def456', acts)
+        self.assertIn('status=exited', acts)
+        source = (HERE / 'run-demo.sh').read_text()
+        down = source.split('  down)', 1)[1]
+        self.assertNotIn('docker rm -f "$leftover"', down)
+        self.assertIn('com.docker.compose.project=babycdf-live', acts)
+        self.assertIn('com.docker.compose.service=intake-batch', acts)
+
+    def test_down_takes_no_options(self):
+        source = (HERE / 'run-demo.sh').read_text()
+        down = source.split('  down)', 1)[1].split('  step)', 1)[0]
+        self.assertIn('down takes no options', down)
+        self.assertNotIn('BATCH_JOURNAL_CLEANUP', down)
+        # The retired opt-in must not be advertised anywhere.
+        self.assertNotIn('--batch-journals', source)
+
+    def run_up_journal_guard(self, volumes):
+        """The real up guard for pre-existing journals, docker stubbed."""
+        source = (HERE / 'run-demo.sh').read_text()
+        start = source.index('    for writer in intake resolver executor; do')
+        end = source.index('    rm -f -- "$HERE/compose/state/readback"', start)
+        script = '''set -eu
+docker() {
+  case "$1 $2" in
+    "volume inspect") case "$VOLS" in *"$3"*) return 0 ;; *) return 1 ;; esac ;;
+    "volume ls") printf '%s\\n' "$VOLS" ;;
+  esac
+  return 0
+}
+''' + source[start:end] + '\nprintf "up permitted\\n"\n'
+        return subprocess.run(['sh', '-c', script], text=True, capture_output=True,
+                              env=dict(os.environ, VOLS='\n'.join(volumes)))
+
+    def test_up_refuses_a_stale_batch_journal(self):
+        """R1 defence in depth: a leftover chunk journal blocks a fresh network."""
+        result = self.run_up_journal_guard(
+            ['babycdf-live_intake-batch-proposals-1-journal'])
+        self.assertNotEqual(0, result.returncode)
+        self.assertNotIn('up permitted', result.stdout)
+        self.assertIn('babycdf-live_intake-batch-proposals-1-journal', result.stderr)
+        self.assertIn('ledger that no longer exists', result.stderr)
+
+    def test_up_still_refuses_the_writer_journals_and_permits_a_clean_host(self):
+        for writer in ('intake', 'resolver', 'executor'):
+            with self.subTest(writer=writer):
+                result = self.run_up_journal_guard(['babycdf-live_%s-journal' % writer])
+                self.assertNotEqual(0, result.returncode)
+                self.assertNotIn('up permitted', result.stdout)
+        clean = self.run_up_journal_guard(['some-other-project_data'])
+        self.assertEqual(0, clean.returncode, clean.stderr)
+        self.assertIn('up permitted', clean.stdout)
+
 if __name__ == '__main__':
     unittest.main()

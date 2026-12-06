@@ -46,6 +46,11 @@ Failure stops `up`. Resolver and Executor then start; bounded health readiness
 requires their first successful cycle, even with no rounds, before the remaining
 agents start. Reviewer and Intake INCREMENTAL then start together, side by side;
 INCREMENTAL never waits for a review pass.
+After that bring-up, `up` runs four batches: the oldest and newest proposal chunks, then,
+after a bounded wait for an approval, the oldest and newest milestone chunks. See
+[the default `up` batches](#the-default-up-batches). They run after readiness so a cold
+catalogue sweep cannot consume the startup bound, and a non-zero batch is reported
+rather than failing `up`.
 INCREMENTAL continuously catalogues and registers authorized delegated votes. In the `up` sequence
 it consumes the FULL checkpoint that run just wrote; it no longer REQUIRES one, because a journal
 that only ran batches bootstraps instead, and `INTAKE_INCREMENTAL_ADMIT` decides whether it opens new
@@ -166,10 +171,17 @@ without uncertainty or failure, including an all-skipped batch and reported dive
 3 failed; 4 incomplete; 5 receipt identity mismatch, which outranks the other failures. Parent
 verdicts are gate results, not execution failures, and do not fail the run.
 
-**Idempotent re-run.** Re-running the same batch against the same journal is idempotent: rounds
-already proven open are reported `ALREADY_OPEN`, nothing is resubmitted, and no vote is recast.
-`verifiedThisProcess` still requires fresh collector revalidation before any resubmission, so a
-deserialized queue row can never be trusted as ready on its own.
+**Idempotent re-run, within one live network.** Re-running the same batch against the same journal
+**while that ledger is still up** is idempotent: rounds already proven open are reported
+`ALREADY_OPEN`, nothing is resubmitted, and no vote is recast. `verifiedThisProcess` still requires
+fresh collector revalidation before any resubmission, so a deserialized `queued` row can never be
+trusted as ready on its own.
+
+The qualifier matters. That revalidation gate covers `queued` rows, not `proven_open` ones, and the
+journal records no ledger identity, so the same reuse across a `down`/`up` would report
+`ALREADY_OPEN` against a ledger that never opened those rounds. See
+[Batch journals live for ONE live network](#batch-journals-live-for-one-live-network); the runner
+clears batch journals on `down` for exactly this reason.
 
 **No FULL checkpoint.** A batch run writes NO FULL checkpoint and requires none. A batch therefore
 touches `IntakeLifecycleState` not at all. Completing any number of batches still does not WRITE a
@@ -236,9 +248,10 @@ being exact about, because only ONE of its duties is journal-bound:
 So an INCREMENTAL with its own journal and `admit=none` is not idle: it maintains the ledger-driven
 duties for every round, and has no opener rows of its own to drain. Rows left `queued` or
 `submission_uncertain` in a BATCH journal are finished by RE-RUNNING THAT SAME BATCH against its own
-journal, which is idempotent as established in S5: rounds already proven open report `ALREADY_OPEN`,
-nothing is resubmitted and no vote is recast. They are not INCREMENTAL's to finish, and INCREMENTAL
-cannot reach them.
+journal, which is idempotent as established in S5 as long as the SAME ledger is still up: rounds
+already proven open report `ALREADY_OPEN`, nothing is resubmitted and no vote is recast. They are not
+INCREMENTAL's to finish, and INCREMENTAL cannot reach them. After a `down` there is nothing left to
+finish: the batch journals are cleared with the other writer journals, because their ledger is gone.
 
 **`INTAKE_INCREMENTAL_ADMIT`.** Whether a running INCREMENTAL cycle may admit NEW sources for
 opening. It is an admission setting only: it never changes collection, the selector, the parent
@@ -385,8 +398,9 @@ means all but the first die immediately. The overlay therefore gives each run it
 `babycdf-live_intake-batch-<kind>-<index>-journal`, derived from the two required variables. Distinct
 chunks are distinct names by construction, so concurrent batches cannot contend; the name can never
 be `babycdf-live_intake-journal`, so a batch can never take the lock INCREMENTAL holds for its whole
-lifetime; and the same chunk always resolves to the SAME volume, which is what makes the idempotent
-re-run above reuse its journal and finish leftover `queued` or `submission_uncertain` rows. Concurrent
+lifetime; and the same chunk always resolves to the SAME volume, which is what lets a re-run against
+the SAME LIVE network reuse its journal and finish leftover `queued` or `submission_uncertain` rows
+(`down` clears these volumes, so the reuse never spans two ledgers). Concurrent
 batches coordinate through the LEDGER, not through a shared file, which is what S3 reconciliation is
 for.
 
@@ -400,6 +414,152 @@ the whole project.
 Running INCREMENTAL alongside batches needs no extra flag: the `intake` service sets
 `INTAKE_INCREMENTAL_ADMIT=none` explicitly, so it maintains rounds and admits nothing new, and it
 keeps its own `babycdf-live_intake-journal`.
+
+### `run-demo.sh batch`, the supported entry point
+
+The raw compose invocations above remain correct and are what the runner performs. For ordinary use
+there is a subcommand that applies the validation, the stack check and the duplicate-run check the
+raw command cannot:
+
+```sh
+./run-demo.sh batch <proposals|milestones> <index> [--size N]
+```
+
+It loads the same two overlays, in that order, passes `-T` like every other `run --rm` in the
+runner, handles `INTAKE_GITHUB_TOKEN_FILE` exactly as `up` does, and **returns the container's exit
+code unchanged**, so the S2 contract reaches the caller: 0 complete, 2 uncertain, 3 failed,
+4 incomplete, 5 receipt identity mismatch.
+
+What it validates before anything starts:
+
+- **Kind** must be `proposals` or `milestones`. The singular inventory tokens are refused here too.
+- **Index** must be a 1-based integer with **no leading zeros**. `01` is **refused, not normalized**,
+  and the message names the canonical form. This is deliberate: the journal volume name interpolates
+  the index, so `01` and `1` would be two volumes for one chunk and the exclusive opener lock could
+  not prevent a duplicate run of it. Refusing also surfaces a scripted typo instead of hiding it.
+- **Size** must be 1..1000, default 50.
+- **The stack must be up**, with `canton` running. The overlay uses `--no-deps` and
+  `network_mode: service:canton`, so a batch can neither start Canton nor wait for it; a stopped
+  stack is a clear refusal rather than a container that hangs.
+
+**Several at once.** Distinct chunks have distinct journals by construction, so concurrent runs are
+just several commands, each in its own shell:
+
+```sh
+./run-demo.sh batch proposals 1 &
+./run-demo.sh batch proposals 37 &
+./run-demo.sh batch milestones 1 &
+wait
+```
+
+**A duplicate run of the SAME chunk is refused before launching.** Two openers on one journal mean
+all but the first die immediately on `source-opener.lock`, exiting **1**, which is outside the
+0/2/3/4/5 contract and would otherwise read like a batch outcome. The runner therefore checks
+whether a container already holds that chunk's journal volume and refuses with that container's
+name. If a run still loses the race, an exit 1 carrying `opener writer already active` is reported
+explicitly as a lock collision and not as a batch result. Neither check changes Java.
+
+**A chunk's journal lasts for one live network.** Re-running a chunk reuses its journal and is
+idempotent only while that ledger is up; `down` clears the batch journals behind the
+unresolved-intent gate. See
+[Batch journals live for ONE live network](#batch-journals-live-for-one-live-network).
+
+## The default `up` batches
+
+After the existing sequence (FULL catalogue, bounded Resolver/Executor readiness, then Reviewer and
+INCREMENTAL), `up` runs four batches:
+
+1. the **oldest** proposal chunk, index 1;
+2. the **newest** proposal chunk, index N;
+3. then, once an approval exists, the **oldest** milestone chunk, index 1;
+4. and the **newest** milestone chunk, index M.
+
+**Where N and M come from.** Nothing exposes a batch count without running a batch: both the
+out-of-range refusal and the start line are printed only after the catalogue sweep and the partition
+build. Since chunk 1 has to run anyway, the runner reads the count from **chunk 1's own start line**,
+`[Intake] batch kind=proposals index=1/37 ...`. That costs nothing extra and needs no Java change.
+
+**Sequential, deliberately.** N is unknowable until chunk 1 has printed it, so chunk N cannot be
+launched beside chunk 1. When N is 1, the oldest and newest chunk are the same chunk and it runs
+once. If the count cannot be read, the newest chunk is skipped with a message and the run continues.
+
+**After the bring-up, deliberately.** A batch pays the catalogue list sweep, and a cold sweep can
+exceed the 180..1800 s startup bound that `BABYCDF_STARTUP_TIMEOUT` applies to service readiness.
+The batches therefore run after the agents are ready, narrated as they go, so they cannot consume
+that bound. Each batch's summary line and exit code are narrated, and **a non-zero batch never
+crashes `up`**: it is reported and the sequence continues.
+
+**The approval wait.** A milestone batch partitions only milestones whose parent proposal is already
+`APPROVED` on the demo ledger, so with no approval every milestone chunk is empty and a milestone
+batch would open nothing. Before the milestone batches `up` therefore waits, bounded, for at least
+one `ApprovedGrantProposal`, polling the existing read-only count that `ledger.sh votes` already
+reports. `BABYCDF_BATCH_APPROVAL_TIMEOUT` bounds the wait (default 300 s) and
+`BABYCDF_BATCH_APPROVAL_POLL` sets the interval (default 5 s). Only an **unset** variable takes the
+default: an explicitly empty or non-numeric value is reported as a configuration error rather than
+silently falling back.
+
+Each outcome is narrated for what it actually is, and all of them skip rather than fail:
+
+- **an approval exists**: the milestone chunks run;
+- **the bound elapsed with the ledger reporting zero**: skipped, "no approved parent proposal yet",
+  which is an ordinary state of the demo, not a failure;
+- **the approval count could not be read** (a failing `ledger.sh`, or output with no usable
+  `ApprovedGrantProposal` line): skipped as **UNKNOWN**, explicitly not as evidence that no approval
+  exists;
+- **the wait is misconfigured**: skipped and named as a configuration error.
+
+The milestone chunks can always be run later with `./run-demo.sh batch milestones <index>`.
+
+**No approved-parent milestones is not a failure either.** When approvals exist but no milestone has
+an approved parent, the milestone partition is empty and Java reports
+`no valid batch indexes (0 batches)`. The runner recognizes exactly that message and narrates "no
+milestone batches to run" instead of a non-zero batch failure.
+
+FULL stays catalogue-only throughout. The batches are what open rounds and register delegated votes.
+
+## Batch journals live for ONE live network
+
+A batch journal is useful **while the stack is up** and is **cleared by `down`**, together with the
+other writer journals. The idempotent re-run above is therefore scoped exactly as far as it is
+sound: re-run a chunk against the same live network and it reuses its journal, reports already-open
+rounds as `ALREADY_OPEN`, resubmits nothing, recasts no vote, and can finish rows left `queued` or
+`submission_uncertain`. Those rows are not INCREMENTAL's to finish and it cannot reach them.
+
+**Why a journal must not outlive its ledger.** `down` destroys the ledger, and the opener-queue
+journal carries **no ledger identity**: `SourceOpenerQueue.Binding` records repository, number,
+kind, credential CID, digests, round id and lineage, and nothing that names a ledger, participant,
+synchronizer or governor. The reopened journal validates only each row's binding digest and
+duplicate round ids. So a row persisted as `proven_open` survives into the next, *different* ledger,
+and it is not re-proved there: `tickScoped` does ask the ledger for a proof, but for a
+`proven_open` row an **empty** proof is ignored and the persisted state stands, after which
+`IntakeBatchDriver` decides `ALREADY_OPEN` from the pre-run persisted state. The next `up` would
+then report rounds as already open that its new ledger has never seen, and the chunk would open
+nothing. (A `completed` row is stricter and *does* fail closed on an empty proof. That asymmetry is
+exactly why `proven_open` is the dangerous case.)
+
+Keeping such a journal has no upside: it cannot be replayed against the new ledger, so there is no
+opt-out to keep it.
+
+**`down` clears batch journals behind the same gate as the writers.** Each existing
+`babycdf-live_intake-batch-<kind>-<index>-journal` is checked with the same isolated read-only
+reader (`journal-reader.yaml` plus `check-journal.sh`) that guards the Intake, Resolver and Executor
+journals. A batch registers delegated votes, so its journal can hold a `babycdf-vote-v1-*.intent`
+whose receipt is missing; that is precisely what the checker refuses on, and such an uncertain cast
+in a batch journal **refuses the shutdown and retains every volume**, exactly as it does for Intake.
+Only after the gate passes for every batch journal is anything removed, and the removal scope is
+exactly those volumes: the INCREMENTAL, Resolver and Executor journals are excluded by exact name as
+well as by the pattern, and `down --volumes` already owns those three.
+
+**A running batch refuses `down`.** A batch holds its journal's exclusive opener lock and may have a
+submission in flight, so a running `intake-batch` container is never terminated: `down` refuses and
+names it. Only containers that have already exited are removed, with `docker rm` and never
+`docker rm -f`, which covers a `run --rm` that was interrupted before Compose could clean up.
+
+**`up` refuses a stale batch journal.** As defence in depth, `up` also refuses to start a fresh
+network while any `babycdf-live_intake-batch-*-journal` still exists, for example one left by a bare
+`docker compose down` run by hand, which does not load the batch overlay and so does not remove
+these volumes. The refusal names the volumes and the reason, in the same shape as the existing
+writer-journal refusal.
 
 ## Milestones open only after their parent proposal is approved
 

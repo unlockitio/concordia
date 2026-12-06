@@ -38,7 +38,20 @@ cannot deadlock. Missing readiness fails startup closed with the stage log.
 Each service clears its readiness marker on process startup before its first cycle.
 
 Reviewer and Intake INCREMENTAL start together next, side by side. INCREMENTAL
-requires the FULL checkpoint, not a Reviewer pass.
+consumes the FULL checkpoint that run just wrote, and no longer requires one: a
+journal that only ran batches bootstraps instead, and `INTAKE_INCREMENTAL_ADMIT`
+(set to `none` for the demo) decides whether it opens new rounds at all. It never
+requires a Reviewer pass.
+After that bring-up, `up` runs four batch chunks: the oldest and newest proposal
+chunks, then, after a bounded wait for an approval to exist, the oldest and newest
+milestone chunks. Batches open rounds and register delegated votes; FULL stays
+catalogue-only. They run after readiness so a cold catalogue sweep cannot consume
+the `BABYCDF_STARTUP_TIMEOUT` bound, each chunk's summary line and exit code are
+narrated, and a non-zero batch is reported rather than failing `up`. An empty
+partition is narrated as "no batches to run", not as a failure. Batch journals
+live for one live network: `down` clears them behind the same unresolved-intent
+gate as the other writer journals, and `up` refuses to start while a stale one
+exists. See [INTAKE.md](INTAKE.md#the-default-up-batches).
 There is no wait for Reviewer's first v1 pass and no per-round review gate:
 a round can resolve before Reviewer sees it. Reviewer only reviews rounds without
 a conclusive ledger decision. This order does not claim live acceptance.
@@ -218,6 +231,58 @@ sh examples/governance/babycdf/demo/run-demo.sh down
 `all` runs only the Architecture rule vote, step 2, and stops there; steps 3, 4
 and 5 are explicit operator commands and are never cast by an aggregate run. It
 refuses unless `bootstrap.json` exists. `help` lists every command.
+
+### Batch chunks: `run-demo.sh batch`
+
+`up` already runs the oldest and newest proposal chunks, and the oldest and
+newest milestone chunks once an approval exists. Any chunk can also be run ad
+hoc, in its own one-shot container:
+
+```sh
+./run-demo.sh batch <proposals|milestones> <index> [--size N]
+```
+
+It needs the stack up, because the batch container joins Canton's network
+namespace with `--no-deps` and so cannot start or wait for it. The index is
+1-based with **no leading zeros**: `01` is refused rather than rewritten,
+because the index is interpolated into the chunk's journal volume name, so `01`
+and `1` would be two journals for one chunk and the exclusive opener lock could
+not prevent a duplicate run. `--size` is 1..1000 and defaults to 50.
+
+The command **returns the container's exit code unchanged**: 0 complete,
+2 uncertain, 3 failed, 4 incomplete, 5 receipt identity mismatch.
+
+Different chunks have different journals, so several run concurrently, each in
+its own shell, coordinating through the ledger rather than a shared file:
+
+```sh
+./run-demo.sh batch proposals 1 &
+./run-demo.sh batch proposals 37 &
+./run-demo.sh batch milestones 1 &
+wait
+```
+
+A second run of the **same** chunk is refused before anything starts, naming the
+container that already holds that journal: two openers on one journal mean all
+but the first die on the lock with exit 1, which is outside the 0/2/3/4/5
+contract. Re-running a chunk **after** the first has finished is supported and
+idempotent, **as long as the stack is still up**: a chunk's journal lives for
+one live network. Milestone chunks only contain milestones whose parent proposal
+is already approved on the ledger, which is why `up` waits for an approval
+first; `BABYCDF_BATCH_APPROVAL_TIMEOUT` (default 300 s) bounds that wait, and a
+timeout, an unreadable approval count or a misconfigured bound each skip the
+milestone chunks with their own message instead of failing. Full detail is in
+[INTAKE.md](INTAKE.md#run-demosh-batch-the-supported-entry-point).
+
+`down` **clears** the per-chunk batch journals, together with the Intake,
+Resolver and Executor journals and behind the same unresolved-intent gate: an
+uncertain delegated cast in a batch journal refuses the shutdown and retains
+every volume. There is no opt-out, because a batch journal carries no ledger
+identity, so one kept across `down` would make the next `up` report its rounds
+as already open against a ledger that never opened them. A still-running batch
+container also refuses `down` and is named rather than killed, and `up` refuses
+to start while a stale batch journal still exists. See
+[INTAKE.md](INTAKE.md#batch-journals-live-for-one-live-network).
 
 Prerequisites: Docker Compose >= 2.24, the existing dpm 1.0.22 / SDK 3.5.11,
 Python 3, the pinned CIPS object and the sibling `canton-dev-fund` proposal blob.

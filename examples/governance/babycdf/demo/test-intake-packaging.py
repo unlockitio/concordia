@@ -180,7 +180,32 @@ class IntakePackaging(unittest.TestCase):
         self.assertIn('${INTAKE_GITHUB_TOKEN_FILE:?',auth)
         for forbidden in ('ghp_','github_pat_','LLM_API_KEY'):
             self.assertNotIn(forbidden,overlay+auth)
-        # S8 owns the runner subcommand; S7 must not have wired one.
-        self.assertNotIn('intake-batch',(HERE/'run-demo.sh').read_text())
+        # S8 owns the runner subcommand. The runner now names intake-batch, so
+        # the S7 "must not be wired" check is replaced by the STRICTER contract:
+        # the batch overlay may be loaded only by the batch path, and never by
+        # the agents compose() helper that up, down and the steps all use.
+        runner=(HERE/'run-demo.sh').read_text()
+        self.assertIn('run --rm --no-deps -T intake-batch',runner)
+        self.assertIn('--profile batch',runner)
+        # The generic compose() helper must stay free of the batch overlay and
+        # profile: otherwise up/down/step would select the batch service.
+        helper=runner.split('compose() {',1)[1].split('\n}',1)[0]
+        for forbidden in ('intake-batch','--profile batch','INTAKE_BATCH'):
+            self.assertNotIn(forbidden,helper,forbidden)
+        self.assertIn('--profile agents',helper)
+        # Only the dedicated batch helper loads the two batch overlays, and the
+        # auth overlay never precedes the overlay that defines the service.
+        batch_helper=runner.split('batch_compose() {',1)[1].split('\n}',1)[0]
+        self.assertIn('--profile batch',batch_helper)
+        self.assertIn('$BATCH_OVERLAY',batch_helper)
+        self.assertLess(batch_helper.index('$BATCH_OVERLAY'),
+                        batch_helper.index('$BATCH_AUTH_OVERLAY'))
+        # The agents bring-up must not run a batch.
+        agents=runner.split('start_agents() {',1)[1].split('\n}',1)[0]
+        for forbidden in ('intake-batch','run_batch','start_batches'):
+            self.assertNotIn(forbidden,agents,forbidden)
+        # A batch journal is never INCREMENTAL's, in the runner either.
+        self.assertIn('babycdf-live_intake-batch-',runner)
+        self.assertNotIn('rm -rf',runner)
 
 if __name__=='__main__': unittest.main()

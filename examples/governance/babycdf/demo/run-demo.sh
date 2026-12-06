@@ -644,6 +644,321 @@ run_opt_step() {
   mv "$NEXT" "$STATE/opt-step-$OPT.json"
   trap - EXIT HUP INT TERM
 }
+# One batch chunk, as its own explicitly selected one-shot container.
+#
+# A batch is never part of the agents bring-up: it lives behind the `batch`
+# Compose profile in its own overlay, which no other command loads. The
+# invocation here is exactly the one INTAKE.md documents, plus -T, which every
+# other `run --rm` in this script already passes.
+BATCH_OVERLAY="$HERE/compose/intake-batch.yaml"
+BATCH_AUTH_OVERLAY="$HERE/compose/intake-batch-auth.yaml"
+BATCH_DEFAULT_SIZE=50
+BATCH_MAX_SIZE=1000
+
+# Same project, profile pinning and credential handling as compose(), with the
+# two batch overlays appended IN ORDER: intake-batch-auth.yaml names a service
+# that only intake-batch.yaml defines, so loading it first would make Compose
+# reject the whole project.
+batch_compose() {
+  if [ ! -f "$HERE/compose/.cips/8e36c20e5106014efb8348f749d9535afbc48921/cn-credentials-standard/demo/compose.yaml" ]; then
+    printf 'Pinned Compose source missing; run sh %s/compose/prepare-cips.sh first.\n' "$HERE" >&2
+    return 2
+  fi
+  if [ -n "${INTAKE_GITHUB_TOKEN_FILE:-}" ]; then
+    case "$INTAKE_GITHUB_TOKEN_FILE" in
+      /*) ;;
+      *) echo 'INTAKE_GITHUB_TOKEN_FILE must be an absolute host path.' >&2; return 2 ;;
+    esac
+    docker compose -p babycdf-live --profile batch -f "$COMPOSE" \
+      -f "$BATCH_OVERLAY" -f "$BATCH_AUTH_OVERLAY" "$@"
+    return $?
+  fi
+  docker compose -p babycdf-live --profile batch -f "$COMPOSE" -f "$BATCH_OVERLAY" "$@"
+}
+
+# The per-chunk journal volume the overlay derives from kind and index. Written
+# here too so the duplicate-run pre-check and the scoped cleanup name the same
+# volume the overlay does, by construction.
+batch_journal_volume() {
+  printf 'babycdf-live_intake-batch-%s-%s-journal\n' "$1" "$2"
+}
+
+# Normalizes nothing and REFUSES a non-canonical index, deliberately.
+#
+# `01` and `1` would interpolate into two DIFFERENT journal volume names, so the
+# opener lock could not prevent a duplicate run of one chunk. Silently rewriting
+# `01` to `1` would also hide a scripted typo, so a non-canonical index is a
+# clear refusal naming the canonical form instead.
+batch_valid_index() {
+  case "$1" in
+    '') echo 'batch needs a 1-based chunk index.' >&2; return 2 ;;
+    *[!0-9]*) printf 'batch index must be a positive integer, not %s.\n' "$1" >&2; return 2 ;;
+    0) echo 'batch index is 1-based; 0 is not a chunk.' >&2; return 2 ;;
+    0*) printf 'batch index must have no leading zeros: use %s, not %s.\n' "${1#"${1%%[!0]*}"}" "$1" >&2
+        echo 'A leading zero would name a second journal volume for one chunk,' >&2
+        echo 'so the opener lock could not stop a duplicate run.' >&2
+        return 2 ;;
+    ???????*) printf 'batch index %s is implausibly large.\n' "$1" >&2; return 2 ;;
+  esac
+  return 0
+}
+
+run_batch() {
+  _bkind=${1:-}
+  _bindex=${2:-}
+  _bsize=$BATCH_DEFAULT_SIZE
+  if [ -n "${3:-}" ]; then
+    if [ "$3" != --size ]; then
+      printf 'Unknown batch option %s; only --size N is accepted.\n' "$3" >&2
+      return 2
+    fi
+    _bsize=${4:-}
+  fi
+  case "$_bkind" in
+    proposals | milestones) ;;
+    '') echo 'Usage: ./run-demo.sh batch <proposals|milestones> <index> [--size N]' >&2; return 2 ;;
+    *) printf 'batch kind must be proposals or milestones, not %s.\n' "$_bkind" >&2
+       echo 'The singular inventory tokens (proposal, milestone) are not accepted.' >&2
+       return 2 ;;
+  esac
+  batch_valid_index "$_bindex" || return 2
+  case "$_bsize" in
+    '' | *[!0-9]*| 0* | ?????*)
+      printf 'batch --size must be 1..%s, not %s.\n' "$BATCH_MAX_SIZE" "${_bsize:-empty}" >&2
+      return 2 ;;
+  esac
+  if [ "$_bsize" -lt 1 ] || [ "$_bsize" -gt "$BATCH_MAX_SIZE" ]; then
+    printf 'batch --size must be 1..%s, not %s.\n' "$BATCH_MAX_SIZE" "$_bsize" >&2
+    return 2
+  fi
+  # The overlay runs with --no-deps and network_mode: service:canton, so nothing
+  # starts Canton for a batch and the container has no network of its own. A
+  # stopped stack is therefore a clear refusal, not a container that waits.
+  if [ -z "$(compose ps --status running -q canton 2>/dev/null)" ]; then
+    echo 'Refused batch: the demo stack is not up (canton is not running).' >&2
+    echo 'The batch overlay uses --no-deps and joins canton network namespace,' >&2
+    echo 'so it cannot start or wait for it. Run ./run-demo.sh up first.' >&2
+    return 2
+  fi
+  _bvolume=$(batch_journal_volume "$_bkind" "$_bindex")
+  # Duplicate concurrent run of the SAME chunk: the second container would die
+  # on the exclusive source-opener.lock and exit 1, which is OUTSIDE the
+  # 0/2/3/4/5 batch contract. Detecting the clash before launching reports it as
+  # what it is instead of as a batch outcome. Distinct chunks have distinct
+  # volumes, so this never blocks legitimate concurrency.
+  _bholder=$(docker ps --filter "volume=$_bvolume" --format '{{.Names}}' 2>/dev/null || :)
+  if [ -n "$_bholder" ]; then
+    printf 'Refused batch %s %s: a container already holds its journal %s:\n' \
+      "$_bkind" "$_bindex" "$_bvolume" >&2
+    printf '  %s\n' "$_bholder" >&2
+    echo 'One chunk is one journal and the opener lock is exclusive and fail-fast,' >&2
+    echo 'so a second run of the same chunk would exit 1 on the lock rather than' >&2
+    echo 'return a batch outcome. Run a DIFFERENT chunk concurrently, or wait.' >&2
+    return 2
+  fi
+  if [ -z "$RAW_DIR" ]; then
+    babycdf_build_root "$HERE/.." || return 2
+    RAW_DIR="$BABYCDF_BUILD_ROOT/demo-logs"
+  fi
+  if ! mkdir -p "$RAW_DIR" 2>/dev/null; then
+    printf 'Refused batch: cannot create the raw-log directory %s.\n' "$RAW_DIR" >&2
+    return 2
+  fi
+  # One log per invocation, so a concurrent batch never appends into the log
+  # this run greps for its own lock message and its own start line.
+  _blog="$RAW_DIR/batch-$_bkind-$_bindex-$(date +%Y%m%d-%H%M%S)-$$.log"
+  # Published explicitly: start_batch_pair reads the chunk count from THIS log's
+  # start line, so the path is part of the contract rather than a leaked local.
+  BATCH_LAST_LOG=$_blog
+  _bstat="$_blog.status"
+  printf '[batch] %s chunk %s (size %s), journal %s\n' "$_bkind" "$_bindex" "$_bsize" "$_bvolume"
+  # POSIX sh has no pipefail, so the container status is carried out through a
+  # status file exactly as render_step does; the pipeline's own status would be
+  # tee's and a failed batch would look successful.
+  # The three batch variables are EXPORTED inside a subshell rather than
+  # prefixed onto the call. POSIX leaves it unspecified whether a variable
+  # assignment preceding a shell FUNCTION is exported to that function's
+  # children, and compose needs them in its environment for `${VAR:?}`
+  # interpolation. The subshell also keeps them out of this shell, so a later
+  # compose call in the same process cannot inherit a stale chunk.
+  #
+  # `< /dev/null` matches every other run/exec in this file: a one-shot
+  # container must never consume the runner's stdin.
+  { { _binner=0
+      (
+        export INTAKE_BATCH_KIND="$_bkind"
+        export INTAKE_BATCH_INDEX="$_bindex"
+        export INTAKE_BATCH_SIZE="$_bsize"
+        batch_compose run --rm --no-deps -T intake-batch < /dev/null 2>&1
+      ) || _binner=$?
+      printf '%s\n' "$_binner" > "$_bstat"; } | tee "$_blog"; }
+  _bstatus=$(cat "$_bstat" 2>/dev/null || echo 1)
+  rm -f -- "$_bstat"
+  case "$_bstatus" in '' | *[!0-9]*) _bstatus=1 ;; esac
+  if [ "$_bstatus" -eq 1 ] && grep -q 'opener writer already active' "$_blog" 2>/dev/null; then
+    printf '[batch] %s %s exited 1 on the journal lock %s, NOT a batch outcome.\n' \
+      "$_bkind" "$_bindex" "$_bvolume" >&2
+    echo '[batch] Another opener holds that chunk journal. Exit 1 is outside the' >&2
+    echo '[batch] 0/2/3/4/5 contract; nothing was opened and no vote was cast.' >&2
+  fi
+  printf '[batch] %s chunk %s finished: exit %s (0 complete, 2 uncertain, 3 failed, 4 incomplete, 5 receipt identity mismatch)\n' \
+    "$_bkind" "$_bindex" "$_bstatus"
+  printf '[batch] Full batch log: %s\n' "$_blog"
+  return "$_bstatus"
+}
+
+# The chunk count N, read from the batch's OWN start line (`index=i/N`).
+#
+# Nothing exposes a batch count without running a batch: the out-of-range
+# refusal and the start line both happen only after the catalogue sweep and the
+# partition build. Since the oldest chunk has to run anyway, taking N from its
+# start line costs nothing extra and needs no Java change.
+batch_count_from_log() {
+  [ -f "$1" ] || return 1
+  awk 'match($0, /\[Intake\] batch .*index=[0-9]+\/[0-9]+/) {
+         line = substr($0, RSTART, RLENGTH)
+         sub(/.*\//, "", line)
+         print line
+         exit
+       }' "$1"
+}
+
+# Bounded wait for an approval to exist before the MILESTONE batches.
+#
+# A milestone batch partitions only milestones whose parent proposal is already
+# APPROVED on the demo ledger, so with no approval its chunks are empty and the
+# run opens nothing. `ledger.sh votes` is the existing read-only count; nothing
+# new queries the ledger here. A timeout SKIPS the milestone batches with a
+# clear message: no approval yet is a state of the demo, not a startup failure.
+#
+# Return codes are distinct on purpose, so the caller can narrate the actual
+# reason instead of collapsing every outcome into "no approval":
+#   0  at least one approval exists
+#   2  the bound elapsed with the ledger readable and reporting zero
+#   3  the ledger read itself failed or returned an unusable count
+#   4  BABYCDF_BATCH_APPROVAL_TIMEOUT is not a valid configuration value
+wait_for_approved_parent() {
+  # `${VAR-default}` rather than `${VAR:-default}`: only an UNSET variable may
+  # take the default. An explicitly EMPTY value is a configuration error, not a
+  # silent fallback to 300 s, so a broken export is reported instead of
+  # changing the bound behind the operator's back.
+  _await_timeout=${BABYCDF_BATCH_APPROVAL_TIMEOUT-300}
+  case "$_await_timeout" in
+    '' | *[!0-9]* | ??????*)
+      printf '[up] BABYCDF_BATCH_APPROVAL_TIMEOUT must be a non-negative integer number of seconds, not %s.\n' \
+        "${BABYCDF_BATCH_APPROVAL_TIMEOUT:-empty}" >&2
+      return 4 ;;
+  esac
+  _await_poll=${BABYCDF_BATCH_APPROVAL_POLL-5}
+  case "$_await_poll" in
+    '' | *[!0-9]* | 0 | ?????*)
+      printf '[up] BABYCDF_BATCH_APPROVAL_POLL must be a positive integer number of seconds, not %s.\n' \
+        "${BABYCDF_BATCH_APPROVAL_POLL:-empty}" >&2
+      return 4 ;;
+  esac
+  _await_deadline=$(( $(date +%s) + _await_timeout ))
+  printf '[up] Waiting up to %ss for at least one approved grant proposal before the milestone batches.\n' \
+    "$_await_timeout"
+  while :; do
+    # The read status is captured SEPARATELY from the parsed count, so an
+    # unreachable or failing ledger is never reported as a legitimate zero.
+    _await_raw=''
+    _await_read=0
+    _await_raw=$(sh "$HERE/ledger.sh" votes 2>/dev/null) || _await_read=$?
+    if [ "$_await_read" -ne 0 ]; then
+      printf '[up] Could not read the approval count: ledger.sh votes exited %s.\n' "$_await_read" >&2
+      return 3
+    fi
+    _await_count=$(printf '%s\n' "$_await_raw" \
+      | awk '$1 == "ApprovedGrantProposal" { print $2; exit }')
+    case "$_await_count" in
+      '' | *[!0-9]*)
+        printf '[up] Could not read the approval count: no usable ApprovedGrantProposal line (got %s).\n' \
+          "${_await_count:-empty}" >&2
+        return 3 ;;
+    esac
+    if [ "$_await_count" -gt 0 ]; then
+      printf '[up] %s approved grant proposal(s) on the ledger; milestone batches can open rounds.\n' \
+        "$_await_count"
+      return 0
+    fi
+    if [ "$(date +%s)" -ge "$_await_deadline" ]; then
+      printf '[up] No approved grant proposal within %ss (the ledger reported zero).\n' "$_await_timeout" >&2
+      return 2
+    fi
+    sleep "$_await_poll"
+  done
+}
+
+# The default `up` batches: oldest and newest proposals, then, once an approval
+# exists, oldest and newest milestones.
+#
+# Deliberately SEQUENTIAL, and deliberately AFTER start_agents. Sequential
+# because N is only knowable from chunk 1's own start line, so chunk N cannot be
+# launched before chunk 1 has printed it. After the agents because a cold
+# catalogue sweep per batch can exceed the 180..1800 s startup bound, which
+# bounds service readiness; these runs are narrated work after the stack is
+# ready, and no batch exit code is allowed to crash `up`.
+start_batch_pair() {
+  _pair_kind=$1
+  BATCH_LAST_LOG=''
+  _pair_code=0
+  run_batch "$_pair_kind" 1 || _pair_code=$?
+  if [ "$_pair_code" -ne 0 ]; then
+    # An EMPTY partition is not a failure of the run. Java raises
+    # "no valid batch indexes (0 batches)" when nothing of that kind is
+    # eligible, which for milestones is the ordinary state when approvals
+    # exist but no approved-parent milestone does. Detecting that exact
+    # message keeps a legitimate emptiness out of the failure narration.
+    if grep -q 'no valid batch indexes' "${BATCH_LAST_LOG:-/dev/null}" 2>/dev/null; then
+      printf '[up] No %s batches to run: the catalogue holds no eligible source of that kind.\n' \
+        "$_pair_kind"
+      return 0
+    fi
+    printf '[up] Oldest %s batch exited %s; continuing.\n' "$_pair_kind" "$_pair_code" >&2
+  fi
+  _pair_total=$(batch_count_from_log "${BATCH_LAST_LOG:-}" 2>/dev/null || :)
+  case "$_pair_total" in
+    '' | *[!0-9]*)
+      printf '[up] Could not read the %s batch count from the chunk-1 start line; newest chunk skipped.\n' \
+        "$_pair_kind" >&2
+      return 0 ;;
+  esac
+  printf '[up] %s batch count: %s\n' "$_pair_kind" "$_pair_total"
+  if [ "$_pair_total" -le 1 ]; then
+    printf '[up] Oldest and newest %s chunk are the same chunk; it ran once.\n' "$_pair_kind"
+    return 0
+  fi
+  _pair_code=0
+  run_batch "$_pair_kind" "$_pair_total" || _pair_code=$?
+  if [ "$_pair_code" -ne 0 ]; then
+    printf '[up] Newest %s batch exited %s; continuing.\n' "$_pair_kind" "$_pair_code" >&2
+  fi
+  return 0
+}
+
+start_batches() {
+  echo '[up] Batches open rounds and register delegated votes; FULL stays catalogue-only.'
+  echo '[up] Batch journals live for ONE live network: down clears them, behind the'
+  echo '[up] same unresolved-intent gate as the other writer journals.'
+  start_batch_pair proposals
+  _batches_wait=0
+  wait_for_approved_parent || _batches_wait=$?
+  case "$_batches_wait" in
+    0) start_batch_pair milestones ;;
+    2) echo '[up] Milestone batches SKIPPED: no approved parent proposal yet, so every' >&2
+       echo '[up] milestone chunk would be empty. This is not a failure. Approve a' >&2
+       echo '[up] proposal, then run: ./run-demo.sh batch milestones <index>' >&2 ;;
+    3) echo '[up] Milestone batches SKIPPED: the approval count could not be read, so' >&2
+       echo '[up] whether a parent is approved is UNKNOWN. Failing closed to a skip;' >&2
+       echo '[up] this is not evidence that no approval exists.' >&2 ;;
+    *) echo '[up] Milestone batches SKIPPED: the approval wait is misconfigured. Fix' >&2
+       echo '[up] BABYCDF_BATCH_APPROVAL_TIMEOUT/_POLL and run the milestone chunks' >&2
+       echo '[up] explicitly with: ./run-demo.sh batch milestones <index>' >&2 ;;
+  esac
+  return 0
+}
+
 start_agents() {
   up_stage intake-full 'Completing Intake FULL catalogue and checkpoint' compose up --no-deps --build --abort-on-container-exit --exit-code-from intake-full intake-full || return $?
   up_stage services 'Waiting for Resolver and Executor first-cycle readiness' compose up -d --no-deps --build --wait --wait-timeout "${BABYCDF_STARTUP_TIMEOUT:-600}" resolver executor || return $?
@@ -697,6 +1012,28 @@ case "${1:-help}" in
         exit 2
       fi
     done
+    # Defence in depth: the same refusal for a stale per-chunk batch journal,
+    # for example one left by a bare `docker compose down` run by hand, which
+    # does not load the batch overlay and so does not remove these volumes.
+    #
+    # This matters more than it looks. An opener-queue journal carries no ledger
+    # identity, and a `proven_open` row survives an empty live proof, so the
+    # batches this `up` runs would report rounds as ALREADY_OPEN against a
+    # ledger that never opened them, and open nothing. Refusing here keeps that
+    # out of a fresh network instead of discovering it in the batch summary.
+    stale_batch_journals=$(docker volume ls --format '{{.Name}}' 2>/dev/null \
+      | grep '^babycdf-live_intake-batch-.*-journal$' || :)
+    if [ -n "$stale_batch_journals" ]; then
+      echo 'Existing batch journal volume(s) from a previous network:' >&2
+      printf '%s\n' "$stale_batch_journals" | while read -r stale_batch; do
+        [ -n "$stale_batch" ] || continue
+        printf '  %s\n' "$stale_batch" >&2
+      done
+      echo 'These belong to a ledger that no longer exists, and a batch would' >&2
+      echo 'report their rounds as already open against the new one. Run the' >&2
+      echo 'dedicated demo down first; never delete individual markers.' >&2
+      exit 2
+    fi
     rm -f -- "$HERE/compose/state/readback" "$STATE/readback-intake" "$STATE/intake-demo-package" "$STATE/impl-package.json" "$HERE/compose/state/bootstrap.json" "$STATE/step-2.json" "$STATE/step-3.json" "$STATE/step-4.json" "$STATE/step-4-selection.json" "$STATE/step-5.json" "$STATE/step-6.json" "$STATE/step-2.attempted" "$STATE/step-3.attempted" "$STATE/step-4.attempted" "$STATE/step-5.attempted" "$STATE/step-6.attempted" "$STATE/demo-dar.json" "$STATE/demo-inspect.json" "$STATE/run-id.json" "$STATE/bootstrap-input.json" "$STATE/delegation-input.json" "$STATE/delegation.json" "$STATE/delegated-identities.json" "$STATE/delegated-governor" "$STATE/opt-step-1.json" "$STATE/opt-step-1.attempted" "$STATE/opt-step-2.json" "$STATE/opt-step-2.attempted" "$STATE/opt-step-3.json" "$STATE/opt-step-3.attempted" "$STATE/opt-step-4.json" "$STATE/opt-step-4.attempted" "$STATE/opt-step-5.json" "$STATE/opt-step-5.attempted"
     # Interrupted steps can leave their atomic temp file behind; these are exact
     # fixed-prefix demo paths, never a recursive delete.
@@ -821,9 +1158,37 @@ if not isinstance(package,str) or not re.fullmatch('[0-9a-f]{64}',package):
 (state/'executable-package').write_text(package+'\n')
 PY
     start_agents
+    # Batches run after the bring-up is ready, so a cold catalogue sweep cannot
+    # consume the service-readiness bound, and no batch exit code crashes `up`.
+    start_batches
     ;;
+  batch) shift; run_batch "${1:-}" "${2:-}" "${3:-}" "${4:-}" ;;
   logs) compose logs -f --timestamps ;;
   down)
+    # Batch journals are cleared together with the other writer journals.
+    #
+    # They are NOT retained. `down` destroys the ledger, and an opener-queue
+    # journal carries no ledger identity: its Binding record holds source and
+    # evidence fields only. A row persisted as `proven_open` therefore survives
+    # into the next, different ledger, and the Java side does not re-prove it.
+    # `SourceOpenerQueue.tickScoped` asks the ledger for a proof, but an EMPTY
+    # proof leaves a `proven_open` row untouched, and `IntakeBatchDriver`
+    # decides ALREADY_OPEN from the pre-run persisted state. So a retained
+    # journal would make the next `up` report rounds as already open that the
+    # new ledger has never seen, and the chunk would open nothing. (A
+    # `completed` row is stricter and does throw on an empty proof; that
+    # asymmetry is exactly why `proven_open` is the unsafe case.)
+    #
+    # Idempotent re-run is preserved where it is actually sound: WITHIN one live
+    # network. Re-running a chunk while the stack is up reuses its journal.
+    case "${2:-}" in
+      '') ;;
+      *) printf 'Unknown down option %s; down takes no options.\n' "$2" >&2
+         echo 'Batch journals are cleared with the other writer journals; there is' >&2
+         echo 'no opt-out, because a journal kept across down belongs to the' >&2
+         echo 'destroyed ledger and cannot be reused against the next one.' >&2
+         exit 2 ;;
+    esac
     # Stop every writer before inspecting any journal or deleting project volumes.
     if ! compose stop intake-full intake resolver executor < /dev/null; then
       echo 'Refused down: writer stop failed; all journals retained.' >&2
@@ -874,7 +1239,98 @@ PY
         exit 2
       fi
     fi
+    # A RUNNING batch is live work: never killed, and it blocks `down`.
+    #
+    # A batch holds its journal's exclusive opener lock and may have a
+    # submission in flight, so terminating it could strand an uncertain cast.
+    # Only an EXITED leftover from an interrupted `run --rm` is removed, and
+    # only with `docker rm` (no -f), which cannot stop a running container.
+    batch_running=$(docker ps \
+      --filter 'label=com.docker.compose.project=babycdf-live' \
+      --filter 'label=com.docker.compose.service=intake-batch' \
+      --format '{{.ID}} {{.Names}}' 2>/dev/null || :)
+    if [ -n "$batch_running" ]; then
+      echo 'Refused down: a batch container is still running; all journals retained.' >&2
+      printf '%s\n' "$batch_running" | while read -r running_batch; do
+        [ -n "$running_batch" ] || continue
+        printf '  %s\n' "$running_batch" >&2
+      done
+      echo 'A batch holds its journal lock and may have a submission in flight.' >&2
+      echo 'Wait for it to finish, then run down again.' >&2
+      exit 2
+    fi
+    batch_leftovers=$(docker ps -a \
+      --filter 'label=com.docker.compose.project=babycdf-live' \
+      --filter 'label=com.docker.compose.service=intake-batch' \
+      --filter 'status=exited' --filter 'status=created' --filter 'status=dead' \
+      --format '{{.ID}}' 2>/dev/null || :)
+    if [ -n "$batch_leftovers" ]; then
+      echo 'Removing exited leftover batch containers from an interrupted run --rm.' >&2
+      printf '%s\n' "$batch_leftovers" | while read -r leftover; do
+        [ -n "$leftover" ] || continue
+        docker rm "$leftover" >/dev/null 2>&1 || :
+      done
+    fi
+    # Per-chunk batch journals, behind the SAME unresolved-intent gate as the
+    # other writer journals. A batch registers delegated votes, so its journal
+    # can hold `babycdf-vote-v1-*.intent` files whose receipt is missing; that
+    # is exactly what check-journal.sh refuses on, and an uncertain cast in a
+    # batch journal must block `down` just as it does for Intake.
+    #
+    # BABYCDF_JOURNAL_VOLUME is set for every iteration deliberately:
+    # journal-reader.yaml defaults it to babycdf-live_intake-journal when it is
+    # unset, so an unset variable here would silently re-check Intake's journal
+    # instead of the batch one.
+    batch_journals=$(printf '%s\n' "$journal_volumes" \
+      | grep '^babycdf-live_intake-batch-.*-journal$' || :)
+    if [ -n "$batch_journals" ]; then
+      BABYCDF_JOURNAL_IMAGE=$(compose images -q intake) || exit 2
+      case "$BABYCDF_JOURNAL_IMAGE" in
+        '' | *[!0-9a-f:]*) echo 'Refused down: existing Intake image unavailable for the batch journal check.' >&2; exit 2 ;;
+      esac
+      export BABYCDF_JOURNAL_IMAGE
+      journal_check=$(cat "$HERE/compose/check-journal.sh") || exit 2
+      for batch_journal in $batch_journals; do
+        case "$batch_journal" in
+          babycdf-live_intake-journal | babycdf-live_resolver-journal | babycdf-live_executor-journal)
+            continue ;;
+        esac
+        docker volume inspect "$batch_journal" >/dev/null 2>&1 || exit 2
+        BABYCDF_JOURNAL_VOLUME=$batch_journal
+        export BABYCDF_JOURNAL_VOLUME
+        if ! docker compose -p babycdf-live -f "$HERE/compose/journal-reader.yaml" run --rm --no-deps --pull never -T journal-reader -c "$journal_check" < /dev/null; then
+          printf 'Refused down: unresolved or unreadable batch journal %s; all volumes retained.\n' \
+            "$batch_journal" >&2
+          exit 2
+        fi
+      done
+      unset BABYCDF_JOURNAL_VOLUME
+    fi
+    # `-f "$COMPOSE"` is always passed, so the loaded model declares only the
+    # intake, resolver and executor journals. The batch overlay is NOT loaded
+    # here, so the per-chunk volumes are removed explicitly below rather than
+    # by `--volumes`.
     compose down --volumes
+    if [ -z "$batch_journals" ]; then
+      echo 'No batch journal volumes to remove.'
+    else
+      # Scope is exactly the per-chunk batch journals, which are now known to
+      # hold no unresolved intent. The INCREMENTAL, resolver and executor
+      # journals are excluded by exact name as well as by the pattern, so a
+      # future volume name can never be swept in by accident; `down --volumes`
+      # above already owns those three.
+      for batch_journal in $batch_journals; do
+        case "$batch_journal" in
+          babycdf-live_intake-journal | babycdf-live_resolver-journal | babycdf-live_executor-journal)
+            continue ;;
+        esac
+        if docker volume rm "$batch_journal" >/dev/null 2>&1; then
+          printf 'Removed batch journal %s (its ledger is gone; it could not be reused).\n' "$batch_journal"
+        else
+          printf 'Could not remove batch journal %s; it is retained.\n' "$batch_journal" >&2
+        fi
+      done
+    fi
     rm -f -- "$HERE/compose/state/readback" "$STATE/readback-intake" "$STATE/intake-demo-package" "$STATE/impl-package.json" "$HERE/compose/state/bootstrap.json" "$STATE/step-2.json" "$STATE/step-3.json" "$STATE/step-4.json" "$STATE/step-4-selection.json" "$STATE/step-5.json" "$STATE/step-6.json" "$STATE/step-2.attempted" "$STATE/step-3.attempted" "$STATE/step-4.attempted" "$STATE/step-5.attempted" "$STATE/step-6.attempted" "$STATE/demo-dar.json" "$STATE/demo-inspect.json" "$STATE/run-id.json" "$STATE/bootstrap-input.json" "$STATE/delegation-input.json" "$STATE/delegation.json" "$STATE/delegated-identities.json" "$STATE/delegated-governor" "$STATE/opt-step-1.json" "$STATE/opt-step-1.attempted" "$STATE/opt-step-2.json" "$STATE/opt-step-2.attempted" "$STATE/opt-step-3.json" "$STATE/opt-step-3.attempted" "$STATE/opt-step-4.json" "$STATE/opt-step-4.attempted" "$STATE/opt-step-5.json" "$STATE/opt-step-5.attempted"
     # Interrupted steps can leave their atomic temp file behind; these are exact
     # fixed-prefix demo paths, never a recursive delete.
@@ -908,8 +1364,29 @@ PY
     exit $?
     ;;
   help)
-    printf 'Usage: sh %s {up|logs|down|step N|all|help}\n' "$0"
-    printf '  up        build, start Canton, bootstrap and start the offline agents\n'
+    printf 'Usage: sh %s {up|logs|down|step N|batch K I|all|help}\n' "$0"
+    printf '  up        build, start Canton, bootstrap and start the offline agents,\n'
+    printf '            then run the oldest and newest proposal batches and, once an\n'
+    printf '            approval exists, the oldest and newest milestone batches\n'
+    printf '  batch <proposals|milestones> <index> [--size N]\n'
+    printf '            run ONE batch chunk in its own one-shot container and return\n'
+    printf '            its exit code unchanged: 0 complete, 2 uncertain, 3 failed,\n'
+    printf '            4 incomplete, 5 receipt identity mismatch. Needs the stack up.\n'
+    printf '            The index is 1-based with no leading zeros (01 is refused, not\n'
+    printf '            rewritten: it would name a second journal for one chunk).\n'
+    printf '            --size is 1..1000, default 50.\n'
+    printf '            Several DIFFERENT chunks can run at once, each in its own\n'
+    printf '            shell; each chunk has its own journal volume, so they never\n'
+    printf '            contend and coordinate through the ledger instead:\n'
+    printf '              ./run-demo.sh batch proposals 1 &\n'
+    printf '              ./run-demo.sh batch proposals 7 &\n'
+    printf '              ./run-demo.sh batch milestones 1 &\n'
+    printf '              wait\n'
+    printf '            A second run of the SAME chunk is refused before launching:\n'
+    printf '            the opener lock is exclusive, so it would exit 1 outside the\n'
+    printf '            0/2/3/4/5 contract.\n'
+    printf '            Re-running a chunk is idempotent only WHILE THE STACK IS UP:\n'
+    printf '            its journal lives for one live network and down clears it.\n'
     printf '  logs      follow Canton and agent logs (terminal 1)\n'
     printf '  step N    run one step, N in 2..5 (terminal 2)\n'
     printf '  step 3 R  run step 3 against one explicit round R, with the same\n'
@@ -924,7 +1401,15 @@ PY
     printf '            any uncertainty. Not a reset and not an automatic retry.\n'
     printf '  opt-step N  run one OPTIONAL round, N in 1..5 (not part of all)\n'
     printf '  all       run the Architecture rule-vote journey only; source votes and the coupon allocation require explicit step 3/4/5 commands\n'
-    printf '  down      stop everything and clear demo state\n'
+    printf '  down      stop everything and clear demo state, including the per-chunk\n'
+    printf '            batch journals (babycdf-live_intake-batch-*-journal). Each is\n'
+    printf '            checked for unresolved intents first, exactly like the Intake,\n'
+    printf '            Resolver and Executor journals, so an uncertain delegated cast\n'
+    printf '            in a batch journal refuses the shutdown and retains everything.\n'
+    printf '            A batch journal is NOT kept across down: it carries no ledger\n'
+    printf '            identity, so against the next ledger its rounds would be\n'
+    printf '            reported as already open and the chunk would open nothing.\n'
+    printf '            A still-running batch container refuses down and is named.\n'
     printf 'Startup: quiet stage summaries plus visible step-1 setup; VERBOSE=1 shows full stage logs.\n'
     printf 'Steps: 2 rule vote; 3 existing PR184 round; 4 existing milestone540 round; 5 coupon allocation.\n'
     printf 'Step 5 refuses a step-4 handoff from another run: its run id must equal the run id recorded by up.\n'
