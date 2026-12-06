@@ -104,6 +104,17 @@ public final class SourceOpenerLedger implements SourceOpenerQueue.Ledger,AutoCl
    if(!IntakeLedger.field(copied,"opener").getParty().equals(party)||!IntakeLedger.field(observation,"kind").getEnum().getConstructor().equals("SourceMilestone")||IntakeLedger.number(observation,"number")!=number)throw new IOException("foreign milestone head receipt");
   }
  }
+ public Optional<SourceOpenerQueue.Reconciliation> classify(SourceOpenerQueue.Binding b,Optional<Instant> deadline)throws IOException {
+  if(b.kind().equals("proposal")&&!b.amendmentOriginal().isEmpty())return SourceOpenerQueue.Ledger.super.classify(b,deadline);
+  var receipts=rpc.active(RULE,"AgendaRoundReceipt").stream().filter(e->b.roundId().equals(safe(e,"roundId"))).toList();
+  if(receipts.isEmpty())return Optional.empty();
+  if(receipts.size()!=1)throw new IOException("duplicate opener receipt");
+  var proposals=rpc.active(RULE,"AgendaProposal").stream().filter(e->b.roundId().equals(safe(e,"roundId"))).toList();
+  var credentials=rpc.active(CREDENTIAL,"SourceObservationCredential").stream().filter(e->e.getContractId().equals(b.credentialCid())).toList();
+  Optional<ValueOuterClass.Value> previous=credentials.size()==1?Optional.of(IntakeLedger.field(credentials.getFirst().getCreateArguments(),"previousDigest")):Optional.empty();
+  var result=SourceReceiptClassifier.classify(party,b,deadline,receipts.getFirst(),proposals,previous);
+  return Optional.of(result);
+ }
  public Optional<SourceOpenerQueue.Proof> proof(SourceOpenerQueue.Binding b)throws IOException {
    return proof(b,Optional.empty());}
    /** True when the pinned governor FULL was bound to is active and visible to this opener. */
@@ -200,6 +211,13 @@ public final class SourceOpenerLedger implements SourceOpenerQueue.Ledger,AutoCl
   if(!b.kind().equals("milestone"))return b;
   retainMilestoneEvidence(new SourceEvidenceCollector.Batch(List.of(),List.of(),Instant.EPOCH,Instant.EPOCH));
   var heads=rpc.active(RULE,"SourceRoundHead").stream().filter(h->{try{return IntakeLedger.number(h.getCreateArguments(),"number")==b.number();}catch(IOException invalid){return false;}}).toList();if(heads.size()>1)throw new IOException("duplicate milestone head");String previous=heads.isEmpty()?"":IntakeLedger.text(heads.getFirst().getCreateArguments(),"latest");
+  if(!previous.isEmpty()){
+   var receipts=rpc.active(RULE,"AgendaRoundReceipt").stream().filter(e->previous.equals(safe(e,"roundId"))).toList();
+   if(receipts.size()!=1)throw new IOException("milestone predecessor missing/conflicting");
+   var prior=SourceSnapshotWire.expand(IntakeLedger.field(receipts.getFirst().getCreateArguments(),"sourceSnapshot").getOptional().getValue().getRecord());
+   var observation=IntakeLedger.field(prior,"observation").getRecord();
+   if(IntakeLedger.number(prior,"originalProposal")!=Long.parseLong(b.amendmentOriginal())||IntakeLedger.number(observation,"number")!=b.number()||!IntakeLedger.field(observation,"kind").getEnum().getConstructor().equals("SourceMilestone"))throw new IOException("milestone predecessor lineage mismatch");
+  }
   return new SourceOpenerQueue.Binding(b.repo(),b.number(),b.kind(),b.credentialCid(),b.version(),b.fingerprint(),b.evidenceDigest(),b.roundId(),b.eventAt(),b.sourceId(),b.pinJson(),previous,b.amendmentOriginal());
  }
  public void validate(SourceOpenerQueue.Binding b)throws IOException {

@@ -11,7 +11,7 @@ import java.util.*;
 
 /** Durable exact-evidence opener. No ballot, resolution, receipt/head archive or retry API. */
 public final class SourceOpenerQueue implements AutoCloseable {
- public enum State { queued,submission_uncertain,proven_open,completed,blocked }
+ public enum State { queued,submission_uncertain,proven_open,completed,blocked,opened_elsewhere,opened_elsewhere_diverged }
  public record Binding(String repo,long number,String kind,String credentialCid,long version,String fingerprint,
        String evidenceDigest,String roundId,Instant eventAt,long sourceId,String pinJson,String previousRound,String amendmentOriginal) {}
  public record AmendmentCommitment(String repo,long original,long amending,String originalRound,String originalPin,String amendingPin,String manifestDigest,long evidenceId) {}
@@ -24,7 +24,15 @@ public final class SourceOpenerQueue implements AutoCloseable {
  public record Proof(String roundId,String bindingDigest,boolean completed,String proposalCid,String closesAt) {
   public Proof(String roundId,String bindingDigest,boolean completed){this(roundId,bindingDigest,completed,"","");}
  }
+ public enum ReceiptKind { exact,opened_elsewhere,diverged,identity_mismatch }
+ public record Reconciliation(ReceiptKind kind,Proof proof,String reason,String expectedPin,String receiptPin,List<String> identityFields) {
+  public Reconciliation(ReceiptKind kind,Proof proof,String reason,String expectedPin,String receiptPin){this(kind,proof,reason,expectedPin,receiptPin,List.of());}
+  public Reconciliation {identityFields=List.copyOf(identityFields);}
+ }
  public interface Ledger {
+  default Optional<Reconciliation> classify(Binding binding,Optional<Instant> deadline)throws IOException {
+   return proof(binding,deadline).map(p->new Reconciliation(ReceiptKind.exact,p,"","",""));
+  }
   /** Must attest active receipt plus linked action (historical if needed), never proposal alone. */
   Optional<Proof> proof(Binding binding)throws IOException;
   default Optional<Proof> proof(Binding binding,Optional<Instant> expectedDeadline)throws IOException{return proof(binding);}
@@ -47,6 +55,7 @@ public final class SourceOpenerQueue implements AutoCloseable {
  private final LinkedHashMap<String,Row> rows=new LinkedHashMap<>();
  private final Set<String> verifiedThisProcess=new HashSet<>();
  private final Map<String,Instant> deadlines=new HashMap<>();
+ private final Map<String,Integer> headRetries=new HashMap<>();
  Runnable migrationDurableCheckpoint=()->{};
  private Duration votingWindow=Duration.ofDays(21);
  private Clock clock=Clock.systemUTC();
@@ -55,6 +64,7 @@ public final class SourceOpenerQueue implements AutoCloseable {
   this(root,ledger,window,clock);this.log=Objects.requireNonNull(log);
  }
  private void proven(Row row,Proof proof)throws IOException {
+  boolean adopted=row.state()==State.queued;
   boolean recovered=false;
   if(!proof.closesAt().isEmpty()){
    Instant actual;
@@ -65,9 +75,10 @@ public final class SourceOpenerQueue implements AutoCloseable {
   }
   State next=proof.completed()?State.completed:State.proven_open;
   boolean transition=row.state()!=next;
-  if(transition)rows.put(row.binding().roundId(),new Row(row.binding(),next,""));
+  if(transition)rows.put(row.binding().roundId(),new Row(row.binding(),next,adopted?"adopted_existing_receipt":row.reason()));
   if(transition||recovered)persist();
-  if(transition&&!proof.completed()&&!proof.proposalCid().isEmpty()&&!proof.closesAt().isEmpty())
+  if(transition&&adopted)log.accept("[Intake] ALREADY OPEN round="+row.binding().roundId()+" subject="+row.binding().number()+" (adopted existing receipt; not submitted by this process)");
+  else if(transition&&!proof.completed()&&!proof.proposalCid().isEmpty()&&!proof.closesAt().isEmpty())
    log.accept("[Intake] PROVEN round opened subject="+row.binding().repo()+"/"+row.binding().kind()+"/"+row.binding().number()+" round="+row.binding().roundId()+" proposal="+proof.proposalCid().substring(0,Math.min(18,proof.proposalCid().length()))+" closesAt="+proof.closesAt());
  }
  public static Duration votingWindow(Map<String,String> environment) {
@@ -159,7 +170,12 @@ public final class SourceOpenerQueue implements AutoCloseable {
   Path file=root.resolve("source-opener-v1.json");if(!Files.exists(file,LinkOption.NOFOLLOW_LINKS))return;
   if(Files.isSymbolicLink(file)||Files.size(file)>4_000_000)throw new IOException("unsafe opener journal");
   JsonNode document=JSON.readTree(Files.readAllBytes(file));
-  boolean v3=document.isArray()&&document.size()==4&&document.get(0).asText().equals("babycdf-opener/v3");
+  boolean v4=document.isArray()&&document.size()==5&&document.get(0).asText().equals("babycdf-opener/v4");
+  boolean v3=v4||(document.isArray()&&document.size()==4&&document.get(0).asText().equals("babycdf-opener/v3"));
+  if(v4){
+   if(!document.get(4).isObject())throw new IOException("invalid head retry schema");
+   var retries=document.get(4).fields();while(retries.hasNext()){var e=retries.next();if(!e.getValue().isIntegralNumber()||e.getValue().asInt()<0||e.getValue().asInt()>3)throw new IOException("invalid head retry count");headRetries.put(e.getKey(),e.getValue().asInt());}
+  }
   if(!v3&&(!document.isArray()||document.size()!=3||!document.get(0).asText().equals("babycdf-opener/v2")))throw new IOException("legacy/malformed opener journal");
   if(!document.get(1).isArray())throw new IOException("invalid opener rows");
   if(v3){
@@ -182,7 +198,9 @@ public final class SourceOpenerQueue implements AutoCloseable {
   var values=new ArrayList<Object>();for(var row:ordered())values.add(List.of(JSON.readTree(encode(row.binding())),row.state().name(),row.reason(),digest(row.binding())));
   var commitments=new TreeMap<String,Object>();for(var e:amendmentCommitments.entrySet()){var c=e.getValue();commitments.put(e.getKey(),List.of(c.repo(),c.original(),c.amending(),c.originalRound(),c.originalPin(),c.amendingPin(),c.manifestDigest(),c.evidenceId()));}
   var deadlineValues=new TreeMap<String,String>();deadlines.forEach((round,deadline)->deadlineValues.put(round,deadline.toString()));
-  byte[] bytes=JSON.writeValueAsBytes(List.of("babycdf-opener/v3",values,commitments,deadlineValues));if(bytes.length>4_000_000)throw new IOException("opener journal bound");
+  // Preserve v3 for ordinary single-Intake journals; v4 adds durable contention retries.
+  // Older binaries reject new states (and v4) fail-closed. v2/v3 still load here.
+  byte[] bytes=JSON.writeValueAsBytes(headRetries.isEmpty()?List.of("babycdf-opener/v3",values,commitments,deadlineValues):List.of("babycdf-opener/v4",values,commitments,deadlineValues,new TreeMap<>(headRetries)));if(bytes.length>4_000_000)throw new IOException("opener journal bound");
   Path temporary=Files.createTempFile(root,"opener-pending-",".json",java.nio.file.attribute.PosixFilePermissions.asFileAttribute(java.nio.file.attribute.PosixFilePermissions.fromString("rw-------")));
   try(var channel=FileChannel.open(temporary,StandardOpenOption.WRITE)){var buffer=java.nio.ByteBuffer.wrap(bytes);while(buffer.hasRemaining())channel.write(buffer);channel.force(true);}
   Path target=root.resolve("source-opener-v1.json");if(Files.isSymbolicLink(target))throw new IOException("unsafe opener journal target");
@@ -236,17 +254,57 @@ public final class SourceOpenerQueue implements AutoCloseable {
  }
  public synchronized Map<String,AmendmentCommitment> commitments(){return Map.copyOf(amendmentCommitments);}
  public synchronized List<Row> snapshot(){return List.copyOf(ordered());}
+ /** S5 maps these blocked identity collisions to exit 5 without parsing diagnostic logs. */
+ public synchronized List<Row> identityMismatches(){return ordered().stream().filter(row->row.state()==State.blocked&&row.reason().equals("identity_mismatch")).toList();}
   SourceCollectionJournal collectionJournal()throws IOException{return new SourceCollectionJournal(root,"source-collection-v1.json");}
  /** Persisted closing deadline for a round, so callers can run the deadline-bound proof path. */
  public synchronized Optional<Instant> persistedDeadline(String roundId){return Optional.ofNullable(deadlines.get(roundId));}
+ private boolean retryHead(Row row)throws IOException {
+  if(!row.binding().kind().equals("milestone"))return false;
+  var prepared=ledger.prepare(row.binding());
+  if(prepared.equals(row.binding()))return false;
+  if(!sameEvidence(prepared,row.binding()))throw new IOException("prepare altered immutable evidence");
+  int count=headRetries.getOrDefault(prepared.roundId(),0);
+  if(count>=3){rows.put(prepared.roundId(),new Row(row.binding(),State.blocked,"milestone_head_contention"));persist();return true;}
+  headRetries.put(prepared.roundId(),count+1);
+  rows.put(prepared.roundId(),new Row(prepared,State.queued,""));persist();return true;
+ }
+ private boolean reconcile(Row row)throws IOException {
+  var result=ledger.classify(row.binding(),Optional.ofNullable(deadlines.get(row.binding().roundId())));
+  if(result.isEmpty())return false;
+  var found=result.get();
+  switch(found.kind()) {
+   case exact -> {
+    Optional<Instant> expectedDeadline=Optional.ofNullable(deadlines.get(row.binding().roundId()));
+    if(expectedDeadline.isEmpty()&&found.proof()!=null&&!found.proof().closesAt().isEmpty())expectedDeadline=Optional.of(Instant.parse(found.proof().closesAt()));
+    var proof=ledger.proof(row.binding(),expectedDeadline);
+    if(proof.isEmpty()||!proof.get().roundId().equals(row.binding().roundId())||!proof.get().bindingDigest().equals(digest(row.binding())))throw new IOException("receipt/action binding mismatch");
+    proven(row,proof.get());
+   }
+   case identity_mismatch -> {
+    rows.put(row.binding().roundId(),new Row(row.binding(),State.blocked,"identity_mismatch"));persist();
+    log.accept("[Intake] IDENTITY MISMATCH round="+row.binding().roundId()+" subject="+row.binding().number()+" fields="+found.identityFields()+" expectedPin="+found.expectedPin()+" receiptPin="+found.receiptPin());
+   }
+   case opened_elsewhere,diverged -> {
+    State next=found.kind()==ReceiptKind.diverged?State.opened_elsewhere_diverged:State.opened_elsewhere;
+    rows.put(row.binding().roundId(),new Row(row.binding(),next,found.reason()));persist();
+    log.accept("[Intake] "+next+" round="+row.binding().roundId()+" reason="+found.reason()+" expectedPin="+found.expectedPin()+" receiptPin="+found.receiptPin());
+   }
+  }
+  return true;
+ }
  public synchronized String tick()throws IOException {
   for(var row:ordered()) {
-   if(row.state()==State.blocked)continue;
+   if(row.state()==State.blocked||row.state()==State.opened_elsewhere||row.state()==State.opened_elsewhere_diverged)continue;
+   if((row.state()==State.queued||row.state()==State.submission_uncertain)&&reconcile(row))continue;
+   if(row.state()==State.submission_uncertain&&retryHead(row))continue;
    if(row.state()==State.queued&&row.binding().kind().equals("milestone")) {
     try {if(ledger.milestoneAlreadyOpened(row.binding())) {rows.put(row.binding().roundId(),new Row(row.binding(),State.blocked,"milestone already has a vote; comment retained as evidence"));persist();continue;}}
     catch(IOException unavailable) {rows.put(row.binding().roundId(),new Row(row.binding(),State.blocked,"milestone receipt reconciliation required"));persist();continue;}
    }
    if(row.state()==State.completed){var completedProof=ledger.proof(row.binding(),Optional.ofNullable(deadlines.get(row.binding().roundId())));if(completedProof.isEmpty()||!completedProof.get().roundId().equals(row.binding().roundId())||!completedProof.get().bindingDigest().equals(digest(row.binding())))throw new IOException("completed receipt reset/dangling: reconciliation blocked");continue;}
+   if(row.state()==State.queued||row.state()==State.submission_uncertain)continue;
+   // Production computes this digest from our binding; retain the guard for generic Ledger implementations.
    var proof=ledger.proof(row.binding(),Optional.ofNullable(deadlines.get(row.binding().roundId())));
    if(proof.isPresent()) {
     var p=proof.get();if(!p.roundId().equals(row.binding().roundId())||!p.bindingDigest().equals(digest(row.binding())))throw new IOException("receipt/action binding mismatch");
@@ -272,10 +330,13 @@ public final class SourceOpenerQueue implements AutoCloseable {
     if(!clock.instant().isBefore(deadline)){rows.put(row.binding().roundId(),new Row(row.binding(),State.blocked,"persisted deadline expired; no extension"));persist();return "blocked";}
     try{ledger.validateWindow(row.binding(),deadline);}catch(IOException invalid){rows.put(row.binding().roundId(),new Row(row.binding(),State.blocked,"renewal_required: primary credentials must cover the persisted closing deadline"));persist();return "blocked";}
      rows.put(row.binding().roundId(),new Row(row.binding(),State.submission_uncertain,""));persist();
-   ledger.openAt(row.binding(),deadline); // Failure intentionally retains durable uncertainty.
-   var proof=ledger.proof(row.binding(),Optional.ofNullable(deadlines.get(row.binding().roundId())));if(proof.isEmpty())throw new IOException("submission uncertain; authoritative receipt/action proof required");
-   if(!proof.get().roundId().equals(row.binding().roundId())||!proof.get().bindingDigest().equals(digest(row.binding())))throw new IOException("receipt/action binding mismatch");
-   proven(rows.get(row.binding().roundId()),proof.get());return "opened";
+   try{ledger.openAt(row.binding(),deadline);}catch(IOException failure){
+    if(reconcile(rows.get(row.binding().roundId())))throw failure;
+    if(retryHead(rows.get(row.binding().roundId())))return "head-retry";
+    throw failure;
+   }
+   if(!reconcile(rows.get(row.binding().roundId())))throw new IOException("submission uncertain; authoritative receipt/action proof required");
+   return "opened";
   }return rows.values().stream().anyMatch(row->row.state()==State.submission_uncertain)?"proof-pending":rows.values().stream().anyMatch(row->row.state()==State.proven_open)?"proven-open":"idle";
  }
 }

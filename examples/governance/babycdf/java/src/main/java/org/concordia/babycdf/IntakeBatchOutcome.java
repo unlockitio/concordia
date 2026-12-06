@@ -17,8 +17,10 @@ public enum IntakeBatchOutcome {
     ALREADY_OPEN(false, false),
     /** Another opener opened matching evidence; terminal. */
     OPENED_ELSEWHERE(false, false),
-    /** Another opener opened different evidence; terminal failure. */
-    OPENED_ELSEWHERE_DIVERGED(false, true),
+    /** Another opener opened different evidence; terminal, report-only. */
+    OPENED_ELSEWHERE_DIVERGED(false, false),
+    /** A receipt collided with this round's immutable identity; terminal failure. */
+    IDENTITY_MISMATCH(false, true),
     /** Submission result needs reconciliation; retryable, never an instruction to resubmit blindly. */
     SUBMISSION_UNCERTAIN(true, false),
     /** Opening blocked and needs remediation; retryable failure. */
@@ -133,9 +135,12 @@ public enum IntakeBatchOutcome {
         }
 
         /** 0: complete without uncertainty/failure (including all-skipped); 2: uncertain;
-         * 3: failed (takes precedence over uncertainty); 4: incomplete. Parent verdicts are not execution failures. */
+         * 3: failed (takes precedence over uncertainty); 4: incomplete; 5: receipt identity mismatch,
+         * which outranks the other failures because such a collision is never benign divergence.
+         * Parent verdicts are not execution failures. */
         public int exitCode() {
             if (!complete()) return 4;
+            if (count(IDENTITY_MISMATCH) > 0) return 5;
             if (outcomes.values().stream().anyMatch(value -> value.outcome().failed())) return 3;
             return count(SUBMISSION_UNCERTAIN) > 0 ? 2 : 0;
         }

@@ -50,6 +50,18 @@ class IntakeBatchOutcomeTest {
         assertThrows(NullPointerException.class, () -> SourceOutcome.skipped(null));
     }
 
+    @Test void identityExitPrecedence() {
+        for (var other : List.of(BLOCKED, SUBMISSION_UNCERTAIN)) {
+            var summary = new Summary(partition(2), 1);
+            summary.record(1, source(IDENTITY_MISMATCH));
+            summary.record(2, source(other));
+            assertEquals(5, summary.exitCode());
+        }
+        var incomplete = new Summary(partition(2), 1);
+        incomplete.record(1, source(IDENTITY_MISMATCH));
+        assertEquals(4, incomplete.exitCode());
+    }
+
     @Test void incompleteSummaryIsRejectedAndExitCodeIsDistinct() {
         var summary = new Summary(partition(2), 1);
         assertEquals(4, summary.exitCode());
@@ -60,15 +72,15 @@ class IntakeBatchOutcomeTest {
 
     @Test void classificationAndExitTableCoverEveryConstant() {
         var retryable = EnumSet.of(SUBMISSION_UNCERTAIN, BLOCKED, PARENT_PENDING, PARENT_ABSENT, PARENT_NOT_APPROVED, SKIPPED);
-        var failed = EnumSet.of(BLOCKED, OPENED_ELSEWHERE_DIVERGED);
-        assertEquals(11, values().length);
+        var failed = EnumSet.of(BLOCKED, IDENTITY_MISMATCH);
+        assertEquals(12, values().length);
         for (var outcome : values()) {
             assertEquals(retryable.contains(outcome), outcome.retryable(), outcome.name());
             assertEquals(!retryable.contains(outcome), outcome.terminal(), outcome.name());
             assertEquals(failed.contains(outcome), outcome.failed(), outcome.name());
             var summary = new Summary(partition(1), 1);
             summary.record(1, source(outcome));
-            assertEquals(failed.contains(outcome) ? 3 : outcome == SUBMISSION_UNCERTAIN ? 2 : 0,
+            assertEquals(outcome == IDENTITY_MISMATCH ? 5 : failed.contains(outcome) ? 3 : outcome == SUBMISSION_UNCERTAIN ? 2 : 0,
                 summary.exitCode(), outcome.name());
         }
         var both = new Summary(partition(2), 1);
@@ -86,7 +98,7 @@ class IntakeBatchOutcomeTest {
         summary.addVotes(5, 2, 1);
         summary.addVoteSkips(VoteSkipReason.UNMAPPED, 2);
         String expected = "[Intake] batch kind=proposal index=1/2 size=2 digest=45d6ba6d5c500c2c13672bbea765b5b0e15bcc3d86d77fb8f3107a4de4d70003"
-            + " opened=1 already_open=0 opened_elsewhere=0 opened_elsewhere_diverged=0 submission_uncertain=0 blocked=0"
+            + " opened=1 already_open=0 opened_elsewhere=0 opened_elsewhere_diverged=0 identity_mismatch=0 submission_uncertain=0 blocked=0"
             + " parent_pending=0 parent_rejected=0 parent_absent=0 parent_not_approved=0 skipped=1"
             + " skipped_no_complete_ready_pin=0 skipped_invalid_pin_schema=1 skipped_unsafe_pin_path=0 skipped_pin_too_large=0"
             + " skipped_no_recognized_milestone_vote_comment=0 skipped_round_evidence_conflict=0"
@@ -97,6 +109,36 @@ class IntakeBatchOutcomeTest {
         assertEquals(expected, summary.summaryLine());
         assertFalse(summary.summaryLine().contains("\n"));
         assertFalse(summary.summaryLine().contains("\r"));
+    }
+
+    @Test void everySkipReasonMatchesAnActualSchedulerEmitter() throws Exception {
+        String scheduler = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/org/concordia/babycdf/SourceOpenerScheduler.java"));
+        String collector = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/org/concordia/babycdf/SourceEvidenceCollector.java"));
+        for (var reason : SkipReason.values()) {
+            String key = reason.key();
+            assertTrue(scheduler.contains("\"" + key + "\"") || collector.contains("\"" + key + "\""), key);
+        }
+        assertTrue(scheduler.contains("reason=round_evidence_conflict "));
+        assertTrue(scheduler.contains("skipped(proposalSkips,\"round_evidence_conflict\")"));
+    }
+
+    @Test void voteTalliesAccumulateAndOverflowAtomically() {
+        var summary = new Summary(partition(1), 1);
+        summary.record(1, source(OPENED));
+        summary.addVotes(1, 2, 3);
+        summary.addVotes(4, 5, 6);
+        assertTrue(summary.summaryLine().contains(" votes_found_on_github=5 votes_registered_now=7 votes_already_recorded=9"));
+        summary.addVotes(0, Long.MAX_VALUE - 7, 0);
+        String before = summary.summaryLine();
+        assertThrows(ArithmeticException.class, () -> summary.addVotes(1, 1, 1));
+        assertEquals(before, summary.summaryLine());
+        summary.addVoteSkips(VoteSkipReason.UNMAPPED, 2);
+        summary.addVoteSkips(VoteSkipReason.UNMAPPED, 3);
+        assertTrue(summary.summaryLine().contains(" votes_skipped_unmapped=5"));
+        summary.addVoteSkips(VoteSkipReason.UNMAPPED, Long.MAX_VALUE - 5);
+        before = summary.summaryLine();
+        assertThrows(ArithmeticException.class, () -> summary.addVoteSkips(VoteSkipReason.UNMAPPED, 1));
+        assertEquals(before, summary.summaryLine());
     }
 
     @Test void skippedReasonsAndVoteVocabularyAreBoundedAndCounted() {
