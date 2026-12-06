@@ -1,29 +1,15 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- | The rules of a decentralized operator ("Dec" = decentralized): the
--- members that operate a decentralized party together, as the super
--- validators operate the DSO party. The rules contract holds the member list, thresholds and
--- onboarding settings, and the choice that activates members. It requires
--- Voting: members cast votes and close decisions through the Voting choices
--- of the same contract. The decentralized party signs the rules contract, so
--- these choices run with its authority while an acting party controls them.
+-- | The rules of a decentralized operator: the members that operate a
+-- decentralized party together. The decentralized party signs the rules
+-- contract, so its choices run with that party's authority.
 --
--- The Voting implementation of a DecOperatorRules template MUST fetch each
--- vote record as the app's own template and check that it belongs to this
--- decentralized operator. Its cast MUST accept a vote only from an Active
--- member. Its close MUST evaluate the votes of the Active members, each with
--- weight 1 (votingWeightsOf in Cap.DecOperator.Members), and pass this rules
--- contract to the accepted action, so that the action can exercise a
--- consuming choice on it.
+-- The rules template MUST make the acting parties of every member observers
+-- of the rules contract. An Admitted member then reads the configuration
+-- before its participant node hosts the party.
 --
--- The DecOperator service reads every app's rules contract through this
--- interface. It reconciles topology from the view and only triggers the
--- choices; the app's code decides.
---
--- The types of the view are defined here, with the interface, and a package
--- that defines interfaces cannot be upgraded. They therefore never change.
--- New settings go in `DecOperatorConfig.meta`; anything else needs a new
--- version of the interface package.
+-- This package defines interfaces and cannot be upgraded. New settings go in
+-- `DecOperatorConfig.meta`
 module Cap.DecOperator.DecOperatorRulesV1 where
 
 import DA.Map (Map)
@@ -33,7 +19,6 @@ import DA.Time (RelTime)
 import Splice.Api.Token.MetadataV1
 
 import Cap.Core.AuthenticIdV1 (AuthenticId)
-import Cap.Core.IdentityV1 (Identity)
 
 import Cap.Core.FractionV1 (Fraction)
 import Cap.Governance.VotingV1 (Voting)
@@ -41,62 +26,50 @@ import Cap.Governance.VotingV1 (Voting)
 
 ------------------  MEMBERS  ------------------
 
--- Background:
--- Canton configures the hosts (PartyToParticipant) and the owners of the
--- decentralized namespace (DecentralizedNamespaceDefinition) independently:
--- an owner need not host the party, and a host need not be an owner. An
--- owner is a namespace key in the owner list; it signs topology changes with
--- its own key, and a change counts as signed by the decentralized namespace
--- once the namespace threshold of owners has signed it.
---
--- The DecOperator library enforces that: the confirming hosts are exactly the
--- participant nodes of the Active members, and the owners are exactly their
--- namespace keys.
+-- Canton sets the hosting participants (PartyToParticipant) and the owners
+-- of the decentralized namespace (DecentralizedNamespaceDefinition)
+-- independently. The DecOperator service keeps both equal to the
+-- participant nodes and namespaces of the members.
 data ParticipantNode = ParticipantNode
   with
     participantId : Text
-    -- ^ Hosts the decentralized party once the member is Active.
+    -- ^ The participant node that hosts the decentralized party.
     namespace : Text
-    -- ^ The member's namespace key, an owner of the decentralized namespace once the member is Active.
+    -- ^ The member's namespace, an owner of the decentralized namespace once
+    -- the participant node confirms.
   deriving (Eq, Ord, Show)
 
--- | Where a member is in its lifecycle, as the rules contract records it.
--- Joining is recorded in the member's `MemberState` contract, not here, so
--- a hosting request does not re-create the rules contract.
+-- | A member's status in the rules contract. Onboarding progress is in
+-- topology.
 data MemberStatus
   = Admitted
-  -- ^ The AddMember vote passed. Does not vote and does not count towards
-  -- the thresholds, because its participant node cannot confirm transactions yet.
+  -- ^ Admitted by vote; its participant node is being onboarded. Does not
+  -- vote.
   | Active
-  -- ^ Its participant node is Active in topology. Votes and counts towards the
-  -- thresholds.
+  -- ^ Its participant node confirms and its namespace is an owner. Votes.
   deriving (Eq, Ord, Show)
 
--- | A member of the decentralized operator. Members are keyed by `Identity`,
--- so a member keeps its votes if it changes its acting parties.
+-- | A member of the decentralized operator. Members are keyed by their
+-- identity (Text), so a member keeps its votes if its acting
+-- parties change.
 data Member = Member
   with
     actingParties : Set Party
-    -- ^ The parties that vote and act for the member.
+    -- ^ The parties that vote and act for the member. 
+    -- MUST NOT be empty
     participantNode : ParticipantNode
     status : MemberStatus
     admittedAt : Time
-    -- ^ When the member was admitted. Its `MemberState` holds the same time,
-    -- so that the `MemberState` of an earlier admission of the same identity
-    -- cannot act.
+    -- ^ Also in its `MemberState`, to tell it from an earlier admission of
+    -- the same identity.
     payoutWeight : Decimal
-    -- ^ Weight in payouts and app rewards, not in votes. A member receives
-    -- its weight divided by the sum of the weights of the Active members, so
-    -- changing one member's weight, or adding or removing a member, changes
-    -- every member's share.
+    -- ^ Share of payouts and app rewards: this weight over the sum of the
+    -- Active members' weights. Not used in votes.
   deriving (Eq, Show)
 
--- | What the decentralized operator keeps of a removed member. While
--- `enableReadmission` is off, admit rejects an application for the removed
--- member's identity, or with its participant node or namespace key. Its
--- acting parties do not block an application, because a party may act for
--- several members. While `enableReadmission` is on, admit accepts the
--- application and deletes the entry.
+-- | A removed member. While `enableReadmission` is off, an admission with its
+-- identity, participant node or namespace is rejected. Acting parties do not
+-- block an admission, because a party can act for several members.
 data FormerMember = FormerMember
   with
     actingParties : Set Party
@@ -111,16 +84,15 @@ data DecOperatorConfig = DecOperatorConfig
   with
     thresholds : ThresholdConfig
     voting : VotingConfig
-    -- ^ Voting is mandatory in DecOperator to add/remove members
-    -- and change settings
+    -- ^ Every DecOperatorAction needs a vote.
     onboarding : OnboardingConfig
     maxTextLength : Int
     -- ^ Upper bound for the free-text fields that members submit.
     packages : Map Text PackageVersions
     -- ^ Package name to the versions every member's participant node vets.
     meta : Metadata
-    -- ^ Settings that later versions of the library add. An app keeps its
-    -- own settings in its own templates.
+    -- ^ Settings added by later library versions. Apps keep their own
+    -- settings in their own templates.
   deriving (Eq, Show)
 
 data VotingConfig = VotingConfig
@@ -135,64 +107,40 @@ data VotingConfig = VotingConfig
 
 data OnboardingConfig = OnboardingConfig
   with
-    enableFreezing : Bool
-    -- ^ False: offline party replication only.
     freezeTimeout : RelTime
-    -- ^ The reconcilers remove a Freezing entry older than this.
-    onboardingTimeout : RelTime
-    -- ^ How long a member may stay Joining.
+    -- ^ The reconcilers end an onboarding attempt whose participant node has
+    -- been in the Freezing hosting state for longer than this.
+    retryDelay : RelTime
+    -- ^ Wait after a failed onboarding attempt before the next one.
     enableReadmission : Bool
-    -- ^ False: a former member's identity, participant node and namespace
-    -- key cannot be admitted again.
+    -- ^ See `FormerMember`.
   deriving (Eq, Show)
 
 
 ------------------  THRESHOLDS  ------------------
 
--- The operator has three thresholds: the vote threshold and the two
--- topology thresholds (the confirmation threshold in PartyToParticipant and
--- the namespace threshold in DecentralizedNamespaceDefinition). Members set a
--- fraction for each by vote, and the library turns each fraction into a
--- number of Active members; Admitted members are not counted. An app that
--- implements `ActionConfirmationRules` has a fourth, the action confirmation
--- threshold, in that interface's view.
-
--- | The fractions of the Active members from which the library computes the
--- thresholds, with votersForShare: the fraction times the number of Active
--- members, rounded up. Members
--- change them by vote; the thresholds themselves change whenever a member
--- becomes Active or is removed.
+-- | Fractions from which the thresholds are computed, each rounded up with
+-- votersForShare. The reconcilers recompute the two topology
+-- thresholds in each topology transaction that adds or removes a hosting
+-- participant or an owner.
 --
--- Background:
--- A decentralized party is only as protected as its lowest threshold:
--- enough confirming hosts can approve any transaction, and enough namespace
--- owners can change who hosts the party.
--- 
--- The library rejects a configuration, at bootstrap and in `DOA_SetConfig`,
--- unless all of the following hold:
+-- A decentralized party is as protected as its lowest threshold. The library
+-- therefore rejects a configuration, at bootstrap and in `DOA_SetConfig`,
+-- unless:
 --
--- * Every denominator is positive, and no fraction is above 1. Otherwise a
---   threshold could be above the number of Active members, and the
---   decentralized party could not confirm transactions or change its
---   topology.
--- * `vote` is above 1/2, so two sets of members that each reach the vote
---   threshold share at least one member.
--- * `confirmation` and `namespace` are at least `vote`, so fewer members
---   than a vote needs cannot act through topology.
---
--- The library's default is 2/3 for all three, the same quorum that Splice
--- uses.
+-- * every fraction is positive and at most 1;
+-- * `vote` is above 1/2, so two passing votes share a member;
+-- * `confirmation` and `namespace` are at least `vote`.
 data ThresholdConfig = ThresholdConfig
   with
     vote : Fraction
-    -- ^ The vote threshold: Active members whose consent an action needs.
+    -- ^ Of the Active members: the votes an action needs.
     confirmation : Fraction
-    -- ^ The confirmation threshold in PartyToParticipant: confirming hosts
-    -- that must approve each transaction of the decentralized party.
+    -- ^ Of the hosting participants with Confirmation permission: the
+    -- confirmation threshold in PartyToParticipant.
     namespace : Fraction
-    -- ^ The namespace threshold in DecentralizedNamespaceDefinition:
-    -- namespace owners that must sign each topology change of the
-    -- decentralized party.
+    -- ^ Of the owners: the threshold in DecentralizedNamespaceDefinition,
+    -- the owner signatures each topology transaction of the party needs.
   deriving (Eq, Show)
 
 
@@ -225,8 +173,8 @@ data NextPackageVersion = NextPackageVersion
   with
     version : Text
     validFrom : Time
-    -- ^ The version is current from this time. Readers compute the current
-    -- version with currentPackageVersionAt (Cap.DecOperator.Config).
+    -- ^ The version is current from this time: a reader of `packages` takes
+    -- `version` once the time has passed, and `current` before it.
   deriving (Eq, Show)
 
 
@@ -237,20 +185,24 @@ data NextPackageVersion = NextPackageVersion
 -- (Cap.DecOperator.Actions), which returns the new view of the rules contract.
 data DecOperatorAction
   = DOA_AddMember AddMember
-  | DOA_RemoveMember Identity
+  | DOA_RemoveMember Text
+  -- ^ The identity of the member to remove.
   | DOA_SetConfig DecOperatorConfig
   | DOA_SetPayoutWeight SetPayoutWeight
   | DOA_SetSynchronizerState SetSynchronizerState
   deriving (Eq, Show)
 
--- | Admits a member. The proposer fills it with the data the applicant gives
--- off the ledger. The applicant consents when it requests hosting with one of
--- these acting parties; until then the member stays Admitted. The member sets
--- its beneficiaries and its DecOperator service in its `MemberState` after
--- admission, without a vote.
+-- | Admits a member. The member sets its beneficiaries in its `MemberState`
+-- after admission, without a vote.
 data AddMember = AddMember
   with
-    applicant : Identity
+    requestCid : AnyContractId
+    -- ^ The applicant's `MembershipRequest`, with the same applicant, acting
+    -- parties and participant node. The admission checks and archives it.
+    -- AnyContractId keeps MembershipRequest out of this non-upgradable
+    -- package; the admission's fetch checks the type.
+    applicant : Text
+    -- ^ The applicant's identity.
     actingParties : Set Party
     participantNode : ParticipantNode
     payoutWeight : Decimal
@@ -258,7 +210,8 @@ data AddMember = AddMember
 
 data SetPayoutWeight = SetPayoutWeight
   with
-    member : Identity
+    member : Text
+    -- ^ The member's identity.
     payoutWeight : Decimal
   deriving (Eq, Show)
 
@@ -281,13 +234,8 @@ data SetSynchronizerState = SetSynchronizerState
 
 ------------------  VIEW  ------------------
 
--- | The reconcilers read the synchronizers, members, former members and
--- onboarding settings, and package vetting reads `config.packages`. Readers
--- compute the thresholds from `config.thresholds` and the number of Active
--- members with the library.
---
--- The DecOperator service refuses to reconcile a view whose
--- `config.thresholds` does not meet the conditions in `ThresholdConfig`.
+-- | The DecOperator service reconciles topology from this view. It refuses a
+-- view whose `config.thresholds` breaks the rules in `ThresholdConfig`.
 data DecOperatorRulesView = DecOperatorRulesView
   with
     decOperatorRulesId : AuthenticId
@@ -295,11 +243,11 @@ data DecOperatorRulesView = DecOperatorRulesView
     -- operators that share a decentralized party.
     synchronizers : Map Text SynchronizerState
     -- ^ Logical synchronizer ID to its state. The reconcilers keep the
-    -- topology of the decentralized party in line on every synchronizer
-    -- listed here. DecOperatorBootstrap sets one synchronizer to `SS_Active`.
-    members : Map Identity Member
-    -- ^ Admitted and Active members.
-    formerMembers : Map Identity FormerMember
+    -- party's topology on every synchronizer listed here.
+    members : Map Text Member
+    -- ^ Admitted and Active members, by identity.
+    formerMembers : Map Text FormerMember
+    -- ^ Removed members, by identity.
     config : DecOperatorConfig
     meta : Metadata
   deriving (Eq, Show)
@@ -321,22 +269,21 @@ interface DecOperatorRules requires Voting where
   viewtype DecOperatorRulesView
 
 
-  -- | Implementations MUST check that actor acts for identity and that
-  -- identity is an Admitted member, and MUST re-create the rules contract
-  -- with that member Active. activateMember (Cap.DecOperator.Actions) does
-  -- both on the view.
+  -- | Implementations MUST check that actor acts for an Active member and
+  -- that identity is an Admitted member, and MUST re-create the rules
+  -- contract with that member Active. activateMember (Cap.DecOperator.Actions)
+  -- does both on the view.
   decOperatorRules_activateMemberImpl : DecOperatorRules_ActivateMember -> Update DecOperatorRules_ActivateMemberResult
 
-  -- | Ends the onboarding of a member. Called by the new member's DecOperator
-  -- service once its participant node's hosting state is Active. 
-  -- Consuming: the member list changes.
+  -- | Ends a member's onboarding. Any Active member's DecOperator service
+  -- exercises it once the member's participant node has Confirmation
+  -- permission and its namespace is an owner (decision 0032).
   choice DecOperatorRules_ActivateMember : DecOperatorRules_ActivateMemberResult
     with
       actor : Party
-      -- ^ An acting party of the member.
-      identity : Identity
-      -- ^ The Admitted member to activate. A party can act for several
-      -- members, so the actor names the one it activates.
+      -- ^ An acting party of an Active member.
+      identity : Text
+      -- ^ The identity of the Admitted member to activate.
     controller actor
     do decOperatorRules_activateMemberImpl this arg
 

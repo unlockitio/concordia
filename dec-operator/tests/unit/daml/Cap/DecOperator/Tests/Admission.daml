@@ -1,0 +1,105 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | The membership request that a DOA_AddMember admission needs (decision
+-- 0035): validMembershipRequest, and executeDecOperatorAction with a
+-- mismatched, a withdrawn and a matching request.
+module Cap.DecOperator.Tests.Admission where
+
+import DA.Assert ((===))
+import qualified DA.Map as Map
+import qualified DA.Set as Set
+import Daml.Script hiding (AnyContractId)
+
+import Splice.Api.Token.MetadataV1 (AnyContractId)
+
+import Cap.DecOperator.Actions (executeDecOperatorAction)
+import Cap.DecOperator.DecOperatorRulesV1
+import Cap.DecOperator.MembershipRequest
+
+import Cap.DecOperator.Tests.Fixtures
+
+
+-- | Runs executeDecOperatorAction with the authority of the decentralized
+-- party, as an app's closing does.
+template ExecuteHarness
+  with
+    operator : Party
+  where
+    signatory operator
+
+    nonconsuming choice ExecuteHarness_Execute : (DecOperatorRulesView, [AnyContractId])
+      with
+        rules : DecOperatorRulesView
+        action : DecOperatorAction
+      controller operator
+      do executeDecOperatorAction rules action
+
+
+------------------  FIXTURES  ------------------
+
+-- | The membership request of the identity "fund", whose acting party is
+-- outsider.
+fundRequest : Parties -> MembershipRequest
+fundRequest ps = MembershipRequest with
+  decOperatorRulesId = decOperatorRulesIdOf ps.operator
+  requester = "fund"
+  actingParties = Set.singleton ps.outsider
+  participantNode = node "fund"
+
+-- | The AddMember that admits what the request states.
+addMemberFor : ContractId MembershipRequest -> MembershipRequest -> AddMember
+addMemberFor requestCid request = AddMember with
+  requestCid = coerceContractId requestCid
+  applicant = request.requester
+  actingParties = request.actingParties
+  participantNode = request.participantNode
+  payoutWeight = 1.0
+
+
+------------------  THE CHECK  ------------------
+
+validMembershipRequestChecksEveryField : Script ()
+validMembershipRequestChecksEveryField = do
+  ps <- allocate "unit-request-check"
+  let request = fundRequest ps
+      rulesId = decOperatorRulesIdOf ps.operator
+  requestCid <- submit ps.outsider $ createCmd request
+  let addMember = addMemberFor requestCid request
+  validMembershipRequest rulesId addMember request === []
+  validMembershipRequest (decOperatorRulesIdOf ps.alice) addMember request
+    === ["the membership request is for another operator"]
+  validMembershipRequest rulesId addMember (request with requester = "bank")
+    === ["the membership request is for " <> show "bank"]
+  validMembershipRequest rulesId addMember (request with actingParties = Set.singleton ps.alice)
+    === ["the membership request lists other acting parties"]
+  validMembershipRequest rulesId addMember (request with participantNode = node "other")
+    === ["the membership request names another participant node"]
+
+
+------------------  THE ADMISSION  ------------------
+
+-- A request for another node, and a withdrawn request, fail. A matching
+-- request admits the applicant and is archived.
+admissionNeedsAMatchingMembershipRequest : Script ()
+admissionNeedsAMatchingMembershipRequest = do
+  ps <- allocate "unit-admission"
+  let rules = rulesView ps False
+      request = fundRequest ps
+  harness <- submit ps.operator $ createCmd ExecuteHarness with operator = ps.operator
+
+  otherNodeCid <- submit ps.outsider $ createCmd request with participantNode = node "other"
+  submitMustFail ps.operator $ exerciseCmd harness ExecuteHarness_Execute with
+    rules; action = DOA_AddMember (addMemberFor otherNodeCid request)
+
+  withdrawnCid <- submit ps.outsider $ createCmd request
+  submit ps.outsider $ exerciseCmd withdrawnCid MembershipRequest_Withdraw with actor = ps.outsider
+  submitMustFail ps.operator $ exerciseCmd harness ExecuteHarness_Execute with
+    rules; action = DOA_AddMember (addMemberFor withdrawnCid request)
+
+  requestCid <- submit ps.outsider $ createCmd request
+  (admitted, created) <- submit ps.operator $ exerciseCmd harness ExecuteHarness_Execute with
+    rules; action = DOA_AddMember (addMemberFor requestCid request)
+  fmap (.status) (Map.lookup "fund" admitted.members) === Some Admitted
+  length created === 1
+  archived <- queryContractId ps.outsider requestCid
+  archived === None

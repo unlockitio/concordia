@@ -1,0 +1,102 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | The fees and NameRegistry, with the pause flag and the choices that the
+-- governance actions exercise on it. The decentralized party signs the
+-- registry, and the registrars are the Active members of NamingRules. A
+-- registrar choice reads the rules contract through DecOperatorRules, so this
+-- module does not import Rules.
+module Cap.Examples.NameRegistry.Registry where
+
+import Splice.Api.Token.MetadataV1 (AnyContractId, emptyMetadata)
+
+import Cap.Core.AuthenticId (validateSignedByIdAuthorities)
+import Cap.Core.AuthenticIdV1 (AuthenticId)
+import Cap.Core.Checks (Check, requireMet)
+import Cap.Core.Fetch (HasCheckedFetch (..), fetchCheckedAny)
+import Cap.Governance.ExecutionV1 (Target, TargetView (..))
+
+import Cap.DecOperator.DecOperatorRulesV1 (DecOperatorRules)
+import Cap.DecOperator.Rules (fetchRulesView, validateIsPartyOfAnyActiveMember)
+
+
+------------------  FEES  ------------------
+
+-- | The fees of a name sale.
+data Fees = Fees
+  with
+    minPrice : Decimal
+    -- ^ The lowest price of a name.
+    registrarShare : Decimal
+    -- ^ The share of each sale that the selling registrar receives, from 0
+    -- to 1.
+  deriving (Eq, Show)
+
+-- | Validates that the minimum price is not negative and that the registrar
+-- share is from 0 to 1.
+validFees : Check Fees
+validFees fees =
+  [ "the minimum price " <> show fees.minPrice <> " is negative"
+  | fees.minPrice < 0.0
+  ]
+    <> [ "the registrar share " <> show fees.registrarShare <> " is not from 0 to 1"
+       | fees.registrarShare < 0.0 || fees.registrarShare > 1.0
+       ]
+
+
+------------------  REGISTRY  ------------------
+
+template NameRegistry
+  with
+    registryId : AuthenticId
+    -- ^ authorities = {decentralized party}.
+    decOperatorRulesId : AuthenticId
+    -- ^ The rules contract whose Active members are the registrars.
+    fees : Fees
+    paused : Bool
+    -- ^ True: the registry is paused. Any registrar pauses it, and only a
+    -- GA_Unpause decision unpauses it.
+  where
+    signatory registryId.authorities
+
+    -- | Any registrar pauses the registry, without a vote.
+    choice NameRegistry_Pause : ContractId NameRegistry
+      with
+        actor : Party
+        -- ^ An acting party of an Active member.
+        rulesCid : ContractId DecOperatorRules
+      controller actor
+      do
+        rules <- fetchRulesView decOperatorRulesId rulesCid
+        requireMet
+          (validateIsPartyOfAnyActiveMember rules actor
+            <> ["the registry is already paused" | paused])
+        create this with paused = True
+
+    -- | Executes GA_UpdateFees, with the authority of the decentralized party.
+    choice NameRegistry_SetFees : ContractId NameRegistry
+      with
+        newFees : Fees
+      controller registryId.authorities
+      do
+        requireMet (validFees newFees)
+        create this with fees = newFees
+
+    -- | Executes GA_Unpause, with the authority of the decentralized party.
+    choice NameRegistry_Unpause : ContractId NameRegistry
+      controller registryId.authorities
+      do create this with paused = False
+
+    interface instance Target for NameRegistry where
+      view = TargetView with id = registryId; meta = emptyMetadata
+
+-- | The registry is named by its registryId.
+instance HasCheckedFetch NameRegistry AuthenticId where
+  contractGroupId registry = registry.registryId
+
+-- | Fetches the registry that the id names, from the contract id presented
+-- for it, and checks that the id's authorities sign it.
+fetchRegistry : AuthenticId -> AnyContractId -> Update (ContractId NameRegistry, NameRegistry)
+fetchRegistry registryId cid = do
+  (registryCid, registry) <- fetchCheckedAny registryId cid
+  requireMet (validateSignedByIdAuthorities registryId registry)
+  pure (registryCid, registry)

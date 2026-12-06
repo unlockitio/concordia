@@ -1,0 +1,239 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | One decision and the votes cast on it, readable without knowing the
+-- template. A decision has one vote record, or several shards: records of the
+-- same decision, each holding the votes of a set of voters fixed when the
+-- decision is requested. The records of one decision share its DecisionInfo
+-- and the actions they store. Votes are cast through the resolver
+-- (Voting_CastVote, or a choice of the app's own), not through the record.
+-- A resolver reads records through the IsVoteRecord instance in
+-- cap-governance-utils.
+module Cap.Governance.VoteV1 where
+
+import DA.Foldable (Foldable (..))
+import DA.Map (Map)
+import DA.Traversable (Traversable (..))
+
+import Splice.Api.Token.MetadataV1
+
+import Cap.Core.AuthenticIdV1 (AuthenticId)
+import Cap.Governance.ExecutionV1 (ActionId, Executable, ExecutionTiming, Snapshot)
+
+
+------------------  DECISION  ------------------
+
+-- | Which decision a vote record belongs to: it names the resolver that
+-- closes the decision and the mechanism that evaluates its votes.
+data DecisionInfo = DecisionInfo
+  with
+    resolverId : AuthenticId
+    -- ^ The resolver that closes the decision.
+    mechanism : Text
+    -- ^ The vote mechanism, by its name.
+    id : Text
+    -- ^ With trackingCid None, the resolver keeps it unique among its
+    -- decisions. With trackingCid Some, it MAY be empty.
+    trackingCid : Optional AnyContractId
+    -- ^ Use as decision identifier or resolver identifier
+  deriving (Eq, Show)
+
+
+------------------  VOTE  ------------------
+
+-- | One voter's vote on a decision.
+data Vote a
+  = Absent       -- a voter with no vote
+  | Abstained    -- voted, but for no option
+  | Voted a
+  deriving (Eq, Show)
+
+-- | Maps the payload of a Voted vote, leaving Abstained and Absent as they
+-- are: fmap toAnyValue turns a Vote Text into a Vote AnyValue.
+instance Functor Vote where
+  fmap f (Voted v) = Voted (f v)
+  fmap _ Abstained = Abstained
+  fmap _ Absent = Absent
+
+instance Foldable Vote where
+  foldr f z (Voted v) = f v z
+  foldr _ z _ = z
+
+-- | Decodes the payload of a Voted vote, leaving Abstained and Absent as they
+-- are: Traversable.mapA fromAnyValue turns a Vote AnyValue into an
+-- Optional (Vote Text), None when the payload does not decode.
+instance Traversable Vote where
+  mapA f (Voted v) = Voted <$> f v
+  mapA _ Abstained = pure Abstained
+  mapA _ Absent = pure Absent
+
+
+-- | A link to the full text, and a short body.
+data Reason = Reason
+  with
+    url : Text
+    body : Text
+  deriving (Eq, Show)
+
+-- | One voter's vote as a vote record stores it.
+data CastVote = CastVote
+  with
+    actingParty : Party
+    -- ^ The acting party of the voter that cast the vote.
+    vote : Vote AnyValue
+    -- ^ Abstained or Voted. A record MUST NOT store Absent: a voter without
+    -- an entry has not voted.
+    reason : Optional Reason
+    castAt : Time
+  deriving (Eq, Show)
+
+
+------------------  SCHEDULE  ------------------
+
+-- | The times of a decision.
+data DecisionSchedule = DecisionSchedule
+  with
+    voteBefore : Optional Time
+    -- ^ Casts MUST be rejected from this time. None: casts are accepted until
+    -- the decision closes.
+    quorumBefore : Optional Time
+    -- ^ The decision expires unless enough voters have voted by this time.
+    -- None: voteBefore is that deadline.
+    effectiveAt : Optional Time
+    -- ^ The earliest time an accepted action takes effect. A mechanism MUST
+    -- NOT accept before it, and MAY reject, find no outcome or expire
+    -- earlier. None: as soon as the state is final.
+  deriving (Eq, Show)
+
+-- | The time by which enough voters must have voted: quorumBefore, or
+-- voteBefore when quorumBefore is None. None: no deadline. It defines what
+-- quorumBefore = None means.
+quorumDeadline : DecisionSchedule -> Optional Time
+quorumDeadline schedule = optional schedule.voteBefore Some schedule.quorumBefore
+
+
+------------------  VOTE RECORD  ------------------
+
+data VoteRecordView = VoteRecordView
+  with
+    decision : DecisionInfo
+    -- ^ The resolver, the mechanism and the id of the decision. A record that
+    -- a later transaction re-creates MUST keep it, trackingCid included.
+    requester : Text
+    -- ^ The identity that requested the decision (Cap.Core.Identity).
+    reason : Reason
+    actionIds : [ActionId]
+    -- ^ The id of each action the record stores, in the order a client shows
+    -- them, without duplicates. The view MUST return the ids the app's code
+    -- stored when it created the record (withActionIds, fetchActionIds),
+    -- never text the requester supplied, and never ids it computes again.
+    schedule : DecisionSchedule
+    timing : ExecutionTiming
+    -- ^ Which transaction executes the accepted action: the closing, or a
+    -- later one through an Executable. The app's code sets it when it
+    -- creates the record, so voters see it. A closing choice MUST take the 
+    -- execution timing and the execution terms stored here, and a re-created
+    -- record MUST keep it.
+    votes : Map Text CastVote
+    -- ^ The vote of each voter, by identity. A voter without an entry has not
+    -- voted.
+    targets : Map AuthenticId Snapshot
+    -- ^ The contracts the actions change, with their state or contract id
+    -- when the record was created.
+    consumers : [Party]
+    -- ^ The parties that archive the record through VoteRecord_Consume when
+    -- the decision closes. Empty for a standing record, which a resolver MAY
+    -- read in many closings.
+    meta : Metadata
+  deriving (Eq, Show)
+
+
+------------------  RESULT  ------------------
+
+-- | How a decision ended.
+data DecisionOutcome o
+  = DO_Accepted o
+  -- ^ The voters accepted an outcome.
+  | DO_Undecided
+  -- ^ Enough voters took part, but the votes reached no outcome.
+  | DO_Rejected
+  -- ^ The voters rejected the action.
+  | DO_Expired
+  -- ^ Too few voters took part before the quorum deadline.
+  deriving (Eq, Show)
+
+instance Functor DecisionOutcome where
+  fmap f (DO_Accepted o) = DO_Accepted (f o)
+  fmap _ DO_Rejected = DO_Rejected
+  fmap _ DO_Undecided = DO_Undecided
+  fmap _ DO_Expired = DO_Expired
+
+instance Foldable DecisionOutcome where
+  foldr f z (DO_Accepted o) = f o z
+  foldr _ z _ = z
+
+-- | Runs an update on the accepted outcome only, and leaves the other
+-- outcomes as they are.
+instance Traversable DecisionOutcome where
+  mapA f (DO_Accepted o) = DO_Accepted <$> f o
+  mapA _ DO_Rejected = pure DO_Rejected
+  mapA _ DO_Undecided = pure DO_Undecided
+  mapA _ DO_Expired = pure DO_Expired
+
+-- | What the voters accepted: the stored action that the outcome selected,
+-- and its input. It does not depend on the timing.
+data AcceptedAction = AcceptedAction
+  with
+    actionId : ActionId
+    -- ^ The record's single action, or the action whose id the voters
+    -- accepted.
+    actionInput : Optional AnyValue
+    -- ^ The input the voters decided, passed to the execution. None for a
+    -- yes/no vote and for a vote among several actions.
+  deriving (Eq, Show)
+
+-- | What the closing did with the accepted action, by the timing that the
+-- vote record stores.
+data ClosingOutput
+  = CO_Executed
+      with
+        created : [AnyContractId]
+        -- ^ ET_Atomic: the contracts that executing the action created, as
+        -- ExternalAction_Execute returns them for an external action, or as
+        -- the app's code reports them for a native action. Empty when the
+        -- action created none.
+  | CO_Scheduled
+      with
+        executableCid : ContractId Executable
+        -- ^ ET_Scheduled: the Executable that executes the action later.
+  deriving (Eq, Show)
+
+-- | What closing a decision returns. The vote records are archived at
+-- closing, so the result is the lasting record of how the decision ended.
+data DecisionResult = DecisionResult
+  with
+    decision : DecisionInfo
+    -- ^ The decision that closed.
+    closedAt : Time
+    outcome : DecisionOutcome AcceptedAction
+    output : Optional ClosingOutput
+    -- ^ Some for DO_Accepted, None for the other outcomes.
+    uncounted : Map Text [Text]
+    -- ^ Each voter whose vote the mechanism did not count, by identity, with
+    -- the reasons: no vote, a vote that does not decode or fails the
+    -- mechanism's checks, a voter on more than one record, or an identity with
+    -- no weight.
+  deriving (Eq, Show)
+
+
+interface VoteRecord where
+  viewtype VoteRecordView
+
+  choice VoteRecord_Consume : ()
+    controller (view this).consumers
+    do pure ()
+
+
+-- | HasCheckedFetch requires Show, and an interface has no derived instance.
+-- fetchVoteRecords and fetchGroup print the record when a check fails.
+instance Show VoteRecord where
+  show record = "VoteRecord " <> show (view record)

@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# A utility package: no template, interface, exception or serializable data
+# type, so no interface package may depend on it (decision 0015).
+
+sdk-version: 3.5.11
+name: cap-core-utils
+version: 0.1.0
+source: daml
+dependencies:
+- daml-prim
+- daml-stdlib
+data-dependencies:
+- ../../lib/splice-api-token-metadata-v1-1.0.0.dar
+- ../authentic-id/types/.daml/dist/cap-core-authentic-id-v1-0.1.0.dar
+build-options:
+  - --target=2.3

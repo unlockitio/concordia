@@ -17,15 +17,15 @@ import Splice.Api.Token.HoldingV2 (InstrumentId (..))
 import qualified Splice.Api.Token.AllocationV2 as Alloc
 import Splice.TokenStandard.Utils (basicAccount)
 
-import Cap.Core.AuthenticKeyV1 (AuthenticKey (..))
-import Cap.Core.ResolutionV1 (ResolutionInfo (..))
+import Cap.Core.AuthenticIdV1 (AuthenticId (..))
+import Cap.Auctions.Types (AuctionInfo (..))
 import Cap.Auctions.Types
   ( AllocationTerms (..), AuctionSchedule (..), AuctionTerms (..), Direction (..), Funding (..)
-  , HasSingleLotQuotes (..), LotTerms (..), Quote (..)
+  , LotTerms (..), Quote (..)
   )
 import Cap.Auctions.Bid (Bid, BidView (..))
 import Cap.Auctions.Funding (settlementOf)
-import Cap.Auctions.SingleLot (SingleLotAuctionTerms (..))
+import Cap.Auctions.SingleLot (HasSingleLotQuotes (..), SingleLotAuctionTerms (..))
 
 
 -- templates used as data only!
@@ -33,7 +33,7 @@ import Cap.Auctions.SingleLot (SingleLotAuctionTerms (..))
 template TestBid
   with
     signatories : [Party]
-    resolutionInfo : ResolutionInfo
+    auctionInfo : AuctionInfo
     terms : AuctionTerms
     schedule : AuctionSchedule
     fundings : Map Party Funding
@@ -43,11 +43,11 @@ template TestBid
 
     interface instance Bid for TestBid where
       view = BidView with
-        resolutionInfo
+        auctionInfo
         terms
         schedule
         fundings
-        availableActions = Map.empty
+        rights = Map.empty
         meta = emptyMetadata
       bid_fundImpl _ _ = abort "not used in unit tests"
       bid_withdrawImpl _ _ = abort "not used in unit tests"
@@ -88,19 +88,20 @@ agentParty = fromSome (partyFromText "agent")
 paymentAdminParty : Party
 paymentAdminParty = fromSome (partyFromText "payment-admin")
 
-resolution : ResolutionInfo
-resolution = ResolutionInfo with
-  resolver = AuthenticKey with authorities = Set.singleton authorityParty; id = "resolver"
+auction : AuctionInfo
+auction = AuctionInfo with
+  resolverId = AuthenticId with authorities = Set.singleton authorityParty; name = "resolver"
   resolverCid = None
   mechanism = "cap-auctions/single-lot/pay-as-bid"
   id = "auction"
+  executors = None
 
 auctionTerms : AuctionTerms
 auctionTerms = AuctionTerms with
   direction = Forward
   lots = Map.fromList [((InstrumentId with admin = lotAdminParty; id = "LOT"), LotTerms with supply = 10.0; amountStep = 1.0; reservePrice = 5.0)]
   payment = InstrumentId with admin = paymentAdminParty; id = "USD"
-  allocationTerms = AllocationTerms with settlementWindow = days 2; committed = True; executors = None
+  allocationTerms = AllocationTerms with settlementWindow = days 2; committed = True
 
 singleLotTerms : SingleLotAuctionTerms
 singleLotTerms = SingleLotAuctionTerms with
@@ -123,7 +124,7 @@ auctionDeadline = addRelTime auctionSchedule.biddingClosesAt auctionTerms.alloca
 unfundedBid : TestBid
 unfundedBid = TestBid with
   signatories = [aliceParty]
-  resolutionInfo = resolution
+  auctionInfo = auction
   terms = auctionTerms
   schedule = auctionSchedule
   fundings = Map.empty
@@ -133,7 +134,7 @@ unfundedBid = TestBid with
 validAllocationView : Party -> Party -> [(Text, Decimal)] -> Alloc.AllocationView
 validAllocationView owner admin reserved = Alloc.AllocationView with
   originalAllocationCid = None
-  settlement = settlementOf resolution None
+  settlement = settlementOf auction
   allocation = Alloc.AllocationSpecification with
     admin
     authorizer = basicAccount owner

@@ -1,0 +1,298 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | Parties, the bootstrap, and the script steps that request, cast and close.
+-- A registrar submits as its acting party and reads as the decentralized
+-- party, which its participant node hosts. Each step has a variant that
+-- builds the commands, so that a test can submit them with submitMustFail.
+module Cap.Examples.NameRegistry.Demo.Setup where
+
+import DA.Assert ((===))
+import DA.Map (Map)
+import qualified DA.Map as Map
+import DA.Optional (fromSomeNote)
+import qualified DA.Set as Set
+import DA.Time (days)
+import Daml.Script
+
+import Splice.Api.Token.MetadataV1 (ExtraArgs (..), emptyChoiceContext, emptyMetadata)
+
+import Cap.Core.AuthenticIdV1 (AuthenticId (..))
+import Cap.Core.FractionV1 (Fraction (..))
+import Cap.Governance.Utils (boolVoteCodec)
+import Cap.Governance.VoteV1 (DecisionInfo, DecisionOutcome (..), DecisionResult (..), Reason (..), Vote (..), VoteRecord)
+import Cap.Governance.VotingV1 (Voting, Voting_CastVote (..), Voting_CastVoteResult (..), Voting_Close (..), Voting_CloseResult (..))
+
+import Cap.DecOperator.DecOperatorBootstrap (DecOperatorBootstrap (..), DecOperatorBootstrap_Sign (..))
+import Cap.DecOperator.DecOperatorRulesV1
+
+import Cap.Examples.NameRegistry.Actions (GovernanceAction)
+import Cap.Examples.NameRegistry.Bootstrap (NamingBootstrap (..), NamingBootstrap_Complete (..))
+import Cap.Examples.NameRegistry.Registry (Fees (..), NameRegistry (..), NameRegistry_Pause (..))
+import Cap.Examples.NameRegistry.Rules (NamingRules, NamingRules_RequestDecision (..))
+import Cap.Examples.NameRegistry.VoteRecord (NamingVoteRecord)
+
+
+------------------  PARTIES  ------------------
+
+data Env = Env
+  with
+    dro : Party
+    -- ^ The decentralized party.
+    rA : Party
+    -- ^ The acting party of the founding registrar "a".
+    rB : Party
+    -- ^ The acting party of the founding registrar "b".
+    rC : Party
+    -- ^ The acting party of the founding registrar "c".
+    rD : Party
+    -- ^ The acting party of "d", which applies to join.
+    outsider : Party
+    -- ^ A party that acts for no member.
+    rulesId : AuthenticId
+    -- ^ The id of NamingRules: authorities = {dro}.
+
+setup : Script Env
+setup = do
+  dro <- allocateParty "dro"
+  rA <- allocateParty "registrar-a"
+  rB <- allocateParty "registrar-b"
+  rC <- allocateParty "registrar-c"
+  rD <- allocateParty "applicant-d"
+  outsider <- allocateParty "outsider"
+  let rulesId = AuthenticId with authorities = Set.singleton dro; name = "canton-naming"
+  pure Env with ..
+
+-- | setup, then bootstrap.
+setupAndBootstrap : Script Env
+setupAndBootstrap = do
+  env <- setup
+  bootstrap env
+  pure env
+
+-- | Submits as the acting party and reads as the decentralized party.
+asMember : Env -> Party -> SubmitOptions
+asMember env party = actAs party <> readAs env.dro
+
+
+------------------  CONFIGURATION  ------------------
+
+-- | The participant node and namespace key of a member.
+nodeOf : Text -> ParticipantNode
+nodeOf identity = ParticipantNode with
+  participantId = identity <> "::participant"
+  namespace = identity <> "::namespace"
+
+-- | A configuration with every threshold at the share.
+configWith : Fraction -> DecOperatorConfig
+configWith share = DecOperatorConfig with
+  thresholds = ThresholdConfig with vote = share; confirmation = share; namespace = share
+  voting = VotingConfig with voteTimeout = days 7; castCooldown = days 1; maxActions = 1
+  onboarding = OnboardingConfig with
+    freezeTimeout = days 1
+    retryDelay = days 3
+    enableReadmission = False
+  maxTextLength = 280
+  packages = Map.empty
+  meta = emptyMetadata
+
+initialFees : Fees
+initialFees = Fees with minPrice = 10.0; registrarShare = 0.2
+
+newFees : Fees
+newFees = Fees with minPrice = 20.0; registrarShare = 0.25
+
+testReason : Reason
+testReason = Reason with url = "https://example.com/proposal"; body = "A test decision"
+
+noExtraArgs : ExtraArgs
+noExtraArgs = ExtraArgs with context = emptyChoiceContext; meta = emptyMetadata
+
+yes, no : Vote Bool
+yes = Voted True
+no = Voted False
+
+
+------------------  BOOTSTRAP  ------------------
+
+-- | The founding registrars a, b and c, all Active.
+founders : Env -> Time -> Map Text Member
+founders env now = Map.fromList
+  [ (identity, Member with
+      actingParties = Set.singleton party
+      participantNode = nodeOf identity
+      status = Active
+      admittedAt = now
+      payoutWeight = 1.0)
+  | (identity, party) <- [("a", env.rA), ("b", env.rB), ("c", env.rC)]
+  ]
+
+-- | a creates DecOperatorBootstrap, b and c sign it, and the decentralized
+-- party completes it through NamingBootstrap, which creates NamingRules and
+-- NameRegistry.
+bootstrap : Env -> Script ()
+bootstrap env = do
+  now <- getTime
+  bootstrapCid <- submit env.rA $ createCmd DecOperatorBootstrap with
+    decOperatorRulesId = env.rulesId
+    synchronizerId = "sync-1"
+    members = founders env now
+    config = configWith (Fraction 2 3)
+    signers = Map.fromList [("a", env.rA)]
+  bootstrapCid <- submit env.rB $ exerciseCmd bootstrapCid DecOperatorBootstrap_Sign with member = "b"; signer = env.rB
+  bootstrapCid <- submit env.rC $ exerciseCmd bootstrapCid DecOperatorBootstrap_Sign with member = "c"; signer = env.rC
+  _ <- submit env.dro $ createAndExerciseCmd (NamingBootstrap with dro = env.dro) NamingBootstrap_Complete with
+    bootstrapCid
+    fees = initialFees
+  pure ()
+
+
+------------------  READING THE LEDGER  ------------------
+
+-- | The one active NamingRules contract.
+rulesCidOf : Env -> Script (ContractId NamingRules)
+rulesCidOf env = do
+  rules <- query @NamingRules env.dro
+  case rules of
+    [(cid, _)] -> pure cid
+    _ -> abort ("expected one NamingRules contract, found " <> show (length rules))
+
+rulesViewOf : Env -> Script DecOperatorRulesView
+rulesViewOf env = do
+  rulesCid <- rulesCidOf env
+  rules <- queryInterfaceContractId env.dro (toInterfaceContractId @DecOperatorRules rulesCid)
+  pure (fromSomeNote "the rules contract is not active" rules)
+
+-- | The status of a member, or None for a party that is not a member.
+statusOf : Env -> Text -> Script (Optional MemberStatus)
+statusOf env identity = do
+  rules <- rulesViewOf env
+  pure ((.status) <$> Map.lookup identity rules.members)
+
+-- | The one active NameRegistry contract.
+registryOf : Env -> Script (ContractId NameRegistry, NameRegistry)
+registryOf env = do
+  registries <- query @NameRegistry env.dro
+  case registries of
+    [registry] -> pure registry
+    _ -> abort ("expected one NameRegistry contract, found " <> show (length registries))
+
+-- | The decision that an active vote record belongs to.
+decisionOf : Env -> ContractId NamingVoteRecord -> Script DecisionInfo
+decisionOf env recordCid = do
+  record <- queryInterfaceContractId env.dro (toInterfaceContractId @VoteRecord recordCid)
+  let recordView = fromSomeNote "the vote record is not active" record
+  pure recordView.decision
+
+-- | Fails unless the decision accepted its action. A native action without
+-- input has no action input.
+expectAccepted : DecisionResult -> Script ()
+expectAccepted result = case result.outcome of
+  DO_Accepted accepted -> accepted.actionInput === None
+  other -> abort ("expected DO_Accepted, got " <> show other)
+
+
+------------------  REQUEST  ------------------
+
+requestCommand : Env -> Party -> Text -> GovernanceAction -> Reason -> Script (Commands (ContractId NamingVoteRecord))
+requestCommand env actor requester action reason = do
+  rulesCid <- rulesCidOf env
+  pure $ exerciseCmd rulesCid NamingRules_RequestDecision with actor; requester; action; reason
+
+-- | The actor requests a decision on the action for the requester.
+request : Env -> Party -> Text -> GovernanceAction -> Script (ContractId NamingVoteRecord)
+request env actor requester action = do
+  commands <- requestCommand env actor requester action testReason
+  submit (asMember env actor) commands
+
+requestMustFail : Env -> Party -> Text -> GovernanceAction -> Script ()
+requestMustFail env actor requester action = do
+  commands <- requestCommand env actor requester action testReason
+  submitMustFail (asMember env actor) commands
+
+
+------------------  CAST  ------------------
+
+castCommand : Env -> Party -> Text -> ContractId NamingVoteRecord -> Vote Bool -> Script (Commands Voting_CastVoteResult)
+castCommand env actor identity recordCid vote = do
+  rulesCid <- rulesCidOf env
+  pure $ exerciseCmd (toInterfaceContractId @Voting rulesCid) Voting_CastVote with
+    actor
+    identity
+    voteRecordCid = toInterfaceContractId recordCid
+    vote = boolVoteCodec.encode vote
+    reason = None
+    extraArgs = noExtraArgs
+
+-- | The actor casts the vote for the identity, and gets the re-created
+-- vote record.
+cast : Env -> Party -> Text -> ContractId NamingVoteRecord -> Vote Bool -> Script (ContractId NamingVoteRecord)
+cast env actor identity recordCid vote = do
+  commands <- castCommand env actor identity recordCid vote
+  result <- submit (asMember env actor) commands
+  pure (fromInterfaceContractId result.voteRecordCid)
+
+castMustFail : Env -> Party -> Text -> ContractId NamingVoteRecord -> Vote Bool -> Script ()
+castMustFail env actor identity recordCid vote = do
+  commands <- castCommand env actor identity recordCid vote
+  submitMustFail (asMember env actor) commands
+
+
+------------------  CLOSE  ------------------
+
+-- | Closes the decision with the record, presenting NameRegistry as the
+-- target.
+closeCommandWith : Env -> Party -> DecisionInfo -> ContractId NamingVoteRecord -> Script (Commands Voting_CloseResult)
+closeCommandWith env actor decision recordCid = do
+  rulesCid <- rulesCidOf env
+  (registryCid, registry) <- registryOf env
+  pure $ exerciseCmd (toInterfaceContractId @Voting rulesCid) Voting_Close with
+    actors = [actor]
+    decision
+    voteRecordCids = [toInterfaceContractId recordCid]
+    targetCids = Map.fromList [(registry.registryId, coerceContractId registryCid)]
+    extraArgs = noExtraArgs
+
+-- | The actor closes the decision of the vote record.
+close : Env -> Party -> ContractId NamingVoteRecord -> Script DecisionResult
+close env actor recordCid = do
+  decision <- decisionOf env recordCid
+  commands <- closeCommandWith env actor decision recordCid
+  (.result) <$> submit (asMember env actor) commands
+
+closeMustFail : Env -> Party -> ContractId NamingVoteRecord -> Script ()
+closeMustFail env actor recordCid = do
+  decision <- decisionOf env recordCid
+  commands <- closeCommandWith env actor decision recordCid
+  submitMustFail (asMember env actor) commands
+
+-- | A decision that a requests, a and b accept, and a closes. With three
+-- Active members at two thirds, two votes accept it.
+decide : Env -> GovernanceAction -> Script DecisionResult
+decide env action = do
+  recordCid <- request env env.rA "a" action
+  recordCid <- cast env env.rA "a" recordCid yes
+  recordCid <- cast env env.rB "b" recordCid yes
+  close env env.rA recordCid
+
+
+------------------  REGISTRY  ------------------
+
+pauseCommand : Env -> Party -> Script (Commands (ContractId NameRegistry))
+pauseCommand env actor = do
+  rulesCid <- rulesCidOf env
+  (registryCid, _) <- registryOf env
+  pure $ exerciseCmd registryCid NameRegistry_Pause with
+    actor
+    rulesCid = toInterfaceContractId rulesCid
+
+-- | The actor pauses the registry.
+pause : Env -> Party -> Script ()
+pause env actor = do
+  commands <- pauseCommand env actor
+  _ <- submit (asMember env actor) commands
+  pure ()
+
+pauseMustFail : Env -> Party -> Script ()
+pauseMustFail env actor = do
+  commands <- pauseCommand env actor
+  submitMustFail (asMember env actor) commands

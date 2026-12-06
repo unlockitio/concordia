@@ -1,10 +1,12 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- | Cap.Auctions.SingleLot holds the helpers for auctions with exactly one
--- lot whose bids have an instance of HasSingleLotQuotes.
+-- lot whose bids have an instance of HasSingleLotQuotes, and the instances
+-- of the SingleLotQuotesBid interface.
 
 module Cap.Auctions.SingleLot
-  ( SingleLotAuctionTerms (..)
+  ( HasSingleLotQuotes (..)
+  , SingleLotAuctionTerms (..)
   , expectSingleLot
   , validSingleLotQuotes
   , validQuoteReserve
@@ -36,21 +38,38 @@ import Splice.Api.Token.MetadataV1 (emptyMetadata)
 import Splice.Api.Token.HoldingV2 (InstrumentId)
 import qualified Splice.Api.Token.AllocationV2 as Alloc
 
-import Cap.Core.ResolutionV1 (ResolutionInfo)
 import Cap.Core.Checks (ContractFilter, Contracts, Unmet, applyFilters, ignoreFailing)
+import Cap.Core.Fetch (HasCheckedFetch (..))
 import Cap.Core.Optional (singleOptional)
 import Cap.Auctions.Bid (Bid)
+import Cap.Auctions.SingleLotQuotesBid (SingleLotQuotesBid)
 import Cap.Auctions.Types
-  ( AuctionSchedule, AuctionTerms (..), Direction (..), Funding (..), HasSingleLotQuotes (..)
-  , LotTerms (..), Quote (..)
+  ( AuctionInfo (..), AuctionSchedule, AuctionTerms (..), Direction (..), Funding (..), LotTerms (..)
+  , Quote (..), SettleBatchContext
   )
 import Cap.Auctions.Clearing (Award (..), awardAmountPerQuote)
 import Cap.Auctions.Funding
   ( AllocationsCheck, buildBatchesByAccount, ignoreFailingAllocations
-  , validBidSignatory, validBidResolution, distinctAccountsAmongBids, validEmptyTransferLegs
+  , validBidSignatory, validBidAuction, distinctAccountsAmongBids, validEmptyTransferLegs
   , validBidAccounts, validFundingTerms
-  , SettleBatchContext, lastIterationFinalizer, settleBatches, unsettledAllocations
+  , lastIterationFinalizer, settleBatches, unsettledAllocations
   )
+
+
+-- Single-lot quotes
+--------------------
+
+-- | The quotes of a bid for an auction with one lot.
+class HasSingleLotQuotes t where
+  singleLotQuotes : t -> [Quote]
+
+instance HasSingleLotQuotes SingleLotQuotesBid where
+  singleLotQuotes bid = (view bid).quotes
+
+-- | A bid belongs to the auction its Bid view names, so that fetchBids aborts
+-- on a bid of another auction.
+instance HasCheckedFetch SingleLotQuotesBid AuctionInfo where
+  contractGroupId bid = (view (toInterface @Bid bid)).auctionInfo
 
 
 -- Single lot
@@ -137,18 +156,18 @@ validQuoteReserve terms bid fundings =
 -------------
 
 -- | Requires the bid to pass every check that does not depend on other bids:
--- it is for this resolution, the owner of every funding account signed it, its
+-- it is for this auction, the owner of every funding account signed it, its
 -- quotes are valid, and its allocations meet the funding terms, have empty
 -- transfer legs and reserve what the quotes can need. At submission, call
 -- requireMet on it with the bid about to be created and its fundings fetched
 -- with fetchFundingAllocations, whenever the bid is created, funded or quoted.
 validSingleLotBid
   : (HasSignatory t, HasToInterface t Bid, HasSingleLotQuotes t)
-  => ResolutionInfo -> Alloc.SettlementInfo -> AuctionTerms -> AuctionSchedule -> SingleLotAuctionTerms
+  => AuctionInfo -> Alloc.SettlementInfo -> AuctionTerms -> AuctionSchedule -> SingleLotAuctionTerms
   -> t -> Map Party (Funding, Alloc.AllocationView) -> Unmet
-validSingleLotBid resolutionInfo settlement terms schedule singleLotTerms bid fetchedFundings =
+validSingleLotBid auctionInfo settlement terms schedule singleLotTerms bid fetchedFundings =
   concat
-    [ validBidResolution resolutionInfo bid
+    [ validBidAuction auctionInfo bid
     , validBidSignatory bid
     , validSingleLotQuotes singleLotTerms bid
     , validFundingTerms settlement terms schedule bid fetchedFundings
@@ -157,14 +176,14 @@ validSingleLotBid resolutionInfo settlement terms schedule singleLotTerms bid fe
     ]
 
 -- | Ignores every bid that fails a check: the checks of validSingleLotBid
--- other than the resolution, which fetchGroup checks, and the checks that the
+-- other than the auction, which fetchBids checks, and the checks that the
 -- bid uses none of the principal's accounts and shares no account with
 -- another bid. Use it for bids whose template may not have run the checks at
 -- submission. The checks on the bid alone run first, then the checks on its
 -- allocations, fetched only for the bids still kept, then the checks among the
 -- bids still kept. The resolver must pass only bids whose allocations it can
 -- fetch: an allocation that was withdrawn, expired or is not visible to the
--- resolver aborts the resolution instead of ignoring the bid.
+-- resolver aborts the closing instead of ignoring the bid.
 ignoreInvalidSingleLotBids
   : (HasSignatory t, HasToInterface t Bid, HasSingleLotQuotes t)
   => Alloc.SettlementInfo -> AuctionTerms -> AuctionSchedule -> SingleLotAuctionTerms -> Map Party Funding
@@ -190,7 +209,7 @@ ignoreInvalidSingleLotBids settlement terms schedule singleLotTerms principalFun
 -- Turns the bids of the lot into transfer legs. The awarded amounts are
 -- the same for every rule; the rules differ in what each winner pays.
 
--- | A pricing rule with the name a ResolutionInfo uses to select it as its mechanism.
+-- | A pricing rule with the name an AuctionInfo uses to select it as its mechanism.
 data PricingMechanism = PricingMechanism
   with
     name : Text
@@ -215,12 +234,12 @@ vickreyMechanism = PricingMechanism with
 nativePricingMechanisms : [PricingMechanism]
 nativePricingMechanisms = [payAsBidMechanism, uniformPriceMechanism, vickreyMechanism]
 
--- | To get the mechanism that a ResolutionInfo names, among the ones a
+-- | To get the mechanism that an AuctionInfo names, among the ones a
 -- resolver supports, so that the rule that runs is the one the principal and the
 -- bidders agreed to.
-pricingMechanismOf : [PricingMechanism] -> ResolutionInfo -> Optional PricingMechanism
-pricingMechanismOf supportedMechanisms resolutionInfo =
-  find (\mechanism -> mechanism.name == resolutionInfo.mechanism) supportedMechanisms
+pricingMechanismOf : [PricingMechanism] -> AuctionInfo -> Optional PricingMechanism
+pricingMechanismOf supportedMechanisms auctionInfo =
+  find (\mechanism -> mechanism.name == auctionInfo.mechanism) supportedMechanisms
 
 -- | A pricing rule returns what each awarded bid pays, or is paid in a reverse
 -- auction. The bidId identifies each bid and breaks ties: when the remaining
@@ -356,14 +375,14 @@ data ClearAndSettleResult = ClearAndSettleResult
 
 clearAndSettleSingleLotFromEmptyLegsAllocations
   : (HasToInterface t Bid, HasSingleLotQuotes t)
-  => [PricingMechanism] -> ResolutionInfo -> Alloc.SettlementInfo -> SingleLotAuctionTerms -> Map Party Funding
+  => [PricingMechanism] -> AuctionInfo -> Alloc.SettlementInfo -> SingleLotAuctionTerms -> Map Party Funding
   -> Contracts t
   -> Map Party SettleBatchContext
   -> Update ClearAndSettleResult
-clearAndSettleSingleLotFromEmptyLegsAllocations supportedMechanisms resolutionInfo settlement singleLotTerms principalFundings bids settleBatchContexts = do
-  -- finds the mechanism the resolution info names among the supported ones, and aborts if there is none.
-  let mechanism = fromSomeNote ("the mechanism " <> resolutionInfo.mechanism <> " is not supported")
-        (pricingMechanismOf supportedMechanisms resolutionInfo)
+clearAndSettleSingleLotFromEmptyLegsAllocations supportedMechanisms auctionInfo settlement singleLotTerms principalFundings bids settleBatchContexts = do
+  -- finds the mechanism the auction info names among the supported ones, and aborts if there is none.
+  let mechanism = fromSomeNote ("the mechanism " <> auctionInfo.mechanism <> " is not supported")
+        (pricingMechanismOf supportedMechanisms auctionInfo)
   -- clears the bids and builds legs  
   allTransferLegs <- clearSingleLot mechanism.pricingRule singleLotTerms principalFundings bids
   -- groups the legs into batches.

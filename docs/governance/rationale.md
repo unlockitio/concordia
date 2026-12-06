@@ -27,11 +27,11 @@ fails if contracts from one governance flow are used by a resolver on another go
 ### Checking the identity of the contracts a decision acts on
 
 A target is a contract the execution needs to read or act on. An action names
-each target by an `AuthenticKey`, which is the set of signatories plus an id. A
+each target by an `AuthenticId`, which is the set of signatories plus a name. A
 contract id by itself cannot prove who signed the contract. Any party can create
 a contract of the same template with the same fields. `fetchCheckedAny` fetches
-the presented contract and compares the key it computes from its own
-signatories with the key the action names. `fetchWeightsPerKey` does the same check
+the presented contract and compares the id it computes from its own
+signatories with the id the action names. `fetchWeightsPerId` does the same check
 for the contracts that carry voting rights.
 
 **Example:** an action changes a parameter on a contract A signed by the operator.
@@ -79,27 +79,27 @@ Decimal`, and a yes/no mechanism counts only `Approve` and `Reject`.
 
 ### Quorums and tallies
 
-A mechanism's close rule turns the casts into a `Verdict`:
+A mechanism's close rule turns the casts into a `Verdict`: `Pending` while
+more votes can still change the result, or `Final` with a `VoteOutcome`:
 
-- `Decided`, with the outcome to apply;
-- `Rejected`, when the voters decide against the action;
-- `Undecided`, when the votes reach no outcome;
-- `Expired`, when too few voters took part before the quorum deadline;
-- `Pending`, when more votes can still change the result.
+- `VO_Decided`, with what the mechanism decided;
+- `VO_Rejected`, when the voters decide against the action;
+- `VO_Undecided`, when the votes reach no outcome;
+- `VO_Expired`, when too few voters took part before the quorum deadline.
 
 Low turnout and a split vote are different verdicts because an app
 may handle them differently. Each mechanism is a `VoteMechanism`
-(`Cap.Governance.Mechanism`) in a module under `Cap.Governance.Mechanisms`. It
-names its vote kind, the checks on each vote and its close rule. The first is `splice`, the vote of the Splice DSO, which needs
-two thirds of the eligible voters (`byzantineQuorum`).
+(`Cap.Governance.Utils`) in a module under `Cap.Governance.Mechanisms`. It
+names its vote kind, the checks on each vote and its close rule. The first is `spliceMechanism`, the vote of the Splice DSO, which needs
+a share of the eligible voters that the resolver sets. `spliceByzantineQuorum` needs two thirds of them (`byzantineQuorum`), as the DSO does.
 
 `Casts` holds one cast per eligible voter. Each cast's `vote` is `Absent`
 when no vote was presented for the voter, `Abstained` when the voter took part
 without choosing an option, or `Voted` with the option. A mechanism decides
-whether an abstention counts as turnout; `splice` counts it as not voting, as
+whether an abstention counts as turnout; `spliceMechanism` counts it as not voting, as
 Splice does.
 
-**Example:** with seven eligible voters, `splice` needs five approvals to decide
+**Example:** with seven eligible voters, `spliceByzantineQuorum` needs five approvals to decide
 and five rejections to reject.
 
 A threshold is a `Fraction` of the eligible voters. A fraction keeps a share
@@ -198,7 +198,7 @@ flowchart LR
 
 ### Vote records
 
-`IsVoteRecord` in `Cap.Governance.VoteRecord` lets the library work with any
+`IsVoteRecord` in `Cap.Governance.Utils` lets the library work with any
 vote record template. It gives the library a vote record's casts,
 its snapshots, the action it asks to authorize, and how to consume it. An app writes
 one instance per vote record template. The `VoteRecord` interface has one
@@ -224,16 +224,20 @@ what they share:
 - `resolution` names the resolver, the mechanism and the decision. The records
   of one decision share it, whether one record holds every vote or each voter
   has a record of its own.
-- `options` lists the `ActionId` of each action the voters choose among.
+- `actionIds` lists the `ActionId` of each action the record stores.
 - `schedule` is a `VoteSchedule` with the times of the decision:
   - `voteBefore` closes the voting window. It is `None` for a standing record,
     and for a record that accepts votes until it closes.
   - `quorumBefore` is the time by which enough voters must have voted. `None`
     means `voteBefore`, as `quorumDeadline` computes.
-  - `effectiveAt` is the time an accepted action executes.
+  - `effectiveAt` is the earliest time an accepted action takes effect. No
+    mechanism decides before it
+    ([0014](../decisions/governance.md#0014-when-an-accepted-action-takes-effect)).
+- `timing` is the `ExecutionTiming`: in the closing transaction, or through
+  `Executable` contracts under the terms the record stores.
 - `votes` holds one `CastVote` per identity that voted: the vote, the acting
   party that cast it, its reason and its time.
-- `targets` holds the snapshots of the contracts the options change.
+- `targets` holds the snapshots of the contracts the actions change.
 - `consumers` names who archives the record once it is counted. A standing
   record has none.
 
@@ -245,7 +249,7 @@ The cost is that the view is frozen, so every vote record has to fit it.
 
 ### What a voter can trust
 
-A voter sees the options as `ActionId`s and needs to know that the option it
+A voter sees the actions as `ActionId`s and needs to know that the action it
 votes for is the action that executes:
 
 1. **The voter's participant computes the view.** It runs the template's code,
@@ -253,11 +257,15 @@ votes for is the action that executes:
    `InterfaceView.implementation_package_id`. A client shows a record only if
    that package is one the voter trusts and the record is signed by
    `resolution.resolver.authorities`.
-2. **The view computes each `ActionId` from the action.** The template stores
-   the typed action, or the `Action` contract it read the id from when the
-   record was created. No id is text that the requester supplied.
-3. **The vote names an `ActionId`.** An `ActionId` is injective, so a vote for
-   one option is not a vote for another.
-4. **Execution checks the id again.** The resolver requires that the action it
-   executes has the id of the winning option, and checks the targets against
-   their snapshots.
+2. **The record stores each action with its `ActionId`.** The app's code
+   computes the ids when it creates the record (`withActionIds`, or
+   `fetchActionIds` for `Action` contracts), and a re-created record copies
+   them unchanged. No id is text that the requester supplied.
+3. **The vote names an `ActionId`.** The ids of one record are distinct
+   (`validateAreDistinctActionIds`), so a vote for one action is not a vote for
+   another.
+4. **Closing executes the stored action.** The closing choice executes the
+   action that the record stores with the winning id (`expectActionWithId`),
+   or its single action (`expectSingleAction`). The closer passes no action
+   ([0005](../decisions/governance.md#0005-closing-a-decision-executes-only-an-action-that-its-vote-records-store)). The action checks the
+   targets against their snapshots.

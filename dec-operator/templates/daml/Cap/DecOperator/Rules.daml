@@ -1,0 +1,234 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | Reading the rules contract of a decentralized operator. The rules contract is read through
+-- `DecOperatorRules`, so these helpers work with every app's rules template.
+-- Each check returns its unmet conditions; a choice aborts
+-- on them with requireMet.
+module Cap.DecOperator.Rules
+  ( -- * Reading the rules contract
+    fetchRulesView
+  , rulesObservers
+  , activeMemberVotingWeights
+  , validateIsMember
+  , validateIsAdmittedMember
+  , validateIsPartyOfMember
+  , validateIsPartyOfActiveMember
+  , validateIsPartyOfAnyActiveMember
+
+    -- * Invariants
+  , validRulesView
+  , validMembers
+  , validConfig
+
+    -- * Steps
+  , validateHasStatus
+  , validThresholdConfig
+  , validateAreDistinctNodes
+  , validateIsUnusedBy
+  ) where
+
+import DA.List (tails)
+import DA.Map (Map)
+import qualified DA.Map as Map
+import qualified DA.Set as Set
+import DA.Time (seconds)
+
+import Cap.Core.AuthenticId (validateSignedByIdAuthorities)
+import Cap.Core.AuthenticIdV1 (AuthenticId)
+import Cap.Core.Checks (Check, requireMet)
+import Cap.Core.Fetch (HasCheckedFetch (..), fetchChecked)
+import Cap.Core.FractionV1 (Fraction (..), validateIsInUnitInterval)
+import Cap.Core.Identity (HasActingParties (..), Identity, identitiesOfActingParty, validPartyActsFor)
+
+import Cap.DecOperator.DecOperatorRulesV1
+
+
+------------------  READING THE RULES CONTRACT  ------------------
+
+-- | The rules contract is named by its `decOperatorRulesId`.
+instance HasCheckedFetch DecOperatorRules AuthenticId where
+  contractGroupId rules = (view rules).decOperatorRulesId
+
+-- | The acting parties of the Admitted and Active members.
+instance HasActingParties DecOperatorRulesView where
+  actingPartiesOf rules = fmap (.actingParties) rules.members
+
+-- | Fetches the rules contract and returns its view. Fails unless the view
+-- has this `decOperatorRulesId` and the id's authorities sign the contract.
+fetchRulesView : AuthenticId -> ContractId DecOperatorRules -> Update DecOperatorRulesView
+fetchRulesView decOperatorRulesId rulesCid = do
+  rules <- fetchChecked decOperatorRulesId rulesCid
+  requireMet (validateSignedByIdAuthorities decOperatorRulesId rules)
+  pure (view rules)
+
+-- | The observers that a rules template MUST declare: the
+-- acting parties of every member, Admitted and Active.
+rulesObservers : Map Identity Member -> [Party]
+rulesObservers members =
+  Set.toList (foldl Set.union Set.empty (map (.actingParties) (Map.values members)))
+
+-- | The weight of each voter in a decision of the operator: 1.0 for each
+-- Active member, whatever its payout weight. Admitted members
+-- do not vote.
+activeMemberVotingWeights : DecOperatorRulesView -> Map Identity Decimal
+activeMemberVotingWeights rules = Map.fromList
+  [(identity, 1.0) | (identity, member) <- Map.toList rules.members, member.status == Active]
+
+-- | Validates that the identity is a member, in any status. For the actions
+-- that name a member.
+validateIsMember : DecOperatorRulesView -> Check Identity
+validateIsMember rules identity = [show identity <> " is not a member" | not (Map.member identity rules.members)]
+
+-- | Validates that the identity is an Admitted member. For activation.
+validateIsAdmittedMember : DecOperatorRulesView -> Check Identity
+validateIsAdmittedMember rules identity = case Map.lookup identity rules.members of
+  None -> validateIsMember rules identity
+  Some member -> validateHasStatus Admitted identity member
+
+-- | Validates that the party is an acting party of the member, in any status.
+validateIsPartyOfMember : DecOperatorRulesView -> Identity -> Check Party
+validateIsPartyOfMember rules identity party = case validateIsMember rules identity of
+  [] -> validPartyActsFor rules identity party
+  unmet -> unmet
+
+-- | Validates that the party is an acting party of the member, and that the
+-- member is Active. For the app's vote cast and action confirmation.
+validateIsPartyOfActiveMember : DecOperatorRulesView -> Identity -> Check Party
+validateIsPartyOfActiveMember rules identity party = case validateIsPartyOfMember rules identity party of
+  [] -> optional [] (validateHasStatus Active identity) (Map.lookup identity rules.members)
+  unmet -> unmet
+
+-- | Validates that the party is an acting party of at least one Active
+-- member. For the choices that any Active member may take.
+validateIsPartyOfAnyActiveMember : DecOperatorRulesView -> Check Party
+validateIsPartyOfAnyActiveMember rules party
+  | Set.null identities = ["the party " <> show party <> " acts for no member"]
+  | any isActive (Set.toList identities) = []
+  | otherwise = ["the party " <> show party <> " acts for no Active member"]
+  where
+    identities = identitiesOfActingParty rules party
+    isActive identity = optional False (\member -> member.status == Active) (Map.lookup identity rules.members)
+
+-- | Validates that the member has the status.
+validateHasStatus : MemberStatus -> Identity -> Check Member
+validateHasStatus status identity member =
+  [ "the member " <> show identity <> " is " <> show member.status <> ", not " <> show status
+  | member.status /= status
+  ]
+
+------------------  INVARIANTS  ------------------
+
+-- | Validates what every view of the rules contract meets, whatever action
+-- produced it: the members (validMembers), the configuration (validConfig)
+-- and an Active synchronizer.
+validRulesView : Check DecOperatorRulesView
+validRulesView rules =
+  validMembers rules.members
+    <> validConfig rules.config
+    <> [ "there is no Active synchronizer"
+       | SS_Active `notElem` Map.values rules.synchronizers
+       ]
+
+-- | Validates the member list (decision 0026): at least one member is
+-- Active, every member has an acting party and a positive payout weight, and
+-- no two members share a participant node or a namespace key
+-- (validateAreDistinctNodes).
+validMembers : Check (Map Identity Member)
+validMembers members =
+  ["there is no Active member" | not (any (\member -> member.status == Active) (Map.values members))]
+    <> [ show identity <> " has no acting party"
+       | (identity, member) <- Map.toList members
+       , Set.null member.actingParties
+       ]
+    <> [ "the payout weight of " <> show identity <> " is " <> show member.payoutWeight <> ", not positive"
+       | (identity, member) <- Map.toList members
+       , member.payoutWeight <= 0.0
+       ]
+    <> validateAreDistinctNodes (fmap (.participantNode) members)
+
+-- | Validates the thresholds (validThresholdConfig) and the settings that
+-- would stop the operator working: a vote timeout or an onboarding timeout
+-- that is not positive, a negative cast cooldown, fewer than one action per
+-- vote record, and a text length limit that is not positive. A cast cooldown of zero
+-- turns the cooldown off. The package versions and the metadata are not
+-- checked.
+validConfig : Check DecOperatorConfig
+validConfig config =
+  validThresholdConfig config.thresholds
+    <> [ "the vote timeout " <> show config.voting.voteTimeout <> " is not positive"
+       | config.voting.voteTimeout <= seconds 0
+       ]
+    <> [ "the cast cooldown " <> show config.voting.castCooldown <> " is negative"
+       | config.voting.castCooldown < seconds 0
+       ]
+    <> [ "the maximum number of actions " <> show config.voting.maxActions <> " is below 1"
+       | config.voting.maxActions < 1
+       ]
+    <> [ "the freeze timeout " <> show config.onboarding.freezeTimeout <> " is not positive"
+       | config.onboarding.freezeTimeout <= seconds 0
+       ]
+    <> [ "the retry delay " <> show config.onboarding.retryDelay <> " is not positive"
+       | config.onboarding.retryDelay <= seconds 0
+       ]
+    <> [ "the maximum text length " <> show config.maxTextLength <> " is not positive"
+       | config.maxTextLength <= 0
+       ]
+
+
+------------------  STEPS  ------------------
+
+-- | Validates the conditions in the documentation of `ThresholdConfig`:
+-- every fraction is valid and in the unit interval, `vote` is above 1/2, and
+-- `confirmation` and `namespace` are at least `vote`. The comparisons run
+-- only once every fraction is in the unit interval.
+validThresholdConfig : Check ThresholdConfig
+validThresholdConfig thresholds = case inUnitInterval of
+  [] ->
+    [ "the vote threshold " <> show thresholds.vote <> " is not above 1/2"
+    | thresholds.vote <= Fraction 1 2
+    ]
+      <> [ "the confirmation threshold " <> show thresholds.confirmation
+             <> " is below the vote threshold " <> show thresholds.vote
+         | thresholds.confirmation < thresholds.vote
+         ]
+      <> [ "the namespace threshold " <> show thresholds.namespace
+             <> " is below the vote threshold " <> show thresholds.vote
+         | thresholds.namespace < thresholds.vote
+         ]
+  unmet -> unmet
+  where
+    inUnitInterval =
+      [ "the " <> name <> " threshold: " <> unmet
+      | (name, fraction) <-
+          [ ("vote", thresholds.vote)
+          , ("confirmation", thresholds.confirmation)
+          , ("namespace", thresholds.namespace)
+          ]
+      , unmet <- validateIsInUnitInterval fraction
+      ]
+
+-- | Validates that no two of the nodes share a participant ID or a namespace
+-- key. The library requires it of the members: the topology lists each
+-- participant node and namespace key once, so a shared one would count once
+-- in topology but twice towards the thresholds.
+validateAreDistinctNodes : Check (Map Identity ParticipantNode)
+validateAreDistinctNodes nodes = concat
+  [ validateIsUnusedBy (Map.fromList rest) identity node
+  | (identity, node) :: rest <- tails (Map.toList nodes)
+  ]
+
+-- | Validates that the identity's node shares neither its participant ID nor
+-- its namespace key with the nodes of the other identities. Each unmet
+-- condition names both identities.
+validateIsUnusedBy : Map Identity ParticipantNode -> Identity -> Check ParticipantNode
+validateIsUnusedBy others identity node = concat
+  [ [ "the participant node " <> node.participantId <> " of " <> show identity
+        <> " is also used by " <> show otherIdentity
+    | other.participantId == node.participantId
+    ]
+      <> [ "the namespace key " <> node.namespace <> " of " <> show identity
+             <> " is also used by " <> show otherIdentity
+         | other.namespace == node.namespace
+         ]
+  | (otherIdentity, other) <- Map.toList others
+  ]

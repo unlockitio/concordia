@@ -4,6 +4,15 @@
 
 Naming conventions for the Daml packages in this repository.
 
+## Packages
+
+- End a package name with its kind: `-v1` for a frozen package of interfaces
+  or their types, `-utils` for a utility package without templates, and
+  `-templates` for an upgradable package with templates and their helpers
+  (decision 0028).
+- Name a package's directory after the part of its name between the topic
+  and the suffix: `rules/` holds `dec-operator-rules-v1`.
+
 ## General
 
 - Use `listXXX`, `acceptXXX`, `rejectXXX`, `withdrawXXX` for managing
@@ -11,6 +20,12 @@ Naming conventions for the Daml packages in this repository.
 - Use only the term `amount`, never `quantity` or `number`.
 - Use `sender`/`receiver`, never `payer`/`payee`.
 - Name flags `enableXXX`, never `disableXXX`.
+- Name the library's own identifiers `XXXId`, never `XXXKey`. Use "key"
+  only for Daml contract keys, map keys, Splice context and metadata keys,
+  and cryptographic keys. Every package compiles to Daml-LF 2.3, which has
+  contract keys, so a name with "Key" could mean either. The fields
+  `AuthenticId.name`, `VotingView.idName` and `VotingRightsView.idName`
+  hold the name part of an id.
 
 ## Interfaces and choices
 
@@ -22,16 +37,21 @@ Naming conventions for the Daml packages in this repository.
 - Name the implementation method behind a choice `<interface>_<verb>Impl`, with
   the interface name in camelCase.
 
-## Available actions
+## Rights
 
-- Name the action type of an interface `<Interface>Action`.
+- Name the type of the rights of an interface `<Interface>Right`.
 - Name its constructors `<Initials>_<Verb>`, where the initials abbreviate the
-  interface name, and the verb is the verb of the choice the constructor
-  entitles.
-- Name the constructor for implementation-specific actions
+  type name (`BidRight` gives `BR_`), and the verb is the verb of the choice
+  the constructor entitles (`BR_Fund` for `Bid_Fund`).
+- Name the constructor for implementation-specific rights
   `<Initials>_Custom with id : Text`.
 - Name the field holding the entitlements
-  `availableActions : Map <Interface>Action [[Party]]`.
+  `rights : Map <Interface>Right [[Party]]`. Check it with
+  `validateActorsForRights` (`Cap.Core.Authorization`).
+- The Token Standard names the same pattern `<Interface>Action` and
+  `availableActions` (`TransferInstructionV2`, `AllocationInstructionV2`,
+  `AllocationRequestV2`). CAP uses "right" because "action" names what a
+  governance decision executes (`ExternalAction`, `ActionId`).
 
 ## Choice arguments
 
@@ -42,7 +62,8 @@ Naming conventions for the Daml packages in this repository.
 
 ## Fields
 
-- Name the set of parties that sign a contract or key `authorities : Set Party`.
+- Name the set of parties that sign a contract or an `AuthenticId`
+  `authorities : Set Party`.
 - Name the metadata field on views and results `meta : Metadata`.
 - End a field holding a contract id in `Cid`, and a collection of contract ids
   in `Cids`. Name a field `cid` only when the record has no other contract id.
@@ -62,6 +83,22 @@ Naming conventions for the Daml packages in this repository.
   `valid` would read as describing the thing
   (`validateContractSignedByActingParties`, not
   `validContractSignedByActingParties`).
+- Name a check `validateIs<Condition>` when it validates that its subject is
+  something: in a group, in a state or in a range. It is the check that goes
+  with `is<Condition>`: `isOpen` returns a `Bool`, and `validateIsOpen`
+  returns the unmet conditions. Do not name it `valid<Condition>`, which reads
+  as a valid kind of thing: `validMember` reads as "a valid member", not as
+  "the identity is a member". Examples: `validateIsMember`,
+  `validateIsPartyOfActiveMember`, `validateIsInUnitInterval`,
+  `validateIsExpired`.
+- When the subject is plural, such as a list or the values of a map, use
+  `validateAre<Condition>`: `validateAreDistinct`,
+  `validateAreDistinctNodes`.
+- Word each unmet condition as what is wrong, not as the condition that
+  should hold: "the vote timeout 0s is not positive", not "the vote timeout
+  0s is positive". Name the values involved, and every party or identity
+  in a conflict: "the participant node p of \"bank\" is also used by
+  \"alice\"".
 - Name a type of check `<Thing>Check`, for what it checks.
 - Name a function that aborts when a single condition fails
   `require<Condition>`.

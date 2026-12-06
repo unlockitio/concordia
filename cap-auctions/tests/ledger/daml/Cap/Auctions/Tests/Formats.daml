@@ -59,7 +59,7 @@ test_providerAccount_settles = do
   aliceCid <- submit env.alice $ createCmd env.unfundedBid with
     fundings = aliceFundings
   unmet <- submit env.authority $ exerciseCmd env.probe Probe_ValidSingleLotBid with
-    resolutionInfo = env.resolutionInfo
+    auctionInfo = env.auctionInfo
     settlement = env.settlement
     terms = env.terms
     schedule = env.schedule
@@ -67,7 +67,7 @@ test_providerAccount_settles = do
   unmet === []
   (settleBatchContexts, disclosures) <- getSettleBatchContexts env [principalFundings, aliceFundings]
   cleared <- submit (actAs env.authority <> discloseMany' disclosures) $ exerciseCmd env.probe Probe_ClearAndSettle with
-    resolutionInfo = env.resolutionInfo
+    auctionInfo = env.auctionInfo
     settlement = env.settlement
     terms = env.terms
     principalFundings
@@ -99,11 +99,11 @@ test_amuletPayment_settles = do
   let principalFundings = Map.fromList [(env.lotAdmin, principalLot), (env.amulet.dso, principalAmulet)]
       aliceFundings = Map.fromList [(env.lotAdmin, aliceLot), (env.amulet.dso, aliceAmulet)]
   aliceCid <- submit env.alice $ createCmd env.unfundedBid with
-    resolutionInfo = env.resolutionInfo
+    auctionInfo = env.auctionInfo
     terms = env.terms
     fundings = aliceFundings
   unmet <- submit env.authority $ exerciseCmd env.probe Probe_ValidSingleLotBid with
-    resolutionInfo = env.resolutionInfo
+    auctionInfo = env.auctionInfo
     settlement = env.settlement
     terms = env.terms
     schedule = env.schedule
@@ -111,7 +111,7 @@ test_amuletPayment_settles = do
   unmet === []
   (settleBatchContexts, disclosures) <- getSettleBatchContexts env [principalFundings, aliceFundings]
   cleared <- submit (actAs env.authority <> discloseMany' disclosures) $ exerciseCmd env.probe Probe_ClearAndSettle with
-    resolutionInfo = env.resolutionInfo
+    auctionInfo = env.auctionInfo
     settlement = env.settlement
     terms = env.terms
     principalFundings

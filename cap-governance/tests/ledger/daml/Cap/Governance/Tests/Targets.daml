@@ -6,8 +6,8 @@ import DA.Assert ((===))
 import qualified DA.Map as Map
 import Daml.Script hiding (AnyContractId)
 
-import Cap.Core.AuthenticKeyV1 (AuthenticKey)
-import Cap.Governance.ExecutableV1 (Snapshot (..))
+import Cap.Core.AuthenticIdV1 (AuthenticId)
+import Cap.Governance.ExecutionV1 (Snapshot (..))
 import Cap.Core.AnyValue (IsAnyValue (..))
 
 import Cap.Governance.Tests.Harness
@@ -24,11 +24,11 @@ setup ns = do
   probe <- submit owner $ createCmd Probe with owner
   pure Env with ..
 
-target : Env -> Text -> Int -> Script (ContractId Target)
-target env tag value = submit env.owner $ createCmd Target with owner = env.owner; tag; value
+target : Env -> Text -> Int -> Script (ContractId TestTarget)
+target env tag value = submit env.owner $ createCmd TestTarget with owner = env.owner; tag; value
 
-keyOf : Env -> Text -> AuthenticKey
-keyOf env = targetKey env.owner
+idOf : Env -> Text -> AuthenticId
+idOf env = targetId env.owner
 
 open : Snapshot
 open = Snapshot with state = None; cid = None
@@ -47,15 +47,15 @@ snapshotStatesWithReadsOnlyTheOpenTargets = do
   unread <- target env "unread" (-1)
   taken <- submit env.owner $ exerciseCmd env.probe Probe_SnapshotStatesWith with
     actionSnapshots = Map.fromList
-      [ (keyOf env "read", open)
-      , (keyOf env "unread", open)
-      , (keyOf env "fixed", stateSnapshot 7)
+      [ (idOf env "read", open)
+      , (idOf env "unread", open)
+      , (idOf env "fixed", stateSnapshot 7)
       ]
     targetCids = Map.fromList
-      [ (keyOf env "read", coerceContractId read)
-      , (keyOf env "unread", coerceContractId unread)
+      [ (idOf env "read", coerceContractId read)
+      , (idOf env "unread", coerceContractId unread)
       ]
-  taken === Map.fromList [(keyOf env "read", stateSnapshot 5)]
+  taken === Map.fromList [(idOf env "read", stateSnapshot 5)]
 
 -- A contract is recorded for every target whose contract the action left
 -- open, including one whose state it fixed; a target whose contract it fixed
@@ -68,17 +68,17 @@ snapshotCidsWithRecordsOnlyTheOpenContracts = do
   cidFixed <- target env "cid-fixed" 3
   taken <- submit env.owner $ exerciseCmd env.probe Probe_SnapshotCidsWith with
     actionSnapshots = Map.fromList
-      [ (keyOf env "open", open)
-      , (keyOf env "state-fixed", stateSnapshot 2)
-      , (keyOf env "cid-fixed", open with cid = Some (coerceContractId cidFixed))
+      [ (idOf env "open", open)
+      , (idOf env "state-fixed", stateSnapshot 2)
+      , (idOf env "cid-fixed", open with cid = Some (coerceContractId cidFixed))
       ]
     targetCids = Map.fromList
-      [ (keyOf env "open", coerceContractId openCid)
-      , (keyOf env "state-fixed", coerceContractId stateFixed)
+      [ (idOf env "open", coerceContractId openCid)
+      , (idOf env "state-fixed", coerceContractId stateFixed)
       ]
   taken === Map.fromList
-    [ (keyOf env "open", open with cid = Some (coerceContractId openCid))
-    , (keyOf env "state-fixed", open with cid = Some (coerceContractId stateFixed))
+    [ (idOf env "open", open with cid = Some (coerceContractId openCid))
+    , (idOf env "state-fixed", open with cid = Some (coerceContractId stateFixed))
     ]
 
 -- The drift check runs on the contract that is fetched: a target still in its
@@ -89,16 +89,16 @@ fetchTargetMatchingSnapshotChecksTheFetchedState = do
   unchangedCid <- target env "unchanged" 5
   drifted <- target env "drifted" 6
   let snapshots = Map.fromList
-        [ (keyOf env "unchanged", stateSnapshot 5)
-        , (keyOf env "drifted", stateSnapshot 5)
+        [ (idOf env "unchanged", stateSnapshot 5)
+        , (idOf env "drifted", stateSnapshot 5)
         ]
       targetCids = Map.fromList
-        [ (keyOf env "unchanged", coerceContractId unchangedCid)
-        , (keyOf env "drifted", coerceContractId drifted)
+        [ (idOf env "unchanged", coerceContractId unchangedCid)
+        , (idOf env "drifted", coerceContractId drifted)
         ]
   fetched <- submit env.owner $ exerciseCmd env.probe Probe_FetchTargetMatchingSnapshot with
-    key = keyOf env "unchanged"; snapshots; targetCids
+    id = idOf env "unchanged"; snapshots; targetCids
   fetched === unchangedCid
   submitMustFailContaining "has drifted from its snapshot" env.owner $
     exerciseCmd env.probe Probe_FetchTargetMatchingSnapshot with
-      key = keyOf env "drifted"; snapshots; targetCids
+      id = idOf env "drifted"; snapshots; targetCids

@@ -1,0 +1,108 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | For a closing choice that reads the weights of its voters from voting
+-- rights contracts, and for a cast choice that checks the acting parties on
+-- one. A resolver with fixed weights reads its own field and does not need
+-- this module.
+--
+-- The closing fetches the contracts under the right ids it trusts with
+-- fetchSummedWeights, fetchWeightsPerId or fetchWeightsOfContract, then
+-- passes the weights to expectFinalOutcome
+-- (Cap.Governance.Utils.Close). The instances on the VotingRights interface
+-- give weightsOf and actingPartiesOf for a contract fetched through the
+-- interface.
+module Cap.Governance.Utils.VotingRights
+  ( -- * Weights
+    HasWeights (..)
+  , fetchWeightsPerId
+  , fetchSummedWeights
+  , fetchWeightsOfContract
+
+    -- * Steps
+  , validWeights
+  ) where
+
+import DA.Map (Map)
+import qualified DA.Map as Map
+import DA.Optional (fromSome)
+import DA.Set (Set)
+import qualified DA.Set as Set
+
+import Cap.Core.Checks (Unmet, requireMet)
+import Cap.Core.Fetch (HasCheckedFetch (..), fetchChecked)
+import Cap.Core.Identity (HasActingParties (..))
+import Cap.Governance.VotingRightsV1 (VotingRights)
+
+------------------  THE VOTING RIGHTS INTERFACE  ------------------
+
+instance HasWeights VotingRights where
+  weightsOf rights = (view rights).weights
+
+instance HasActingParties VotingRights where
+  actingPartiesOf rights = (view rights).actingParties
+
+
+------------------  WEIGHTS  ------------------
+-- Any template can carry weights: a contract registered for them, or a
+-- resolver contract with fixed weights. The weights of a decision give its
+-- voters: an identity without a weight is not a voter.
+
+class HasWeights t where
+  weightsOf : t -> Map Text Decimal
+
+
+------------------  CHECKING WEIGHTS  ------------------
+-- A resolver MUST NOT ignore failing weights; the fetches abort on any unmet
+-- check.
+
+-- | Validates that the weights are exactly the ones under rightIds, every id
+-- is presented, and that no weight is negative.
+validWeights : (Ord cgid, Show cgid) => Set cgid -> Map cgid (Map Text Decimal) -> Unmet
+validWeights rightIds weights =
+  [ "the voting rights under " <> show rightId <> " were not presented"
+  | rightId <- Set.toList rightIds
+  , not (Map.member rightId weights)
+  ]
+    <> [ "the presented voting rights under " <> show rightId <> " are not under a right id"
+       | rightId <- Map.keys weights
+       , not (Set.member rightId rightIds)
+       ]
+    <> [ "the weight of " <> show identity <> " under " <> show rightId <> " is negative"
+       | (rightId, identities) <- Map.toList weights
+       , (identity, weight) <- Map.toList identities
+       , weight < 0.0
+       ]
+
+
+------------------  FETCHING WEIGHTS  ------------------
+
+-- | Fetches and checks the contracts against rightIds. Returns the weights
+-- per id, unsummed.
+fetchWeightsPerId
+  : (HasFetch t, HasCheckedFetch t cgid, HasWeights t, Ord cgid, Show cgid)
+  => Set cgid -> Map cgid (ContractId t) -> Update (Map cgid (Map Text Decimal))
+fetchWeightsPerId rightIds rightCids = do
+  weights <- Map.fromList <$> forA (Map.toList rightCids) (\(rightId, rightCid) -> do
+    contract <- fetchChecked rightId rightCid
+    pure (rightId, weightsOf contract))
+  requireMet (validWeights rightIds weights)
+  pure weights
+
+-- | The weights summed over the contracts: an identity named by several
+-- contracts gets the sum of their weights.
+fetchSummedWeights
+  : (HasFetch t, HasCheckedFetch t cgid, HasWeights t, Ord cgid, Show cgid)
+  => Set cgid -> Map cgid (ContractId t) -> Update (Map Text Decimal)
+fetchSummedWeights rightIds rightCids = do
+  weights <- fetchWeightsPerId rightIds rightCids
+  pure (Map.fromListWithR (+) (concatMap Map.toList (Map.values weights)))
+
+-- | The weights of a single contract.
+fetchWeightsOfContract
+  : (HasFetch t, HasCheckedFetch t cgid, HasWeights t, Ord cgid, Show cgid)
+  => cgid -> ContractId t -> Update (Map Text Decimal)
+fetchWeightsOfContract rightId rightCid = do
+  weights <- fetchWeightsPerId (Set.singleton rightId) (Map.singleton rightId rightCid)
+  pure (fromSome (Map.lookup rightId weights))
+
+

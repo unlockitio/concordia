@@ -1,0 +1,82 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+module Cap.Governance.Tests.ActionIds where
+
+import DA.Assert ((===), (=/=))
+import qualified DA.Map as Map
+import Daml.Script
+
+import Splice.Api.Token.MetadataV1 (emptyMetadata)
+
+import Cap.Core.AuthenticId (validateSignedByIdAuthorities)
+import Cap.Governance.Utils
+import Cap.Governance.ExecutionV1
+
+import Cap.Governance.Tests.Support (FeeAction (..), idIn)
+
+
+-- Native actions
+----------------
+
+showActionIdTellsApartEveryField : Script ()
+showActionIdTellsApartEveryField = do
+  actionIdOf (SetFee 0.01) === actionIdOf (SetFee 0.01)
+  actionIdOf (SetFee 0.01) =/= actionIdOf (SetFee 0.05)
+  actionIdOf (SetFee 0.01) =/= actionIdOf (SetCooldown 1)
+
+withActionIdsPairsEachActionWithItsId : Script ()
+withActionIdsPairsEachActionWithItsId = do
+  withActionIds [SetFee 0.01, SetCooldown 1]
+    === [(show (SetFee 0.01), SetFee 0.01), (show (SetCooldown 1), SetCooldown 1)]
+
+
+-- External actions
+-------------------
+
+-- | An ExternalAction that only gives its view. Executing it aborts.
+template TestAction
+  with
+    owner : Party
+    actionId : ActionId
+  where
+    signatory owner
+
+    interface instance ExternalAction for TestAction where
+      view = ExternalActionView with
+        actionId
+        authorizers = [[owner]]
+        snapshots = Map.empty
+        meta = emptyMetadata
+      externalAction_executeImpl _ _ = abort "TestAction does not execute"
+      externalAction_readStateImpl _ _ = pure None
+
+-- | A choice that runs fetchActionIds, which needs Update.
+template ActionIdFetcher
+  with
+    owner : Party
+  where
+    signatory owner
+
+    nonconsuming choice FetchActionIds : [(ActionId, ContractId ExternalAction)]
+      with
+        trustedOwner : Party
+        cids : [ContractId ExternalAction]
+      controller owner
+      do fetchActionIds (validateSignedByIdAuthorities (idIn trustedOwner "governance")) cids
+
+fetchActionIdsPairsEachViewIdWithItsContractId : Script ()
+fetchActionIdsPairsEachViewIdWithItsContractId = do
+  owner <- allocateParty "governance"
+  first <- toInterfaceContractId @ExternalAction <$> submit owner (createCmd TestAction with owner; actionId = "remove alice")
+  second <- toInterfaceContractId @ExternalAction <$> submit owner (createCmd TestAction with owner; actionId = "remove bob")
+  fetcher <- submit owner (createCmd ActionIdFetcher with owner)
+  pairs <- submit owner (exerciseCmd fetcher FetchActionIds with trustedOwner = owner; cids = [first, second])
+  pairs === [("remove alice", first), ("remove bob", second)]
+
+fetchActionIdsRequiresTheTrustCheck : Script ()
+fetchActionIdsRequiresTheTrustCheck = do
+  owner <- allocateParty "owner"
+  governance <- allocateParty "other-governance"
+  cid <- toInterfaceContractId @ExternalAction <$> submit owner (createCmd TestAction with owner; actionId = "remove alice")
+  fetcher <- submit owner (createCmd ActionIdFetcher with owner)
+  submitMustFail owner (exerciseCmd fetcher FetchActionIds with trustedOwner = governance; cids = [cid])

@@ -1,0 +1,230 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | NamingRules: the rules contract of the registrars. It implements
+-- DecOperatorRules and Voting, and requests decisions. The decentralized
+-- party signs it, so its choices run with that party's authority once they
+-- check that the actor acts for an Active member.
+module Cap.Examples.NameRegistry.Rules where
+
+import DA.Map (Map)
+import qualified DA.Map as Map
+import DA.Time (addRelTime)
+
+import Splice.Api.Token.MetadataV1 (Metadata, emptyMetadata)
+
+import Cap.Core.AuthenticIdV1 (AuthenticId (..))
+import Cap.Core.Checks (requireMet)
+import Cap.Core.Fetch (HasCheckedFetch (..))
+import Cap.Core.Identity (Identity)
+import Cap.Governance.ExecutionV1 (ExecutionTiming (..))
+import Cap.Governance.Mechanisms.Splice (spliceMechanism, spliceMechanismName)
+import Cap.Governance.Utils
+  ( consumeVoteRecords
+  , expectFinalOutcome
+  , expectSingleAction
+  , expectSameSchedule
+  , expectSameExecutionTiming
+  , fetchVoteRecordForCast
+  , fetchVoteRecords
+  , validCast
+  , validateReasonWithinLength
+  , withActionIds
+  )
+import Cap.Governance.VoteV1
+import Cap.Governance.VotingV1
+
+import Cap.DecOperator.Actions (activateMember)
+import Cap.DecOperator.DecOperatorRulesV1
+import Cap.DecOperator.Rules
+  ( activeMemberVotingWeights
+  , rulesObservers
+  , validateIsPartyOfActiveMember
+  , validateIsPartyOfAnyActiveMember
+  )
+
+import Cap.Examples.NameRegistry.Actions (GovernanceAction, executeGovernanceAction, validGovernanceAction)
+import Cap.Examples.NameRegistry.VoteRecord (NamingVoteRecord (..))
+
+
+template NamingRules
+  with
+    decOperatorRulesId : AuthenticId
+    -- ^ authorities = {decentralized party}.
+    synchronizers : Map Text SynchronizerState
+    members : Map Identity Member
+    -- ^ The registrars are the Active members.
+    formerMembers : Map Identity FormerMember
+    config : DecOperatorConfig
+    registryId : AuthenticId
+    -- ^ The NameRegistry that GA_UpdateFees and GA_Unpause act on.
+    meta : Metadata
+  where
+    signatory decOperatorRulesId.authorities
+    observer rulesObservers members
+
+    -- | An Active member requests a decision on one action. The record is
+    -- named by its first contract id: the choice creates it, archives it,
+    -- and creates it again with trackingCid set (decision 0021).
+    nonconsuming choice NamingRules_RequestDecision : ContractId NamingVoteRecord
+      with
+        actor : Party
+        -- ^ An acting party of the requester.
+        requester : Identity
+        -- ^ An Active member.
+        action : GovernanceAction
+        reason : Reason
+      controller actor
+      do
+        now <- getTime
+        let rules = rulesViewOf this
+        requireMet
+          (validateIsPartyOfActiveMember rules requester actor
+            <> validateReasonWithinLength config.maxTextLength reason
+            <> validGovernanceAction now rules action)
+        let record = NamingVoteRecord with
+              decision = DecisionInfo with
+                resolverId = decOperatorRulesId
+                mechanism = spliceMechanismName
+                id = ""
+                trackingCid = None
+              requester
+              reason
+              actions = withActionIds [action]
+              schedule = DecisionSchedule with
+                voteBefore = Some (addRelTime now config.voting.voteTimeout)
+                quorumBefore = None
+                effectiveAt = None
+              votes = Map.empty
+        firstCid <- create record
+        archive firstCid
+        create record with
+          decision = (record.decision with trackingCid = Some (coerceContractId firstCid))
+
+    interface instance Voting for NamingRules where
+      view = VotingView with
+        idName = decOperatorRulesId.name
+        mechanisms = [spliceMechanismName]
+        meta = emptyMetadata
+      voting_castVoteImpl _ arg = castVote this arg
+      voting_closeImpl self arg = closeDecision this self arg
+
+    interface instance DecOperatorRules for NamingRules where
+      view = rulesViewOf this
+      decOperatorRules_activateMemberImpl arg = do
+        rules <- activateMember (rulesViewOf this) arg.actor arg.identity
+        rulesCid <- create (withRulesView rules this)
+        pure DecOperatorRules_ActivateMemberResult with
+          rules = toInterfaceContractId rulesCid
+          meta = emptyMetadata
+
+-- | The rules contract is named by its decOperatorRulesId.
+instance HasCheckedFetch NamingRules AuthenticId where
+  contractGroupId rules = rules.decOperatorRulesId
+
+
+------------------  RULES VIEW  ------------------
+
+rulesViewOf : NamingRules -> DecOperatorRulesView
+rulesViewOf rules = DecOperatorRulesView with
+  decOperatorRulesId = rules.decOperatorRulesId
+  synchronizers = rules.synchronizers
+  members = rules.members
+  formerMembers = rules.formerMembers
+  config = rules.config
+  meta = rules.meta
+
+-- | The rules contract with the view's members and settings.
+withRulesView : DecOperatorRulesView -> NamingRules -> NamingRules
+withRulesView view rules = rules with
+  synchronizers = view.synchronizers
+  members = view.members
+  formerMembers = view.formerMembers
+  config = view.config
+  meta = view.meta
+
+
+
+------------------  CAST  ------------------
+
+-- | Stores the vote of an Active member in the record of the decision. A
+-- member votes at most once per castCooldown on one record, and only before
+-- the record's voteBefore. Absent withdraws the member's vote.
+castVote : NamingRules -> Voting_CastVote -> Update Voting_CastVoteResult
+castVote rules arg = do
+  now <- getTime
+  let rulesView = rulesViewOf rules
+      recordCid = fromInterfaceContractId @NamingVoteRecord arg.voteRecordCid
+  record <- fetchVoteRecordForCast rules [] recordCid
+  requireMet
+    (validateIsPartyOfActiveMember rulesView arg.identity arg.actor
+      <> validCast (spliceMechanism rules.config.thresholds.vote) arg.vote
+      <> optional [] (validateReasonWithinLength rules.config.maxTextLength) arg.reason
+      <> [ "votes on this decision closed at " <> show voteBefore
+         | Some voteBefore <- [record.schedule.voteBefore]
+         , now >= voteBefore
+         ]
+      <> [ show arg.identity <> " voted at " <> show previous.castAt <> ", within the cast cooldown"
+         | Some previous <- [Map.lookup arg.identity record.votes]
+         , now < addRelTime previous.castAt rules.config.voting.castCooldown
+         ])
+  let votes = case arg.vote of
+        Absent -> Map.delete arg.identity record.votes
+        vote -> Map.insert arg.identity
+          (CastVote with actingParty = arg.actor; vote; reason = arg.reason; castAt = now)
+          record.votes
+  archive recordCid
+  newCid <- create record with votes
+  pure Voting_CastVoteResult with
+    voteRecordCid = toInterfaceContractId newCid
+    meta = emptyMetadata
+
+
+------------------  CLOSE  ------------------
+
+-- | Closes a decision. An acting party of an Active member closes it. The
+-- mechanism evaluates the votes of the Active members of this rules
+-- contract, each with weight 1, against its vote threshold. The close fails
+-- while the decision is pending. It archives the record and, when the
+-- decision accepts the action, executes it in the same transaction. A
+-- GA_DecOperator action re-creates this rules contract.
+closeDecision : NamingRules -> ContractId Voting -> Voting_Close -> Update Voting_CloseResult
+closeDecision rules self arg = do
+  now <- getTime
+  let rulesView = rulesViewOf rules
+  requireMet
+    ([ "none of the actors " <> show arg.actors <> " acts for an Active member"
+     | not (any (null . validateIsPartyOfAnyActiveMember rulesView) arg.actors)
+     ]
+      <> [ "the mechanism " <> arg.decision.mechanism <> " is not " <> spliceMechanismName
+         | arg.decision.mechanism /= spliceMechanismName
+         ])
+  let recordCids = map (fromInterfaceContractId @NamingVoteRecord) arg.voteRecordCids
+  presented <- fetchVoteRecords rules [] arg.decision recordCids
+  let records = map snd presented
+  let (actionId, action) = expectSingleAction records
+  requireMet ["the decision does not execute atomically" | expectSameExecutionTiming records /= ET_Atomic]
+  let (outcome, uncounted) =
+        expectFinalOutcome (spliceMechanism rules.config.thresholds.vote) now (expectSameSchedule records) (activeMemberVotingWeights rulesView) records
+  let accepted = AcceptedAction with
+        actionId
+        actionInput = None
+  consumeVoteRecords recordCids
+  output <- case outcome of
+    DO_Accepted () -> do
+      (newRules, created) <- executeGovernanceAction rulesView rules.registryId arg.targetCids action
+      rulesCreated <- case newRules of
+        None -> pure []
+        Some newView -> do
+          archive (fromInterfaceContractId @NamingRules self)
+          rulesCid <- create (withRulesView newView rules)
+          pure [coerceContractId rulesCid]
+      pure (Some (CO_Executed with created = created <> rulesCreated))
+    _ -> pure None
+  pure Voting_CloseResult with
+    result = DecisionResult with
+      decision = arg.decision
+      closedAt = now
+      outcome = fmap (const accepted) outcome
+      output
+      uncounted
+    meta = emptyMetadata

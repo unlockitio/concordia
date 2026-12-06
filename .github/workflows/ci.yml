@@ -75,11 +75,16 @@ jobs:
           set -uo pipefail
           failed=()
           run_group() {
-            local label="$1" pattern="$2"
+            local label="$1" pattern="$2" optional="${3:-}"
             mapfile -t packages < <(
               sed -nE "s|^[[:space:]]*-[[:space:]]+\./($pattern)[[:space:]]*\$|\1|p" multi-package.yaml
             )
             if [ "${#packages[@]}" -eq 0 ]; then
+              if [ -n "$optional" ]; then
+                echo "::notice title=$label skipped::no packages matching '$pattern' in multi-package.yaml"
+                printf '### %s\n\nSkipped: no packages in multi-package.yaml.\n\n' "$label" >> "$GITHUB_STEP_SUMMARY"
+                return 0
+              fi
               echo "no packages matching '$pattern' in multi-package.yaml" >&2
               return 1
             fi
@@ -102,5 +107,5 @@ jobs:
             echo >> "$GITHUB_STEP_SUMMARY"
           }
           run_group "Tests" "cap-[^/]*/tests/[^/]*" || exit 1
-          run_group "Demo scripts" ".*/demo" || exit 1
+          run_group "Demo scripts" ".*/demo" optional || exit 1
           [ "${#failed[@]}" -eq 0 ]

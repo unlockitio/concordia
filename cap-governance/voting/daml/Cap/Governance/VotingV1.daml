@@ -1,0 +1,99 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | Casts votes on, and closes, the decisions of a resolver without knowing
+-- the resolver's template. A resolver implements Voting to offer its
+-- decisions to such clients, and MAY close them through choices of its own
+-- instead. Implementations MUST dispatch on decision.mechanism and MUST
+-- reject a decision that does not name this resolver.
+module Cap.Governance.VotingV1 where
+
+import DA.Map (Map)
+
+import Splice.Api.Token.MetadataV1
+
+import Cap.Core.AuthenticIdV1 (AuthenticId)
+import Cap.Governance.VoteV1 (DecisionInfo, DecisionResult, Reason, Vote, VoteRecord)
+
+
+data VotingView = VotingView
+  with
+    idName : Text
+    -- ^ The name part of the resolver's AuthenticId.
+    mechanisms : [Text]
+    -- ^ The names of the mechanisms that the resolver evaluates.
+    meta : Metadata
+  deriving (Eq, Show)
+
+data Voting_CastVoteResult = Voting_CastVoteResult
+  with
+    voteRecordCid : ContractId VoteRecord
+    -- ^ The vote record that the cast re-created.
+    meta : Metadata
+  deriving (Eq, Show)
+
+data Voting_CloseResult = Voting_CloseResult
+  with
+    result : DecisionResult
+    -- ^ How the decision ended and, when an action was accepted, whether the
+    -- closing executed it or scheduled it.
+    meta : Metadata
+  deriving (Eq, Show)
+
+
+interface Voting where
+  viewtype VotingView
+
+  voting_castVoteImpl : ContractId Voting -> Voting_CastVote -> Update Voting_CastVoteResult
+
+  voting_closeImpl : ContractId Voting -> Voting_Close -> Update Voting_CloseResult
+
+  -- | Implementations MUST check that actor may act for identity, that
+  -- identity belongs to the record voteRecordCid, that the decision's
+  -- schedule.voteBefore has not passed, and that a Voted vote for an action
+  -- names one of the record's actionIds (validateIsOneOf). They re-create
+  -- the record with the vote, and MUST copy the rest of it unchanged,
+  -- including its actions and their ids. They MUST NOT create a record:
+  -- only the choice that requests the decision creates its records.
+  nonconsuming choice Voting_CastVote : Voting_CastVoteResult
+    with
+      actor : Party
+      -- ^ An acting party of the voter.
+      identity : Text
+      -- ^ The voter's identity (Cap.Core.Identity).
+      voteRecordCid : ContractId VoteRecord
+      -- ^ The vote record that holds the voter's vote. It names the
+      -- decision.
+      vote : Vote AnyValue
+      -- ^ Voted or Abstained. Absent withdraws the voter's vote: the record
+      -- MUST NOT store Absent.
+      reason : Optional Reason
+      extraArgs : ExtraArgs
+    controller actor
+    do voting_castVoteImpl this self (Voting_CastVote with ..)
+
+  -- | Implementations MUST require every vote record of the decision: its one
+  -- record, or every shard. They MUST validate every vote
+  -- that the mechanism evaluates, and SHOULD consume each record so that no
+  -- later closing reads it again. They MUST execute only an action that the
+  -- vote records store, read through their own template (HasVoteActions),
+  -- after requiring that the records store the same actions
+  -- (expectSameActions). The outcome selects it: the single action
+  -- (expectSingleAction) or the action with the accepted id
+  -- (expectActionWithId). They 
+  -- MUST compare any action passed in with the stored one by typed value or
+  -- contract id, never by ActionId. They MUST act on the records' timing
+  -- (expectSameExecutionTiming): with ET_Atomic, execute the action in the
+  -- closing transaction; with ET_Scheduled, create an Executable under the stored
+  -- terms, and not execute the action.
+  nonconsuming choice Voting_Close : Voting_CloseResult
+    with
+      actors : [Party]
+      decision : DecisionInfo
+      voteRecordCids : [ContractId VoteRecord]
+      -- ^ Every vote record of the decision.
+      targetCids : Map AuthenticId AnyContractId
+      -- ^ The current contract id of every target that the closing executes
+      -- the action on or snapshots.
+      extraArgs : ExtraArgs
+    controller actors
+    do voting_closeImpl this self (Voting_Close with ..)

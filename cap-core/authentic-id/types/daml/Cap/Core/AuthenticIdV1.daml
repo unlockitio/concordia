@@ -1,0 +1,27 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | How a contract is named without its contract id.
+module Cap.Core.AuthenticIdV1
+  ( AuthenticId (..)
+  , signatoriesId
+  ) where
+
+import DA.Set (Set)
+import qualified DA.Set as Set
+
+
+-- | An id that its authorities keep unique among their active contracts. It
+-- is not a Daml contract key: this is for library checks not ledger checks.
+data AuthenticId = AuthenticId
+  with
+    authorities : Set Party
+    name : Text
+    -- ^ The authorities are trusted to keep it unique and so a
+  deriving (Eq, Show, Ord)
+
+-- | The id of a contract built from its signatories, for use in a
+-- HasCheckedFetch instance so that fetchChecked also checks who signed it.
+-- It is frozen with the type: two versions that derived the id differently
+-- would compute different ids for the same contract.
+signatoriesId : HasSignatory t => Text -> t -> AuthenticId
+signatoriesId name contract = AuthenticId with authorities = Set.fromList (signatory contract); name

@@ -1,0 +1,166 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+
+-- Each mechanism is a module under Cap.Governance.Mechanisms, built from the
+-- codecs, the vote checks and the thresholds of this module. 
+module Cap.Governance.Utils.Mechanism
+  ( -- * Mechanisms
+    VoteMechanism (..)
+  , DecisionState (..)
+  , validCast
+
+    -- * Codecs
+  , VoteCodec (..)
+  , anyValueCodec
+  , textVoteCodec
+  , decimalVoteCodec
+  , boolVoteCodec
+
+    -- * Vote checks
+  , validateVoted
+  , validateNotAbstained
+  , validateIsOneOf
+  , validateIsWithinBounds
+
+    -- * Thresholds
+  , votersForShare
+  , byzantineQuorum
+  ) where
+
+import DA.Map (Map)
+import qualified DA.Traversable as Traversable
+
+import Splice.Api.Token.MetadataV1 (AnyValue)
+
+import Cap.Core.AnyValue (IsAnyValue (..))
+import Cap.Core.Checks (Check, Unmet)
+import Cap.Core.FractionV1 (Fraction (..))
+import Cap.Governance.VoteV1 (DecisionOutcome, DecisionSchedule, Vote (..))
+
+
+------------------  MECHANISMS  ------------------
+
+-- | A vote mechanism: evaluates the votes of kind a into an outcome of kind
+-- o.
+data VoteMechanism a o = VoteMechanism
+  with
+    name : Text
+    -- ^ The mechanism a decision names in DecisionInfo.mechanism.
+    codec : VoteCodec a
+    -- ^ How its votes are encoded.
+    validVote : Check (Vote a)
+    -- ^ The checks on each decoded vote, including whether it accepts
+    -- Abstained.
+    evaluate : Time -> DecisionSchedule -> Map Text (Decimal, Vote a) -> DecisionState o
+    -- ^ The state of the decision at a time, by its schedule, 
+    -- from the weight and the vote of every voter got from (finalVotes).
+    -- It MUST NOT return DO_Accepted before the schedule's effectiveAt
+
+-- | The state of a decision that a mechanism evaluates.
+data DecisionState o
+  = Pending
+  -- ^ No final outcome yet: more votes can still change it.
+  | Final (DecisionOutcome o)
+  -- ^ The outcome: more votes cannot change it.
+  deriving (Eq, Show)
+
+-- | The unmet checks of a vote: it does not decode with the mechanism's
+-- codec, or it fails the mechanism's checks. A resolver SHOULD run it when a
+-- vote is cast.
+validCast : VoteMechanism a o -> Vote AnyValue -> Unmet
+validCast mechanism raw =
+  optional ["the vote does not decode as a vote of " <> mechanism.name]
+    mechanism.validVote (mechanism.codec.decode raw)
+
+
+------------------  CODECS  ------------------
+-- How votes are encoded in AnyValue. A wallet encodes a vote with the codec
+-- of the mechanism the vote record names, a vote record template encodes the
+-- votes it stores with it in votesOf, and a resolver decodes them with it.
+-- A new kind of vote, adds its codec here.
+
+-- | Decode MUST invert encode,
+-- and both MUST map Abstained to Abstained and Absent to Absent, so
+-- that an abstention reads the same in every mechanism. A mechanism SHOULD refuse
+-- abstentions with a vote check (validateNotAbstained), not with codec.
+data VoteCodec a = VoteCodec
+  with
+    encode : Vote a -> Vote AnyValue
+    decode : Vote AnyValue -> Optional (Vote a)
+
+-- | The codec of a type with an IsAnyValue instance.
+anyValueCodec : IsAnyValue a => VoteCodec a
+anyValueCodec = VoteCodec with
+  encode = fmap toAnyValue
+  decode = Traversable.mapA fromAnyValue
+
+-- | A text value, such as an action id, as AV_Text.
+textVoteCodec : VoteCodec Text
+textVoteCodec = anyValueCodec
+
+-- | A number, as AV_Decimal.
+decimalVoteCodec : VoteCodec Decimal
+decimalVoteCodec = anyValueCodec
+
+-- | An approval or a rejection, as AV_Bool True or AV_Bool False.
+boolVoteCodec : VoteCodec Bool
+boolVoteCodec = anyValueCodec
+
+
+------------------  VOTE CHECKS  ------------------
+-- Checks on a decoded vote. A mechanism states its checks as one
+-- Check (Vote a), combined with validateAll (Cap.Core.Checks). A resolver
+-- runs them through decodeVotes when it closes the decision, and SHOULD run
+-- them through validCast when a vote is cast. The checks on the value pass Abstained and
+-- Absent; validateNotAbstained refuses an abstention. A new check is a
+-- Check (Vote a) here, built from a check on the value with validateVoted.
+
+-- | The check on the value of a Voted vote. Abstained and Absent pass. It
+-- builds a vote check from a check on the value.
+validateVoted : Check a -> Check (Vote a)
+validateVoted valueCheck (Voted value) = valueCheck value
+validateVoted _ _ = []
+
+-- | Validates that the vote is not Abstained, for a mechanism that refuses
+-- abstentions.
+validateNotAbstained : Check (Vote a)
+validateNotAbstained Abstained = ["the mechanism does not accept an abstention"]
+validateNotAbstained _ = []
+
+-- | Validates that a Voted vote is one of the values the mechanism accepts,
+-- such as yay and nay, or a vote record's actionIds.
+validateIsOneOf : (Eq a, Show a) => [a] -> Check (Vote a)
+validateIsOneOf allowed = validateVoted $ \value ->
+  [ "the value " <> show value <> " is not among " <> show allowed
+  | value `notElem` allowed
+  ]
+
+-- | Validates that a Voted vote is within the bounds, both inclusive. None
+-- leaves that side unbounded.
+validateIsWithinBounds : Optional Decimal -> Optional Decimal -> Check (Vote Decimal)
+validateIsWithinBounds minimum maximum = validateVoted $ \value ->
+  [ "the value " <> show value <> " is below the minimum " <> show m
+  | Some m <- [minimum], value < m
+  ]
+    <> [ "the value " <> show value <> " is above the maximum " <> show m
+       | Some m <- [maximum], value > m
+       ]
+
+
+------------------  THRESHOLDS  ------------------
+-- How many voters a mechanism requires. A threshold stored in a contract is a
+-- Fraction (Cap.Core.FractionV1) of the voters, checked with
+-- validateIsInUnitInterval when the contract is created.
+
+-- | The fewest of the voters that make at least the fraction of them,
+-- including every voter with a weight, whether or not they voted. The
+-- fraction MUST pass validateIsInUnitInterval.
+votersForShare : Fraction -> Int -> Int
+votersForShare f voters =
+  (f.numerator * voters + f.denominator - 1) / f.denominator
+
+-- | Two thirds of the voters. ceiling ((n + f + 1) / 2) with
+-- f = floor ((n - 1) / 3) faulty voters. It tolerates f faulty voters, and f
+-- voters who do not vote cannot block a decision.
+byzantineQuorum : Int -> Int
+byzantineQuorum = votersForShare (Fraction 2 3)

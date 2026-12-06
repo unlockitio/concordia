@@ -3,9 +3,11 @@
 -- | Shared fixtures for the unit tests.
 module Cap.Governance.Tests.Support
   ( TestVoteRecord (..)
+  , FeeAction (..)
+  , ActionRecord (..)
   , Dummy (..)
   , dummyCids
-  , keyIn
+  , idIn
   ) where
 
 import DA.Map (Map)
@@ -15,33 +17,64 @@ import Daml.Script hiding (AnyContractId)
 
 import Splice.Api.Token.MetadataV1 (AnyContractId, AnyValue)
 
-import Cap.Core.AuthenticKeyV1 (AuthenticKey (..))
+import Cap.Core.AuthenticIdV1 (AuthenticId (..))
 import Cap.Core.Fetch (HasCheckedFetch (..))
-import Cap.Core.IdentityV1 (Identity)
-import Cap.Core.ResolutionV1 (ResolutionInfo)
+import Cap.Governance.VoteV1 (DecisionInfo, DecisionSchedule (..), Vote)
 import Cap.Core.Identity (HasIdentities (..))
-import Cap.Governance.VoteRecordV1 (Vote, VoteSchedule (..))
-import Cap.Governance.VoteRecord (IsVoteRecord (..))
+import Cap.Governance.Utils (HasActionId (..), showActionId, HasVoteActions (..), IsVoteRecord (..))
+import Cap.Governance.ExecutionV1 (ActionId, ExecutionTiming (..))
 
 
 -- | A vote record carrying only votes. The tests that use it read nothing else, so
 -- the other IsVoteRecord methods are stubs.
 data TestVoteRecord = TestVoteRecord with
-    votes : Map Identity (Vote AnyValue)
+    votes : Map Text (Vote AnyValue)
   deriving (Eq, Show)
 
-instance HasCheckedFetch TestVoteRecord ResolutionInfo where
-  contractGroupId _ = error "a TestVoteRecord belongs to no resolution"
+instance HasCheckedFetch TestVoteRecord DecisionInfo where
+  contractGroupId _ = error "a TestVoteRecord belongs to no decision"
 
 instance HasIdentities TestVoteRecord where
   identitiesOf record = Set.fromList (Map.keys record.votes)
 
-instance IsVoteRecord TestVoteRecord () where
+instance IsVoteRecord TestVoteRecord where
   votesOf record = record.votes
-  scheduleOf _ = VoteSchedule with voteBefore = None; quorumBefore = None; effectiveAt = None
+  scheduleOf _ = DecisionSchedule with voteBefore = None; quorumBefore = None; effectiveAt = None
+  timingOf _ = ET_Atomic
   snapshotsOf _ = Map.empty
-  actionOf _ = ()
   consume _ = pure ()
+
+
+-- | A native action that an app could store in its vote records.
+data FeeAction
+  = SetFee with rate : Decimal
+  | SetCooldown with seconds : Int
+  deriving (Eq, Show)
+
+instance HasActionId FeeAction where
+  actionIdOf = showActionId
+
+-- | A vote record carrying only actions. The tests that use it read nothing
+-- else, so the IsVoteRecord methods are stubs.
+data ActionRecord = ActionRecord with
+    actions : [(ActionId, FeeAction)]
+  deriving (Eq, Show)
+
+instance HasCheckedFetch ActionRecord DecisionInfo where
+  contractGroupId _ = error "an ActionRecord belongs to no decision"
+
+instance HasIdentities ActionRecord where
+  identitiesOf _ = Set.empty
+
+instance IsVoteRecord ActionRecord where
+  votesOf _ = Map.empty
+  scheduleOf _ = DecisionSchedule with voteBefore = None; quorumBefore = None; effectiveAt = None
+  timingOf _ = ET_Atomic
+  snapshotsOf _ = Map.empty
+  consume _ = pure ()
+
+instance HasVoteActions ActionRecord FeeAction where
+  actionsOf = (.actions)
 
 
 -- | A contract created only to get contract ids for snapshots.
@@ -56,6 +89,6 @@ dummyCids : Party -> Int -> Script [AnyContractId]
 dummyCids owner n = forA [1 .. n] $ \tag ->
   coerceContractId <$> submit owner (createCmd Dummy with owner; tag)
 
--- | A target key under one party.
-keyIn : Party -> Text -> AuthenticKey
-keyIn party id = AuthenticKey with authorities = Set.fromList [party]; id
+-- | A target id under one party.
+idIn : Party -> Text -> AuthenticId
+idIn party name = AuthenticId with authorities = Set.fromList [party]; name

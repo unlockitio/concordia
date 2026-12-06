@@ -1,0 +1,213 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | The contracts a decision changes, and how its accepted action executes:
+-- Target names a contract by an AuthenticId, ExternalAction is an action that
+-- is a contract and executes on its targets, and Executable executes a
+-- scheduled action in a later transaction.
+module Cap.Governance.ExecutionV1 where
+
+import DA.Map (Map)
+
+import Splice.Api.Token.MetadataV1
+
+import Cap.Core.AuthenticIdV1 (AuthenticId)
+
+
+------------------  TARGET  ------------------
+
+data TargetView = TargetView
+  with
+    id : AuthenticId
+    -- ^ MUST be the id the app's checked fetch computes. Its authorities MUST
+    -- keep it unique among active contracts.
+    meta : Metadata
+  deriving (Eq, Show)
+
+-- | A contract that an action changes, named by an AuthenticId instead of a
+-- contract ID. A client that executes an action reads the Target view to find
+-- the current contract ID for each id in the action's snapshots.
+interface Target where
+  viewtype TargetView
+
+-- | What a decision recorded of a target, named by its id. Snapshot the
+-- state only when the target might change between decisions; a contract id
+-- fixes the exact contract that will change. The execution checks each
+-- target against its snapshot.
+data Snapshot = Snapshot
+  with
+    state : Optional AnyValue
+    cid : Optional AnyContractId
+  deriving (Eq, Show)
+
+
+------------------  ACTIONS  ------------------
+
+-- | Identifies one action that a contract stores, native or external.
+-- The same action MUST always give the same id, and two different actions
+-- MUST NOT give the same id. The app's code SHOULD compute it from the native
+-- action (HasActionId in cap-governance-utils).
+type ActionId = Text
+
+-- | Which transaction executes the accepted action. The app's code sets it
+-- when it requests the decision, and the vote record stores it. The closing
+-- code acts on it, and the action does not receive it.
+data ExecutionTiming
+  = ET_Atomic
+  -- ^ The transaction that closes the decision executes the action.
+  | ET_Scheduled
+      with
+        executionTerms : ExecutionTerms
+        -- ^ The closing creates an Executable under these terms, and does
+        -- not execute the action. The Executable executes it later.
+  deriving (Eq, Show)
+
+
+------------------  EXECUTABLE  ------------------
+
+-- | Who may execute or cancel a scheduled action, and when. The vote record
+-- stores them in ET_Scheduled, and the Executable that the closing creates
+-- stores them in its view.
+data ExecutionTerms = ExecutionTerms
+  with
+    executors : [[Party]]
+    -- ^ The actors of Executable_Execute include every party of one set.
+    cancellers : [[Party]]
+    -- ^ The actors of Executable_Cancel include every party of one set.
+    opensAt : Time
+    -- ^ The earliest time the action executes.
+    cancelAfter : Time
+    -- ^ The earliest time the cancellers cancel.
+    expiresAt : Optional Time
+    -- ^ From this time the action no longer executes. None: no limit.
+    meta : Metadata
+  deriving (Eq, Show)
+
+data ExecutableView = ExecutableView
+  with
+    resolverId : AuthenticId
+    -- ^ The resolver that scheduled the action. 
+    actionId : ActionId
+    -- ^ The scheduled action.
+    executionTerms : ExecutionTerms
+    snapshots : Map AuthenticId Snapshot
+    -- ^ The snapshots taken at closing. The execution checks the targets
+    -- against them, as with ET_Atomic.
+    actionInput : Optional AnyValue
+    -- ^ The input the voters decided. None for a yes/no vote and for a vote
+    -- among several actions.
+  deriving (Eq, Show)
+
+data Executable_ExecuteResult = Executable_ExecuteResult
+  with
+    created : [AnyContractId]
+    -- ^ The contracts the action created, including re-created targets.
+    meta : Metadata
+  deriving (Eq, Show)
+
+data Executable_CancelResult = Executable_CancelResult
+  with
+    meta : Metadata
+  deriving (Eq, Show)
+
+data Executable_ExpireResult = Executable_ExpireResult
+  with
+    meta : Metadata
+  deriving (Eq, Show)
+
+-- | A scheduled action. With ET_Scheduled, the closing creates it instead of
+-- executing the action. The Executable executes it later.
+interface Executable where
+  viewtype ExecutableView
+
+  executable_executeImpl : Executable_Execute -> Update Executable_ExecuteResult
+  executable_cancelImpl : Executable_Cancel -> Update Executable_CancelResult
+  executable_expireImpl : Executable_Expire -> Update Executable_ExpireResult
+
+  -- | Executes the scheduled action. Implementations MUST require that the
+  -- execution window is open (opensAt <= now < expiresAt) and that the
+  -- actors are one of the executors (validExecution). They MUST execute the
+  -- action with the code that executes it with ET_Atomic:
+  -- ExternalAction_Execute for an external action, the app's code for a
+  -- native action.
+  choice Executable_Execute : Executable_ExecuteResult
+    with
+      actors : [Party]
+      targetCids : Map AuthenticId AnyContractId
+      -- ^ The current contract id of every target.
+      extraArgs : ExtraArgs
+    controller actors
+    do executable_executeImpl this arg
+
+  -- | Cancels the scheduled action. Implementations MUST require that now is
+  -- at or after cancelAfter and that the actors are one of the cancellers
+  -- (validCancellation). They MAY add conditions of their own.
+  choice Executable_Cancel : Executable_CancelResult
+    with
+      actors : [Party]
+      extraArgs : ExtraArgs
+    controller actors
+    do executable_cancelImpl this arg
+
+  -- | Archives a scheduled action that did not execute in time.
+  -- Implementations MUST require that expiresAt has passed (validExpiry).
+  choice Executable_Expire : Executable_ExpireResult
+    with
+      actor : Party
+    controller actor
+    do executable_expireImpl this arg
+
+
+------------------  EXTERNAL ACTION  ------------------
+
+-- | Reads a target named by an id: checks the contract is the one the id
+-- names and returns its state, or None when it has none to snapshot.
+type TargetReader = AuthenticId -> AnyContractId -> Update (Optional AnyValue)
+
+data ExternalActionView = ExternalActionView
+  with
+    actionId : ActionId
+    authorizers : [[Party]]
+    -- ^ The actors of ExternalAction_Execute include every party of one set.
+    snapshots : Map AuthenticId Snapshot
+    -- ^ Parts left open are filled by the snapshots taken at closing.
+    meta : Metadata
+  deriving (Eq, Show)
+
+data ExternalAction_ExecuteResult = ExternalAction_ExecuteResult
+  with
+    created : [AnyContractId]
+    -- ^ The contracts the action created, including re-created targets.
+    meta : Metadata
+  deriving (Eq, Show)
+
+-- | An external action: a stored action that is a contract. The closing
+-- executes it through ExternalAction_Execute with ET_Atomic, and an
+-- Executable does with ET_Scheduled. It MUST stay active until it executes.
+interface ExternalAction where
+  viewtype ExternalActionView
+
+  externalAction_executeImpl : ContractId ExternalAction -> ExternalAction_Execute -> Update ExternalAction_ExecuteResult
+
+  externalAction_readStateImpl : TargetReader
+
+  -- | Executes the action now. Implementations MUST require that the actors
+  -- are validAuthorizers, MUST NOT let the snapshots taken at closing
+  -- override parts the action fixed (mergeSnapshotsWithoutConflicts), and
+  -- MUST check every target they act on against its snapshot
+  -- (fetchTargetMatchingSnapshot, fetchTargetMatchingIdentity). An
+  -- implementation that aborts on a drifted target aborts the transaction
+  -- that executes it: the closing with ET_Atomic, or Executable_Execute
+  -- with ET_Scheduled.
+  nonconsuming choice ExternalAction_Execute : ExternalAction_ExecuteResult
+    with
+      actors : [Party]
+      targetCids : Map AuthenticId AnyContractId
+      -- ^ The current contract id of every target.
+      actionInput : Optional AnyValue
+      -- ^ The input the voters decided. None for a yes/no vote and for a
+      -- vote among several actions.
+      snapshots : Map AuthenticId Snapshot
+      -- ^ The snapshots taken at closing.
+      extraArgs : ExtraArgs
+    controller actors
+    do externalAction_executeImpl this self arg

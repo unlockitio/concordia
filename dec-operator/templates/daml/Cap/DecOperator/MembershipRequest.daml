@@ -1,0 +1,61 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | A requester's own statement of what a `DOA_AddMember` vote admits
+-- (decision 0035). The requester's acting parties sign it before the vote.
+-- The vote's `AddMember` carries its contract ID, and the admission checks it
+-- against `AddMember` and archives it (executeDecOperatorAction in
+-- Cap.DecOperator.Actions).
+module Cap.DecOperator.MembershipRequest where
+
+import qualified DA.Map as Map
+import DA.Set (Set)
+
+import Cap.Core.AuthenticIdV1 (AuthenticId)
+import Cap.Core.Checks (Check, requireMet)
+import Cap.Core.Identity (HasActingParties (..), Identity, validPartyActsFor)
+
+import Cap.DecOperator.DecOperatorRulesV1 (AddMember (..), ParticipantNode)
+
+
+-- | Signed by every acting party of the requester. The decentralized party
+-- observes it, so that the service that closes the vote can fetch it.
+template MembershipRequest
+  with
+    decOperatorRulesId : AuthenticId
+    -- ^ The operator the requester applies to.
+    requester : Identity
+    -- ^ The requester's identity.
+    actingParties : Set Party
+    -- ^ The parties that will act for the requester.
+    participantNode : ParticipantNode
+    -- ^ The node that will host the decentralized party, and its namespace key.
+  where
+    signatory actingParties
+    observer decOperatorRulesId.authorities
+
+    -- | Withdraws the membership request. An admission vote that carries it
+    -- then fails when it closes.
+    choice MembershipRequest_Withdraw : ()
+      with
+        actor : Party
+        -- ^ An acting party of the requester.
+      controller actor
+      do requireMet (validPartyActsFor this requester actor)
+
+    -- | Consumed by the admission, with the authority of the decentralized party.
+    choice MembershipRequest_Admit : ()
+      controller decOperatorRulesId.authorities
+      do pure ()
+
+-- | The requester's acting parties.
+instance HasActingParties MembershipRequest where
+  actingPartiesOf request = Map.singleton request.requester request.actingParties
+
+-- | Validates that the membership request is for the operator and states what the
+-- vote admits: the requester, its acting parties and its participant node.
+validMembershipRequest : AuthenticId -> AddMember -> Check MembershipRequest
+validMembershipRequest decOperatorRulesId addMember request =
+  [ "the membership request is for another operator" | request.decOperatorRulesId /= decOperatorRulesId ]
+    <> [ "the membership request is for " <> show request.requester | request.requester /= addMember.applicant ]
+    <> [ "the membership request lists other acting parties" | request.actingParties /= addMember.actingParties ]
+    <> [ "the membership request names another participant node" | request.participantNode /= addMember.participantNode ]

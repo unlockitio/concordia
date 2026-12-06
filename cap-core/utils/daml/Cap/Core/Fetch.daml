@@ -1,0 +1,64 @@
+-- Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
+-- SPDX-License-Identifier: Apache-2.0
+--
+-- HasCheckedFetch and fetchChecked are copied from Splice.Util in
+-- splice-util 0.1.9 (https://github.com/canton-network/splice)
+
+-- | Fetches that check the group of the fetched contract.
+module Cap.Core.Fetch
+  ( HasCheckedFetch (..)
+  , fetchChecked
+  , fetchCheckedAny
+  , fetchGroup
+  ) where
+
+import DA.Action (unless)
+import DA.List (unique)
+
+import Splice.Api.Token.MetadataV1 (AnyContractId)
+
+import Cap.Core.Checks (AmongCheck, Check, require, requireMetFrom)
+
+
+-- | A contract belongs to a group, such as the contracts of one decision or
+-- of one AuthenticId. Fetch with the expected group, so that a contract of
+-- another group aborts the transaction.
+--
+-- HasFetch is not required, so that the class also applies to interface views.
+class (Show t, Eq cgid, Show cgid) => HasCheckedFetch t cgid where
+  contractGroupId : t -> cgid
+
+-- | Fetches a contract and aborts unless it belongs to the expected group.
+fetchChecked : (HasFetch t, HasCheckedFetch t cgid) => cgid -> ContractId t -> Update t
+fetchChecked expectedcgid cid = do
+  co <- fetch cid
+  let cgid = contractGroupId co
+  unless (expectedcgid == cgid) $ fail $
+    "Contract group identifier mismatch: expected " <> show expectedcgid <>
+    ", got " <> show cgid <> " for " <> show (cid, co)
+  pure co
+
+-- | Fetches a contract named by an AnyContractId as its concrete template and
+-- checks its group, returning the typed contract id with the contract.
+fetchCheckedAny
+  : (HasFetch t, HasCheckedFetch t cgid)
+  => cgid -> AnyContractId -> Update (ContractId t, t)
+fetchCheckedAny expectedcgid cid = do
+  let typed = coerceContractId cid
+  contract <- fetchChecked expectedcgid typed
+  pure (typed, contract)
+
+-- | Fetches the presented contracts of one group, such as the vote records of
+-- a decision or the bids of an auction. Aborts if a contract is presented
+-- twice, belongs to another group, or fails a check. A resolver first checks
+-- that the group names it (validateIdNamesContract in Cap.Core.AuthenticId).
+fetchGroup
+  : (HasFetch t, HasCheckedFetch t cgid)
+  => cgid -> [Check t] -> [AmongCheck t] -> [ContractId t] -> Update [(ContractId t, t)]
+fetchGroup group checks amongChecks cids = do
+  require "the presented contracts are distinct" (unique cids)
+  presented <- forA cids $ \cid -> do
+    contract <- fetchChecked group cid
+    pure (cid, contract)
+  requireMetFrom checks amongChecks (map snd presented)
+  pure presented

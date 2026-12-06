@@ -8,8 +8,8 @@ import Daml.Script hiding (AnyContractId)
 
 import Splice.Api.Token.MetadataV1 (AnyValue (..))
 
-import Cap.Governance.ExecutableV1 (Snapshot (..))
-import Cap.Governance.Targets.Snapshots
+import Cap.Governance.ExecutionV1 (Snapshot (..))
+import Cap.Governance.Utils
 
 import Cap.Governance.Tests.Support
 
@@ -24,7 +24,7 @@ snapshotsMergeWithoutConflictsReportsEveryConflict : Script ()
 snapshotsMergeWithoutConflictsReportsEveryConflict = do
   owner <- allocateParty "merge-conflicts"
   [c1, c2] <- dummyCids owner 2
-  let [k1, k2, k3, k9] = map (keyIn owner) ["k1", "k2", "k3", "k9"]
+  let [k1, k2, k3, k9] = map (idIn owner) ["k1", "k2", "k3", "k9"]
       actionSnapshots = Map.fromList
         [ (k1, open)
         , (k2, open with state = Some (AV_Int 1))
@@ -38,9 +38,9 @@ snapshotsMergeWithoutConflictsReportsEveryConflict = do
       , (k9, open with state = Some (AV_Int 9))
       ])
     === [ "the action names no snapshot target " <> show k9
-        , "the resolution takes a state snapshot of " <> show k2 <> " that the action fixed"
-        , "the resolution takes a contract snapshot of " <> show k3 <> " that the action fixed"
-        , "the resolution takes a state snapshot of " <> show k3 <> ", whose contract the action fixed"
+        , "the closing takes a state snapshot of " <> show k2 <> " that the action fixed"
+        , "the closing takes a contract snapshot of " <> show k3 <> " that the action fixed"
+        , "the closing takes a state snapshot of " <> show k3 <> ", whose contract the action fixed"
         ]
 
 -- The merge fills the open parts, keeps what the action fixed, drops targets
@@ -49,20 +49,20 @@ mergeSnapshotsFillsOnlyTheOpenParts : Script ()
 mergeSnapshotsFillsOnlyTheOpenParts = do
   owner <- allocateParty "merge-fills"
   [c1, c2, c3] <- dummyCids owner 3
-  let [k1, k2, k3, k4, k9] = map (keyIn owner) ["k1", "k2", "k3", "k4", "k9"]
+  let [k1, k2, k3, k4, k9] = map (idIn owner) ["k1", "k2", "k3", "k4", "k9"]
       actionSnapshots = Map.fromList
         [ (k1, open)
         , (k2, open with state = Some (AV_Int 2))
         , (k3, open with cid = Some c3)
         , (k4, open)
         ]
-      resolutionSnapshots = Map.fromList
+      closingSnapshots = Map.fromList
         [ (k1, Snapshot with state = Some (AV_Int 1); cid = Some c1)
         , (k2, open with cid = Some c2)
         , (k3, open with cid = Some c1)
         , (k9, open with state = Some (AV_Int 9))
         ]
-  mergeSnapshots actionSnapshots resolutionSnapshots === Map.fromList
+  mergeSnapshots actionSnapshots closingSnapshots === Map.fromList
     [ (k1, Snapshot with state = Some (AV_Int 1); cid = Some c1)
     , (k2, Snapshot with state = Some (AV_Int 2); cid = Some c2)
     , (k3, open with cid = Some c3)

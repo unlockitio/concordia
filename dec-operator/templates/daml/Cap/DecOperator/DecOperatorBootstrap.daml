@@ -1,139 +1,116 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- | The founders' consent to the first members and configuration of a
--- decentralized operator. One founder proposes it, and every founder signs
--- it with its own beneficiaries and DecOperator service. The app's bootstrap
--- then exercises `FoundingAgreement_Complete` with the authority of the
--- decentralized party, which creates each founder's `MemberState`, and
+-- | The consent of the first members to their membership and the configuration
+-- of a decentralized operator. One member proposes it, and every member signs
+-- it. The app then exercises `DecOperatorBootstrap_Complete` with the authority
+-- of the decentralized party, which creates each member's `MemberState`, and
 -- creates the first rules contract from the result in the same transaction.
-module Cap.DecOperator.FoundingAgreement where
+-- Members set their beneficiaries afterwards with
+-- `MemberState_SetBeneficiaries`.
+module Cap.DecOperator.DecOperatorBootstrap where
 
 import DA.Map (Map)
-import DA.Optional (fromSome)
 import qualified DA.Map as Map
 import qualified DA.Set as Set
 
-import Cap.Core.AuthenticKeyV1 (AuthenticKey)
+import Cap.Core.AuthenticIdV1 (AuthenticId)
 import Cap.Core.Checks (requireMet)
-import Cap.Core.Identity (HasActingParties (..), actingPartiesFor, identitiesOfActingParty)
-import Cap.Core.IdentityV1 (Identity)
+import Cap.Core.Identity (HasActingParties (..), Identity, identitiesOfActingParty, validPartyActsFor)
 
 import Cap.DecOperator.DecOperatorRulesV1
 
-import Cap.DecOperator.Config (validConfig)
-import Cap.DecOperator.Members (validBeneficiaries, validDistinctNodes)
+import Cap.DecOperator.Rules (validConfig, validMembers)
 
 import Cap.DecOperator.MemberState
 
 
-template FoundingAgreement
+template DecOperatorBootstrap
   with
-    governance : AuthenticKey
-    -- ^ The governance key of the rules contract to create.
+    decOperatorRulesId : AuthenticId
+    -- ^ The id of the rules contract to create.
     synchronizerId : Text
     -- ^ The logical synchronizer the operator starts on.
     members : Map Identity Member
-    -- ^ The founders. All are Active: their participant nodes host the
-    -- decentralized party from the start. No two share a participant node or
-    -- a namespace key (validDistinctNodes). A party may act for several.
+    -- ^ The members. All are Active: their participant nodes host the
+    -- decentralized party from the start. They pass validMembers. A party
+    -- may act for several.
+    -- Complete sets their admittedAt to the time of the bootstrap.
     config : DecOperatorConfig
     -- ^ Passes validConfig.
-    signatures : Map Identity FounderSignature
-    -- ^ The founders that have signed.
+    signers : Map Identity Party
+    -- ^ The acting party that signed for each member that has signed.
   where
-    signatory map (.signer) (Map.values signatures)
+    signatory Map.values signers
     observer
-      Set.toList governance.authorities
-        <> concatMap (Set.toList . actingPartiesFor this) (Map.keys members)
+      Set.toList decOperatorRulesId.authorities
+        <> concatMap (Set.toList . (.actingParties)) (Map.values members)
 
     ensure
       not (Map.null members)
-        && not (Map.null signatures)
+        && not (Map.null signers)
         && all (\m -> m.status == Active) (Map.values members)
-        && null (validDistinctNodes (fmap (.participantNode) members))
+        && null (validMembers members)
         && null (validConfig config)
-        && all (signedByActingParty this) (Map.toList signatures)
-        && all (\sig -> null (validBeneficiaries sig.beneficiaries)) (Map.values signatures)
+        && all (\(identity, signer) -> null (validPartyActsFor this identity signer)) (Map.toList signers)
 
-    choice FoundingAgreement_Sign : ContractId FoundingAgreement
+    choice DecOperatorBootstrap_Sign : ContractId DecOperatorBootstrap
       with
-        founder : Identity
-        -- ^ The founder that signs. A party can act for several founders, so
+        member : Identity
+        -- ^ The member that signs. A party can act for several members, so
         -- the signer names the one it signs for.
-        signature : FounderSignature
-        -- ^ Signed by an acting party of the founder.
-      controller signature.signer
+        signer : Party
+        -- ^ An acting party of the member.
+      controller signer
       do
         requireMet
-          ([show founder <> " is not a founder" | not (Map.member founder members)]
-            <> [ "the party " <> show signature.signer <> " does not act for the founder " <> show founder
-               | Map.member founder members
-               , not (signedByActingParty this (founder, signature))
-               ]
-            <> [show founder <> " has already signed" | Map.member founder signatures])
-        create this with signatures = Map.insert founder signature signatures
+          (validPartyActsFor this member signer
+            <> [show member <> " has already signed" | Map.member member signers])
+        create this with signers = Map.insert member signer signers
 
-    -- | Any founder can reject the agreement. It is archived.
-    choice FoundingAgreement_Reject : ()
+    -- | Any member can reject the bootstrap. It is archived.
+    choice DecOperatorBootstrap_Reject : ()
       with
         actor : Party
-        -- ^ An acting party of a founder.
+        -- ^ An acting party of a member.
       controller actor
-      do requireMet ["the party " <> show actor <> " acts for no founder" | Set.null (identitiesOfActingParty this actor)]
+      do requireMet ["the party " <> show actor <> " acts for no member" | Set.null (identitiesOfActingParty this actor)]
 
-    -- | Called by the app's bootstrap with the authority of the decentralized
-    -- party, once every founder has signed. Creates each founder's
-    -- `MemberState` and returns what the founders agreed on, to create the
+    -- | Called by the app with the authority of the decentralized
+    -- party, once every member has signed. Creates each member's
+    -- `MemberState` and returns what the members agreed on, to create the
     -- first rules contract from.
-    choice FoundingAgreement_Complete : FoundingAgreement_CompleteResult
-      controller governance.authorities
+    choice DecOperatorBootstrap_Complete : DecOperatorBootstrap_CompleteResult
+      controller decOperatorRulesId.authorities
       do
         requireMet
           [ show identity <> " has not signed"
           | identity <- Map.keys members
-          , not (Map.member identity signatures)
+          , not (Map.member identity signers)
           ]
-        memberStates <- Map.fromList <$> forA (Map.toList signatures) \(identity, sig) -> do
-          let m = fromSome (Map.lookup identity members)
+        now <- getTime
+        let admitted = fmap (\m -> m with admittedAt = now) members
+        memberStates <- Map.fromList <$> forA (Map.toList admitted) \(identity, m) -> do
           cid <- create MemberState with
-            governance
+            decOperatorRulesId
             member = identity
             actingParties = m.actingParties
-            joining = None
-            beneficiaries = Some sig.beneficiaries
-            service = Some sig.service
+            admittedAt = now
+            beneficiaries = None
           pure (identity, cid)
-        pure FoundingAgreement_CompleteResult with
-          governance; synchronizerId; members; config; memberStates
+        pure DecOperatorBootstrap_CompleteResult with
+          decOperatorRulesId; synchronizerId; members = admitted; config; memberStates
 
--- | The acting parties of the founders.
-instance HasActingParties FoundingAgreement where
-  actingPartiesOf founding = fmap (.actingParties) founding.members
+-- | The acting parties of the members.
+instance HasActingParties DecOperatorBootstrap where
+  actingPartiesOf bootstrap = fmap (.actingParties) bootstrap.members
 
--- | Whether the signature is by an acting party of a founder.
-signedByActingParty : FoundingAgreement -> (Identity, FounderSignature) -> Bool
-signedByActingParty founding (identity, sig) =
-  Map.member identity founding.members
-    && sig.signer `Set.member` actingPartiesFor founding identity
-
--- | A founder's signature, with the data that goes into its `MemberState`.
-data FounderSignature = FounderSignature
+-- | What the members agreed on, to create the first rules contract from.
+data DecOperatorBootstrap_CompleteResult = DecOperatorBootstrap_CompleteResult
   with
-    signer : Party
-    -- ^ The acting party that signs for the founder.
-    beneficiaries : [(Party, Decimal)]
-    -- ^ Who receives the founder's payouts; the shares sum to 1.0.
-    service : DecOperatorService
-    -- ^ How other members reach the founder's DecOperator service.
-  deriving (Eq, Show)
-
--- | What the founders agreed on, to create the first rules contract from.
-data FoundingAgreement_CompleteResult = FoundingAgreement_CompleteResult
-  with
-    governance : AuthenticKey
+    decOperatorRulesId : AuthenticId
     synchronizerId : Text
     members : Map Identity Member
     config : DecOperatorConfig
     memberStates : Map Identity (ContractId MemberState)
-    -- ^ The `MemberState` created for each founder.
+    -- ^ The `MemberState` created for each member.
   deriving (Eq, Show)

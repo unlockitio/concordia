@@ -1,0 +1,129 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-20 -30 1630 1250" width="1630" height="1250" font-family="Helvetica, Arial, sans-serif" fill="#111">
+<defs><marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#333"/></marker></defs>
+<rect x="-20" y="-30" width="1630" height="1250" fill="#ffffff"/>
+<rect x="0" y="7" width="1260" height="493" rx="10" fill="#f7f7f5" stroke="#bbb"/>
+<text x="4" y="-3" font-size="18" font-weight="bold" fill="#333">Governance</text>
+<rect x="17" y="590" width="1203" height="600" rx="10" fill="#f7f7f5" stroke="#bbb"/>
+<text x="21" y="580" font-size="18" font-weight="bold" fill="#333">Name registry</text>
+<polyline points="143,140 143,303" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#head)"/>
+<polyline points="263,85 643,85 643,280" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#head)"/>
+<polyline points="493,375 263,375" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#head)"/>
+<polyline points="793,363 992,363" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#head)"/>
+<polyline points="643,470 643,590" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#head)"/>
+<polyline points="500,714 284,714" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#head)"/>
+<polyline points="740,714 965,714" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#head)"/>
+<polyline points="700,814 700,900 1010,900 1010,968" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#head)"/>
+<polyline points="580,814 580,996" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#head)"/>
+<polyline points="1110,796 1110,968" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#head)"/>
+<polyline points="284,1068 500,1068" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#head)"/>
+<rect x="1270" y="572" width="320" height="330" rx="8" fill="#ffffff" stroke="#333" stroke-width="2"/>
+<rect x="23" y="30" width="240" height="110" rx="10" fill="#fbd3b0" stroke="#333" stroke-width="1.2"/>
+<text x="35" y="54" font-size="14" font-weight="bold">DecOperatorBootstrap</text>
+<text x="35" y="72" font-size="13">Each founder signs it. Its Complete</text>
+<text x="35" y="90" font-size="13">choice runs in the bootstrap</text>
+<text x="35" y="108" font-size="13">transaction.</text>
+<rect x="23" y="303" width="240" height="144" rx="10" fill="#fbd3b0" stroke="#333" stroke-width="1.2"/>
+<text x="35" y="327" font-size="14" font-weight="bold">MemberState</text>
+<text x="35" y="345" font-size="13">One per member: hosting request,</text>
+<text x="35" y="363" font-size="13">beneficiaries, DecOperator service.</text>
+<rect x="493" y="280" width="300" height="190" rx="10" fill="#c9e8c5" stroke="#333" stroke-width="1.2"/>
+<text x="505" y="304" font-size="14" font-weight="bold">NamingRules</text>
+<text x="505" y="322" font-size="13">The rules contract. Holds the</text>
+<text x="505" y="340" font-size="13">registrars (Active members),</text>
+<text x="505" y="358" font-size="13">thresholds and config.</text>
+<rect x="505" y="396" width="137" height="24" rx="12" fill="#fbd3b0" stroke="#333" stroke-width="1.5"/>
+<text x="573.5" y="412.5" font-size="12" text-anchor="middle">DecOperatorRules</text>
+<rect x="650" y="396" width="65" height="24" rx="12" fill="#fbd3b0" stroke="#333" stroke-width="1.5"/>
+<text x="682.5" y="412.5" font-size="12" text-anchor="middle">Voting</text>
+<rect x="505" y="430" width="188" height="24" rx="12" fill="#fbd3b0" stroke="#333" stroke-width="1.5"/>
+<text x="599.0" y="446.5" font-size="12" text-anchor="middle">ActionConfirmationRules</text>
+<rect x="992" y="281" width="250" height="165" rx="10" fill="#c9e8c5" stroke="#333" stroke-width="1.2"/>
+<text x="1004" y="305" font-size="14" font-weight="bold">NamingVoteRecord</text>
+<text x="1004" y="323" font-size="13">The CIP's GovernanceProposal.</text>
+<text x="1004" y="341" font-size="13">Signers: decentralized party,</text>
+<text x="1004" y="359" font-size="13">proposer.</text>
+<rect x="1004" y="406" width="94" height="24" rx="12" fill="#fbd3b0" stroke="#333" stroke-width="1.5"/>
+<text x="1051.0" y="422.5" font-size="12" text-anchor="middle">VoteRecord</text>
+<rect x="44" y="639" width="240" height="150" rx="10" fill="#c9e8c5" stroke="#333" stroke-width="1.2"/>
+<text x="56" y="663" font-size="14" font-weight="bold">RegistrarShard ×256</text>
+<text x="56" y="681" font-size="13">Each name maps to one shard.</text>
+<text x="56" y="699" font-size="13">Two registrations of a name</text>
+<text x="56" y="717" font-size="13">conflict on it.</text>
+<rect x="500" y="614" width="240" height="200" rx="10" fill="#c9e8c5" stroke="#333" stroke-width="1.2"/>
+<text x="512" y="638" font-size="14" font-weight="bold">NameRegistry</text>
+<text x="512" y="656" font-size="13">RegisterName, RenewName,</text>
+<text x="512" y="674" font-size="13">RequestNameTransfer,</text>
+<text x="512" y="692" font-size="13">TransferWithoutApproval,</text>
+<text x="512" y="710" font-size="13">ResolveName, Pause</text>
+<rect x="512" y="774" width="130" height="24" rx="12" fill="#c4dcf5" stroke="#333" stroke-width="1.5"/>
+<text x="577.0" y="790.5" font-size="12" text-anchor="middle">TransferFactory</text>
+<rect x="650" y="774" width="65" height="24" rx="12" fill="#fbd3b0" stroke="#333" stroke-width="1.5"/>
+<text x="682.5" y="790.5" font-size="12" text-anchor="middle">Target</text>
+<rect x="965" y="632" width="240" height="164" rx="10" fill="#c9e8c5" stroke="#333" stroke-width="1.2"/>
+<text x="977" y="656" font-size="14" font-weight="bold">NameTransferInstruction</text>
+<text x="977" y="674" font-size="13">Signers: decentralized party,</text>
+<text x="977" y="692" font-size="13">sender. The receiver accepts</text>
+<text x="977" y="710" font-size="13">or rejects.</text>
+<rect x="977" y="757" width="159" height="24" rx="12" fill="#c4dcf5" stroke="#333" stroke-width="1.5"/>
+<text x="1056.5" y="773.5" font-size="12" text-anchor="middle">TransferInstruction</text>
+<rect x="44" y="993" width="240" height="150" rx="10" fill="#c9e8c5" stroke="#333" stroke-width="1.2"/>
+<text x="56" y="1017" font-size="14" font-weight="bold">Treasury</text>
+<text x="56" y="1035" font-size="13">Payout rules. Treasury_Payout</text>
+<text x="56" y="1053" font-size="13">splits by payoutWeight and each</text>
+<text x="56" y="1071" font-size="13">member's beneficiaries.</text>
+<rect x="500" y="996" width="240" height="144" rx="10" fill="#c4dcf5" stroke="#333" stroke-width="1.2"/>
+<text x="512" y="1020" font-size="14" font-weight="bold">ExternalPartyAmuletRules</text>
+<text x="512" y="1038" font-size="13">Canton Coin, outside the app.</text>
+<rect x="512" y="1100" width="130" height="24" rx="12" fill="#c4dcf5" stroke="#333" stroke-width="1.5"/>
+<text x="577.0" y="1116.5" font-size="12" text-anchor="middle">TransferFactory</text>
+<rect x="956" y="968" width="240" height="200" rx="10" fill="#c9e8c5" stroke="#333" stroke-width="1.2"/>
+<text x="968" y="992" font-size="14" font-weight="bold">NameRecord</text>
+<text x="968" y="1010" font-size="13">Key (dro, name). Signers:</text>
+<text x="968" y="1028" font-size="13">decentralized party, holder.</text>
+<text x="968" y="1046" font-size="13">Disputes, rulings and</text>
+<text x="968" y="1064" font-size="13">AR_Expired act on it.</text>
+<rect x="968" y="1128" width="72" height="24" rx="12" fill="#c4dcf5" stroke="#333" stroke-width="1.5"/>
+<text x="1004.0" y="1144.5" font-size="12" text-anchor="middle">Holding</text>
+<rect x="1048" y="1128" width="65" height="24" rx="12" fill="#fbd3b0" stroke="#333" stroke-width="1.5"/>
+<text x="1080.5" y="1144.5" font-size="12" text-anchor="middle">Target</text>
+<rect x="1286" y="616" width="40" height="28" fill="#fbd3b0" stroke="#333"/>
+<rect x="1286" y="656" width="40" height="28" fill="#c9e8c5" stroke="#333"/>
+<rect x="1286" y="696" width="40" height="28" fill="#c4dcf5" stroke="#333"/>
+<rect x="1286" y="740" width="87" height="24" rx="12" fill="#ffffff" stroke="#333" stroke-width="1.5"/>
+<text x="1329.5" y="756.5" font-size="12" text-anchor="middle">Interface</text>
+<rect x="148" y="213" width="112.4" height="18" fill="#ffffff" fill-opacity="0.92"/>
+<text x="153" y="226" font-size="12" text-anchor="start" fill="#222">Complete creates</text>
+<rect x="393.6" y="67" width="118.80000000000001" height="18" fill="#ffffff" fill-opacity="0.92"/>
+<text x="453" y="80" font-size="12" text-anchor="middle" fill="#222">bootstrap creates</text>
+<rect x="286.6" y="355" width="182.8" height="18" fill="#ffffff" fill-opacity="0.92"/>
+<text x="378" y="368" font-size="12" text-anchor="middle" fill="#222">creates · completes joining</text>
+<rect x="816.6" y="343" width="150.8" height="18" fill="#ffffff" fill-opacity="0.92"/>
+<text x="892" y="356" font-size="12" text-anchor="middle" fill="#222">request · cast · close</text>
+<rect x="648" y="523" width="259.6" height="18" fill="#ffffff" fill-opacity="0.92"/>
+<text x="653" y="536" font-size="12" text-anchor="start" fill="#222">executes accepted and confirmed actions</text>
+<rect x="323.0" y="694" width="138.0" height="18" fill="#ffffff" fill-opacity="0.92"/>
+<text x="392" y="707" font-size="12" text-anchor="middle" fill="#222">consumes, re-creates</text>
+<rect x="760.6" y="694" width="182.8" height="18" fill="#ffffff" fill-opacity="0.92"/>
+<text x="852" y="707" font-size="12" text-anchor="middle" fill="#222">RequestNameTransfer creates</text>
+<rect x="763.6" y="882" width="182.8" height="18" fill="#ffffff" fill-opacity="0.92"/>
+<text x="855" y="895" font-size="12" text-anchor="middle" fill="#222">creates · renews · reclaims</text>
+<rect x="411.4" y="937" width="163.60000000000002" height="18" fill="#ffffff" fill-opacity="0.92"/>
+<text x="570" y="950" font-size="12" text-anchor="end" fill="#222">2 fee transfers per sale</text>
+<rect x="1115" y="857" width="118.80000000000001" height="18" fill="#ffffff" fill-opacity="0.92"/>
+<text x="1120" y="870" font-size="12" text-anchor="start" fill="#222">Accept re-creates</text>
+<rect x="307.0" y="1048" width="170.0" height="18" fill="#ffffff" fill-opacity="0.92"/>
+<text x="392" y="1061" font-size="12" text-anchor="middle" fill="#222">Treasury_Payout transfers</text>
+<text x="1286" y="600" font-size="15" font-weight="bold">Key</text>
+<text x="1338" y="635" font-size="13">Concordia library</text>
+<text x="1338" y="675" font-size="13">canton-naming app</text>
+<text x="1338" y="715" font-size="13">Token Standard</text>
+<text x="1386" y="750" font-size="12">An interface the contract</text>
+<text x="1386" y="765" font-size="12">implements, coloured by the</text>
+<text x="1386" y="780" font-size="12">package that defines it.</text>
+<text x="1286" y="812" font-size="12">An arrow runs from the contract whose</text>
+<text x="1286" y="827" font-size="12">choice acts to the contract it creates,</text>
+<text x="1286" y="842" font-size="12">changes or archives. Reads are not drawn:</text>
+<text x="1286" y="857" font-size="12">every registrar choice reads NamingRules</text>
+<text x="1286" y="872" font-size="12">to check that its actor acts for an</text>
+<text x="1286" y="887" font-size="12">Active member.</text>
+</svg>

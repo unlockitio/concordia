@@ -4,13 +4,17 @@ module Cap.Governance.Tests.VoteRecords where
 
 import DA.Assert ((===))
 import qualified DA.Map as Map
+import qualified DA.Set as Set
 import Daml.Script
 
 import Splice.Api.Token.MetadataV1 (AnyValue (..))
 
-import Cap.Core.IdentityV1 (Identity (..))
+import Cap.Core.AuthenticIdV1 (AuthenticId (..))
+import Cap.Core.Fetch (HasCheckedFetch (..))
 import Cap.Core.Identity (validateDistinctIdentitiesAmong)
-import Cap.Governance.VoteRecordV1 (Vote (..))
+import Cap.Governance.ExecutionV1 (ActionId)
+import Cap.Governance.VoteV1 (DecisionInfo (..), Reason (..), Vote (..))
+import Cap.Governance.Utils
 
 import Cap.Governance.Tests.Support
 
@@ -19,7 +23,7 @@ import Cap.Governance.Tests.Support
 -- on records with several voters only the shared voter is reported.
 distinctVotersFailsEveryVoteRecordOfARepeatedVoter : Script ()
 distinctVotersFailsEveryVoteRecordOfARepeatedVoter = do
-  let (twice, once, alone) = (ExternalIdentity "twice", ExternalIdentity "once", ExternalIdentity "alone")
+  let (twice, once, alone) = ("twice", "once", "alone")
       recordOf parties = TestVoteRecord $ Map.fromList [(p, Voted (AV_Text "yes")) | p <- parties]
       first = recordOf [twice]
       second = recordOf [twice, once]
@@ -29,3 +33,125 @@ distinctVotersFailsEveryVoteRecordOfARepeatedVoter = do
     === [repeated, repeated, []]
   map (validateDistinctIdentitiesAmong [third, second, first]) [first, second, third]
     === [repeated, repeated, []]
+
+
+-- Stored actions
+-----------------
+
+-- | Runs the helpers that fail inside a choice, so that a test can expect the
+-- failure with submitMustFail.
+template ActionRecordReader
+  with
+    owner : Party
+  where
+    signatory owner
+
+    nonconsuming choice ExpectSingleAction : (ActionId, FeeAction)
+      with
+        records : [ActionRecord]
+      controller owner
+      do pure (expectSingleAction records)
+
+    nonconsuming choice ExpectActionWithId : FeeAction
+      with
+        actionId : ActionId
+        record : ActionRecord
+      controller owner
+      do pure (expectActionWithId actionId record)
+
+    nonconsuming choice ExpectSameActions : [(ActionId, FeeAction)]
+      with
+        records : [ActionRecord]
+      controller owner
+      do pure (expectSameActions records)
+
+validDistinctActionIdsReportsARepeatedId : Script ()
+validDistinctActionIdsReportsARepeatedId = do
+  validateAreDistinctActionIds ["remove alice", "remove bob"] === []
+  validateAreDistinctActionIds ["remove alice", "remove bob", "remove alice"]
+    === ["the action id \"remove alice\" appears more than once"]
+
+actionIdsOfKeepsTheStoredOrder : Script ()
+actionIdsOfKeepsTheStoredOrder = do
+  let record = ActionRecord (withActionIds [SetFee 0.05, SetFee 0.01])
+  actionIdsOf record === [show (SetFee 0.05), show (SetFee 0.01)]
+
+expectSingleActionNeedsExactlyOneAction : Script ()
+expectSingleActionNeedsExactlyOneAction = do
+  owner <- allocateParty "single-action"
+  reader <- submit owner (createCmd ActionRecordReader with owner)
+  let one = ActionRecord (withActionIds [SetFee 0.01])
+      readSingle records = exerciseCmd reader ExpectSingleAction with records
+  stored <- submit owner (readSingle [one, one])
+  stored === (show (SetFee 0.01), SetFee 0.01)
+  submitMustFail owner (readSingle [])
+  submitMustFail owner (readSingle [ActionRecord []])
+  submitMustFail owner (readSingle [ActionRecord (withActionIds [SetFee 0.01, SetFee 0.05])])
+  submitMustFail owner (readSingle [one, ActionRecord (withActionIds [SetFee 0.05])])
+
+expectActionWithIdReturnsTheStoredAction : Script ()
+expectActionWithIdReturnsTheStoredAction = do
+  owner <- allocateParty "action-with-id"
+  reader <- submit owner (createCmd ActionRecordReader with owner)
+  let record = ActionRecord (withActionIds [SetFee 0.01, SetFee 0.05])
+      readWithId actionId = exerciseCmd reader ExpectActionWithId with actionId; record
+  action <- submit owner (readWithId (show (SetFee 0.05)))
+  action === SetFee 0.05
+  submitMustFail owner (readWithId (show (SetFee 0.02)))
+
+-- Two records that store different actions under the same id disagree.
+expectSameActionsComparesTheStoredActions : Script ()
+expectSameActionsComparesTheStoredActions = do
+  owner <- allocateParty "same-actions"
+  reader <- submit owner (createCmd ActionRecordReader with owner)
+  let stored = withActionIds [SetFee 0.01]
+      sameId = ActionRecord [(show (SetFee 0.01), SetFee 0.05)]
+      readSame records = exerciseCmd reader ExpectSameActions with records
+  actions <- submit owner (readSame [ActionRecord stored, ActionRecord stored])
+  actions === stored
+  submitMustFail owner (readSame [ActionRecord stored, sameId])
+  submitMustFail owner (readSame [])
+  validVoteRecordActions stored (ActionRecord stored) === []
+  validVoteRecordActions stored sameId === ["the vote record stores other actions"]
+
+
+
+-- Signed by the resolver
+-------------------------
+
+-- | A record that names a decision and is signed by its owner.
+template SignedRecord
+  with
+    owner : Party
+    decision : DecisionInfo
+  where
+    signatory owner
+
+instance HasCheckedFetch SignedRecord DecisionInfo where
+  contractGroupId record = record.decision
+
+-- The check applies validateSignedByIdAuthorities to the decision's resolver.
+validateContractSignedByResolverAuthoritiesChecksTheResolverId : Script ()
+validateContractSignedByResolverAuthoritiesChecksTheResolverId = do
+  owner <- allocateParty "resolver-owner"
+  other <- allocateParty "resolver-other"
+  let decision = DecisionInfo with
+        resolverId = AuthenticId with authorities = Set.singleton owner; name = "resolver"
+        mechanism = "vote"
+        id = "proposal"
+        trackingCid = None
+  validateContractSignedByResolverAuthorities (SignedRecord with owner; decision) === []
+  validateContractSignedByResolverAuthorities (SignedRecord with owner = other; decision)
+    === ["the contract is not signed by the authority " <> show owner <> " of its id " <> show "resolver"]
+
+
+-- Reasons
+----------
+
+validateReasonWithinLengthLimitsTheUrlAndTheBody : Script ()
+validateReasonWithinLengthLimitsTheUrlAndTheBody = do
+  validateReasonWithinLength 3 (Reason with url = "abc"; body = "") === []
+  validateReasonWithinLength 3 (Reason with url = "abcd"; body = "abcd")
+    === [ "the url of the reason is longer than 3 characters"
+        , "the body of the reason is longer than 3 characters"
+        ]

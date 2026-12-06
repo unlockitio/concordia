@@ -1,0 +1,136 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | Accepted, rejected, pending and expired decisions, the checks on a
+-- request and on a cast, and how a decision is named. Each decision is a
+-- GA_UpdateFees decision among the three founding registrars, so two votes
+-- reach two thirds.
+module Cap.Examples.NameRegistry.Demo.Governance where
+
+import DA.Assert ((===))
+import DA.Optional (isNone, isSome)
+import DA.Time (days)
+import Daml.Script
+
+import Cap.Governance.VoteV1 (DecisionOutcome (..))
+
+import Cap.DecOperator.DecOperatorRulesV1 (DecOperatorAction (..))
+
+import Cap.Examples.NameRegistry.Actions (GovernanceAction (..))
+import Cap.Examples.NameRegistry.Rules (NamingRules_RequestDecision (..))
+
+import Cap.Examples.NameRegistry.Demo.Setup
+
+
+-- | Two of three registrars accept new fees. The close executes the action
+-- in the same transaction and archives the vote record.
+updateFeesByVote : Script ()
+updateFeesByVote = do
+  env <- setupAndBootstrap
+  recordCid <- request env env.rA "a" (GA_UpdateFees newFees)
+  recordCid <- cast env env.rA "a" recordCid yes
+  recordCid <- cast env env.rB "b" recordCid yes
+  result <- close env env.rC recordCid
+  expectAccepted result
+  (_, registry) <- registryOf env
+  registry.fees === newFees
+  record <- queryContractId env.dro recordCid
+  assertMsg "the close archives the vote record" (isNone record)
+
+rejectedDecisionChangesNothing : Script ()
+rejectedDecisionChangesNothing = do
+  env <- setupAndBootstrap
+  recordCid <- request env env.rA "a" (GA_UpdateFees newFees)
+  recordCid <- cast env env.rA "a" recordCid no
+  recordCid <- cast env env.rB "b" recordCid no
+  result <- close env env.rC recordCid
+  result.outcome === DO_Rejected
+  (_, registry) <- registryOf env
+  registry.fees === initialFees
+
+closeFailsWhilePending : Script ()
+closeFailsWhilePending = do
+  env <- setupAndBootstrap
+  recordCid <- request env env.rA "a" (GA_UpdateFees newFees)
+  recordCid <- cast env env.rA "a" recordCid yes
+  closeMustFail env env.rC recordCid
+
+-- | The decision accepts casts until voteBefore, the request time plus
+-- voteTimeout (7 days). Without enough votes by then, it expires.
+decisionExpiresAtVoteBefore : Script ()
+decisionExpiresAtVoteBefore = do
+  env <- setupAndBootstrap
+  recordCid <- request env env.rA "a" (GA_UpdateFees newFees)
+  recordCid <- cast env env.rA "a" recordCid yes
+  passTime (days 7)
+  castMustFail env env.rB "b" recordCid yes
+  result <- close env env.rC recordCid
+  result.outcome === DO_Expired
+  (_, registry) <- registryOf env
+  registry.fees === initialFees
+
+-- | Only an acting party of an Active member requests a decision, for that
+-- member. The rules check the action and the length of the reason before the
+-- vote.
+requestChecks : Script ()
+requestChecks = do
+  env <- setupAndBootstrap
+  requestMustFail env env.outsider "outsider" (GA_UpdateFees newFees)
+  requestMustFail env env.rA "b" (GA_UpdateFees newFees)
+  requestMustFail env env.rA "a" (GA_DecOperator (DOA_RemoveMember "nobody"))
+  rulesCid <- rulesCidOf env
+  let longReason = testReason with body = mconcat (replicate 281 "x")
+  submitMustFail (asMember env env.rA) $ exerciseCmd rulesCid NamingRules_RequestDecision with
+    actor = env.rA
+    requester = "a"
+    action = GA_UpdateFees newFees
+    reason = longReason
+
+-- | Only an acting party of an Active member casts a vote, for that member,
+-- and at most once per castCooldown (1 day) on one record.
+castChecks : Script ()
+castChecks = do
+  env <- setupAndBootstrap
+  recordCid <- request env env.rA "a" (GA_UpdateFees newFees)
+  castMustFail env env.outsider "outsider" recordCid yes
+  castMustFail env env.outsider "a" recordCid yes
+  castMustFail env env.rA "b" recordCid yes
+  recordCid <- cast env env.rA "a" recordCid yes
+  castMustFail env env.rA "a" recordCid no
+  passTime (days 1)
+  _ <- cast env env.rA "a" recordCid no
+  pure ()
+
+-- | Only an acting party of an Active member closes a decision.
+closeChecks : Script ()
+closeChecks = do
+  env <- setupAndBootstrap
+  recordCid <- request env env.rA "a" (GA_UpdateFees newFees)
+  recordCid <- cast env env.rA "a" recordCid yes
+  recordCid <- cast env env.rB "b" recordCid yes
+  closeMustFail env env.outsider recordCid
+  result <- close env env.rC recordCid
+  expectAccepted result
+
+-- | The request names each decision by the contract id of its first vote
+-- record (trackingCid), and leaves id empty. Two requests of the same action
+-- are two decisions, and a cast keeps the decision.
+decisionIsNamedByItsTrackingCid : Script ()
+decisionIsNamedByItsTrackingCid = do
+  env <- setupAndBootstrap
+  first <- request env env.rA "a" (GA_UpdateFees newFees)
+  second <- request env env.rA "a" (GA_UpdateFees newFees)
+  firstDecision <- decisionOf env first
+  secondDecision <- decisionOf env second
+  firstDecision.id === ""
+  assertMsg "the request sets trackingCid" (isSome firstDecision.trackingCid)
+  assertMsg "two requests are two decisions" (firstDecision /= secondDecision)
+  first <- cast env env.rA "a" first yes
+  decisionAfterCast <- decisionOf env first
+  decisionAfterCast === firstDecision
+  -- The record of one decision does not close the other.
+  second <- cast env env.rA "a" second yes
+  second <- cast env env.rB "b" second yes
+  commands <- closeCommandWith env env.rC firstDecision second
+  submitMustFail (asMember env env.rC) commands
+  result <- close env env.rC second
+  expectAccepted result

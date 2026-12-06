@@ -1,0 +1,132 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+module Cap.Governance.Tests.Closing where
+
+import DA.Assert ((===))
+import DA.Date (Month (..), date)
+import DA.Map (Map)
+import qualified DA.Map as Map
+import DA.Time (addRelTime, days, time)
+import qualified DA.Traversable as Traversable
+import Daml.Script
+
+import Splice.Api.Token.MetadataV1 (AnyValue (..))
+
+import Cap.Governance.Utils
+import Cap.Governance.VoteV1
+
+import Cap.Governance.Tests.Support (TestVoteRecord (..))
+
+
+t0, effective : Time
+t0 = time (date 2026 Jan 1) 0 0 0
+effective = addRelTime t0 (days 14)
+
+member, outsider : Text
+member = "member"
+outsider = "outsider"
+
+-- | The state the fixed mechanism evaluates, whatever the votes.
+data FixedState = FixedPending | FixedAccepted | FixedRejected
+  deriving (Eq, Show)
+
+-- | A mechanism that evaluates the given state at any time, including an
+-- acceptance before effectiveAt, which expectFinalOutcome must refuse.
+fixed : FixedState -> VoteMechanism Bool ()
+fixed state = VoteMechanism with
+  name = "fixed"
+  codec = boolVoteCodec
+  validVote = const []
+  evaluate = \_ _ _ -> case state of
+    FixedPending -> Pending
+    FixedAccepted -> Final (DO_Accepted ())
+    FixedRejected -> Final DO_Rejected
+
+-- | A mechanism that accepts what it receives, so that a test can read the
+-- weight and the vote of every voter that expectFinalOutcome gives it.
+received : VoteMechanism Bool (Map Text (Decimal, Vote Bool))
+received = VoteMechanism with
+  name = "received"
+  codec = boolVoteCodec
+  validVote = const []
+  evaluate = \_ _ votes -> Final (DO_Accepted votes)
+
+-- | One vote record with the votes, encoded with the boolean codec.
+recordOf : [(Text, Vote Bool)] -> TestVoteRecord
+recordOf votes = TestVoteRecord (Map.fromList [(identity, boolVoteCodec.encode vote) | (identity, vote) <- votes])
+
+scheduleAt : Optional Time -> DecisionSchedule
+scheduleAt effectiveAt = DecisionSchedule with voteBefore = None; quorumBefore = None; effectiveAt
+
+-- | Runs the helpers that fail inside a choice, so that a test can expect the
+-- failure with submitMustFail. The only voter is member.
+template ClosingReader
+  with
+    owner : Party
+  where
+    signatory owner
+
+    nonconsuming choice ExpectFinalOutcome : DecisionOutcome ()
+      with
+        state : FixedState
+        now : Time
+        effectiveAt : Optional Time
+        votes : Map Text (Vote Bool)
+      controller owner
+      do pure (fst (expectFinalOutcome (fixed state) now (scheduleAt effectiveAt) (Map.fromList [(member, 1.0)]) [recordOf (Map.toList votes)]))
+
+
+-- Final outcome
+----------------
+
+expectFinalOutcomeFailsWhilePending : Script ()
+expectFinalOutcomeFailsWhilePending = do
+  owner <- allocateParty "pending"
+  reader <- submit owner (createCmd ClosingReader with owner)
+  submitMustFail owner (exerciseCmd reader ExpectFinalOutcome with state = FixedPending; now = t0; effectiveAt = None; votes = Map.empty)
+
+-- A mechanism that accepts before effectiveAt cannot accept the action then.
+expectFinalOutcomeRefusesAnAcceptanceBeforeEffectiveAt : Script ()
+expectFinalOutcomeRefusesAnAcceptanceBeforeEffectiveAt = do
+  owner <- allocateParty "effective"
+  reader <- submit owner (createCmd ClosingReader with owner)
+  let finalOutcome state now effectiveAt = exerciseCmd reader ExpectFinalOutcome with state; now; effectiveAt; votes = Map.empty
+  submitMustFail owner (finalOutcome FixedAccepted t0 (Some effective))
+  accepted <- submit owner (finalOutcome FixedAccepted effective (Some effective))
+  accepted === DO_Accepted ()
+  withoutEffectiveAt <- submit owner (finalOutcome FixedAccepted t0 None)
+  withoutEffectiveAt === DO_Accepted ()
+  -- A rejection closes before effectiveAt.
+  rejected <- submit owner (finalOutcome FixedRejected t0 (Some effective))
+  rejected === DO_Rejected
+
+-- The mechanism receives the weight and the vote of every voter: a voter
+-- with no vote is Absent, and the vote of an identity with no weight is left
+-- out. The result reports both, each with its reason.
+expectFinalOutcomeGivesTheMechanismEveryVoterAndNoOtherIdentity : Script ()
+expectFinalOutcomeGivesTheMechanismEveryVoterAndNoOtherIdentity = do
+  let silent = "silent"
+      weights = Map.fromList [(member, 1.0), (silent, 2.0)]
+      record = recordOf [(member, Voted True), (outsider, Voted False)]
+  expectFinalOutcome received t0 (scheduleAt None) weights [record]
+    === ( DO_Accepted (Map.fromList [(member, (1.0, Voted True)), (silent, (2.0, Absent))])
+        , Map.fromList
+            [ (outsider, ["the identity " <> show outsider <> " has no voting weight"])
+            , (silent, ["the voter " <> show silent <> " has no vote"])
+            ]
+        )
+
+-- A voter whose vote does not decode is Absent, and keeps the reason of
+-- decodeVotes rather than the reason that it has no vote.
+expectFinalOutcomeKeepsTheDecodeReason : Script ()
+expectFinalOutcomeKeepsTheDecodeReason = do
+  let record = TestVoteRecord (Map.fromList [(member, Voted (AV_Text "yes"))])
+  expectFinalOutcome received t0 (scheduleAt None) (Map.fromList [(member, 1.0)]) [record]
+    === ( DO_Accepted (Map.fromList [(member, (1.0, Absent))])
+        , Map.fromList [(member, ["the vote of " <> show member <> " does not decode with the mechanism's codec"])]
+        )
+
+mapARunsOnTheAcceptedOutcomeOnly : Script ()
+mapARunsOnTheAcceptedOutcomeOnly = do
+  Traversable.mapA (\() -> Some "executed") (DO_Accepted ()) === Some (DO_Accepted "executed")
+  Traversable.mapA (\() -> (None : Optional Text)) DO_Rejected === Some DO_Rejected

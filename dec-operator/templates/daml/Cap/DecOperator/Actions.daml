@@ -1,0 +1,190 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | Executes the decentralized operator's own actions, the variants of
+-- `DecOperatorAction`, and the activation of a member (decision 0023). Each
+-- function takes the view of the rules contract and returns the new view. The
+-- app re-creates its rules contract from the new view in the same
+-- transaction, with the authority of the decentralized party.
+--
+-- An action is valid when its change checks pass (valid*) and the view it
+-- produces (with*) passes validRulesView. Both steps are exported, so that an
+-- app can add its own steps and checks.
+module Cap.DecOperator.Actions
+  ( -- * Executing an action
+    executeDecOperatorAction
+  , validDecOperatorAction
+  , withDecOperatorAction
+  , activateMember
+
+    -- * Steps
+  , validAddMember
+  , validSetPayoutWeight
+  , validSetSynchronizerState
+  , withMemberAdded
+  , withMemberRemoved
+  , withMemberActivated
+  , withPayoutWeight
+  , withSynchronizerState
+  ) where
+
+import qualified DA.Map as Map
+
+import Splice.Api.Token.MetadataV1 (AnyContractId)
+
+import Cap.Core.Checks (Check, requireMet)
+import Cap.Core.Identity (Identity)
+
+import Cap.DecOperator.DecOperatorRulesV1
+
+import Cap.DecOperator.MembershipRequest (MembershipRequest, MembershipRequest_Admit (..), validMembershipRequest)
+import Cap.DecOperator.MemberState (MemberState (..))
+import Cap.DecOperator.Rules (validateIsAdmittedMember, validateIsMember, validateIsUnusedBy, validateIsPartyOfAnyActiveMember, validRulesView)
+
+
+------------------  EXECUTING AN ACTION  ------------------
+
+-- | Executes the action at the ledger time, and returns the new view and the
+-- contracts it created: the applicant's `MemberState` for `DOA_AddMember`,
+-- none for the others. Called with the authority of the decentralized party.
+--
+-- For `DOA_AddMember`, it fetches the applicant's `MembershipRequest` from
+-- `requestCid`, checks that it states what `AddMember` admits, and archives
+-- it.
+executeDecOperatorAction
+  : DecOperatorRulesView -> DecOperatorAction -> Update (DecOperatorRulesView, [AnyContractId])
+executeDecOperatorAction rules action = do
+  now <- getTime
+  requireMet (validDecOperatorAction now rules action)
+  created <- case action of
+    DOA_AddMember addMember -> do
+      let requestCid = coerceContractId addMember.requestCid : ContractId MembershipRequest
+      request <- fetch requestCid
+      requireMet (validMembershipRequest rules.decOperatorRulesId addMember request)
+      exercise requestCid MembershipRequest_Admit
+      cid <- create MemberState with
+        decOperatorRulesId = rules.decOperatorRulesId
+        member = addMember.applicant
+        actingParties = addMember.actingParties
+        admittedAt = now
+        beneficiaries = None
+      pure [coerceContractId cid]
+    _ -> pure []
+  pure (withDecOperatorAction now action rules, created)
+
+-- | Validates the action against the view: its change checks, then
+-- validRulesView on the view it produces at the time. The app's choice that
+-- requests a decision runs it, so that an action that cannot execute is
+-- rejected before the vote. The execution checks it again.
+validDecOperatorAction : Time -> DecOperatorRulesView -> Check DecOperatorAction
+validDecOperatorAction now rules action = case changeUnmet of
+  [] -> validRulesView (withDecOperatorAction now action rules)
+  unmet -> unmet
+  where
+    changeUnmet = case action of
+      DOA_AddMember addMember -> validAddMember rules addMember
+      DOA_RemoveMember identity -> validateIsMember rules identity
+      DOA_SetConfig _ -> []
+      DOA_SetPayoutWeight change -> validSetPayoutWeight rules change
+      DOA_SetSynchronizerState change -> validSetSynchronizerState rules change
+
+-- | The view after the action, without checks. A member added at the time is
+-- admitted at it.
+withDecOperatorAction : Time -> DecOperatorAction -> DecOperatorRulesView -> DecOperatorRulesView
+withDecOperatorAction now action rules = case action of
+  DOA_AddMember addMember -> withMemberAdded now addMember rules
+  DOA_RemoveMember identity -> withMemberRemoved identity rules
+  DOA_SetConfig config -> rules with config
+  DOA_SetPayoutWeight change -> withPayoutWeight change rules
+  DOA_SetSynchronizerState change -> withSynchronizerState change rules
+
+-- | Activates an Admitted member, for `DecOperatorRules_ActivateMember`.
+-- The actor is an acting party of any Active member (decision 0032).
+activateMember : DecOperatorRulesView -> Party -> Identity -> Update DecOperatorRulesView
+activateMember rules actor identity = do
+  requireMet (validateIsPartyOfAnyActiveMember rules actor <> validateIsAdmittedMember rules identity)
+  pure (withMemberActivated identity rules)
+
+
+------------------  CHANGE CHECKS  ------------------
+
+-- | Validates that the applicant is not a member. While readmission is off,
+-- it also validates that neither the applicant nor its participant node or
+-- namespace key is a former member's. validRulesView checks the rest.
+validAddMember : DecOperatorRulesView -> Check AddMember
+validAddMember rules addMember =
+  [show applicant <> " is already a member" | Map.member applicant rules.members]
+    <> [ show applicant <> " is a former member, and readmission is off"
+       | readmissionOff
+       , Map.member applicant rules.formerMembers
+       ]
+    <> [ unmet <> ", a former member, and readmission is off"
+       | readmissionOff
+       , unmet <- validateIsUnusedBy (fmap (.participantNode) rules.formerMembers) applicant addMember.participantNode
+       ]
+  where
+    applicant = addMember.applicant
+    readmissionOff = not rules.config.onboarding.enableReadmission
+
+validSetPayoutWeight : DecOperatorRulesView -> Check SetPayoutWeight
+validSetPayoutWeight rules change = validateIsMember rules change.member
+
+-- | Validates that the change is one that `SetSynchronizerState` allows:
+-- absent to Joining, Joining to Active, Active to Leaving, and Joining or
+-- Leaving to absent. validRulesView requires that an Active synchronizer
+-- remains.
+validSetSynchronizerState : DecOperatorRulesView -> Check SetSynchronizerState
+validSetSynchronizerState rules change =
+  case (Map.lookup synchronizerId rules.synchronizers, change.state) of
+    (None, Some SS_Joining) -> []
+    (Some SS_Joining, Some SS_Active) -> []
+    (Some SS_Active, Some SS_Leaving) -> []
+    (Some SS_Joining, None) -> []
+    (Some SS_Leaving, None) -> []
+    (from, to) ->
+      [ "the synchronizer " <> synchronizerId <> " cannot change from "
+          <> stateText from <> " to " <> stateText to
+      ]
+  where
+    synchronizerId = change.synchronizerId
+    stateText = optional "absent" show
+
+
+------------------  VIEW UPDATES  ------------------
+
+-- | Adds the applicant as Admitted at the time, and deletes its former member
+-- entry.
+withMemberAdded : Time -> AddMember -> DecOperatorRulesView -> DecOperatorRulesView
+withMemberAdded admittedAt addMember rules =
+  let newMember = Member with
+        actingParties = addMember.actingParties
+        participantNode = addMember.participantNode
+        status = Admitted
+        admittedAt
+        payoutWeight = addMember.payoutWeight
+  in rules with
+       members = Map.insert addMember.applicant newMember rules.members
+       formerMembers = Map.delete addMember.applicant rules.formerMembers
+
+-- | Moves the member to the former members, with its acting parties and
+-- participant node. A view without the member is returned unchanged.
+withMemberRemoved : Identity -> DecOperatorRulesView -> DecOperatorRulesView
+withMemberRemoved identity rules = case Map.lookup identity rules.members of
+  None -> rules
+  Some member -> rules with
+    members = Map.delete identity rules.members
+    formerMembers = Map.insert identity
+      (FormerMember with actingParties = member.actingParties; participantNode = member.participantNode)
+      rules.formerMembers
+
+withMemberActivated : Identity -> DecOperatorRulesView -> DecOperatorRulesView
+withMemberActivated identity rules = rules with
+  members = Map.alter (fmap (\member -> member with status = Active)) identity rules.members
+
+withPayoutWeight : SetPayoutWeight -> DecOperatorRulesView -> DecOperatorRulesView
+withPayoutWeight change rules = rules with
+  members = Map.alter (fmap (\member -> member with payoutWeight = change.payoutWeight)) change.member rules.members
+
+-- | Sets the synchronizer's state, or removes it for None.
+withSynchronizerState : SetSynchronizerState -> DecOperatorRulesView -> DecOperatorRulesView
+withSynchronizerState change rules = rules with
+  synchronizers = Map.alter (const change.state) change.synchronizerId rules.synchronizers

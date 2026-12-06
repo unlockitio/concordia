@@ -1,0 +1,54 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | Checks on the current time: whether a window is open or closed, and
+-- deadlines. Each check takes the current time as the value it checks, and
+-- `what` names the window or the deadline in the message.
+module Cap.Core.Time
+  ( isOpen
+  , validateIsOpen
+  , validateIsClosed
+  , validateIsBefore
+  , validateIsExpired
+  ) where
+
+import Cap.Core.Checks (Check)
+
+
+-- | Whether now is in the window: from opensAt, and before closesAt if any.
+isOpen : Time -> Time -> Optional Time -> Bool
+isOpen now opensAt closesAt = now >= opensAt && optional True (now <) closesAt
+
+-- | Validates that now is in the window: from opensAt, and before closesAt
+-- if any.
+validateIsOpen : Text -> Time -> Optional Time -> Check Time
+validateIsOpen what opensAt closesAt now =
+  [ what <> " opens at " <> show opensAt <> ", after " <> show now
+  | now < opensAt
+  ]
+    <> [ what <> " closed at " <> show closesAt' <> ", at or before " <> show now
+       | Some closesAt' <- [closesAt], now >= closesAt'
+       ]
+
+-- | Validates that the window has closed: now is at or after closesAt.
+validateIsClosed : Text -> Time -> Check Time
+validateIsClosed what closesAt now =
+  [ what <> " closes at " <> show closesAt <> ", after " <> show now
+  | now < closesAt
+  ]
+
+-- | Validates that now is before the deadline.
+validateIsBefore : Text -> Time -> Check Time
+validateIsBefore what deadline now =
+  [ what <> " passed at " <> show deadline <> ", at or before " <> show now
+  | now >= deadline
+  ]
+
+-- | Validates that the contract has expired: now is at or after expiresAt.
+-- A contract without an expiry never expires.
+validateIsExpired : Text -> Optional Time -> Check Time
+validateIsExpired what expiresAt now = case expiresAt of
+  None -> [what <> " has no expiry"]
+  Some expiresAt' ->
+    [ what <> " expires at " <> show expiresAt' <> ", after " <> show now
+    | now < expiresAt'
+    ]

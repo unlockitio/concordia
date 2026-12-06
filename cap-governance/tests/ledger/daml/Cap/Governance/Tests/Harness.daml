@@ -9,19 +9,18 @@ import qualified DA.Set as Set
 
 import Splice.Api.Token.MetadataV1
 
-import Cap.Core.AuthenticKeyV1 (AuthenticKey (..), signatoriesKey)
-import Cap.Governance.ExecutableV1 (Snapshot (..))
+import Cap.Core.AuthenticIdV1 (AuthenticId (..), signatoriesId)
+import Cap.Governance.ExecutionV1 (Snapshot (..), TargetReader)
 import Cap.Core.AnyValue (IsAnyValue (..))
 import Cap.Core.Fetch (fetchCheckedAny, HasCheckedFetch (..))
-import Cap.Governance.Targets.Snapshots (HasState (..), TargetReader, snapshotCidsWith, snapshotStatesWith)
-import Cap.Governance.Targets.Execution (fetchTargetMatchingSnapshot, unchanged)
+import Cap.Governance.Utils (HasState (..), fetchTargetMatchingSnapshot, snapshotCidsWith, snapshotStatesWith, unchanged)
 
 
-targetKey : Party -> Text -> AuthenticKey
-targetKey party tag = AuthenticKey with authorities = Set.fromList [party]; id = tag
+targetId : Party -> Text -> AuthenticId
+targetId party tag = AuthenticId with authorities = Set.fromList [party]; name = tag
 
 -- | A target whose state is its value.
-template Target
+template TestTarget
   with
     owner : Party
     tag : Text
@@ -29,17 +28,17 @@ template Target
   where
     signatory owner
 
-instance HasCheckedFetch Target AuthenticKey where
-  contractGroupId target = signatoriesKey target.tag target
+instance HasCheckedFetch TestTarget AuthenticId where
+  contractGroupId target = signatoriesId target.tag target
 
-instance HasState Target Int where
+instance HasState TestTarget Int where
   stateOf target = target.value
 
 -- | Reads a target's state, and no state for a negative value, so that a test
 -- can leave a target open.
 readTarget : TargetReader
-readTarget key cid = do
-  (_, target) <- fetchCheckedAny @Target key cid
+readTarget id cid = do
+  (_, target) <- fetchCheckedAny @TestTarget id cid
   pure (if target.value < 0 then None else Some (toAnyValue (stateOf target)))
 
 
@@ -49,24 +48,24 @@ template Probe
   where
     signatory owner
 
-    nonconsuming choice Probe_SnapshotStatesWith : Map AuthenticKey Snapshot
+    nonconsuming choice Probe_SnapshotStatesWith : Map AuthenticId Snapshot
       with
-        actionSnapshots : Map AuthenticKey Snapshot
-        targetCids : Map AuthenticKey AnyContractId
+        actionSnapshots : Map AuthenticId Snapshot
+        targetCids : Map AuthenticId AnyContractId
       controller owner
       do snapshotStatesWith readTarget actionSnapshots targetCids
 
-    nonconsuming choice Probe_SnapshotCidsWith : Map AuthenticKey Snapshot
+    nonconsuming choice Probe_SnapshotCidsWith : Map AuthenticId Snapshot
       with
-        actionSnapshots : Map AuthenticKey Snapshot
-        targetCids : Map AuthenticKey AnyContractId
+        actionSnapshots : Map AuthenticId Snapshot
+        targetCids : Map AuthenticId AnyContractId
       controller owner
       do snapshotCidsWith readTarget actionSnapshots targetCids
 
-    nonconsuming choice Probe_FetchTargetMatchingSnapshot : ContractId Target
+    nonconsuming choice Probe_FetchTargetMatchingSnapshot : ContractId TestTarget
       with
-        key : AuthenticKey
-        snapshots : Map AuthenticKey Snapshot
-        targetCids : Map AuthenticKey AnyContractId
+        id : AuthenticId
+        snapshots : Map AuthenticId Snapshot
+        targetCids : Map AuthenticId AnyContractId
       controller owner
-      do fst <$> fetchTargetMatchingSnapshot @Target unchanged key snapshots targetCids
+      do fst <$> fetchTargetMatchingSnapshot @TestTarget unchanged id snapshots targetCids

@@ -1,0 +1,37 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | Lets a resolver read voting rights without knowing the template. A
+-- resolver SHOULD only count contracts whose signatories and idName match an
+-- AuthenticId it trusts.
+module Cap.Governance.VotingRightsV1 where
+
+import DA.Map (Map)
+import DA.Set (Set)
+
+import Splice.Api.Token.MetadataV1
+
+
+-- | The weights and acting parties of identities (Cap.Core.Identity). An
+-- identity MAY be named by several contracts; implementations MUST then sum
+-- their weights and take the union of their acting parties.
+data VotingRightsView = VotingRightsView
+  with
+    idName : Text
+    weights : Map Text Decimal
+    -- ^ The weight of each identity. MUST NOT be negative.
+    actingParties : Map Text (Set Party)
+    -- ^ The parties that may cast the vote of each identity.
+    validUntil : Optional Time
+    -- ^ Implementations MAY archive the contract from this time.
+    meta : Metadata
+  deriving (Eq, Show)
+
+
+interface VotingRights where
+  viewtype VotingRightsView
+
+  nonconsuming choice VotingRights_PublicFetch : VotingRightsView
+    with
+      actor : Party
+    controller actor
+    do pure (view this)

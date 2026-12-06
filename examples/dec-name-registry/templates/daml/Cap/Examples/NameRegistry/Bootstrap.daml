@@ -1,0 +1,55 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | NamingBootstrap: completes DecOperatorBootstrap and creates NamingRules and
+-- NameRegistry in one transaction. The decentralized party creates it and
+-- exercises its choice in one command, with createAndExercise.
+module Cap.Examples.NameRegistry.Bootstrap where
+
+import qualified DA.Map as Map
+
+import Splice.Api.Token.MetadataV1 (emptyMetadata)
+
+import Cap.Core.Checks (requireMet)
+
+import Cap.DecOperator.DecOperatorBootstrap (DecOperatorBootstrap, DecOperatorBootstrap_Complete (..))
+import Cap.DecOperator.DecOperatorRulesV1 (SynchronizerState (..))
+
+import Cap.Examples.NameRegistry.Registry (Fees, NameRegistry (..), validFees)
+import Cap.Examples.NameRegistry.Rules (NamingRules (..))
+
+
+template NamingBootstrap
+  with
+    dro : Party
+    -- ^ The decentralized party.
+  where
+    signatory dro
+
+    -- | Completes the founders' DecOperatorBootstrap, which creates their
+    -- MemberState contracts. Then creates the registry, and NamingRules with
+    -- the founders as its Active members and the synchronizer of the
+    -- bootstrap as its Active synchronizer.
+    choice NamingBootstrap_Complete : (ContractId NamingRules, ContractId NameRegistry)
+      with
+        bootstrapCid : ContractId DecOperatorBootstrap
+        fees : Fees
+      controller dro
+      do
+        requireMet (validFees fees)
+        result <- exercise bootstrapCid DecOperatorBootstrap_Complete
+        let rulesId = result.decOperatorRulesId
+            registryId = rulesId with name = rulesId.name <> "/registry"
+        registryCid <- create NameRegistry with
+          registryId
+          decOperatorRulesId = result.decOperatorRulesId
+          fees
+          paused = False
+        rulesCid <- create NamingRules with
+          decOperatorRulesId = result.decOperatorRulesId
+          synchronizers = Map.fromList [(result.synchronizerId, SS_Active)]
+          members = result.members
+          formerMembers = Map.empty
+          config = result.config
+          registryId
+          meta = emptyMetadata
+        pure (rulesCid, registryCid)

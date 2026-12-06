@@ -53,7 +53,7 @@ sealedSingleLotUniformPrice = do
   let principalFundings = Map.fromList [(env.lotAdmin, principalLot), (env.paymentAdmin, principalPayment)]
   tradeProposal <- submit operator $ createCmd SingleLotTradeProposal with
     authorities
-    resolverId = resolutionInfo.resolver.id
+    resolverId = resolutionInfo.resolver.name
     principal = env.principal
     resolutionInfo
     terms = env.terms
@@ -154,7 +154,7 @@ dutchSingleLotPayAsBid = do
   let principalFundings = Map.fromList [(env.lotAdmin, principalLot), (env.paymentAdmin, principalPayment)]
   tradeProposal <- submit operator $ createCmd DutchTradeProposal with
     authorities
-    resolverId = resolutionInfo.resolver.id
+    resolverId = resolutionInfo.resolver.name
     principal = env.principal
     resolutionInfo
     terms = env.terms

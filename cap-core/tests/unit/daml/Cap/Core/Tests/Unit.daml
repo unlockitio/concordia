@@ -13,7 +13,6 @@ import Daml.Script
 
 import Splice.Api.Token.MetadataV1
 
-import Cap.Core.IdentityV1 (Identity (..))
 import Cap.Core.AnyValue
 import Cap.Core.Authorization
 import Cap.Core.Identity
@@ -48,24 +47,40 @@ validActorsIgnoresEmptyGroups = do
   validActors "act" [[], [bob]] [bob] === []
 
 -- | A fixed acting-party mapping, for the tests below.
-newtype ActingParties = ActingParties (Map Identity (Set.Set Party))
+newtype ActingParties = ActingParties (Map Text (Set.Set Party))
 
 instance HasActingParties ActingParties where
   actingPartiesOf (ActingParties m) = m
 
-actingPartiesForReadsTheMappingForEveryIdentity : Script ()
-actingPartiesForReadsTheMappingForEveryIdentity = do
+-- | Only the mapping decides who acts: an identity named after a party has no
+-- acting party unless the mapping lists one.
+actingPartiesForReadsOnlyTheMapping : Script ()
+actingPartiesForReadsOnlyTheMapping = do
   alice <- allocateParty "unit-acting-alice"
   bob <- allocateParty "unit-acting-bob"
   carol <- allocateParty "unit-acting-carol"
   let mapping = ActingParties (Map.fromList
-        [ (ExternalIdentity "org-a", Set.fromList [alice, bob])
-        , (PartyIdentity carol, Set.singleton bob) ])
-  actingPartiesFor mapping (ExternalIdentity "org-a") === Set.fromList [alice, bob]
-  actingPartiesFor mapping (ExternalIdentity "org-b") === Set.empty
-  -- a delegate acts for a party identity, and the party keeps acting for itself
-  actingPartiesFor mapping (PartyIdentity carol) === Set.fromList [bob, carol]
-  actingPartiesFor mapping (PartyIdentity alice) === Set.singleton alice
+        [ ("org-a", Set.fromList [alice, bob])
+        , (partyToText carol, Set.fromList [bob, carol]) ])
+  actingPartiesFor mapping "org-a" === Set.fromList [alice, bob]
+  actingPartiesFor mapping "org-b" === Set.empty
+  actingPartiesFor mapping (partyToText carol) === Set.fromList [bob, carol]
+  actingPartiesFor mapping (partyToText alice) === Set.empty
+
+validPartyActsForNeedsThePartyInTheMapping : Script ()
+validPartyActsForNeedsThePartyInTheMapping = do
+  alice <- allocateParty "unit-acts-for-alice"
+  bob <- allocateParty "unit-acts-for-bob"
+  carol <- allocateParty "unit-acts-for-carol"
+  let mapping = ActingParties (Map.fromList
+        [ ("org-a", Set.singleton alice)
+        , (partyToText carol, Set.singleton bob) ])
+      unmet party identity = ["the party " <> show party <> " does not act for the identity " <> show identity]
+  validPartyActsFor mapping "org-a" alice === []
+  validPartyActsFor mapping (partyToText carol) bob === []
+  validPartyActsFor mapping "org-a" bob === unmet bob "org-a"
+  validPartyActsFor mapping (partyToText carol) carol === unmet carol (partyToText carol)
+  validPartyActsFor mapping (partyToText alice) alice === unmet alice (partyToText alice)
 
 validateActorsForRightsLooksUpTheRight : Script ()
 validateActorsForRightsLooksUpTheRight = do

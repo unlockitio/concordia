@@ -56,31 +56,35 @@ Each member runs two components next to its participant node. On Canton Network,
 
 | Component | Written by | Knows the app's templates | APIs | Role |
 | --- | --- | --- | --- | --- |
-| **App backend** | Each app | Yes | Ledger API | Carries the members' decisions to the ledger: vote requests, votes, action confirmations |
-| **DecOperator service** | This library, once for every app | No. It reads the contracts through the interfaces in `dec-operator-rules-v1` and `dec-operator-confirmation-v1`. | Ledger API and Admin API | Carries out what the contracts require: topology, onboarding, closing decisions, package vetting, rewards |
+| **App backend** | Each app | Yes | Ledger API | Runs the app's decisions from request to execution: vote requests, votes, closing, action confirmations, execution and expiry |
+| **DecOperator service** | This library, once for every app | No. It reads the rules contract through `dec-operator-rules-v1`, and the library's `MemberState`. | Ledger API and Admin API | Carries out what the rules contract requires: topology, onboarding, member activation, package vetting, rewards |
 
-The split follows from Daml. A vote request and an action confirmation hold a value of the app's action type, and a Daml interface cannot be generic over that type. Only the app's code can create them. Everything else the service needs is in the interface views, so one implementation serves every app.
+The split follows what each component can build ([0038](../decisions/dec-operator.md#0038-decoperator-service-separation-from-the-app-backend)). Requesting a decision and confirming an action take the app's action type, which a Daml interface cannot be generic over. Closing and executing some actions need context that only the app has, such as `extraArgs` or disclosed contracts. The service does the work that the library defines, so one implementation serves every app.
 
 ## App backend
 
-The app backend is how members put decisions on the ledger. It is the app's own software and UI, and the app developer writes it together with the app's Daml package.
+The app backend runs the app's decisions on the ledger. It is the app's own software and UI, and the app developer writes it together with the app's Daml package.
 
 | Task | What it is for |
 | --- | --- |
-| **Request a vote** | Puts a decision to the members: a library action such as `DOA_AddMember` or `DOA_SetConfig`, or an app action. It exercises the app's request-vote choice, which creates a shared vote record. |
-| **Cast a vote** | Records the member's vote with `DecOperatorRules_CastVote`, encoded for the record's mechanism |
-| **Confirm an action** | Records that the member's backend computed the same automated action from ledger state. |
-| **Show what a vote changes** | Displays the contracts an action refers to. The `VoteRecord` view holds only the options' `ActionId`s and the targets' snapshots. |
-| **Bootstrap** | Creates and signs the `FoundingAgreement`, which records the founders' consent to the first members and configuration |
+| **Request a vote** | Puts a decision to the members: a library action such as `DOA_AddMember` or `DOA_SetConfig`, or an app action. It exercises the app's request-vote choice, which creates a shared vote record. For `DOA_AddMember`, `AddMember.requestCid` carries the applicant's `MembershipRequest`. |
+| **Cast a vote** | Records the member's vote with `Voting_CastVote`, encoded for the record's mechanism |
+| **Close a decision** | Exercises `Voting_Close` once the result is decided or `voteBefore` has passed, with the current contract of each target and the app's `extraArgs` |
+| **Confirm an action** | Records that the member's backend computed the same automated action from ledger state |
+| **Execute and expire confirmations** | Exercises `ActionConfirmationRules_Execute` once enough Active members confirmed an action, and `ActionConfirmationRules_Expire` once a confirmation is past its `expiresAt` |
+| **Show what a vote changes** | Displays the contracts an action refers to. The `VoteRecord` view holds only the `ActionId`s of the stored actions and the targets' snapshots. |
+| **Bootstrap** | Creates and signs the `DecOperatorBootstrap` contract, which records the consent of the first members to their membership and the configuration |
 | **Run the app** | Everything specific to the app, such as registrations or transfers |
 
-Every app that uses the library writes this component. The DecOperator service cannot replace it, because actions are specific to each app buissness logic.
+Every app that uses the library writes this component. Closing and execution add no authority: each choice checks the contracts and fails when it is exercised too early. When several members' backends exercise the same choice, one transaction commits and the others fail, so each backend waits a random delay first. An app with only voted decisions can instead let members close decisions by hand.
+
+Splice equivalent: `CloseVoteRequestTrigger` and `ExecuteConfirmedActionTrigger`.
 
 # From here on its just design decisions (needs feedback)
 
 ## DecOperator service
 
-The DecOperator service has (at least) five tasks. One service per participant node serves every decentralized operator whose decparty that node hosts. It stores no contracts and holds no keys: it signs through its participant node. Before it uses a view, it checks two things: the view's `governance` key names a decparty that signs the contract, and its participant node hosts that decparty. It requires exactly one rules contract per governance key. With two, it stops acting for that decparty and raises an alert.
+The DecOperator service has (at least) five tasks. One service per participant node serves every decentralized operator whose decparty that node hosts. It stores no contracts and holds no keys: it signs through its participant node. Before it uses a view, it checks two things: the view's `decOperatorRulesId` names a decparty that signs the contract, and its participant node hosts that decparty or the acting parties of one of its members. It requires exactly one rules contract per governance key. With two, it stops acting for that decparty and raises an alert.
 
 ### Reconciler
 
@@ -105,50 +109,44 @@ Four changes also need the signature of the participant node or key that they ad
 
 | Member | Its participant node in `PartyToParticipant` | Its namespace key |
 | --- | --- | --- |
-| Admitted, not joining | Not listed | Not a namespace owner |
-| Admitted, joining | Observation permission | Not a namespace owner |
+| Admitted, node not on the synchronizer | Not listed | Not a namespace owner |
+| Admitted | Observation permission: Nominated, then Freezing, Onboarding and Active | Not a namespace owner |
+| Admitted, promoted | Confirmation permission | Namespace owner |
 | Active | Confirmation permission | Namespace owner |
 | Former | Not listed | Not a namespace owner |
 
 The reconciler gives the decparty these properties:
 
-- **A participant node confirms only after its member is Active.** Observation permission lets a joining node receive transactions without confirming them. A participant node can move its own hosting state forward without signatures from the decparty's namespace owners, so the permission, not the hosting state, keeps a joining node from confirming.
-- **Thresholds follow membership.** Members vote on fractions. The reconciler multiplies each fraction by the count of Active members and rounds up. It raises the confirmation threshold in the same topology transaction that promotes a participant node. It removes a former member's participant node before it lowers the threshold.
+- **A participant node confirms only after the namespace owners promote it.** Observation permission lets a joining node receive transactions without confirming them. A participant node moves its own hosting state forward without the namespace owners, so the permission, not the hosting state, keeps a joining node from confirming. The reconcilers promote it before the member is activated, so an Active member's node always confirms.
+- **Thresholds follow topology.** Members vote on fractions. The reconciler multiplies the confirmation fraction by the number of confirming hosts and the namespace fraction by the number of owners, and rounds up. It changes a threshold in the same topology transaction that adds or removes a host or an owner, because Canton rejects a threshold above the confirming hosts (`TOPOLOGY_CONFIRMING_THRESHOLD_CANNOT_BE_REACHED`).
 - **Removal is complete.** A removal vote removes the member's participant node from `PartyToParticipant` and its key from `DecentralizedNamespaceDefinition`.
 
-The reconciler runs when a rules contract or `MemberState` is created, and every 30 seconds. A namespace owner whose service stops signs nothing, so topology changes need the running services of enough namespace owners to meet the namespace threshold.
+The reconciler reads only the rules contract and topology. It runs when a rules contract is created, when the decparty's topology changes, and every 30 seconds. A namespace owner whose service stops signs nothing, so topology changes need the running services of enough namespace owners to meet the namespace threshold.
 
 Splice equivalent: `SvNamespaceMembershipTrigger`, `SvOnboardingPartyToParticipantProposalTrigger`, `SvOffboardingPartyToParticipantProposalTrigger` and `SvClearOnboardingFlagTrigger`.
 
 ### Onboarding
 
-Onboarding makes a new member's participant node a host of the decparty. A participant node must hold the decparty's active contracts before it can validate the decparty's transactions. The operators copy them with party replication, a manual procedure on the Admin APIs of an existing host and the new host. The new host disconnects from the synchronizer, imports the contracts that an existing host exported, and reconnects ([Party replication](https://docs.canton.network/global-synchronizer/production-operations/party-management)). Onboarding runs these steps from the contracts.
+Onboarding makes a new member's participant node a host of the decparty, with Canton's hybrid party replication (HyPR). [ONBOARDING.md](ONBOARDING.md) describes the protocol. Before the vote, the applicant's acting parties sign its `MembershipRequest`. The reconcilers nominate the node, and the applicant's own service:
 
-For its own member, onboarding:
+1. Vets `config.packages` and connects its node to each synchronizer in `synchronizers`. It reads both from the rules contract, which its acting parties observe.
+2. Moves its node to Freezing once the node is Nominated, copies the decparty's contracts from any host with `GetRemoteAcs`, imports them, and reconnects.
+3. Co-signs the promotion of its node and the addition of its key.
 
-1. Requests hosting with `MemberState_RequestHosting`, once the participant node is ready to import contracts.
-2. Imports the decparty's contracts from a **sponsor**, which is any Active member, after the reconcilers nominate the participant node.
-3. Activates the member with `DecOperatorRules_ActivateMember` once the participant node's hosting state is Active.
+Any Active member's service then activates the member, as member automation.
 
-As a sponsor, the service exports the contracts to a joining member. It accepts only a channel authenticated with the `publicKey` in that member's `MemberState.service`, and only while that member is joining. A new host depends on the integrity of the sponsor's export, as in any party replication.
+Splice equivalent: the joining SV's onboarding in `JoiningNodeInitializer`.
 
-Splice equivalent: the sponsor's party migration endpoint in SV onboarding.
+### Member automation
 
-### Decision automation
-
-Decision automation exercises the choices that end a decision or clean up after one. Each of these choices needs a controller, and without automation a decision that has passed waits until a member exercises it.
+Member automation exercises the library's choices that the reconciler's state makes due. Without it, an onboarding that has finished waits until a member exercises the choice.
 
 | Choice | Ends |
 | --- | --- |
-| `DecOperatorRules_CloseVote` | A shared vote record whose result is decided, or whose `voteBefore` has passed |
-| `ActionConfirmationRules_Execute` | An automated action that enough Active members confirmed |
-| `ActionConfirmationRules_Expire` | An action confirmation past its `expiresAt` |
-| `MemberState_ExpireJoining` | A hosting request older than `onboardingTimeout` |
-| `MemberState_Archive` | The `MemberState` of a former member |
+| `DecOperatorRules_ActivateMember` | The onboarding of an Admitted member whose node has Confirmation permission and whose key owns the namespace |
+| `MemberState_Archive` | The `MemberState` of a former member, or of an earlier admission |
 
-Decision automation adds no authority. Each choice checks the contracts and fails when it is exercised too early. Any member's service can exercise it. When several services exercise the same choice, one transaction commits and the others fail, so each service waits a random delay first.
-
-Splice equivalent: `CloseVoteRequestTrigger` and `ExecuteConfirmedActionTrigger`.
+Member automation adds no authority. Each choice checks the contracts and fails when it is exercised too early. When several services exercise the same choice, one transaction commits and the others fail, so each service waits a random delay first.
 
 ### Package vetting
 
@@ -156,7 +154,7 @@ Package vetting keeps the packages that every host accepts equal to `config.pack
 
 Members change a package version by vote, with a `validFrom` time. Each service vets the next version as soon as it appears in the rules contract, so that every host accepts it before `validFrom`. It unvets versions that are neither current nor next. It does this on every synchronizer in the rules contract's `synchronizers` map.
 
-Vetting changes only the member's own participant node, so no threshold applies. A member whose service stops does not vet new versions, so transactions that use them fail once they become current.
+An applicant's service vets them before its node freezes the decparty, because the node hosts a stakeholder from Onboarding on. Vetting changes only the member's own participant node, so no threshold applies. A member whose service stops does not vet new versions, so transactions that use them fail once they become current.
 
 Splice equivalent: `SvPackageVettingTrigger`.
 
@@ -167,7 +165,7 @@ Reward assignment pays the decparty's app rewards to the members. The rewards ac
 The split has two levels:
 
 - **Between members:** by `payoutWeight` in the rules contract, over the Active members.
-- **Within a member:** by the `beneficiaries` in its `MemberState`, which the member sets without a vote.
+- **Within a member:** by the `beneficiaries` in the `MemberState` of its current admission, which the member sets without a vote. A `MemberState` whose `admittedAt` differs from the rules contract is ignored, and a member that has not set its beneficiaries is skipped.
 
 The service reads the split from the contracts at each payout. A membership change or a new payout weight therefore applies to the next payout, without a separate vote on the split.
 

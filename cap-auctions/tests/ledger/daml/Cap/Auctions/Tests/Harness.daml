@@ -9,21 +9,21 @@ import qualified DA.Set as Set
 import Splice.Api.Token.MetadataV1 (ExtraArgs, emptyMetadata)
 import qualified Splice.Api.Token.AllocationV2 as Alloc
 
-import Cap.Core.AuthenticKeyV1 (AuthenticKey (..))
+import Cap.Core.AuthenticIdV1 (AuthenticId (..))
 import Cap.Core.Fetch (HasCheckedFetch (..))
-import Cap.Core.ResolutionV1 (ResolutionInfo)
+import Cap.Auctions.Types (AuctionInfo)
 import Cap.Core.Checks (Contracts, Ignored, requireMet)
-import Cap.Core.Resolution (fetchGroup)
-import Cap.Auctions.Types (AuctionSchedule, AuctionTerms (..), Funding, HasSingleLotQuotes (..), Quote)
+import Cap.Auctions.Funding (fetchBids)
+import Cap.Auctions.Types (AuctionSchedule, AuctionTerms (..), Batch, Funding, Quote, SettleBatchContext)
 import Cap.Auctions.Bid
 import Cap.Auctions.Checks (validBidClose, validBidExpiry, validBidFund, validBidQuote, validBidWithdraw)
 import Cap.Auctions.SingleLotQuotesBid
 import Cap.Auctions.Funding
-  ( Batch, SettleBatchContext, cancelAllocations, fetchFundingAllocations, ignoreConflictingBids
+  ( cancelAllocations, fetchFundingAllocations, ignoreConflictingBids
   , lastIterationFinalizer, settleBatches
   )
 import Cap.Auctions.SingleLot
-  ( ClearAndSettleResult, SingleLotAuctionTerms, clearAndSettleSingleLotFromEmptyLegsAllocations
+  ( ClearAndSettleResult, HasSingleLotQuotes (..), SingleLotAuctionTerms, clearAndSettleSingleLotFromEmptyLegsAllocations
   , clearSingleLot, expectSingleLot, ignoreInvalidSingleLotBids, nativePricingMechanisms, validSingleLotBid
   )
 
@@ -36,23 +36,23 @@ template TestBid
   with
     signatories : [Party]
     observers : [Party]
-    resolutionInfo : ResolutionInfo
+    auctionInfo : AuctionInfo
     terms : AuctionTerms
     schedule : AuctionSchedule
     fundings : Map Party Funding
     quotes : [Quote]
-    actions : Map BidAction [[Party]]
+    actions : Map BidRight [[Party]]
   where
     signatory signatories
     observer observers
 
     interface instance Bid for TestBid where
       view = BidView with
-        resolutionInfo
+        auctionInfo
         terms
         schedule
         fundings
-        availableActions = actions
+        rights = actions
         meta = emptyMetadata
 
       bid_fundImpl _ arg = do
@@ -93,8 +93,8 @@ instance HasSingleLotQuotes TestBid where
 --------
 
 -- | A probe resolves as the resolver its owners are the authorities of.
-instance HasCheckedFetch Probe AuthenticKey where
-  contractGroupId probe = AuthenticKey with authorities = Set.fromList probe.owners; id = "resolver"
+instance HasCheckedFetch Probe AuthenticId where
+  contractGroupId probe = AuthenticId with authorities = Set.fromList probe.owners; name = "resolver"
 
 -- Runs single library functions in a choice, so that tests can call them on ledger contracts.
 template Probe
@@ -117,7 +117,7 @@ template Probe
 
     nonconsuming choice Probe_ValidSingleLotBid : [Text]
       with
-        resolutionInfo : ResolutionInfo
+        auctionInfo : AuctionInfo
         settlement : Alloc.SettlementInfo
         terms : AuctionTerms
         schedule : AuctionSchedule
@@ -127,21 +127,21 @@ template Probe
         bid <- fetch bidCid
         singleLotTerms <- expectSingleLot terms
         fetchedFundings <- fetchFundingAllocations bid.fundings
-        pure (validSingleLotBid resolutionInfo settlement terms schedule singleLotTerms bid fetchedFundings)
+        pure (validSingleLotBid auctionInfo settlement terms schedule singleLotTerms bid fetchedFundings)
 
     nonconsuming choice Probe_FetchAndIgnoreConflictingBids : (Contracts TestBid, Ignored TestBid)
       with
-        resolutionInfo : ResolutionInfo
+        auctionInfo : AuctionInfo
         principalFundings : Map Party Funding
         bidCids : [ContractId TestBid]
       controller owners
       do
-        presented <- fetchGroup this self [] [] resolutionInfo bidCids
+        presented <- fetchBids this self [] [] auctionInfo bidCids
         ignoreConflictingBids principalFundings presented
 
     nonconsuming choice Probe_FetchAndIgnoreInvalidSingleLotBids : (Contracts TestBid, Ignored TestBid)
       with
-        resolutionInfo : ResolutionInfo
+        auctionInfo : AuctionInfo
         settlement : Alloc.SettlementInfo
         terms : AuctionTerms
         schedule : AuctionSchedule
@@ -150,12 +150,12 @@ template Probe
       controller owners
       do
         singleLotTerms <- expectSingleLot terms
-        presented <- fetchGroup this self [] [] resolutionInfo bidCids
+        presented <- fetchBids this self [] [] auctionInfo bidCids
         ignoreInvalidSingleLotBids settlement terms schedule singleLotTerms principalFundings presented
 
     nonconsuming choice Probe_FetchAndIgnoreInvalidSingleLotQuotesBids : ([ContractId SingleLotQuotesBid], Ignored SingleLotQuotesBid)
       with
-        resolutionInfo : ResolutionInfo
+        auctionInfo : AuctionInfo
         settlement : Alloc.SettlementInfo
         terms : AuctionTerms
         schedule : AuctionSchedule
@@ -164,7 +164,7 @@ template Probe
       controller owners
       do
         singleLotTerms <- expectSingleLot terms
-        presented <- fetchGroup this self [] [] resolutionInfo bidCids
+        presented <- fetchBids this self [] [] auctionInfo bidCids
         (kept, ignored) <- ignoreInvalidSingleLotBids settlement terms schedule singleLotTerms principalFundings presented
         pure (map fst kept, ignored)
 
@@ -186,7 +186,7 @@ template Probe
 
     nonconsuming choice Probe_ClearAndSettle : ClearAndSettleResult
       with
-        resolutionInfo : ResolutionInfo
+        auctionInfo : AuctionInfo
         settlement : Alloc.SettlementInfo
         terms : AuctionTerms
         principalFundings : Map Party Funding
@@ -198,7 +198,7 @@ template Probe
         bids <- forA bidCids $ \cid -> do
           bid <- fetch cid
           pure (cid, bid)
-        clearAndSettleSingleLotFromEmptyLegsAllocations nativePricingMechanisms resolutionInfo settlement
+        clearAndSettleSingleLotFromEmptyLegsAllocations nativePricingMechanisms auctionInfo settlement
           singleLotTerms principalFundings bids settleBatchContexts
 
     nonconsuming choice Probe_SettleBatches : [Alloc.SettlementFactory_SettleBatchResult]
@@ -217,5 +217,5 @@ template Probe
       controller owners
       do cancelAllocations settlement cancelContexts allocationCids
 
-instance HasCheckedFetch TestBid ResolutionInfo where
-  contractGroupId bid = bid.resolutionInfo
+instance HasCheckedFetch TestBid AuctionInfo where
+  contractGroupId bid = bid.auctionInfo

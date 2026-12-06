@@ -22,10 +22,10 @@ import Cap.Auctions.Tests.Env
 import Cap.Auctions.Tests.Harness
 
 
--- Testing fetchGroup and ignoreConflictingBids
+-- Testing fetchBids and ignoreConflictingBids
 ----------------------------------------
 
--- A bid presented twice aborts the resolution.
+-- A bid presented twice aborts the closing.
 test_ignoreConflictingBids_duplicateBid : Script ()
 test_ignoreConflictingBids_duplicateBid = do
   env <- setupTest "duplicate-bid"
@@ -33,7 +33,7 @@ test_ignoreConflictingBids_duplicateBid = do
     quotes = []
   submitMustFail'' (expectUnmetRequirement "the presented contracts are distinct") (actAs env.authority) $
     exerciseCmd env.probe Probe_FetchAndIgnoreConflictingBids with
-      resolutionInfo = env.resolutionInfo
+      auctionInfo = env.auctionInfo
       principalFundings = Map.empty
       bidCids = [bidCid, bidCid]
 
@@ -42,23 +42,23 @@ test_ignoreConflictingBids_noBids : Script ()
 test_ignoreConflictingBids_noBids = do
   env <- setupTest "no-bids"
   result <- submit env.authority $ exerciseCmd env.probe Probe_FetchAndIgnoreConflictingBids with
-    resolutionInfo = env.resolutionInfo
+    auctionInfo = env.auctionInfo
     principalFundings = Map.empty
     bidCids = []
   result === ([], [])
 
--- A bid for another resolution aborts the resolution: the resolver chose the bids.
-test_ignoreConflictingBids_otherResolutionAborts : Script ()
-test_ignoreConflictingBids_otherResolutionAborts = do
-  env <- setupTest "other-resolution"
+-- A bid for another auction aborts the closing: the resolver chose the bids.
+test_ignoreConflictingBids_otherAuctionAborts : Script ()
+test_ignoreConflictingBids_otherAuctionAborts = do
+  env <- setupTest "other-auction"
   validCid <- submit env.alice $ createCmd env.unfundedBid with quotes = []
   otherCid <- submit env.bob $ createCmd env.unfundedBid with
     signatories = [env.bob]
-    resolutionInfo = env.resolutionInfo with id = "other"
+    auctionInfo = env.auctionInfo with id = "other"
     quotes = []
   submitMustFail'' (expectMessageContains "Contract group identifier mismatch") (actAs env.authority) $
     exerciseCmd env.probe Probe_FetchAndIgnoreConflictingBids with
-      resolutionInfo = env.resolutionInfo
+      auctionInfo = env.auctionInfo
       principalFundings = Map.empty
       bidCids = [validCid, otherCid]
 
@@ -77,7 +77,7 @@ test_ignoreConflictingBids_keepsOrderAndFirstReason = do
     fundings = Map.fromList [(env.paymentAdmin, aliceUsd with account = basicAccount env.principal)]
   bobCid <- submit env.bob $ createCmd bid with signatories = [env.bob]; fundings = Map.fromList [(env.paymentAdmin, bobUsd)]
   (kept, ignored) <- submit env.authority $ exerciseCmd env.probe Probe_FetchAndIgnoreConflictingBids with
-    resolutionInfo = env.resolutionInfo
+    auctionInfo = env.auctionInfo
     principalFundings = Map.fromList [(env.paymentAdmin, principalUsd)]
     bidCids = [carolCid, aliceCid, bobCid]
   map fst kept === [carolCid, bobCid]
@@ -93,7 +93,7 @@ test_ignoreConflictingBids_principalAccount = do
     fundings = Map.fromList [(env.paymentAdmin, principalUsd)]
     quotes = [Quote with price = 6.0; amount = 4.0]
   (kept, ignored) <- submit env.authority $ exerciseCmd env.probe Probe_FetchAndIgnoreConflictingBids with
-    resolutionInfo = env.resolutionInfo
+    auctionInfo = env.auctionInfo
     principalFundings = Map.fromList [(env.paymentAdmin, principalUsd)]
     bidCids = [bidCid]
   kept === []
@@ -110,7 +110,7 @@ test_ignoreConflictingBids_sharedAccount = do
   firstCid <- submit env.alice $ createCmd bid with fundings = Map.fromList [(env.paymentAdmin, firstUsd)]
   secondCid <- submit env.alice $ createCmd bid with fundings = Map.fromList [(env.paymentAdmin, secondUsd)]
   (kept, ignored) <- submit env.authority $ exerciseCmd env.probe Probe_FetchAndIgnoreConflictingBids with
-    resolutionInfo = env.resolutionInfo
+    auctionInfo = env.auctionInfo
     principalFundings = Map.empty
     bidCids = [firstCid, secondCid]
   kept === []
@@ -128,7 +128,7 @@ test_ignoreConflictingBids_amongOnlyKeptBids = do
   foreignCid <- submit env.alice $ createCmd bid with
     fundings = Map.fromList [(env.paymentAdmin, foreignUsd), (env.lotAdmin, principalLot)]
   (kept, ignored) <- submit env.authority $ exerciseCmd env.probe Probe_FetchAndIgnoreConflictingBids with
-    resolutionInfo = env.resolutionInfo
+    auctionInfo = env.auctionInfo
     principalFundings = Map.fromList [(env.lotAdmin, principalLot)]
     bidCids = [foreignCid, validCid]
   map fst kept === [validCid]
@@ -148,14 +148,14 @@ test_ignoreConflictingBids_cancelledAllocation = do
     fundings = Map.fromList [(env.paymentAdmin, aliceUsd)]
     quotes = [Quote with price = 6.0; amount = 4.0]
   (kept, ignored) <- submit env.authority $ exerciseCmd env.probe Probe_FetchAndIgnoreConflictingBids with
-    resolutionInfo = env.resolutionInfo
+    auctionInfo = env.auctionInfo
     principalFundings = Map.empty
     bidCids = [bidCid]
   map fst kept === [bidCid]
   ignored === []
 
 
--- Testing fetchGroup and ignoreInvalidSingleLotBids
+-- Testing fetchBids and ignoreInvalidSingleLotBids
 ---------------------------------------------
 
 -- Every check is wired in: one bid fails each, in the bid-only, allocation and among-bids steps, and only the valid bid is kept, with the ignored bids in step order.
@@ -219,7 +219,7 @@ test_ignoreInvalidSingleLotBids_eachCheck = do
   firstSharedCid <- submit env.carol $ createCmd bid with signatories = [env.carol]; fundings = carolFundings
   secondSharedCid <- submit env.carol $ createCmd bid with signatories = [env.carol]; fundings = carolFundings
   (kept, ignored) <- submit env.authority $ exerciseCmd env.probe Probe_FetchAndIgnoreInvalidSingleLotBids with
-    resolutionInfo = env.resolutionInfo
+    auctionInfo = env.auctionInfo
     settlement = env.settlement
     terms = env.terms
     schedule = env.schedule
@@ -254,7 +254,7 @@ test_ignoreInvalidSingleLotBids_interfaceIds = do
   validCid <- toInterfaceContractId @SingleLotQuotesBid <$> submit env.alice (createCmd bid)
   unsignedCid <- toInterfaceContractId @SingleLotQuotesBid <$> submit env.carol (createCmd bid with signatories = [env.carol])
   (kept, ignored) <- submit env.authority $ exerciseCmd env.probe Probe_FetchAndIgnoreInvalidSingleLotQuotesBids with
-    resolutionInfo = env.resolutionInfo
+    auctionInfo = env.auctionInfo
     settlement = env.settlement
     terms = env.terms
     schedule = env.schedule
@@ -263,7 +263,7 @@ test_ignoreInvalidSingleLotBids_interfaceIds = do
   kept === [validCid]
   ignored === [(unsignedCid, "account " <> show aliceLot.account <> " under admin " <> show env.lotAdmin <> " did not sign the bid")]
 
--- A bid ignored by a bid-only check has no allocations fetched, so its cancelled allocation does not abort the resolution.
+-- A bid ignored by a bid-only check has no allocations fetched, so its cancelled allocation does not abort the closing.
 test_ignoreInvalidSingleLotBids_noFetchAfterBidCheckFails : Script ()
 test_ignoreInvalidSingleLotBids_noFetchAfterBidCheckFails = do
   env <- setupTest "no-fetch"
@@ -279,7 +279,7 @@ test_ignoreInvalidSingleLotBids_noFetchAfterBidCheckFails = do
     fundings = Map.fromList [(env.paymentAdmin, aliceUsd), (env.lotAdmin, aliceLot)]
     quotes = [Quote with price = 6.0; amount = 4.0]
   (kept, ignored) <- submit env.authority $ exerciseCmd env.probe Probe_FetchAndIgnoreInvalidSingleLotBids with
-    resolutionInfo = env.resolutionInfo
+    auctionInfo = env.auctionInfo
     settlement = env.settlement
     terms = env.terms
     schedule = env.schedule
@@ -288,7 +288,7 @@ test_ignoreInvalidSingleLotBids_noFetchAfterBidCheckFails = do
   kept === []
   ignored === [(bidCid, "account " <> show aliceLot.account <> " under admin " <> show env.lotAdmin <> " did not sign the bid")]
 
--- A bid that passes the bid-only checks but whose allocation was cancelled aborts the resolution, as the function documents; the resolver must leave such bids out.
+-- A bid that passes the bid-only checks but whose allocation was cancelled aborts the closing, as the function documents; the resolver must leave such bids out.
 test_ignoreInvalidSingleLotBids_cancelledAllocationAborts : Script ()
 test_ignoreInvalidSingleLotBids_cancelledAllocationAborts = do
   env <- setupTest "cancelled-aborts"
@@ -303,7 +303,7 @@ test_ignoreInvalidSingleLotBids_cancelledAllocationAborts = do
     fundings = Map.fromList [(env.paymentAdmin, aliceUsd), (env.lotAdmin, aliceLot)]
     quotes = [Quote with price = 6.0; amount = 4.0]
   result <- trySubmit (actAs env.authority) $ exerciseCmd env.probe Probe_FetchAndIgnoreInvalidSingleLotBids with
-    resolutionInfo = env.resolutionInfo
+    auctionInfo = env.auctionInfo
     settlement = env.settlement
     terms = env.terms
     schedule = env.schedule

@@ -135,7 +135,7 @@ classDiagram
     class Action {
       «interface»
       authorizers : [[Party]]
-      snapshots : Map AuthenticKey Snapshot
+      snapshots : Map AuthenticId Snapshot
       Action_Execute()
     }
     class MyAction {
@@ -169,7 +169,7 @@ classDiagram
   MyAction ..|> Action : implements
   MyExecution ..|> Executable : implements
   MyAction ..> MyExecution : creates
-  MyAction --> Target : AuthenticKey
+  MyAction --> Target : AuthenticId
   MyExecution ..> Target : exercises target choices
 ```
 

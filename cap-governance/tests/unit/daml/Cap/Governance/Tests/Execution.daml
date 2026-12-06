@@ -7,8 +7,8 @@ import Daml.Script
 
 import Splice.Api.Token.MetadataV1 (AnyValue (..))
 
-import Cap.Governance.ExecutableV1 (Snapshot (..))
-import Cap.Governance.Targets.Execution
+import Cap.Governance.ExecutionV1 (Snapshot (..))
+import Cap.Governance.Utils
 
 import Cap.Governance.Tests.Support
 
@@ -51,12 +51,12 @@ bothOfNeedsBothPolicies = do
 targetStateMatchesDecodesAndAppliesThePolicy : Script ()
 targetStateMatchesDecodesAndAppliesThePolicy = do
   owner <- allocateParty "state-matches"
-  let key = keyIn owner "fees"
+  let targetId = idIn owner "fees"
       recorded state = Snapshot with state; cid = None
-  validStateForSnapshot (unchanged : DriftPolicy Int) key (recorded None) 6 === []
-  validStateForSnapshot (unchanged : DriftPolicy Int) key (recorded (Some (AV_Text "5"))) 5
-    === ["the snapshot state of " <> show key <> " does not decode"]
-  validStateForSnapshot (unchanged : DriftPolicy Int) key (recorded (Some (AV_Int 5))) 5 === []
-  validStateForSnapshot (unchanged : DriftPolicy Int) key (recorded (Some (AV_Int 5))) 6
-    === ["the target " <> show key <> " has drifted from its snapshot"]
-  validStateForSnapshot (allowAnyDrift : DriftPolicy Int) key (recorded (Some (AV_Int 5))) 6 === []
+  validStateForSnapshot (unchanged : DriftPolicy Int) targetId (recorded None) 6 === []
+  validStateForSnapshot (unchanged : DriftPolicy Int) targetId (recorded (Some (AV_Text "5"))) 5
+    === ["the snapshot state of " <> show targetId <> " does not decode"]
+  validStateForSnapshot (unchanged : DriftPolicy Int) targetId (recorded (Some (AV_Int 5))) 5 === []
+  validStateForSnapshot (unchanged : DriftPolicy Int) targetId (recorded (Some (AV_Int 5))) 6
+    === ["the target " <> show targetId <> " has drifted from its snapshot"]
+  validStateForSnapshot (allowAnyDrift : DriftPolicy Int) targetId (recorded (Some (AV_Int 5))) 6 === []

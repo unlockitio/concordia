@@ -7,15 +7,13 @@ import DA.Set (Set)
 
 import Splice.Api.Token.MetadataV1
 import Splice.Api.Token.AllocationV2 (Allocation)
-import Cap.Core.Fetch (HasCheckedFetch (..))
-import Cap.Core.ResolutionV1 (ResolutionInfo)
 
-import Cap.Auctions.Types (AuctionSchedule, AuctionTerms, Funding)
+import Cap.Auctions.Types (AuctionInfo, AuctionSchedule, AuctionTerms, Funding)
 
-data BidProposalAction
-  = BPA_Accept
-  | BPA_Withdraw
-  | BPA_Custom with
+data BidProposalRight
+  = BPR_Accept
+  | BPR_Withdraw
+  | BPR_Custom with
       id : Text
   deriving (Eq, Ord, Show)
 
@@ -34,9 +32,9 @@ data BidProposal_WithdrawResult = BidProposal_WithdrawResult
 data BidProposalView = BidProposalView
   with
     authorities : Set Party
-    resolutionInfo : Optional ResolutionInfo
+    auctionInfo : Optional AuctionInfo
     terms : AuctionTerms
-    availableActions : Map BidProposalAction [[Party]]
+    rights : Map BidProposalRight [[Party]]
     meta : Metadata
   deriving (Eq, Show)
 
@@ -50,18 +48,18 @@ interface BidProposal where
   bidProposal_withdrawImpl
     : ContractId BidProposal -> BidProposal_Withdraw -> Update BidProposal_WithdrawResult
 
-  -- | Implementations MUST require that the actors are entitled to BPA_Accept
+  -- | Implementations MUST require that the actors are entitled to BPR_Accept
   -- (validBidProposalAccept).
   nonconsuming choice BidProposal_Accept : BidProposal_AcceptResult
     with
       actors : [Party]
-      resolutionInfo : ResolutionInfo
+      auctionInfo : AuctionInfo
       extraArgs : ExtraArgs
     controller actors
     do bidProposal_acceptImpl this self arg
 
   -- | Implementations MUST require that the actors are entitled to
-  -- BPA_Withdraw (validBidProposalWithdraw).
+  -- BPR_Withdraw (validBidProposalWithdraw).
   choice BidProposal_Withdraw : BidProposal_WithdrawResult
     with
       actors : [Party]
@@ -71,12 +69,12 @@ interface BidProposal where
 
 
 
-data BidAction
-  = BA_Fund
-  | BA_Quote
-  | BA_Withdraw
-  | BA_Close
-  | BA_Custom with
+data BidRight
+  = BR_Fund
+  | BR_Quote
+  | BR_Withdraw
+  | BR_Close
+  | BR_Custom with
       id : Text
   deriving (Eq, Ord, Show)
 
@@ -105,12 +103,12 @@ data Bid_ExpireResult = Bid_ExpireResult
 
 data BidView = BidView
   with
-    resolutionInfo : ResolutionInfo
+    auctionInfo : AuctionInfo
     terms : AuctionTerms
     schedule : AuctionSchedule
     fundings : Map Party Funding
     -- ^ allocation per admin, not instrumentId 
-    availableActions : Map BidAction [[Party]]
+    rights : Map BidRight [[Party]]
     meta : Metadata
   deriving (Eq, Show)
 
@@ -127,7 +125,7 @@ interface Bid where
   bid_expireImpl : ContractId Bid -> Bid_Expire -> Update Bid_ExpireResult
 
 
-  -- | Implementations MUST require that the actors are entitled to BA_Fund and
+  -- | Implementations MUST require that the actors are entitled to BR_Fund and
   -- that the bidding window is open (validBidFund).
   choice Bid_Fund : Bid_FundResult 
     with
@@ -138,7 +136,7 @@ interface Bid where
     do bid_fundImpl this self arg
 
   -- | Implementations MUST require that the actors are entitled to
-  -- BA_Withdraw and that bidding has not closed (validBidWithdraw).
+  -- BR_Withdraw and that bidding has not closed (validBidWithdraw).
   nonconsuming choice Bid_Withdraw : Bid_WithdrawResult
     with
       actors : [Party]
@@ -146,7 +144,7 @@ interface Bid where
     controller actors
     do bid_withdrawImpl this self arg
 
-  -- | Implementations MUST require that the actors are entitled to BA_Close
+  -- | Implementations MUST require that the actors are entitled to BR_Close
   -- (validBidClose).
   nonconsuming choice Bid_Close : Bid_CloseResult
     with
@@ -166,8 +164,3 @@ interface Bid where
 
 instance Show Bid where
   show bid = "Bid " <> show (view bid)
-
--- | A bid belongs to the resolution its view names, so that fetchGroup aborts
--- on a bid of another resolution.
-instance HasCheckedFetch Bid ResolutionInfo where
-  contractGroupId bid = (view bid).resolutionInfo

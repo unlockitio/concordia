@@ -4,16 +4,16 @@ module Cap.Governance.Tests.Mechanisms where
 
 import DA.Assert ((===))
 import DA.Date (Month (..), date)
+import DA.Map (Map)
 import qualified DA.Map as Map
 import DA.Time (addRelTime, days, time)
 import Daml.Script
 
 import Splice.Api.Token.MetadataV1 (AnyValue (..))
 
-import Cap.Core.IdentityV1 (Identity (..))
-import Cap.Governance.VoteRecordV1 (Vote (..), VoteSchedule (..))
-import Cap.Governance.Count
-import Cap.Governance.Mechanism
+import Cap.Core.FractionV1 (Fraction (..))
+import Cap.Governance.VoteV1 (DecisionOutcome (..), DecisionSchedule (..), Vote (..))
+import Cap.Governance.Utils
 import Cap.Governance.Mechanisms.Splice
 
 
@@ -27,63 +27,84 @@ effective = addRelTime t0 (days 14)
 
 -- | A Splice schedule: casts until the decision closes, the quorum deadline,
 -- and the time the decision takes effect.
-scheduleWith : Optional Time -> VoteSchedule
-scheduleWith effectiveAt = VoteSchedule with voteBefore = None; quorumBefore = Some deadline; effectiveAt
+scheduleWith : Optional Time -> DecisionSchedule
+scheduleWith effectiveAt = DecisionSchedule with voteBefore = None; quorumBefore = Some deadline; effectiveAt
 
--- | Four voters, so three votes decide (n = 4, f = 1). Each vote is True
--- (approve), False (reject) or Abstained/Absent.
-fourVoting : [Vote Bool] -> Casts Bool
-fourVoting votes = Map.fromList
-  [ (ExternalIdentity ("voter-" <> show i), Cast with weight = 1.0; vote)
-  | (i, vote) <- zip [1 .. 4] (votes <> replicate (4 - length votes) Absent)
+-- | n voters, each with weight 1. The first voters vote True (approve),
+-- False (reject) or Abstained. The other voters are Absent.
+voters : Int -> [Vote Bool] -> Map Text (Decimal, Vote Bool)
+voters n votes = Map.fromList
+  [ (("voter-" <> show i), (1.0, vote))
+  | (i, vote) <- zip [1 .. n] (votes <> replicate n Absent)
   ]
 
-closeFour : Time -> Optional Time -> [Vote Bool] -> Verdict ()
-closeFour now effectiveAt votes = splice.close now (scheduleWith effectiveAt) (fourVoting votes)
+-- | Four voters, so three votes decide with spliceByzantineQuorum
+-- (n = 4, f = 1).
+fourVoters : [Vote Bool] -> Map Text (Decimal, Vote Bool)
+fourVoters = voters 4
+
+evaluateFour : Time -> Optional Time -> [Vote Bool] -> DecisionState ()
+evaluateFour now effectiveAt votes = spliceByzantineQuorum.evaluate now (scheduleWith effectiveAt) (fourVoters votes)
+
+-- | The state at t0, with no effectiveAt.
+evaluateNow : VoteMechanism Bool () -> Map Text (Decimal, Vote Bool) -> DecisionState ()
+evaluateNow mechanism = mechanism.evaluate t0 (scheduleWith None)
 
 
 withoutEffectiveAtTheThresholdClosesEarly : Script ()
 withoutEffectiveAtTheThresholdClosesEarly = do
-  closeFour t0 None [Voted True, Voted True, Voted True] === Decided ()
-  closeFour t0 None [Voted False, Voted False, Voted False] === Rejected
-  closeFour t0 None [Voted True, Voted True, Voted False] === Pending
+  evaluateFour t0 None [Voted True, Voted True, Voted True] === Final (DO_Accepted ())
+  evaluateFour t0 None [Voted False, Voted False, Voted False] === Final DO_Rejected
+  evaluateFour t0 None [Voted True, Voted True, Voted False] === Pending
 
 withoutEffectiveAtTheDeadlineExpires : Script ()
 withoutEffectiveAtTheDeadlineExpires = do
-  closeFour deadline None [Voted True, Voted True, Voted False, Voted False] === Expired
-  closeFour deadline None [Voted True, Voted True, Voted True] === Decided ()
+  evaluateFour deadline None [Voted True, Voted True, Voted False, Voted False] === Final DO_Expired
+  evaluateFour deadline None [Voted True, Voted True, Voted True] === Final (DO_Accepted ())
 
 withEffectiveAtApprovalWaitsForEffectiveAt : Script ()
 withEffectiveAtApprovalWaitsForEffectiveAt = do
   let votes = [Voted True, Voted True, Voted True]
-  closeFour t0 (Some effective) votes === Pending
-  closeFour deadline (Some effective) votes === Pending
-  closeFour effective (Some effective) votes === Decided ()
+  evaluateFour t0 (Some effective) votes === Pending
+  evaluateFour deadline (Some effective) votes === Pending
+  evaluateFour effective (Some effective) votes === Final (DO_Accepted ())
 
 withEffectiveAtRejectionClosesEarly : Script ()
 withEffectiveAtRejectionClosesEarly =
-  closeFour t0 (Some effective) [Voted False, Voted False, Voted False] === Rejected
+  evaluateFour t0 (Some effective) [Voted False, Voted False, Voted False] === Final DO_Rejected
 
 withEffectiveAtTooFewVotersExpireAtTheDeadline : Script ()
 withEffectiveAtTooFewVotersExpireAtTheDeadline = do
   let votes = [Voted True, Voted True, Abstained]
-  closeFour t0 (Some effective) votes === Pending
-  closeFour deadline (Some effective) votes === Expired
+  evaluateFour t0 (Some effective) votes === Pending
+  evaluateFour deadline (Some effective) votes === Final DO_Expired
 
 withEffectiveAtTooFewApprovalsAreRejectedAtEffectiveAt : Script ()
 withEffectiveAtTooFewApprovalsAreRejectedAtEffectiveAt = do
   let votes = [Voted True, Voted True, Voted False]
-  closeFour deadline (Some effective) votes === Pending
-  closeFour effective (Some effective) votes === Rejected
+  evaluateFour deadline (Some effective) votes === Pending
+  evaluateFour effective (Some effective) votes === Final DO_Rejected
 
 withoutADeadlineTheDecisionStaysPending : Script ()
 withoutADeadlineTheDecisionStaysPending = do
-  let schedule = VoteSchedule with voteBefore = None; quorumBefore = None; effectiveAt = None
-  splice.close effective schedule (fourVoting [Voted True]) === Pending
+  let schedule = DecisionSchedule with voteBefore = None; quorumBefore = None; effectiveAt = None
+  spliceByzantineQuorum.evaluate effective schedule (fourVoters [Voted True]) === Pending
 
 validCastChecksTheVoteKind : Script ()
 validCastChecksTheVoteKind = do
-  validCast splice (Voted (AV_Bool True)) === []
-  validCast splice Abstained === []
-  validCast splice (Voted (AV_Text "yes"))
-    === ["the vote does not decode as the kind " <> spliceMechanismName <> " counts"]
+  validCast spliceByzantineQuorum (Voted (AV_Bool True)) === []
+  validCast spliceByzantineQuorum Abstained === []
+  validCast spliceByzantineQuorum (Voted (AV_Text "yes"))
+    === ["the vote does not decode as a vote of " <> spliceMechanismName]
+
+-- | With three voters, two thirds need two approvals and three quarters need
+-- three. Four voters also need three at three quarters.
+theShareSetsTheThreshold : Script ()
+theShareSetsTheThreshold = do
+  let twoOfThree = voters 3 [Voted True, Voted True]
+  evaluateNow spliceByzantineQuorum twoOfThree === Final (DO_Accepted ())
+  evaluateNow (spliceMechanism (Fraction 2 3)) twoOfThree === Final (DO_Accepted ())
+  evaluateNow (spliceMechanism (Fraction 3 4)) twoOfThree === Pending
+  evaluateNow (spliceMechanism (Fraction 3 4)) (voters 3 [Voted True, Voted True, Voted True]) === Final (DO_Accepted ())
+  evaluateNow (spliceMechanism (Fraction 3 4)) (voters 4 [Voted False, Voted False]) === Pending
+  evaluateNow (spliceMechanism (Fraction 3 4)) (voters 4 [Voted False, Voted False, Voted False]) === Final DO_Rejected

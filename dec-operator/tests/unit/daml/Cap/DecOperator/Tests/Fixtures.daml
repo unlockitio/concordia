@@ -5,15 +5,14 @@ module Cap.DecOperator.Tests.Fixtures where
 
 import qualified DA.Map as Map
 import qualified DA.Set as Set
-import DA.Time (days)
+import DA.Date (Month (..), date)
+import DA.Time (days, time)
 import Daml.Script
 
 import Splice.Api.Token.MetadataV1 (emptyMetadata)
 
-import Cap.Core.AuthenticKeyV1 (AuthenticKey (..))
+import Cap.Core.AuthenticIdV1 (AuthenticId (..))
 import Cap.Core.FractionV1 (Fraction (..))
-import Cap.Core.IdentityV1 (Identity (..))
-
 import Cap.DecOperator.DecOperatorRulesV1
 
 
@@ -24,12 +23,13 @@ data Parties = Parties
     operator : Party
     -- ^ The decentralized party.
     alice : Party
-    -- ^ A PartyIdentity member that also has a second acting party, aliceOps.
+    -- ^ The member named partyToText alice, whose acting parties are alice
+    -- and aliceOps.
     aliceOps : Party
     bank : Party
-    -- ^ The acting party of ExternalIdentity "bank", an Admitted member.
+    -- ^ The acting party of the Admitted member "bank".
     former : Party
-    -- ^ A removed PartyIdentity member.
+    -- ^ The removed member named partyToText former.
     outsider : Party
 
 allocate : Text -> Script Parties
@@ -42,31 +42,37 @@ allocate prefix = do
   outsider <- allocateParty (prefix <> "-outsider")
   pure Parties with ..
 
+-- | The admission time of the members in the fixtures.
+fixtureTime : Time
+fixtureTime = time (date 2026 Jan 1) 0 0 0
+
 node : Text -> ParticipantNode
 node name = ParticipantNode with participantId = name <> "::participant"; namespace = name <> "::namespace"
 
-governanceOf : Party -> AuthenticKey
-governanceOf operator = AuthenticKey with authorities = Set.singleton operator; id = "test-operator"
+decOperatorRulesIdOf : Party -> AuthenticId
+decOperatorRulesIdOf operator = AuthenticId with authorities = Set.singleton operator; name = "test-operator"
 
 rulesView : Parties -> Bool -> DecOperatorRulesView
 rulesView ps enableReadmission = DecOperatorRulesView with
-  governance = governanceOf ps.operator
+  decOperatorRulesId = decOperatorRulesIdOf ps.operator
   synchronizers = Map.fromList [("sync-1", SS_Active)]
   members = Map.fromList
-    [ (PartyIdentity ps.alice, Member with
-        actingParties = Set.singleton ps.aliceOps
+    [ (partyToText ps.alice, Member with
+        actingParties = Set.fromList [ps.alice, ps.aliceOps]
         participantNode = node "alice"
         status = Active
+        admittedAt = fixtureTime
         payoutWeight = 2.5)
-    , (ExternalIdentity "bank", Member with
+    , ("bank", Member with
         actingParties = Set.singleton ps.bank
         participantNode = node "bank"
         status = Admitted
+        admittedAt = fixtureTime
         payoutWeight = 1.25)
     ]
   formerMembers = Map.fromList
-    [ (PartyIdentity ps.former, FormerMember with
-        actingParties = Set.empty
+    [ (partyToText ps.former, FormerMember with
+        actingParties = Set.singleton ps.former
         participantNode = node "former")
     ]
   config =
@@ -81,11 +87,10 @@ configOf fraction = DecOperatorConfig with
     vote = fraction
     confirmation = fraction
     namespace = fraction
-  voting = VotingConfig with voteTimeout = days 7; castCooldown = days 1; maxOptions = 3
+  voting = VotingConfig with voteTimeout = days 7; castCooldown = days 1; maxActions = 3
   onboarding = OnboardingConfig with
-    enableFreezing = False
     freezeTimeout = days 1
-    onboardingTimeout = days 3
+    retryDelay = days 3
     enableReadmission = False
   maxTextLength = 280
   packages = Map.empty

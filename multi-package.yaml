@@ -1,27 +1,20 @@
 # SPDX-License-Identifier: Apache-2.0
 
 packages:
-- ./cap-core/identity/types
+- ./cap-core/authentic-id/types
 - ./cap-core/fraction/types
-- ./cap-core/resolution/types
-- ./cap-core/base
-- ./cap-core/identity/utils
-- ./cap-core/resolution/utils
+- ./cap-core/utils
 - ./cap-core/tests/unit
 - ./cap-core/tests/ledger
-- ./cap-governance/execution/interfaces
-- ./cap-governance/execution/utils
-- ./cap-governance/vote/interfaces
-- ./cap-governance/vote/utils
-- ./cap-governance/rights/interfaces
-- ./cap-governance/rights/utils
-- ./cap-governance/resolution/interfaces
-- ./cap-governance/resolution/utils
+- ./cap-governance/execution
+- ./cap-governance/vote
+- ./cap-governance/voting
+- ./cap-governance/confirmation
+- ./cap-governance/voting-rights
+- ./cap-governance/utils
 - ./cap-governance/tests/unit
 - ./cap-governance/tests/ledger
-- ./dec-operator/rules/interfaces
-- ./dec-operator/rules/utils
-- ./dec-operator/confirmation/interfaces
+- ./dec-operator/rules
 - ./dec-operator/templates
 - ./dec-operator/tests/unit
 - ./cap-auctions/interfaces/bid
@@ -32,14 +25,9 @@ packages:
 - ./cap-auctions/interfaces/single-lot-quotes
 - ./cap-auctions/tests/unit
 - ./cap-auctions/tests/ledger
-- ./examples/governance/babydso/impl/ans
-- ./examples/governance/babydso/impl/config
-- ./examples/governance/babydso/impl/rights
-- ./examples/governance/babydso/impl/governance
-- ./examples/governance/babydso/impl/action
-- ./examples/governance/babydso/demo
-- ./examples/governance/private-majority-vote/impl
-- ./examples/governance/private-majority-vote/demo
-- ./examples/auctions/sealed-single-lot/impl
-- ./examples/auctions/dutch-single-lot/impl
-- ./examples/auctions/demo
+- ./examples/dec-name-registry/templates
+- ./examples/dec-name-registry/demo
+# The other examples are left out until they are rewritten for the current library:
+# the governance examples (babydso, private-majority-vote), and the auction
+# examples (sealed-single-lot, dutch-single-lot, demo), which depend on
+# cap-auctions-types-0.1.0 (now cap-auctions-types-v1, decision 0015).

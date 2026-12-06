@@ -1,21 +1,16 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- | A fraction of two integers. A threshold stored as a fraction of the
--- eligible voters stays the same share when voters join or leave. What makes
--- a fraction valid, and how two fractions compare, cannot change, so the
--- checks and the Ord instance are frozen with the type. A contract that
--- stores a Fraction MUST check it, because the Ledger API accepts any
--- numerator and denominator.
+-- | A fraction of two integers. What makes a fraction valid, and how two
+-- fractions compare, MUST NOT change, so the checks and the Ord instance are
+-- frozen with the type. The text of their unmet conditions is not.
 --
--- The design follows Data.Ratio in Haskell's base library: a valid fraction
--- has a positive denominator and is in lowest terms, so each value has one
--- stored form. Data.Ratio builds that form with a smart constructor; a Daml
--- type that contracts store cannot hide its constructor, so validFraction
--- checks it instead.
+-- A valid fraction has a positive denominator and is in lowest terms, so
+-- each value has only one stored form. A contract that stores a Fraction
+-- MUST check this.
 module Cap.Core.FractionV1
   ( Fraction (..)
   , validFraction
-  , validInUnitInterval
+  , validateIsInUnitInterval
   ) where
 
 -- | Eq is derived and compares the stored numerator and denominator. For
@@ -46,23 +41,21 @@ instance Ord Fraction where
 -- denominator that is not positive, or a fraction that is not in lowest terms.
 validFraction : Fraction -> [Text]
 validFraction f
-  | f.denominator <= 0 = ["the denominator of " <> show f <> " is positive"]
+  | f.denominator <= 0 = ["the denominator of " <> show f <> " is not positive"]
   | divisor /= 1 =
-      [ show f <> " is in lowest terms, as "
+      [ show f <> " is not in lowest terms, which are "
           <> show (Fraction with numerator = f.numerator / divisor; denominator = f.denominator / divisor)
       ]
   | otherwise = []
   where
     divisor = greatestCommonDivisor f.numerator f.denominator
 
--- | The problems with a fraction as a share, as the Unmet of
--- Cap.Core.Checks: it is not a valid fraction, or it is outside the unit
--- interval [0, 1]. A threshold MUST be in the unit interval, so that some
--- number of voters meets it.
-validInUnitInterval : Fraction -> [Text]
-validInUnitInterval f = case validFraction f of
+-- | The problems with a fraction as a share: the problems of validFraction,
+-- or a value outside the unit interval [0, 1].
+validateIsInUnitInterval : Fraction -> [Text]
+validateIsInUnitInterval f = case validFraction f of
   [] | f.numerator < 0 || f.numerator > f.denominator ->
-         [show f <> " is in the unit interval [0, 1]"]
+         [show f <> " is outside the unit interval [0, 1]"]
      | otherwise -> []
   unmetChecks -> unmetChecks
 

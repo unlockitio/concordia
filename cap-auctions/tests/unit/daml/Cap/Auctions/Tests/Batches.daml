@@ -11,8 +11,8 @@ import Splice.Api.Token.MetadataV1 (emptyMetadata)
 import qualified Splice.Api.Token.AllocationV2 as Alloc
 import Splice.TokenStandard.Utils (basicAccount)
 
-import Cap.Auctions.Types (Funding (..))
-import Cap.Auctions.Funding (Batch (..), buildBatchesByAccount, lastIterationFinalizer, unsettledAllocations)
+import Cap.Auctions.Types (Batch (..), Funding (..))
+import Cap.Auctions.Funding (buildBatchesByAccount, lastIterationFinalizer, unsettledAllocations)
 
 import Cap.Auctions.Tests.Fixtures (AllocationStandIn (..), aliceParty, bobParty, carolParty, lotAdminParty, paymentAdminParty, principalParty)
 

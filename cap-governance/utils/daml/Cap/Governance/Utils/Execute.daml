@@ -1,0 +1,260 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+{-# LANGUAGE AllowAmbiguousTypes #-}
+
+-- | For the code that executes an action and the templates it acts on: the
+-- target owner's ExternalAction and target templates, the app's code for its
+-- native actions, and the resolver app's Executable templates. The state
+-- that an action snapshots, the checks that ExternalAction_Execute and the
+-- Executable choices require, merging the snapshots taken at closing into the action's, and
+-- checking each target against its snapshot at execution. Every check aborts:
+-- targets are never ignored.
+module Cap.Governance.Utils.Execute
+  ( -- * Target state
+    HasState (..)
+  , readState
+  , readIdentity
+
+    -- * Checks of ExternalAction and Executable
+  , validAuthorizers
+  , validExecution
+  , validCancellation
+  , validExpiry
+
+    -- * Merging snapshots
+  , mergeSnapshotsWithoutConflicts
+
+    -- * Drift policies
+  , DriftPolicy
+  , unchanged
+  , allowAnyDrift
+  , sameOn
+  , bothOf
+
+    -- * Checking targets at execution
+  , fetchTargetMatchingSnapshot
+  , fetchTargetMatchingIdentity
+
+    -- * Steps
+  , validSnapshotsToMerge
+  , mergeSnapshots
+  , validTargetsForSnapshots
+  , validCidForSnapshot
+  , validStateForSnapshot
+  , validSnapshotWithoutState
+  ) where
+
+import DA.Map (Map)
+import qualified DA.Map as Map
+import DA.Optional (fromOptional, fromSomeNote, isNone)
+
+import Splice.Api.Token.MetadataV1 (AnyContractId)
+
+import Cap.Core.AnyValue (IsAnyValue (..))
+import Cap.Core.AuthenticIdV1 (AuthenticId)
+import Cap.Core.Authorization (validActors)
+import Cap.Core.Checks (Check, Unmet, requireMet)
+import Cap.Core.Fetch (HasCheckedFetch, fetchCheckedAny)
+import Cap.Core.Time (validateIsExpired, validateIsOpen)
+import Cap.Governance.ExecutionV1 (ExecutionTerms (..), Snapshot (..), TargetReader)
+
+
+------------------  STATE  ------------------
+
+-- | The state of a template that an action snapshots.
+class HasState t a | t -> a where
+  stateOf : t -> a
+
+readState
+  : forall t a. (HasFetch t, HasCheckedFetch t AuthenticId, HasState t a, IsAnyValue a)
+  => TargetReader
+readState targetId cid = do
+  (_, contract) <- fetchCheckedAny @t targetId cid
+  pure (Some (toAnyValue (stateOf contract)))
+
+readIdentity
+  : forall t. (HasFetch t, HasCheckedFetch t AuthenticId)
+  => TargetReader
+readIdentity targetId cid = do
+  _ <- fetchCheckedAny @t targetId cid
+  pure None
+
+
+------------------  CHECKS OF ACTION AND EXECUTABLE  ------------------
+-- The checks that the ExternalAction and Executable interfaces require of their
+-- implementations. An implementation passes the current time and calls
+-- requireMet on the check for its choice first.
+
+-- | For ExternalAction_Execute: the actors are one of the action's
+-- authorizer sets.
+validAuthorizers : [[Party]] -> Check [Party]
+validAuthorizers = validActors "authorize this action"
+
+-- | For Executable_Execute: the execution window is open and the actors are
+-- one of the executors.
+validExecution : ExecutionTerms -> [Party] -> Time -> Unmet
+validExecution terms actors now =
+  validateIsOpen "the execution window" terms.opensAt terms.expiresAt now
+    <> validActors "execute" terms.executors actors
+
+-- | For Executable_Cancel: the cancellation window is open and the actors are
+-- one of the cancellers.
+validCancellation : ExecutionTerms -> [Party] -> Time -> Unmet
+validCancellation terms actors now =
+  validateIsOpen "the cancellation window" terms.cancelAfter None now
+    <> validActors "cancel" terms.cancellers actors
+
+-- | For Executable_Expire: the execution has expired.
+validExpiry : ExecutionTerms -> Time -> Unmet
+validExpiry terms = validateIsExpired "the execution" terms.expiresAt
+
+
+------------------  MERGING SNAPSHOTS  ------------------
+
+-- | Validates that every snapshot taken at closing is of a target the
+-- action names, and fills only parts the action left open, that is, a state
+-- or contract the action did not fix, and no state of a target whose contract
+-- the action fixed.
+validSnapshotsToMerge : Map AuthenticId Snapshot -> Map AuthenticId Snapshot -> Unmet
+validSnapshotsToMerge actionSnapshots closingSnapshots =
+  [ "the action names no snapshot target " <> show targetId
+  | targetId <- Map.keys closingSnapshots
+  , not (Map.member targetId actionSnapshots)
+  ]
+    <> [ errorMsg
+       | (targetId, snapshot) <- Map.toList closingSnapshots
+       , Some target <- [Map.lookup targetId actionSnapshots]
+       , (False, errorMsg) <-
+           [ ( isNone target.state || isNone snapshot.state
+             , "the closing takes a state snapshot of " <> show targetId <> " that the action fixed" )
+           , ( isNone target.cid || isNone snapshot.cid
+             , "the closing takes a contract snapshot of " <> show targetId <> " that the action fixed" )
+           , ( isNone target.cid || isNone snapshot.state
+             , "the closing takes a state snapshot of " <> show targetId <> ", whose contract the action fixed" )
+           ]
+       ]
+
+-- | The action's snapshots with open parts filled from the snapshots taken
+-- at closing.
+-- Callers SHOULD check validSnapshotsToMerge first (or use
+-- mergeSnapshotsWithoutConflicts): otherwise unnamed targets are dropped and
+-- fixed parts win.
+mergeSnapshots : Map AuthenticId Snapshot -> Map AuthenticId Snapshot -> Map AuthenticId Snapshot
+mergeSnapshots actionSnapshots closingSnapshots =
+  Map.fromList (map merge (Map.toList actionSnapshots))
+  where
+    merge (targetId, target) =
+      let snapshot = fromOptional (Snapshot with state = None; cid = None) (Map.lookup targetId closingSnapshots)
+      in (targetId, Snapshot with
+           state = optional snapshot.state Some target.state
+           cid = optional snapshot.cid Some target.cid)
+
+-- | mergeSnapshots, aborting unless validSnapshotsToMerge holds.
+mergeSnapshotsWithoutConflicts
+  : Map AuthenticId Snapshot -> Map AuthenticId Snapshot -> Update (Map AuthenticId Snapshot)
+mergeSnapshotsWithoutConflicts actionSnapshots closingSnapshots = do
+  requireMet (validSnapshotsToMerge actionSnapshots closingSnapshots)
+  pure (mergeSnapshots actionSnapshots closingSnapshots)
+
+
+------------------  DRIFT POLICIES  ------------------
+
+-- | Whether the live state still satisfies the snapshot, called as
+-- driftPolicy snapshot live.
+type DriftPolicy a = a -> a -> Bool
+
+unchanged : Eq a => DriftPolicy a
+unchanged = (==)
+
+allowAnyDrift : DriftPolicy a
+allowAnyDrift _ _ = True
+
+sameOn : Eq b => (a -> b) -> DriftPolicy a
+sameOn f snapshot live = f snapshot == f live
+
+bothOf : DriftPolicy a -> DriftPolicy a -> DriftPolicy a
+bothOf p q snapshot live = p snapshot live && q snapshot live
+
+
+------------------  CHECKING TARGETS  ------------------
+
+-- | Validates that the presented targets are exactly the snapshotted ones:
+-- every snapshotted target presented, and nothing presented that has no
+-- snapshot.
+validTargetsForSnapshots : (Ord k, Show k) => Map k a -> Map k b -> Unmet
+validTargetsForSnapshots snapshots targetCids =
+  [ "the snapshotted target " <> show targetId <> " was not presented"
+  | targetId <- Map.keys snapshots
+  , not (Map.member targetId targetCids)
+  ]
+    <> [ "the presented target " <> show targetId <> " has no snapshot"
+       | targetId <- Map.keys targetCids
+       , not (Map.member targetId snapshots)
+       ]
+
+-- | Validates that the presented contract is the one the snapshot recorded,
+-- when it records one.
+validCidForSnapshot : AuthenticId -> Snapshot -> AnyContractId -> Unmet
+validCidForSnapshot targetId snapshot cid =
+  [ "the contract presented for the target " <> show targetId
+      <> " is not the one its snapshot recorded: presented " <> show cid
+      <> ", recorded " <> show snapshot.cid
+  | not (optional True (== cid) snapshot.cid)
+  ]
+
+-- | Validates that the live state satisfies the snapshotted state under the
+-- drift policy, when the snapshot records a state.
+validStateForSnapshot : IsAnyValue a => DriftPolicy a -> AuthenticId -> Snapshot -> a -> Unmet
+validStateForSnapshot driftPolicy targetId snapshot live = case snapshot.state of
+  None -> []
+  Some raw -> case fromAnyValue raw of
+    None -> ["the snapshot state of " <> show targetId <> " does not decode"]
+    Some snapshotState ->
+      [ "the target " <> show targetId <> " has drifted from its snapshot"
+      | not (driftPolicy snapshotState live)
+      ]
+
+-- | Validates that the snapshot records no state, only the target's identity.
+validSnapshotWithoutState : AuthenticId -> Snapshot -> Unmet
+validSnapshotWithoutState targetId snapshot =
+  [ "the target " <> show targetId <> " is not snapshotted by identity alone"
+  | not (isNone snapshot.state)
+  ]
+
+
+------------------  FETCHING TARGETS  ------------------
+
+-- | Checks one presented target against its snapshot: the snapshotted cid if
+-- any, the target id, and the snapshotted state against the live stateOf
+-- under the drift policy. Returns the checked contract to act on.
+fetchTargetMatchingSnapshot
+  : forall t a. (HasFetch t, HasCheckedFetch t AuthenticId, HasState t a, IsAnyValue a)
+  => DriftPolicy a -> AuthenticId -> Map AuthenticId Snapshot -> Map AuthenticId AnyContractId
+  -> Update (ContractId t, t)
+fetchTargetMatchingSnapshot driftPolicy targetId snapshots targetCids = do
+  let (snapshot, cid) = expectPresentedSnapshot targetId snapshots targetCids
+  requireMet (validCidForSnapshot targetId snapshot cid)
+  (typed, contract) <- fetchCheckedAny @t targetId cid
+  requireMet (validStateForSnapshot driftPolicy targetId snapshot (stateOf contract))
+  pure (typed, contract)
+
+-- | Checks one presented target snapshotted by identity alone: the
+-- snapshotted cid if any, and the target id. Returns the checked contract to act on.
+fetchTargetMatchingIdentity
+  : forall t. (HasFetch t, HasCheckedFetch t AuthenticId)
+  => AuthenticId -> Map AuthenticId Snapshot -> Map AuthenticId AnyContractId
+  -> Update (ContractId t, t)
+fetchTargetMatchingIdentity targetId snapshots targetCids = do
+  let (snapshot, cid) = expectPresentedSnapshot targetId snapshots targetCids
+  requireMet (validCidForSnapshot targetId snapshot cid <> validSnapshotWithoutState targetId snapshot)
+  fetchCheckedAny @t targetId cid
+
+-- | The snapshot of a target and the contract presented for it. Fails if the
+-- target has no snapshot or was not presented.
+expectPresentedSnapshot
+  : AuthenticId -> Map AuthenticId Snapshot -> Map AuthenticId AnyContractId
+  -> (Snapshot, AnyContractId)
+expectPresentedSnapshot targetId snapshots targetCids =
+  ( fromSomeNote ("the target " <> show targetId <> " has no snapshot") (Map.lookup targetId snapshots)
+  , fromSomeNote ("the snapshotted target " <> show targetId <> " was not presented") (Map.lookup targetId targetCids)
+  )

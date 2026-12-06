@@ -24,9 +24,9 @@ voting flow built on them.
 
 | M3 deliverable | Where to look |
 | --- | --- |
-| Weighted-vote implementation | [`examples/governance/babydso/impl`](examples/governance/babydso/impl) — weights read by [`Rights.daml`](cap-governance/rights/utils/daml/Cap/Governance/Rights.daml) and attached to votes by [`Count.daml`](cap-governance/resolution/utils/daml/Cap/Governance/Count.daml) · [sequence diagrams](examples/governance/DEMOS-happy.md#babydso) |
-| Quorum, threshold, and approval logic for supported governance formats | [`Mechanism.daml`](cap-governance/resolution/utils/daml/Cap/Governance/Mechanism.daml) (`VoteMechanism`, `Verdict`) and the Splice vote in [`Mechanisms/Splice.daml`](cap-governance/resolution/utils/daml/Cap/Governance/Mechanisms/Splice.daml), with its threshold from [`Thresholds.daml`](cap-governance/resolution/utils/daml/Cap/Governance/Thresholds.daml) |
-| Downstream execution hooks for approved proposals | [`ActionV1`](cap-governance/execution/interfaces/daml/Cap/Governance/ActionV1.daml) and [`ExecutableV1`](cap-governance/execution/interfaces/daml/Cap/Governance/ExecutableV1.daml) · [`Targets`](cap-governance/execution/utils/daml/Cap/Governance/Targets) · drift checks in the BabyDso flow: [`BabyDso/ExecutionDemo.daml`](examples/governance/babydso/demo/daml/Cap/Examples/BabyDso/ExecutionDemo.daml) |
+| Weighted-vote implementation | [`examples/governance/babydso/impl`](examples/governance/babydso/impl) — weights read by [`VotingRights.daml`](cap-governance/utils/daml/Cap/Governance/Utils/VotingRights.daml) (`HasWeights`) and given to the mechanism by `finalVotes` in [`Close.daml`](cap-governance/utils/daml/Cap/Governance/Utils/Close.daml) · [sequence diagrams](examples/governance/DEMOS-happy.md#babydso) |
+| Quorum, threshold, and approval logic for supported governance formats | [`Mechanism.daml`](cap-governance/utils/daml/Cap/Governance/Utils/Mechanism.daml) (`VoteMechanism`, `Verdict`, `byzantineQuorum`) and the Splice vote in [`Mechanisms/Splice.daml`](cap-governance/utils/daml/Cap/Governance/Mechanisms/Splice.daml) |
+| Downstream execution hooks for approved proposals | `ExternalAction` and `Executable` in [`ExecutionV1`](cap-governance/execution/daml/Cap/Governance/ExecutionV1.daml) · target checks in [`Execute.daml`](cap-governance/utils/daml/Cap/Governance/Utils/Execute.daml) · drift checks in the BabyDso flow: [`BabyDso/ExecutionDemo.daml`](examples/governance/babydso/demo/daml/Cap/Examples/BabyDso/ExecutionDemo.daml) |
 | Daml Script and sandbox integration tests for supported governance formats | [`babydso/demo`](examples/governance/babydso/demo) and [`private-majority-vote/demo`](examples/governance/private-majority-vote/demo) — [how to run](#running-the-demos) · [`scripts/sandbox-test.sh`](scripts/sandbox-test.sh) — [how to run](#on-a-canton-sandbox) · library tests in [`cap-governance/tests`](cap-governance/tests) |
 
 M3 tracks as [issue #540](https://github.com/canton-foundation/canton-dev-fund/issues/540).
@@ -56,8 +56,8 @@ M2 tracks as [issue #539](https://github.com/canton-foundation/canton-dev-fund/i
 | M1 deliverable | Where to look |
 | --- | --- |
 | Design document for `cap-core` | [`DESIGN.md`](DESIGN.md) |
-| First-release scope and out-of-scope items | [`SCOPE.md`](SCOPE.md) |
-| Extension points for downstream modules | [`POST-RELEASE.md`](POST-RELEASE.md) |
+| First-release scope and out-of-scope items | [`SCOPE.md`](https://github.com/unlockitio/concordia/blob/827660a29a27a11969d0bb3eff6e2ad254727fab/SCOPE.md) (as delivered; removed from the branch) |
+| Extension points for downstream modules | [`POST-RELEASE.md`](https://github.com/unlockitio/concordia/blob/827660a29a27a11969d0bb3eff6e2ad254727fab/POST-RELEASE.md) (as delivered; removed from the branch) |
 | Prototype of a typical workflow on Canton sandbox | [`examples/governance/babydso`](examples/governance/babydso) |
 
 M1 tracks as [issue #538](https://github.com/canton-foundation/canton-dev-fund/issues/538).
@@ -69,38 +69,50 @@ CAP defines an interface only where code works with a contract whose template it
 does not know at compile time. Everything else is stored types and helpers.
 
 - **`cap-core`** — what both domains share. It defines no interfaces.
-  - **identity**: `Identity`, `AuthenticKey` and `signatoriesKey`
-    (`cap-core-identity-v1`), and the modules `Identity` (acting parties in
-    both directions, identity checks) and `AuthenticKey` (`validateSignedByKeyAuthorities`).
+  - **authentic-id**: `AuthenticId` and `signatoriesId`
+    (`cap-core-authentic-id-v1`), and the module `AuthenticId`
+    (`validateSignedByIdAuthorities`).
+  - **identity**: the module `Identity` in `cap-core-utils`. An identity is a
+    `Text`, and a mapping lists the parties that act for it
+    ([0036](docs/decisions/core.md#0036-an-identity-is-a-text-with-explicit-acting-parties)).
   - **resolution**: `ResolutionInfo` (`cap-core-resolution-v1`), and the module
     `Resolution` (`requireResolvedBy`, `fetchGroup`).
   - **fraction**: `Fraction`, its `Ord` instance, `validFraction` and
-    `validInUnitInterval` (`cap-core-fraction-v1`), for thresholds stored as a share of the eligible
+    `validateIsInUnitInterval` (`cap-core-fraction-v1`), for thresholds stored as a share of the eligible
     voters.
   - **base** (`cap-core-base`): `Checks`, `Authorization`, `Time`, `Fetch`,
     `AnyValue` and `Optional`, which use no cap-core type.
-- **`cap-governance`** — four goals, each with an `interfaces` package and a
-  `utils` package:
-  - **vote**: what a vote and a vote record are. The `VoteRecord` interface
-    with `Vote`, `VoteSchedule`, `CastVote` and `Reason`, and the modules
-    `VoteRecord` (`IsVoteRecord`), `VoteCodec` (how votes are encoded) and
-    `VoteChecks` (checks on a decoded vote).
-  - **rights**: the `VotingRights` interface, and the module `Rights`
-    (`HasWeights`, weight fetches).
-  - **resolution**: what a resolver runs: checking a cast, counting the votes
-    and closing the decision. The `Resolver` interface with
-    `ResolutionStatus`, and the modules:
-    - `Resolution`: fetching, agreeing on and consuming vote records;
-    - `Count`: decoding votes and building the casts;
-    - `Mechanism`: `VoteMechanism`, `Verdict`, `validCast` for a cast and
-      `decodeVotes` for the count;
-    - `Thresholds`, and one module per mechanism under `Mechanisms`. Each
-      mechanism states its codec, vote checks and close rule. The first is
-      the Splice vote.
-  - **execution**: `ActionId` and the `Action`, `Executable` and `KeyedTarget`
-    interfaces, and the modules `Targets.Snapshots` and `Targets.Execution` (taking snapshots of
-    targets, and checking them at execution under a `DriftPolicy` the action
-    supplies).
+- **`cap-governance`** — four frozen packages, one module each, and one
+  utility package ([0020](docs/decisions/layout.md#0020-the-packages-of-cap-governance)):
+  - **`cap-governance-execution-v1`** (`Cap.Governance.ExecutionV1`): the
+    `Target`, `Executable` and `ExternalAction` interfaces, `Snapshot`,
+    `ExecutionTerms`, `ActionId` and `ExecutionTiming`. The other packages
+    depend on it.
+  - **`cap-governance-vote-v1`** (`Cap.Governance.VoteV1`): the `VoteRecord`
+    interface with `ResolutionInfo`, `Vote`, `VoteSchedule`, `CastVote`,
+    `Reason` and `VoteResult`.
+  - **`cap-governance-resolver-v1`** (`Cap.Governance.ResolverV1`): the
+    `Resolver` interface.
+  - **`cap-governance-voting-rights-v1`** (`Cap.Governance.VotingRightsV1`):
+    the `VotingRights` interface.
+  - **`cap-governance-utils`**: every helper, in one module per kind of app
+    code, and one for reading voting rights. `Cap.Governance.Utils` re-exports
+    all five:
+    - `Request`: the vote record template and the choice that creates it
+      (`HasActionId`, `IsVoteRecord`, `HasVoteActions`, taking snapshots);
+    - `Mechanism`: a mechanism author, and the cast choice (codecs, vote
+      checks, `VoteMechanism`, thresholds, `validCast`);
+    - `Close`: the closing choice (`fetchVoteRecords`, the `expectSame*`
+      checks, `decodeVotes`, `finalVotes`, `expectFinalOutcome`);
+    - `VotingRights`: a closing that reads the weights from voting rights
+      contracts (`HasWeights`, `fetchSummedWeights`, the instances on
+      `VotingRights`);
+    - `Execute`: the code that executes an action: `ExternalAction`,
+      `Executable` and target templates (`HasState`, execution checks, drift
+      policies, target checks).
+
+    Each mechanism is a module under `Cap.Governance.Mechanisms`. The first
+    is the Splice vote.
 - **`cap-auctions`** — the `Bid`, `SingleLotQuotesBid`, `TradeProposal` and
   `Settlement` interfaces, the shared types, and `cap-auctions-utils` with the
   modules `Funding`, `Clearing` and `SingleLot`. Settlement composes with the
@@ -114,16 +126,17 @@ the helpers it needs. CAP sits above Canton's asset and settlement layer.
 ```
 concordia/
 ├── cap-core/                          # Tier 1: domain-agnostic
-│   ├── identity/{types,utils}         #   Identity, AuthenticKey, signatoriesKey; acting parties, key signatures
+│   ├── authentic-id/types             #   AuthenticId, signatoriesId
 │   ├── resolution/{types,utils}       #   ResolutionInfo; requireResolvedBy, fetchGroup
-│   ├── fraction/types                 #   Fraction (Ord by value), validFraction, validInUnitInterval
+│   ├── fraction/types                 #   Fraction (Ord by value), validFraction, validateIsInUnitInterval
 │   ├── base/                          #   Checks, Authorization, Time, Fetch, AnyValue, Optional
 │   └── tests/{unit,ledger}
 ├── cap-governance/                    # Tier 2: governance
-│   ├── vote/{interfaces,utils}        #   VoteRecord, Vote, CastVote, Reason; VoteRecord, VoteCodec, VoteChecks
-│   ├── rights/{interfaces,utils}      #   VotingRights; Rights
-│   ├── resolution/{interfaces,utils}  #   Resolver, ResolutionStatus; Resolution, Count, Mechanism, Thresholds, Mechanisms
-│   ├── execution/{interfaces,utils}   #   ActionId, Action, Executable, KeyedTarget, Snapshot; Execution, Targets
+│   ├── execution/                     #   Target, Snapshot, Executable, ExternalAction, ActionId, ExecutionTiming
+│   ├── vote/                          #   ResolutionInfo, VoteRecord, Vote, CastVote, Reason, VoteResult
+│   ├── resolver/                      #   Resolver
+│   ├── voting-rights/                 #   VotingRights
+│   ├── utils/                         #   Utils.{Request,Mechanism,Close,VotingRights,Execute}, Mechanisms.Splice
 │   └── tests/{unit,ledger}
 ├── cap-auctions/                      # Tier 2: auctions (Token Standard V2)
 │   ├── types/                         #   AuctionTerms, LotTerms, Quote, Funding
@@ -152,8 +165,6 @@ concordia/
 ├── .github/workflows/ci.yml           # build and test on push and pull request to dev
 ├── multi-package.yaml                 # dpm workspace (build order)
 ├── DESIGN.md                          # map of the design docs
-├── SCOPE.md                           # first-release scope, capability → milestone
-├── POST-RELEASE.md                    # extension points for downstream modules
 ├── GLOSSARY.md                        # terms and where each is defined
 ├── CHANGELOG.md
 ├── LICENSE                            # Apache-2.0

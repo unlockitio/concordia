@@ -1,0 +1,98 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | Action confirmations. Each confirmer's app backend computes an action and
+-- confirms it. When enough eligible confirmers confirm the same action, a
+-- party that the resolver allows executes it through ActionConfirmationRules.
+-- A resolver implements ActionConfirmationRules to offer its confirmations to
+-- clients that do not know its template.
+module Cap.Governance.ConfirmationV1 where
+
+import DA.Map (Map)
+import DA.Time (RelTime)
+
+import Splice.Api.Token.MetadataV1
+
+import Cap.Core.AuthenticIdV1 (AuthenticId)
+import Cap.Core.FractionV1 (Fraction)
+import Cap.Governance.ExecutionV1 (ActionId, Snapshot)
+
+
+------------------  ACTION CONFIRMATION  ------------------
+
+data ActionConfirmationView = ActionConfirmationView
+  with
+    resolverId : AuthenticId
+    -- ^ The resolver that executes the confirmed action.
+    confirmer : Text
+    -- ^ The confirmer's identity (Cap.Core.Identity).
+    action : ActionId
+    -- ^ Rendered by the app from the action it computed. Clients group action
+    -- confirmations by it. Execution compares the stored actions, not their
+    -- ids.
+    expiresAt : Time
+    targets : Map AuthenticId Snapshot
+    meta : Metadata
+  deriving (Eq, Show)
+
+-- | States that one confirmer's app backend computed a given action. The
+-- app's choice that creates an action confirmation MUST check that its
+-- controller acts for the confirmer and that the confirmer is eligible: the
+-- ledger cannot check at execution which party created it.
+interface ActionConfirmation where
+  viewtype ActionConfirmationView
+
+
+------------------  ACTION CONFIRMATION RULES  ------------------
+
+-- | The app stores these settings in its resolver contract and changes them
+-- with its own action.
+data ActionConfirmationRulesView = ActionConfirmationRulesView
+  with
+    threshold : Fraction
+    -- ^ The fraction of the eligible confirmers whose live action
+    -- confirmations an action needs. The implementation defines the eligible
+    -- confirmers.
+    confirmationTimeout : RelTime
+    -- ^ An action confirmation expires this long after its creation.
+    meta : Metadata
+  deriving (Eq, Show)
+
+data ActionConfirmationRules_ExecuteResult = ActionConfirmationRules_ExecuteResult
+  with
+    meta : Metadata
+  deriving (Eq, Show)
+
+data ActionConfirmationRules_ExpireResult = ActionConfirmationRules_ExpireResult
+  with
+    meta : Metadata
+  deriving (Eq, Show)
+
+
+interface ActionConfirmationRules where
+  viewtype ActionConfirmationRulesView
+
+  -- | Implementations MUST fetch each action confirmation as the app's own
+  -- template, and require that the confirmations hold the same typed action,
+  -- that their confirmers are distinct and eligible, that none has expired,
+  -- and that they reach the threshold. They archive the confirmations and
+  -- execute the action in the same transaction.
+  actionConfirmationRules_executeImpl : ContractId ActionConfirmationRules -> ActionConfirmationRules_Execute -> Update ActionConfirmationRules_ExecuteResult
+
+  -- | Implementations MUST fail unless the action confirmation has expired.
+  actionConfirmationRules_expireImpl : ActionConfirmationRules_Expire -> Update ActionConfirmationRules_ExpireResult
+
+  nonconsuming choice ActionConfirmationRules_Execute : ActionConfirmationRules_ExecuteResult
+    with
+      actor : Party
+      confirmationCids : [ContractId ActionConfirmation]
+      targetCids : Map AuthenticId AnyContractId
+      -- ^ The current contract id of each target of the action.
+    controller actor
+    do actionConfirmationRules_executeImpl this self arg
+
+  nonconsuming choice ActionConfirmationRules_Expire : ActionConfirmationRules_ExpireResult
+    with
+      actor : Party
+      confirmationCid : ContractId ActionConfirmation
+    controller actor
+    do actionConfirmationRules_expireImpl this arg

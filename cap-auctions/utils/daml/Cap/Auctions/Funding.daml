@@ -8,10 +8,13 @@ module Cap.Auctions.Funding
   ( -- * Settlement info
     settlementOf
 
+    -- * Fetching bids
+  , fetchBids
+
     -- * Checks
   , validFundingTerms
   , validEmptyTransferLegs
-  , validBidResolution
+  , validBidAuction
   , validBidSignatory
   , validBidAccounts
   , distinctAccountsAmongBids
@@ -29,11 +32,9 @@ module Cap.Auctions.Funding
   , requireValidPrincipalFunding
 
     -- * Building batches
-  , Batch (..)
   , buildBatchesByAccount
 
     -- * Settling batches
-  , SettleBatchContext (..)
   , Finalizer
   , settleBatches
   , lastIterationFinalizer
@@ -55,33 +56,57 @@ import Splice.Api.Token.MetadataV1
 import qualified Splice.Api.Token.AllocationV2 as Alloc
 import Splice.TokenStandard.Utils (transferLegSidesWithAuthorizer)
 
-import Cap.Core.ResolutionV1 (ResolutionInfo (..))
-import Cap.Core.Checks (Check, ContractFilter, Unmet, ignoreFailing, ignoreUnlessM, requireMet)
+import Cap.Core.AuthenticId (validateIdNamesContract)
+import Cap.Core.AuthenticIdV1 (AuthenticId)
+import Cap.Core.Checks (AmongCheck, Check, ContractFilter, Unmet, ignoreFailing, ignoreUnlessM, requireMet)
+import Cap.Core.Fetch (HasCheckedFetch, fetchGroup)
 import Cap.Auctions.Bid (Bid)
-import Cap.Auctions.Types (AuctionSchedule (..), AuctionTerms (..), Direction (..), Funding (..))
+import Cap.Auctions.Types
+  ( AuctionInfo (..), AuctionSchedule (..), AuctionTerms (..), Batch (..), Direction (..), Funding (..)
+  , SettleBatchContext (..)
+  )
 
 
 -- Settlement info
 ------------------
 -- The token standard SettlementInfo that every allocation of an auction is made for.
 
--- | The SettlementInfo of a resolution. Its id is the ResolutionInfo id, so
--- the resolver must keep resolution ids unique among all resolutions whose
--- settlements can share executors. The executors are the explicit executors
--- if given, otherwise the resolver's authorities.
-settlementOf : ResolutionInfo -> Optional [Party] -> Alloc.SettlementInfo
-settlementOf resolutionInfo executors =
+-- | The SettlementInfo of an auction. Its id is the AuctionInfo id, so the
+-- resolver must keep auction ids unique among all auctions whose settlements
+-- can share executors. The executors are the auction's executors if given,
+-- otherwise the resolver's authorities.
+settlementOf : AuctionInfo -> Alloc.SettlementInfo
+settlementOf auctionInfo =
     Alloc.SettlementInfo with
-      executors = fromOptional (Set.toList resolutionInfo.resolver.authorities) executors
-      id = resolutionInfo.id
-      cid = resolutionInfo.resolverCid
+      executors = fromOptional (Set.toList auctionInfo.resolverId.authorities) auctionInfo.executors
+      id = auctionInfo.id
+      cid = auctionInfo.resolverCid
       meta = emptyMetadata
 
--- Checks 
+
+-- Fetching bids
+----------------
+
+-- | Requires that the auction names this resolver and is bound to no other
+-- resolver contract (validateIdNamesContract). Then fetches the presented
+-- bids with fetchGroup, and aborts if a bid is presented twice, is for another
+-- auction, or fails a check. Pass the checks that are the error of the party
+-- presenting the bids, and ignore the bids that fail the others with the
+-- filters below.
+fetchBids
+  : (HasCheckedFetch res AuthenticId, HasFetch t, HasCheckedFetch t AuctionInfo)
+  => res -> ContractId res -> [Check t] -> [AmongCheck t] -> AuctionInfo -> [ContractId t]
+  -> Update [(ContractId t, t)]
+fetchBids resolver self checks amongChecks auctionInfo cids = do
+  requireMet
+    (validateIdNamesContract "the auction's resolver" auctionInfo.resolverId auctionInfo.resolverCid self resolver)
+  fetchGroup auctionInfo checks amongChecks cids
+
+-- Checks
 ---------
 -- Each check returns its unmet conditions. Use requireMet or requireMetFrom to
--- abort on them, at submission or resolution, or ignoreFailing to ignore the
--- bid at resolution.
+-- abort on them, at submission or closing, or ignoreFailing to ignore the
+-- bid at closing.
 
 -- 
 -- | Requires every allocation of the bid to be for this settlement, under its
@@ -115,13 +140,12 @@ validEmptyTransferLegs _ fundings =
       ]
   ]
 
--- | Requires the bid to be for this resolution. Use it at submission. At
--- resolution, fetching the bids with fetchGroup keyed by the resolution
--- already aborts on a bid of another resolution: the resolver chose the bids,
--- so it is its error.
-validBidResolution : HasToInterface t Bid => ResolutionInfo -> Check t
-validBidResolution resolutionInfo bid =
-  ["the bid is for another resolution" | (view (toInterface @Bid bid)).resolutionInfo /= resolutionInfo]
+-- | Requires the bid to be for this auction. Use it at submission. At
+-- closing, fetchBids already aborts on a bid of another auction: the
+-- resolver chose the bids, so it is its error.
+validBidAuction : HasToInterface t Bid => AuctionInfo -> Check t
+validBidAuction auctionInfo bid =
+  ["the bid is for another auction" | (view (toInterface @Bid bid)).auctionInfo /= auctionInfo]
 
 -- | Requires the owner of every funding account, or its provider if it has no
 -- owner, to be a signatory of the bid. This prevents a bidder from putting
@@ -168,8 +192,8 @@ distinctAccountsAmongBids bids bid =
 
 -- Ignoring invalid bids
 ------------------------
--- A resolver fetches the bids with fetchGroup, keyed by its resolution, so
--- that a bid presented twice or of another resolution aborts. It then aborts
+-- A resolver fetches the bids with fetchBids, so that a bid presented twice
+-- or of another auction aborts. It then aborts
 -- on the checks that are its own error with requireMetFrom, and ignores the
 -- bids that fail the others with ignoreFailing, ignoreFailingAllocations and
 -- applyFilters (Cap.Core.Utils).
@@ -212,7 +236,7 @@ fetchFundingAllocations fundings = do
 
 -- Checking the principal
 ----------------------
--- Checks on the principal's funding, at submission or resolution. They abort, because the auction cannot run without the principal.
+-- Checks on the principal's funding, at submission or closing. They abort, because the auction cannot run without the principal.
 
 -- | Requires every funding of the principal to meet the funding terms and be an
 -- empty transfer leg allocation, and the principal to reserve the most it can
@@ -263,15 +287,6 @@ requireValidPrincipalFunding settlement terms schedule principalFundings = do
 -------------------
 -- Groups the outcome's transfer legs into one settlement batch per instrument admin.
 
-data Batch = Batch
-  with
-    admin : Party
-    legs : [Alloc.TransferLeg]
-    -- ^ Legs that will be settled in the batch. They must all have the same admin.
-    fundings : [Funding]
-    -- ^ Fundings that have an allocation under the batch's admin and are used in the batch's legs.
-  deriving (Eq, Show)
-
 -- | Groups the legs by admin into one batch per admin. The fundings SHOULD
 -- be all the fundings of this settlement, and the legs SHOULD be all the
 -- legs of the settlement.
@@ -303,12 +318,6 @@ buildBatchesByAccount allFundings allLegsToSettleWithAdmin =
 -- Settling batches
 -------------------
 -- Exercises each batch's settlement factory to settle the allocations.
-
-data SettleBatchContext = SettleBatchContext
-  with
-    factoryCid : ContractId Alloc.SettlementFactory
-    extraArgs : ExtraArgs
-  deriving (Eq, Show)
 
 -- | Builds the FinalizedAllocation of one funding in a batch, given the
 -- batch's legs. settleBatches calls it once per funding. It does not see the

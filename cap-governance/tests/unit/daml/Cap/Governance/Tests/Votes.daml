@@ -8,12 +8,9 @@ import Daml.Script
 
 import Splice.Api.Token.MetadataV1 (AnyValue (..))
 
-import Cap.Core.IdentityV1 (Identity (..))
-import Cap.Governance.VoteRecordV1 (Vote (..))
+import Cap.Governance.VoteV1 (Vote (..))
 import Cap.Core.Checks (Unmet, validateAll)
-import Cap.Governance.VoteCodec
-import Cap.Governance.VoteChecks
-import Cap.Governance.Count (decodeVotesWith)
+import Cap.Governance.Utils
 
 import Cap.Governance.Tests.Support
 
@@ -58,16 +55,16 @@ validCodecReportsAnAbstentionEncodedAsAnOption = do
 decodeVotesReportsEachFailureOnce : Script ()
 decodeVotesReportsEachFailureOnce = do
   let (yes, maybe, wrongKind, abstains) =
-        (ExternalIdentity "yes", ExternalIdentity "maybe", ExternalIdentity "kind", ExternalIdentity "abstains")
+        ("yes", "maybe", "kind", "abstains")
       record = TestVoteRecord $ Map.fromList
         [ (yes, Voted (AV_Text "yes"))
         , (maybe, Voted (AV_Text "maybe"))
         , (wrongKind, Voted (AV_Int 1))
         , (abstains, Abstained)
         ]
-      expected =
-        [ "the vote of " <> show wrongKind <> " does not decode as the kind this mechanism counts"
-        , "the vote of " <> show maybe <> ": the value \"maybe\" is not among [\"yes\",\"no\"]"
+      expected = Map.fromList
+        [ (wrongKind, ["the vote of " <> show wrongKind <> " does not decode with the mechanism's codec"])
+        , (maybe, ["the vote of " <> show maybe <> ": the value \"maybe\" is not among [\"yes\",\"no\"]"])
         ]
   decodeVotesWith textVoteCodec (validateIsOneOf ["yes", "no"]) [record]
     === (Map.fromList [(yes, Voted "yes"), (abstains, Abstained)], expected)
@@ -76,32 +73,35 @@ decodeVotesReportsEachFailureOnce = do
 -- records is left out.
 decodeVotesDecodesEveryRecordAndRefusesAVoterTwice : Script ()
 decodeVotesDecodesEveryRecordAndRefusesAVoterTwice = do
-  let (alice, bob) = (ExternalIdentity "alice", ExternalIdentity "bob")
+  let (alice, bob) = ("alice", "bob")
       first = TestVoteRecord $ Map.fromList [(alice, Voted (AV_Text "yes"))]
       second = TestVoteRecord $ Map.fromList [(bob, Abstained)]
       again = TestVoteRecord $ Map.fromList [(alice, Voted (AV_Text "no"))]
   decodeVotesWith textVoteCodec (const []) [first, second]
-    === (Map.fromList [(alice, Voted "yes"), (bob, Abstained)], [])
+    === (Map.fromList [(alice, Voted "yes"), (bob, Abstained)], Map.empty)
   decodeVotesWith textVoteCodec (const []) [first, second, again]
-    === (Map.fromList [(bob, Abstained)], ["the voter " <> show alice <> " is on more than one vote record"])
+    === (Map.fromList [(bob, Abstained)], Map.fromList [(alice, ["the voter " <> show alice <> " is on more than one vote record"])])
   -- A voter on two records is left out even when one of the votes does not
   -- decode.
   let undecodable = TestVoteRecord $ Map.fromList [(alice, Voted (AV_Int 1))]
   decodeVotesWith textVoteCodec (const []) [first, second, undecodable]
-    === (Map.fromList [(bob, Abstained)],
-      [ "the vote of " <> show alice <> " does not decode as the kind this mechanism counts"
-      , "the voter " <> show alice <> " is on more than one vote record"
+    === (Map.fromList [(bob, Abstained)], Map.fromList
+      [ ( alice
+        , [ "the vote of " <> show alice <> " does not decode with the mechanism's codec"
+          , "the voter " <> show alice <> " is on more than one vote record"
+          ]
+        )
       ])
 
 -- Both bounds are inclusive, and None leaves a side open.
 withinBoundsIsInclusiveAndOpenOnNone : Script ()
 withinBoundsIsInclusiveAndOpenOnNone = do
-  validWithinBounds (Some 0.0) (Some 1.0) (Voted 0.0) === []
-  validWithinBounds (Some 0.0) (Some 1.0) (Voted 1.0) === []
-  validWithinBounds (Some 0.0) (Some 1.0) (Voted (-0.5)) === ["the value -0.5 is below the minimum 0.0"]
-  validWithinBounds (Some 0.0) (Some 1.0) (Voted 1.5) === ["the value 1.5 is above the maximum 1.0"]
-  validWithinBounds None (Some 1.0) (Voted (-100.0)) === []
-  validWithinBounds (Some 0.0) None (Voted 100.0) === []
+  validateIsWithinBounds (Some 0.0) (Some 1.0) (Voted 0.0) === []
+  validateIsWithinBounds (Some 0.0) (Some 1.0) (Voted 1.0) === []
+  validateIsWithinBounds (Some 0.0) (Some 1.0) (Voted (-0.5)) === ["the value -0.5 is below the minimum 0.0"]
+  validateIsWithinBounds (Some 0.0) (Some 1.0) (Voted 1.5) === ["the value 1.5 is above the maximum 1.0"]
+  validateIsWithinBounds None (Some 1.0) (Voted (-100.0)) === []
+  validateIsWithinBounds (Some 0.0) None (Voted 100.0) === []
 
 -- The value checks pass an abstention and an absence; validateNotAbstained
 -- refuses an abstention, and validateAll runs both checks.

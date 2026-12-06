@@ -14,7 +14,7 @@ import Splice.Api.Token.MetadataV1
 import qualified Splice.Api.Token.AllocationV2 as Alloc
 import Splice.Api.Token.HoldingV2 (Account (..))
 
-import Cap.Core.AuthenticKeyV1 (AuthenticKey (..))
+import Cap.Core.AuthenticIdV1 (AuthenticId (..))
 import Cap.Core.Fetch (HasCheckedFetch (..))
 import Cap.Core.ResolutionV1 (ResolutionInfo)
 import Cap.Core.Checks (Ignored, requireMet)
@@ -94,7 +94,7 @@ template SingleLotAuction
 
 -- | The key resolutions name this auction by: its authorities, without the
 -- principal's signers, and its resolver id.
-instance HasCheckedFetch SingleLotAuction AuthenticKey where
-  contractGroupId auction = AuthenticKey with
+instance HasCheckedFetch SingleLotAuction AuthenticId where
+  contractGroupId auction = AuthenticId with
     authorities = auction.authorities
-    id = auction.resolverId
+    name = auction.resolverId

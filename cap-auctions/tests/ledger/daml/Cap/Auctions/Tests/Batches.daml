@@ -12,7 +12,7 @@ import Splice.TokenStandard.Utils (basicAccount)
 import Splice.Testing.Utils (discloseMany', expectMessageContains, submitMustFail'')
 import Splice.Testing.TokenStandard.WalletClientV2 (checkBalance, checkUnlockedBalance, listAllocationsV2)
 
-import Cap.Auctions.Funding (Batch (..))
+import Cap.Auctions.Types (Batch (..))
 
 import Cap.Auctions.Tests.Env
 import Cap.Auctions.Tests.Harness

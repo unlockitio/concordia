@@ -46,7 +46,7 @@ test_clearAndSettle_forwardPayAsBid = do
       fundings
       quotes = [Quote with price; amount = 4.0]
     unmet <- submit env.authority $ exerciseCmd env.probe Probe_ValidSingleLotBid with
-      resolutionInfo = env.resolutionInfo
+      auctionInfo = env.auctionInfo
       settlement = env.settlement
       terms = env.terms
       schedule = env.schedule
@@ -58,7 +58,7 @@ test_clearAndSettle_forwardPayAsBid = do
   (settleBatchContexts, settleDisclosures) <- getSettleBatchContexts env allFundings
   cleared <- submit (actAs env.authority <> discloseMany' settleDisclosures) $
     exerciseCmd env.probe Probe_ClearAndSettle with
-      resolutionInfo = env.resolutionInfo
+      auctionInfo = env.auctionInfo
       settlement = env.settlement
       terms = env.terms
       principalFundings
@@ -86,13 +86,13 @@ test_clearAndSettle_forwardPayAsBid = do
     allocations <- listAllocationsV2 (basicAccount party) party
     allocations === []
 
--- A resolution that names a mechanism the resolver does not support aborts before clearing.
+-- An auction that names a mechanism the resolver does not support aborts before clearing.
 test_clearAndSettle_unsupportedMechanism : Script ()
 test_clearAndSettle_unsupportedMechanism = do
   env <- setupTest "unsupported-mechanism"
   submitMustFail'' (expectMessageContains "the mechanism unknown is not supported") (actAs env.authority) $
     exerciseCmd env.probe Probe_ClearAndSettle with
-      resolutionInfo = (env.resolutionInfo with mechanism = "unknown")
+      auctionInfo = (env.auctionInfo with mechanism = "unknown")
       settlement = env.settlement
       terms = env.terms
       principalFundings = Map.empty
@@ -103,7 +103,7 @@ test_clearAndSettle_unsupportedMechanism = do
 test_clearAndSettle_reverseUniformPrice : Script ()
 test_clearAndSettle_reverseUniformPrice = do
   env <- setupTest "reverse-uniform-price"
-  let resolutionInfo = env.resolutionInfo with mechanism = uniformPriceMechanism.name
+  let auctionInfo = env.auctionInfo with mechanism = uniformPriceMechanism.name
       terms = env.terms with direction = Reverse
   principalUsd <- allocateForThisLot env env.principal env.payment 50.0
   principalLot <- allocateForThisLot env env.principal env.lot 0.0
@@ -114,7 +114,7 @@ test_clearAndSettle_reverseUniformPrice = do
     let fundings = Map.fromList [(env.lotAdmin, lot), (env.paymentAdmin, payment)]
     bidCid <- submit seller $ createCmd env.unfundedBid with
       signatories = [seller]
-      resolutionInfo
+      auctionInfo
       terms
       fundings
       quotes = [Quote with price; amount = 4.0]
@@ -122,7 +122,7 @@ test_clearAndSettle_reverseUniformPrice = do
   (settleBatchContexts, settleDisclosures) <- getSettleBatchContexts env (principalFundings :: map snd bids)
   cleared <- submit (actAs env.authority <> discloseMany' settleDisclosures) $
     exerciseCmd env.probe Probe_ClearAndSettle with
-      resolutionInfo
+      auctionInfo
       settlement = env.settlement
       terms
       principalFundings
@@ -162,7 +162,7 @@ test_clearAndSettle_nothingToSettle = do
     fundings = Map.fromList [(env.lotAdmin, carolLot), (env.paymentAdmin, carolUsd)]
     quotes = [Quote with price = 4.0; amount = 4.0]
   noBids <- submit env.authority $ exerciseCmd env.probe Probe_ClearAndSettle with
-    resolutionInfo = env.resolutionInfo
+    auctionInfo = env.auctionInfo
     settlement = env.settlement
     terms = env.terms
     principalFundings
@@ -170,7 +170,7 @@ test_clearAndSettle_nothingToSettle = do
     settleBatchContexts = Map.empty
   noBids === ClearAndSettleResult with settled = []; unsettled = [principalLot.allocation, principalUsd.allocation]
   belowReserve <- submit env.authority $ exerciseCmd env.probe Probe_ClearAndSettle with
-    resolutionInfo = env.resolutionInfo
+    auctionInfo = env.auctionInfo
     settlement = env.settlement
     terms = env.terms
     principalFundings
@@ -195,7 +195,7 @@ test_clearAndSettle_sharedAdmin = do
   let principalFundings = Map.fromList [(env.paymentAdmin, principalFunding)]
   (settleBatchContexts, disclosures) <- getSettleBatchContexts env [principalFundings, Map.fromList [(env.paymentAdmin, aliceFunding)]]
   cleared <- submit (actAs env.authority <> discloseMany' disclosures) $ exerciseCmd env.probe Probe_ClearAndSettle with
-    resolutionInfo = env.resolutionInfo
+    auctionInfo = env.auctionInfo
     settlement = env.settlement
     terms
     principalFundings
@@ -215,9 +215,9 @@ test_clearAndSettle_sharedAdmin = do
 test_clearAndSettle_twoAuthorities : Script ()
 test_clearAndSettle_twoAuthorities = do
   env0 <- setupTest "two-authorities"
-  let resolutionInfo = env0.resolutionInfo with
-        resolver = env0.resolutionInfo.resolver with authorities = Set.fromList [env0.authority, env0.outsider]
-      env = env0 with resolutionInfo; settlement = settlementOf resolutionInfo None
+  let auctionInfo = env0.auctionInfo with
+        resolverId = env0.auctionInfo.resolverId with authorities = Set.fromList [env0.authority, env0.outsider]
+      env = env0 with auctionInfo; settlement = settlementOf auctionInfo
   probe <- submit (actAs [env.authority, env.outsider]) $ createCmd Probe with owners = [env.authority, env.outsider]
   principalLot <- allocateForThisLot env env.principal env.lot 10.0
   principalUsd <- allocateForThisLot env env.principal env.payment 0.0
@@ -225,14 +225,14 @@ test_clearAndSettle_twoAuthorities = do
   aliceLot <- allocateForThisLot env env.alice env.lot 0.0
   aliceCid <- submit env.alice $ createCmd env.unfundedBid with
     observers = [env.authority, env.outsider]
-    resolutionInfo
+    auctionInfo
     terms = env.terms
     fundings = Map.fromList [(env.lotAdmin, aliceLot), (env.paymentAdmin, aliceUsd)]
   let principalFundings = Map.fromList [(env.lotAdmin, principalLot), (env.paymentAdmin, principalUsd)]
   env.settlement.executors === sort [env.authority, env.outsider]
   (settleBatchContexts, disclosures) <- getSettleBatchContexts env [principalFundings, Map.fromList [(env.lotAdmin, aliceLot), (env.paymentAdmin, aliceUsd)]]
   cleared <- submit (actAs [env.authority, env.outsider] <> discloseMany' disclosures) $ exerciseCmd probe Probe_ClearAndSettle with
-    resolutionInfo
+    auctionInfo
     settlement = env.settlement
     terms = env.terms
     principalFundings
@@ -248,8 +248,8 @@ test_clearAndSettle_twoAuthorities = do
 test_clearAndSettle_explicitExecutors : Script ()
 test_clearAndSettle_explicitExecutors = do
   env0 <- setupTest "explicit-executors"
-  let terms = env0.terms with allocationTerms = env0.terms.allocationTerms with executors = Some [env0.outsider]
-      env = env0 with terms; settlement = settlementOf env0.resolutionInfo (Some [env0.outsider])
+  let auctionInfo = env0.auctionInfo with executors = Some [env0.outsider]
+      env = env0 with auctionInfo; settlement = settlementOf auctionInfo
   probe <- submit env.outsider $ createCmd Probe with owners = [env.outsider]
   principalLot <- allocateForThisLot env env.principal env.lot 10.0
   principalUsd <- allocateForThisLot env env.principal env.payment 0.0
@@ -257,16 +257,16 @@ test_clearAndSettle_explicitExecutors = do
   aliceLot <- allocateForThisLot env env.alice env.lot 0.0
   aliceCid <- submit env.alice $ createCmd env.unfundedBid with
     observers = [env.outsider]
-    resolutionInfo = env.resolutionInfo
-    terms
+    auctionInfo = env.auctionInfo
+    terms = env.terms
     fundings = Map.fromList [(env.lotAdmin, aliceLot), (env.paymentAdmin, aliceUsd)]
   let principalFundings = Map.fromList [(env.lotAdmin, principalLot), (env.paymentAdmin, principalUsd)]
   env.settlement.executors === [env.outsider]
   (settleBatchContexts, disclosures) <- getSettleBatchContexts env [principalFundings, Map.fromList [(env.lotAdmin, aliceLot), (env.paymentAdmin, aliceUsd)]]
   cleared <- submit (actAs env.outsider <> discloseMany' disclosures) $ exerciseCmd probe Probe_ClearAndSettle with
-    resolutionInfo = env.resolutionInfo
+    auctionInfo = env.auctionInfo
     settlement = env.settlement
-    terms
+    terms = env.terms
     principalFundings
     bidCids = [aliceCid]
     settleBatchContexts

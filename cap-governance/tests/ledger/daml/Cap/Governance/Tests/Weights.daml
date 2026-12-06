@@ -10,8 +10,7 @@ import qualified DA.Set as Set
 import Daml.Script
 
 import Cap.Core.Fetch (HasCheckedFetch (..))
-import Cap.Core.IdentityV1 (Identity (..))
-import Cap.Governance.Rights
+import Cap.Governance.Utils
 
 
 -- | Weights a test sets directly.
@@ -19,7 +18,7 @@ template WeightsSource
   with
     owner : Party
     tag : Text
-    weights : Map Identity Decimal
+    weights : Map Text Decimal
   where
     signatory owner
 
@@ -35,12 +34,12 @@ template WeightsProbe
   where
     signatory owner
 
-    nonconsuming choice WeightsProbe_FetchSummedWeights : Map Identity Decimal
+    nonconsuming choice WeightsProbe_FetchSummedWeights : Map Text Decimal
       with
-        rightKeys : Set Text
+        rightIds : Set Text
         rightCids : Map Text (ContractId WeightsSource)
       controller owner
-      do fetchSummedWeights rightKeys rightCids
+      do fetchSummedWeights rightIds rightCids
 
 
 -- An identity named by several contracts gets the sum of their weights; a
@@ -50,11 +49,11 @@ fetchSummedWeightsSumsTheWeights = do
   owner <- allocateParty "weights-sum-owner"
   probe <- submit owner $ createCmd WeightsProbe with owner
   let source tag weights = submit owner $ createCmd WeightsSource with owner; tag; weights = Map.fromList weights
-      (sv1, sv2) = (ExternalIdentity "sv-1", ExternalIdentity "sv-2")
+      (sv1, sv2) = ("sv-1", "sv-2")
   r1 <- source "r1" [(sv1, 2.0), (sv2, 1.0)]
   r2 <- source "r2" [(sv1, 1.5)]
   r3 <- source "r3" [(sv1, 0.0)]
   weights <- submit owner $ exerciseCmd probe WeightsProbe_FetchSummedWeights with
-    rightKeys = Set.fromList ["r1", "r2", "r3"]
+    rightIds = Set.fromList ["r1", "r2", "r3"]
     rightCids = Map.fromList [("r1", r1), ("r2", r2), ("r3", r3)]
   weights === Map.fromList [(sv1, 3.5), (sv2, 1.0)]

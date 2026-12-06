@@ -1,0 +1,84 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | The vote of the Splice DSO, with a threshold that the resolver sets as a
+-- share of the voters. Each voter approves (True) or rejects (False) an
+-- action with fixed parameters. Abstained and Absent do not count as votes.
+-- spliceByzantineQuorum has the threshold of 2/3.
+--
+-- A Splice vote record accepts votes until it closes, so its voteBefore is
+-- None. Its quorumBefore is the Splice voteBefore, and its effectiveAt the
+-- Splice targetEffectiveAt. A Splice record executes its action with
+-- ET_Atomic, in the transaction that closes the decision.
+module Cap.Governance.Mechanisms.Splice
+  ( spliceMechanismName
+  , spliceMechanism
+  , spliceByzantineQuorum
+
+    -- * Steps
+  , spliceWithThreshold
+  ) where
+
+import qualified DA.Map as Map
+
+import DA.Map (Map)
+
+import Cap.Core.FractionV1 (Fraction)
+import Cap.Governance.VoteV1 (DecisionOutcome (..), DecisionSchedule (..), Vote (..), quorumDeadline)
+import Cap.Governance.Utils.Mechanism (DecisionState (..), VoteMechanism (..), boolVoteCodec, byzantineQuorum, votersForShare)
+
+
+spliceMechanismName : Text
+spliceMechanismName = "splice-vote"
+
+-- | spliceWithThreshold with the share of the voters as the threshold: with
+-- n voters, votersForShare share n. The share MUST pass validateIsInUnitInterval.
+-- It SHOULD be above 1/2: at 1/2 or below, the approvals and the rejections
+-- can both reach the threshold, and the rejections are checked first.
+spliceMechanism : Fraction -> VoteMechanism Bool ()
+spliceMechanism share = spliceWithThreshold (votersForShare share)
+
+-- | spliceWithThreshold with the threshold of the Splice DSO: with n voters,
+-- byzantineQuorum n, two thirds of the voters.
+spliceByzantineQuorum : VoteMechanism Bool ()
+spliceByzantineQuorum = spliceWithThreshold byzantineQuorum
+
+-- | Evaluates as DsoRules_CloseVoteRequest closes. The threshold maps the
+-- number of voters, every identity with a weight whether or not it voted, to
+-- the approvals a decision needs to be accepted. It needs as many rejections
+-- to be rejected.
+--
+-- Without effectiveAt: DO_Rejected once the rejections reach the threshold,
+-- DO_Accepted once the approvals do, DO_Expired at the quorum deadline, and
+-- Pending before it.
+--
+-- With effectiveAt: DO_Rejected once the rejections reach the threshold, and
+-- DO_Expired at the quorum deadline unless as many voters have voted. At
+-- effectiveAt, DO_Accepted if the approvals reach the threshold and
+-- DO_Rejected otherwise. Pending before that, so voters can change their
+-- votes until effectiveAt.
+spliceWithThreshold : (Int -> Int) -> VoteMechanism Bool ()
+spliceWithThreshold threshold = VoteMechanism with
+  name = spliceMechanismName
+  codec = boolVoteCodec
+  validVote = const []
+  evaluate = evaluateSplice threshold
+
+evaluateSplice : (Int -> Int) -> Time -> DecisionSchedule -> Map Text (Decimal, Vote Bool) -> DecisionState ()
+evaluateSplice threshold now schedule votes =
+  case schedule.effectiveAt of
+    Some effectiveAt
+      | rejections >= required -> Final DO_Rejected
+      | quorumPassed && approvals + rejections < required -> Final DO_Expired
+      | now >= effectiveAt && approvals >= required -> Final (DO_Accepted ())
+      | now >= effectiveAt -> Final DO_Rejected
+      | otherwise -> Pending
+    None
+      | rejections >= required -> Final DO_Rejected
+      | approvals >= required -> Final (DO_Accepted ())
+      | quorumPassed -> Final DO_Expired
+      | otherwise -> Pending
+  where
+    required = threshold (Map.size votes)
+    approvals = length [() | (_, Voted True) <- Map.values votes]
+    rejections = length [() | (_, Voted False) <- Map.values votes]
+    quorumPassed = optional False (now >=) (quorumDeadline schedule)

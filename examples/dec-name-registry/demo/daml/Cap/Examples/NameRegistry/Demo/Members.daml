@@ -1,0 +1,124 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | The DOA_* actions through GA_DecOperator: admitting a member with its
+-- MembershipRequest and activating it, removing a member, and changing the
+-- vote threshold. Each close counts the Active members of the current
+-- NamingRules contract, with its current threshold.
+module Cap.Examples.NameRegistry.Demo.Members where
+
+import DA.Assert ((===))
+import DA.List (sort)
+import qualified DA.Set as Set
+import Daml.Script
+
+import Cap.Core.FractionV1 (Fraction (..))
+
+import Cap.DecOperator.DecOperatorRulesV1
+import Cap.DecOperator.MembershipRequest (MembershipRequest (..))
+import Cap.DecOperator.MemberState (MemberState (..), MemberState_Archive (..))
+
+import Cap.Examples.NameRegistry.Actions (GovernanceAction (..))
+
+import Cap.Examples.NameRegistry.Demo.Setup
+
+
+-- | d applies, the registrars admit it by vote, and an Active member
+-- activates it (decision 0032). An Admitted member does not vote. Once d is
+-- Active, four members vote, so two thirds is three votes.
+addMemberThenActivate : Script ()
+addMemberThenActivate = do
+  env <- setupAndBootstrap
+  requestCid <- submit env.rD $ createCmd MembershipRequest with
+    decOperatorRulesId = env.rulesId
+    requester = "d"
+    actingParties = Set.singleton env.rD
+    participantNode = nodeOf "d"
+  result <- decide env $ GA_DecOperator $ DOA_AddMember AddMember with
+    requestCid = coerceContractId requestCid
+    applicant = "d"
+    actingParties = Set.singleton env.rD
+    participantNode = nodeOf "d"
+    payoutWeight = 1.0
+  expectAccepted result
+  status <- statusOf env "d"
+  status === Some Admitted
+  states <- query @MemberState env.dro
+  sort [state.member | (_, state) <- states] === ["a", "b", "c", "d"]
+
+  recordCid <- request env env.rA "a" (GA_UpdateFees newFees)
+  castMustFail env env.rD "d" recordCid yes
+
+  activateMustFail env env.rD "d"
+  activate env env.rA "d"
+  status <- statusOf env "d"
+  status === Some Active
+
+  recordCid <- cast env env.rA "a" recordCid yes
+  recordCid <- cast env env.rB "b" recordCid yes
+  closeMustFail env env.rC recordCid
+  recordCid <- cast env env.rD "d" recordCid yes
+  result <- close env env.rC recordCid
+  expectAccepted result
+
+-- | A removed member no longer votes, and an Active member archives its
+-- MemberState.
+removeMember : Script ()
+removeMember = do
+  env <- setupAndBootstrap
+  result <- decide env (GA_DecOperator (DOA_RemoveMember "c"))
+  expectAccepted result
+  status <- statusOf env "c"
+  status === None
+
+  recordCid <- request env env.rA "a" (GA_UpdateFees newFees)
+  castMustFail env env.rC "c" recordCid yes
+
+  states <- query @MemberState env.dro
+  rulesCid <- rulesCidOf env
+  case [stateCid | (stateCid, state) <- states, state.member == "c"] of
+    [stateCid] -> submit (asMember env env.rA) $ exerciseCmd stateCid MemberState_Archive with
+      actor = env.rA
+      rulesCid = toInterfaceContractId rulesCid
+    stateCids -> abort ("expected one MemberState of c, found " <> show (length stateCids))
+  states <- query @MemberState env.dro
+  sort [state.member | (_, state) <- states] === ["a", "b"]
+
+-- | The close reads the vote threshold of the rules contract that closes the
+-- decision. A DOA_SetConfig to three quarters therefore also applies to a
+-- decision that two registrars accepted before it.
+thresholdIsReadAtClose : Script ()
+thresholdIsReadAtClose = do
+  env <- setupAndBootstrap
+  recordCid <- request env env.rA "a" (GA_UpdateFees newFees)
+  recordCid <- cast env env.rA "a" recordCid yes
+  recordCid <- cast env env.rB "b" recordCid yes
+
+  result <- decide env (GA_DecOperator (DOA_SetConfig (configWith (Fraction 3 4))))
+  expectAccepted result
+
+  closeMustFail env env.rC recordCid
+  recordCid <- cast env env.rC "c" recordCid yes
+  result <- close env env.rC recordCid
+  expectAccepted result
+
+
+------------------  ACTIVATION  ------------------
+
+activateCommand : Env -> Party -> Text -> Script (Commands DecOperatorRules_ActivateMemberResult)
+activateCommand env actor identity = do
+  rulesCid <- rulesCidOf env
+  pure $ exerciseCmd (toInterfaceContractId @DecOperatorRules rulesCid) DecOperatorRules_ActivateMember with
+    actor
+    identity
+
+-- | The actor activates the Admitted member.
+activate : Env -> Party -> Text -> Script ()
+activate env actor identity = do
+  commands <- activateCommand env actor identity
+  _ <- submit (asMember env actor) commands
+  pure ()
+
+activateMustFail : Env -> Party -> Text -> Script ()
+activateMustFail env actor identity = do
+  commands <- activateCommand env actor identity
+  submitMustFail (asMember env actor) commands
