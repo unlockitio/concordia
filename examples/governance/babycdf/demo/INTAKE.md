@@ -2,8 +2,9 @@
 
 ## Startup lifecycles
 
-After bootstrap, synthetic delegation setup and publication, `up` runs Intake FULL
-once with live discovery. FULL collects evidence once per source and drains all
+After bootstrap, synthetic delegation setup and publication, `up --full` runs Intake FULL
+once with live discovery. **The default `up` does NOT run FULL**; see
+[Intake FULL is opt-in](#intake-full-is-opt-in). FULL collects evidence once per source and drains all
 queued openings without recollection, logging `[Intake] opening N/total`.
 Only newly proven-open rounds count as opened; blocked or uncertain openings
 prevent checkpoint completion. FULL never votes; it exits zero only after completing
@@ -42,19 +43,20 @@ requests until the reset, with concise pacing start/end logs. Reset waits are
 bounded to 24 hours; invalid or excessive reset evidence suspends requests.
 Existing HTTP 403/429 backoff remains unchanged. Pacing waits do not consume the
 evidence page deadline, but a first FULL can exceed the startup wall-time bound.
-Failure stops `up`. Resolver and Executor then start; bounded health readiness
+That is why FULL is opt-in rather than part of the default `up`. When it is selected and fails,
+failure stops `up`. Resolver and Executor start first on a default `up`; bounded health readiness
 requires their first successful cycle, even with no rounds, before the remaining
 agents start. Reviewer and Intake INCREMENTAL then start together, side by side;
 INCREMENTAL never waits for a review pass.
-After that bring-up, `up` runs four batches: the oldest and newest proposal chunks, then,
-after a bounded wait for an approval, the oldest and newest milestone chunks. See
+After that bring-up, `up` runs TWO batches: proposal chunk 1, then,
+after a bounded wait for an approval, milestone chunk 1. See
 [the default `up` batches](#the-default-up-batches). They run after readiness so a cold
 catalogue sweep cannot consume the startup bound, and a non-zero batch is reported
 rather than failing `up`.
-INCREMENTAL continuously catalogues and registers authorized delegated votes. In the `up` sequence
-it consumes the FULL checkpoint that run just wrote; it no longer REQUIRES one, because a journal
-that only ran batches bootstraps instead, and `INTAKE_INCREMENTAL_ADMIT` decides whether it opens new
-rounds at all. See [INCREMENTAL after batches](#incremental-after-batches). Both use the same image, Intake journal
+INCREMENTAL continuously catalogues and registers authorized delegated votes. It does not REQUIRE a
+FULL checkpoint: with FULL opt-in, the ordinary `up` journal has none, so INCREMENTAL bootstraps
+instead, and `INTAKE_INCREMENTAL_ADMIT` decides whether it opens new
+rounds at all. When `up --full` ran FULL, INCREMENTAL consumes the checkpoint that run just wrote. See [INCREMENTAL after batches](#incremental-after-batches). Both use the same image, Intake journal
 and dedicated user, with `/state/delegated-identities.json` and
 `/state/delegated-governor` mounted read-only. Discovery remains live.
 
@@ -197,7 +199,8 @@ what this section settles, and it replaces the open question the batch section u
 **Bootstrap without a FULL checkpoint.** INCREMENTAL used to call `requireCompleted()` and refuse to
 start unless a FULL run had completed in the same journal. After batch runs that was unsatisfiable
 in practice: a cold FULL is about 3500 requests and takes longer than the 1800 s startup bound, so
-requiring one meant either a run that cannot finish or a lifecycle that can never start. INCREMENTAL
+requiring one meant either a run that cannot finish or a lifecycle that can never start. This is
+also what lets FULL be opt-in: the ordinary `up` journal has no checkpoint at all. INCREMENTAL
 now starts in both cases:
 
 - **A FULL checkpoint exists.** Behaviour is unchanged. The configuration binding must match and the
@@ -443,7 +446,9 @@ no other command loads. It reuses the Intake image, build definition and hardeni
 `extends`, so there is no second copy of them. Two consequences are deliberate:
 
 - **It never starts with the default `up`.** `up` selects the `agents` profile and does not load the
-  overlay at all. Because `extends` MERGES list fields, the overlay also has to override the
+  overlay at all. (Intake FULL is excluded from the default bring-up differently: it stays in the
+  `agents` profile and is gated by the `up --full` flag instead. See
+  [Intake FULL is opt-in](#intake-full-is-opt-in).) Because `extends` MERGES list fields, the overlay also has to override the
   inherited profile (`profiles: !override [batch]`); without that the service would join the agents
   bring-up.
 - **The overlay is a separate file, not part of `compose.yaml`.** `${VAR:?}` interpolation is
@@ -548,24 +553,50 @@ idempotent only while that ledger is up; `down` clears the batch journals behind
 unresolved-intent gate. See
 [Batch journals live for ONE live network](#batch-journals-live-for-one-live-network).
 
+## Intake FULL is opt-in
+
+**The default `up` does not run Intake FULL.** It is selected explicitly:
+
+```sh
+./run-demo.sh up --full
+```
+
+`--full` is the only option `up` accepts; anything else is refused by name with exit 2, exactly as
+`batch` refuses an unknown option. The `intake-full` service itself is unchanged and **stays in the
+`agents` Compose profile**, so `down`'s writer stop, its termination confirmation and the journal
+gate keep addressing it exactly as before.
+
+**Why it is not the default.** A cold FULL is about 3500 requests and takes longer than the
+180..1800 s startup bound, so as a default stage it was work that usually could not finish. Nothing
+depends on it any more:
+
+- **INCREMENTAL does not need it.** It no longer calls `requireCompleted()`; with no checkpoint it
+  BOOTSTRAPS one from the ledger's attested catalogue state. See
+  [INCREMENTAL after batches](#incremental-after-batches).
+- **The `admit=new` boundary does not need it.** The boundary requires a COMPLETED catalogue
+  generation (`!inProgress && completedFullGeneration >= 1`), and that does not take a FULL run:
+  every lifecycle first runs the catalogue list sweep, a sweep that is not already in progress
+  commits its pages as `FullSweep`, and the final complete page sets `completedFullGeneration`. A
+  completed catalogue sweep, INCREMENTAL's own or a batch's, is therefore what lets INCREMENTAL
+  establish its boundary. INCREMENTAL is what RECORDS it, in its own journal, retrying after each
+  completed sweep; a batch records nothing, because it never touches `IntakeLifecycleState`.
+
+FULL remains the way to drain the whole catalogue in one go when that is what you want.
+
 ## The default `up` batches
 
-After the existing sequence (FULL catalogue, bounded Resolver/Executor readiness, then Reviewer and
-INCREMENTAL), `up` runs four batches:
+After the bring-up (bounded Resolver/Executor readiness, then Reviewer and INCREMENTAL), `up` runs
+exactly TWO batches, both chunk **1**:
 
-1. the **oldest** proposal chunk, index 1;
-2. the **newest** proposal chunk, index N;
-3. then, once an approval exists, the **oldest** milestone chunk, index 1;
-4. and the **newest** milestone chunk, index M.
+1. proposal chunk 1;
+2. then, once an approval exists, milestone chunk 1.
 
-**Where N and M come from.** Nothing exposes a batch count without running a batch: both the
-out-of-range refusal and the start line are printed only after the catalogue sweep and the partition
-build. Since chunk 1 has to run anyway, the runner reads the count from **chunk 1's own start line**,
-`[Intake] batch kind=proposals index=1/37 ...`. That costs nothing extra and needs no Java change.
-
-**Sequential, deliberately.** N is unknowable until chunk 1 has printed it, so chunk N cannot be
-launched beside chunk 1. When N is 1, the oldest and newest chunk are the same chunk and it runs
-once. If the count cannot be read, the newest chunk is skipped with a message and the run continues.
+**Chunk 1 only, deliberately.** Chunk 1 is the oldest chunk by catalogue `updated_at`, so the
+default `up` always exercises the same, lowest-numbered slice of the catalogue: a bounded and
+predictable amount of opening work that does not grow with the size of the repository. Every other
+chunk is explicit operator work through `./run-demo.sh batch <kind> <index>`, which is unchanged.
+Because no chunk count is needed any more, the runner no longer parses one out of chunk 1's start
+line.
 
 **After the bring-up, deliberately.** A batch pays the catalogue list sweep, and a cold sweep can
 exceed the 180..1800 s startup bound that `BABYCDF_STARTUP_TIMEOUT` applies to service readiness.
@@ -574,8 +605,8 @@ that bound. Each batch's summary line and exit code are narrated, and **a non-ze
 crashes `up`**: it is reported and the sequence continues.
 
 **The approval wait.** A milestone batch partitions only milestones whose parent proposal is already
-`APPROVED` on the demo ledger, so with no approval every milestone chunk is empty and a milestone
-batch would open nothing. Before the milestone batches `up` therefore waits, bounded, for at least
+`APPROVED` on the demo ledger, so with no approval the milestone chunk is empty and a milestone
+batch would open nothing. Before the milestone batch `up` therefore waits, bounded, for at least
 one `ApprovedGrantProposal`, polling the existing read-only count that `ledger.sh votes` already
 reports. `BABYCDF_BATCH_APPROVAL_TIMEOUT` bounds the wait (default 300 s) and
 `BABYCDF_BATCH_APPROVAL_POLL` sets the interval (default 5 s). Only an **unset** variable takes the
@@ -584,7 +615,7 @@ silently falling back.
 
 Each outcome is narrated for what it actually is, and all of them skip rather than fail:
 
-- **an approval exists**: the milestone chunks run;
+- **an approval exists**: the milestone chunk runs;
 - **the bound elapsed with the ledger reporting zero**: skipped, "no approved parent proposal yet",
   which is an ordinary state of the demo, not a failure;
 - **the approval count could not be read** (a failing `ledger.sh`, or output with no usable
@@ -593,6 +624,13 @@ Each outcome is narrated for what it actually is, and all of them skip rather th
 - **the wait is misconfigured**: skipped and named as a configuration error.
 
 The milestone chunks can always be run later with `./run-demo.sh batch milestones <index>`.
+
+**A parent approved after the wait times out.** Nothing opens its milestones automatically. The
+`up` wait runs once, and under `admit=new` INCREMENTAL admits only numbers STRICTLY ABOVE its
+admission boundary, so a milestone that was already catalogued when the boundary was taken is not
+`new` and is never opened by INCREMENTAL, however late its parent is approved. Finishing the
+pre-existing catalogue is the batches' job: run `./run-demo.sh batch milestones <index>` once the
+approval exists. The runner's skip message says exactly that.
 
 **No approved-parent milestones is not a failure either.** When approvals exist but no milestone has
 an approved parent, the milestone partition is empty and Java reports

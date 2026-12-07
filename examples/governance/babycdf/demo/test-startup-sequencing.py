@@ -9,7 +9,7 @@ import unittest
 HERE = Path(__file__).resolve().parent
 
 class StartupSequencing(unittest.TestCase):
-    def run_startup(self, failure=''):
+    def run_startup(self, failure='', full=False):
         source = (HERE / 'run-demo.sh').read_text()
         start = source.index('start_agents() {')
         function = source[start:source.index('\n}', start) + 2]
@@ -26,17 +26,108 @@ compose() {
 up_stage() { shift 2; "$@"; }
 '''+function+'\nstart_agents\n'
             result = subprocess.run(['sh', '-c', script], text=True, capture_output=True,
-                                    env=dict(os.environ, LOG=str(log), FAIL=failure, BABYCDF_STARTUP_TIMEOUT='180'))
+                                    env=dict(os.environ, LOG=str(log), FAIL=failure,
+                                             UP_INTAKE_FULL='1' if full else '0',
+                                             BABYCDF_STARTUP_TIMEOUT='180'))
             return result, log.read_text().splitlines()
 
-    def test_full_then_ready_services_then_reviewer_then_incremental(self):
+    def test_default_bring_up_skips_full_and_starts_services_then_reviewer(self):
+        """Intake FULL is OPT-IN: the default bring-up must not run it."""
         result, calls = self.run_startup()
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(2, len(calls))
+        self.assertNotIn('intake-full', '\n'.join(calls))
+        self.assertIn('--wait', calls[0])
+        self.assertTrue(calls[0].endswith('resolver executor'))
+        self.assertTrue(calls[1].endswith('reviewer intake'))
+
+    def test_full_opt_in_runs_full_first_then_services_then_reviewer(self):
+        result, calls = self.run_startup(full=True)
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual(3, len(calls))
         self.assertIn('--abort-on-container-exit --exit-code-from intake-full intake-full', calls[0])
         self.assertIn('--wait', calls[1])
         self.assertTrue(calls[1].endswith('resolver executor'))
         self.assertTrue(calls[2].endswith('reviewer intake'))
+
+    def test_up_accepts_only_the_full_option(self):
+        """`--full` is the only accepted option; anything else is refused by name."""
+        up = (HERE / 'run-demo.sh').read_text().split('  up)', 1)[1].split('  batch)', 1)[0]
+        self.assertIn('only --full is accepted', up)
+        self.assertIn('--full) UP_INTAKE_FULL=1', up)
+        self.assertIn('UP_INTAKE_FULL=0', up)
+        self.assertIn('export UP_INTAKE_FULL', up)
+        # The FULL stage must be reached only through the opt-in flag.
+        agents = self.function('start_agents')
+        self.assertIn('if [ "${UP_INTAKE_FULL:-0}" = 1 ]; then', agents)
+        self.assertLess(agents.index('UP_INTAKE_FULL'), agents.index('intake-full'))
+
+    def run_up_options(self, *arguments):
+        """The REAL `up` option check, run with docker and compose stubbed.
+
+        The check is the first thing in the `up)` branch, so slicing up to
+        `export UP_INTAKE_FULL` and stubbing both container commands proves a
+        refusal happens before any side effect: a stub call would be logged.
+        """
+        source = (HERE / 'run-demo.sh').read_text()
+        branch = source.split('  up)', 1)[1]
+        block = branch[:branch.index('    export UP_INTAKE_FULL')
+                       + len('    export UP_INTAKE_FULL')]
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / 'calls'
+            log.touch()
+            script = '''set -eu
+compose() { printf 'COMPOSE %s\\n' "$*" >> "$LOG"; }
+docker() { printf 'DOCKER %s\\n' "$*" >> "$LOG"; }
+''' + block + '''
+printf 'ACCEPTED full=%s\\n' "$UP_INTAKE_FULL"
+'''
+            # `sh -c script name args...` sets $0=name, so the subcommand itself
+            # must be passed as the first ARGUMENT to reproduce the dispatch's
+            # $1=up, $2=option and $# exactly.
+            result = subprocess.run(['sh', '-c', script, 'harness', 'up', *arguments],
+                                    text=True, capture_output=True,
+                                    env=dict(os.environ, LOG=str(log)))
+            return result, log.read_text()
+
+    def test_up_refuses_an_unknown_option_with_exit_2_and_no_side_effect(self):
+        result, calls = self.run_up_options('--bogus')
+        self.assertEqual(2, result.returncode, result.stdout)
+        self.assertIn('Unknown up option --bogus; only --full is accepted.', result.stderr)
+        self.assertIn('Usage: ./run-demo.sh up [--full]', result.stderr)
+        self.assertNotIn('ACCEPTED', result.stdout)
+        # No container command may run before the refusal.
+        self.assertEqual('', calls, calls)
+
+    def test_up_refuses_an_extra_argument_rather_than_ignoring_it(self):
+        """`up --full extra` must not silently drop `extra`."""
+        result, calls = self.run_up_options('--full', 'extra')
+        self.assertEqual(2, result.returncode, result.stdout)
+        self.assertIn('up takes no further arguments; got 1 after --full.', result.stderr)
+        self.assertIn('Usage: ./run-demo.sh up [--full]', result.stderr)
+        self.assertNotIn('ACCEPTED', result.stdout)
+        self.assertEqual('', calls, calls)
+        # Two trailing arguments are counted, not just the first.
+        more, more_calls = self.run_up_options('--full', 'extra', 'another')
+        self.assertEqual(2, more.returncode, more.stdout)
+        self.assertIn('got 2 after --full', more.stderr)
+        self.assertEqual('', more_calls, more_calls)
+        # An unknown option is still named as such, never as a count problem.
+        unknown, _ = self.run_up_options('extra', 'another')
+        self.assertEqual(2, unknown.returncode, unknown.stdout)
+        self.assertIn('Unknown up option extra', unknown.stderr)
+        self.assertNotIn('no further arguments', unknown.stderr)
+
+    def test_up_accepts_nothing_and_bare_full(self):
+        """The two legitimate forms still pass the check, with the right flag."""
+        default, calls = self.run_up_options()
+        self.assertEqual(0, default.returncode, default.stderr)
+        self.assertIn('ACCEPTED full=0', default.stdout)
+        self.assertEqual('', calls, calls)
+        full, full_calls = self.run_up_options('--full')
+        self.assertEqual(0, full.returncode, full.stderr)
+        self.assertIn('ACCEPTED full=1', full.stdout)
+        self.assertEqual('', full_calls, full_calls)
 
     def test_shutdown_covers_both_intake_lifecycles_before_journal_reads(self):
         source = (HERE / 'run-demo.sh').read_text().split('  down)', 1)[1]
@@ -99,7 +190,8 @@ docker() {
         self.assertNotIn('journal-reader.yaml', calls)
 
     def test_full_failure_stops_startup(self):
-        result, calls = self.run_startup('full')
+        """When FULL is opted into, its failure still fails startup closed."""
+        result, calls = self.run_startup('full', full=True)
         self.assertEqual(17, result.returncode, result.stderr)
         self.assertEqual(1, len(calls))
 
@@ -134,7 +226,7 @@ up_stage intake-full 'Completing Intake FULL catalogue and checkpoint' fail_full
     def test_first_cycle_timeout_stops_before_reviewer_and_incremental(self):
         result, calls = self.run_startup('readiness')
         self.assertNotEqual(0, result.returncode)
-        self.assertEqual(2, len(calls))
+        self.assertEqual(1, len(calls))
         self.assertIn('first-cycle', result.stderr)
         self.assertNotIn('reviewer intake', '\n'.join(calls))
 
@@ -144,53 +236,61 @@ up_stage intake-full 'Completing Intake FULL catalogue and checkpoint' fail_full
         start = source.index(name + '() {')
         return source[start:source.index('\n}', start) + 2] + '\n'
 
-    def run_batches(self, count='37', approval=0, force=0):
+    def run_batches(self, approval=0, force=0):
         """The default `up` batch sequence, with run_batch and the wait stubbed.
 
-        The real start_batches and start_batch_pair run; only the container
-        invocation and the ledger read are replaced, so the ORDER, the N=1
-        collapse and the non-fatal handling are the actual ones.
+        The real start_batches and start_first_batch run; only the container
+        invocation and the ledger read are replaced, so the ORDER and the
+        non-fatal handling are the actual ones.
         """
         script = '''set -eu
 BATCH_LAST_LOG=""
 run_batch() { printf 'RAN %s %s\\n' "$1" "$2" >> "$ORDER"; BATCH_LAST_LOG=$LOGF; return "$FORCE"; }
-batch_count_from_log() { printf '%s\\n' "$NCOUNT"; }
 wait_for_approved_parent() { return "$APPROVAL"; }
-''' + self.function('start_batch_pair') + self.function('start_batches') + '\nstart_batches\n'
+''' + self.function('start_first_batch') + self.function('start_batches') + '\nstart_batches\n'
         with tempfile.TemporaryDirectory() as directory:
             order = Path(directory) / 'order'
             order.touch()
             result = subprocess.run(['sh', '-c', script], text=True, capture_output=True,
-                                    env=dict(os.environ, ORDER=str(order), NCOUNT=count,
+                                    env=dict(os.environ, ORDER=str(order),
                                              APPROVAL=str(approval), FORCE=str(force),
                                              LOGF=str(Path(directory) / 'batch.log')))
             return result, order.read_text().splitlines()
 
-    def test_default_up_runs_oldest_and_newest_proposals_then_milestones(self):
-        result, ran = self.run_batches(count='37')
+    def test_default_up_runs_only_chunk_one_of_each_kind(self):
+        """The default `up` runs exactly ONE proposal and ONE milestone chunk, index 1."""
+        result, ran = self.run_batches()
         self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual(['RAN proposals 1', 'RAN proposals 37',
-                          'RAN milestones 1', 'RAN milestones 37'], ran)
-        # The milestone batches must come after the approval wait, never before.
-        self.assertLess(result.stdout.index('proposals batch count'),
-                        result.stdout.index('milestones batch count'))
+        self.assertEqual(['RAN proposals 1', 'RAN milestones 1'], ran)
+        # The milestone batch must come after the approval wait, never before.
+        self.assertLess(ran.index('RAN proposals 1'), ran.index('RAN milestones 1'))
+        # No newest/Nth chunk may be run by the default up.
+        for line in ran:
+            self.assertTrue(line.endswith(' 1'), line)
+
+    def test_default_up_never_runs_a_second_chunk_of_either_kind(self):
+        """Guards the index-1-only intent against a reintroduced newest-chunk run."""
+        source = (HERE / 'run-demo.sh').read_text()
+        batches = self.function('start_batches') + self.function('start_first_batch')
+        self.assertNotIn('batch_count_from_log', source)
+        self.assertNotIn('start_batch_pair', source)
+        # Exactly one run_batch call, with a literal index 1, per kind.
+        self.assertEqual(1, batches.count('run_batch '), batches)
+        self.assertIn('run_batch "$_batch_kind" 1', batches)
+        self.assertEqual(1, batches.count('start_first_batch proposals'))
+        self.assertEqual(1, batches.count('start_first_batch milestones'))
 
     def test_approval_timeout_skips_milestone_batches_without_failing_up(self):
-        result, ran = self.run_batches(count='37', approval=2)
+        result, ran = self.run_batches(approval=2)
         self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual(['RAN proposals 1', 'RAN proposals 37'], ran)
+        self.assertEqual(['RAN proposals 1'], ran)
         self.assertIn('Milestone batches SKIPPED', result.stderr)
         self.assertIn('not a failure', result.stderr)
 
-    def test_single_chunk_runs_once_rather_than_twice(self):
-        result, ran = self.run_batches(count='1')
+    def test_failing_batch_is_reported_without_crashing_up(self):
+        result, ran = self.run_batches(force=3)
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual(['RAN proposals 1', 'RAN milestones 1'], ran)
-
-    def test_failing_batch_is_reported_without_crashing_up(self):
-        result, ran = self.run_batches(count='37', force=3)
-        self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual(4, len(ran))
         self.assertIn('exited 3; continuing', result.stderr)
 
     def test_batches_run_after_the_bounded_agents_bring_up(self):
@@ -269,25 +369,25 @@ printf 'WAIT_RC=%s\\n' "$rc"
                 order = Path(directory) / 'order'
                 order.touch()
                 script = '''set -eu
-start_batch_pair() { printf 'PAIR %s\\n' "$1" >> "$ORDER"; }
+start_first_batch() { printf 'BATCH %s\\n' "$1" >> "$ORDER"; }
 wait_for_approved_parent() { return ''' + str(code) + ''' ; }
 ''' + self.function('start_batches') + '\nstart_batches\n'
                 result = subprocess.run(['sh', '-c', script], text=True, capture_output=True,
                                         env=dict(os.environ, ORDER=str(order)))
                 self.assertEqual(0, result.returncode, result.stderr)
-                self.assertEqual(['PAIR proposals'], order.read_text().split('\n')[:-1])
+                self.assertEqual(['BATCH proposals'], order.read_text().split('\n')[:-1])
                 self.assertIn(expected, result.stderr)
         # And code 3 must not claim that no approval exists.
         script = '''set -eu
-start_batch_pair() { :; }
+start_first_batch() { :; }
 wait_for_approved_parent() { return 3; }
 ''' + self.function('start_batches') + '\nstart_batches\n'
         result = subprocess.run(['sh', '-c', script], text=True, capture_output=True)
         self.assertIn('UNKNOWN', result.stderr)
         self.assertIn('not evidence that no approval exists', result.stderr)
 
-    def run_pair_with_log(self, log_text, code=0, count_ok=True):
-        """T7: start_batch_pair against a real log file written by a stub run_batch."""
+    def run_pair_with_log(self, log_text, code=0):
+        """T7: start_first_batch against a real log file written by a stub run_batch."""
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             log = root / 'batch.log'
@@ -297,20 +397,19 @@ wait_for_approved_parent() { return 3; }
             script = '''set -eu
 BATCH_LAST_LOG=""
 run_batch() { printf 'RAN %s %s\\n' "$1" "$2" >> "$ORDER"; BATCH_LAST_LOG=$LOGF; return "$CODE"; }
-''' + (self.function('batch_count_from_log') if count_ok else '') + \
-                self.function('start_batch_pair') + '\nstart_batch_pair proposals\n'
+''' + self.function('start_first_batch') + '\nstart_first_batch proposals\n'
             result = subprocess.run(['sh', '-c', script], text=True, capture_output=True,
                                     env=dict(os.environ, ORDER=str(order), LOGF=str(log),
                                              CODE=str(code)))
             return result, order.read_text().splitlines()
 
-    def test_missing_start_line_skips_the_newest_chunk_without_an_empty_index(self):
-        """T7: chunk-1 failure must never call run_batch with an empty index."""
+    def test_a_failing_first_chunk_is_reported_and_runs_nothing_else(self):
+        """T7: a chunk-1 failure is narrated and never triggers another index."""
         result, ran = self.run_pair_with_log('container died before printing a start line\n',
                                              code=3)
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual(['RAN proposals 1'], ran)
-        self.assertIn('Could not read the proposals batch count', result.stderr)
+        self.assertIn('First proposals batch exited 3; continuing', result.stderr)
         for line in ran:
             self.assertNotEqual('RAN proposals ', line)
             self.assertNotEqual('RAN proposals', line.rstrip())
@@ -435,11 +534,11 @@ compose() { echo running-canton; }
 docker() { return 0; }
 batch_compose() { printf '%s\\n' "$EXTRA"; return "$RC"; }
 ''' + self.function('batch_valid_index') + self.function('batch_journal_volume') \
-                + self.function('run_batch') + self.function('batch_count_from_log') + '''
+                + self.function('run_batch') + '''
 rc=0
 run_batch proposals 1 || rc=$?
 printf 'RETURNED=%s\\n' "$rc"
-printf 'COUNT=%s\\n' "$(batch_count_from_log "$BATCH_LAST_LOG")"
+printf 'LOGGED=%s\\n' "$(cat "$BATCH_LAST_LOG")"
 '''
             return subprocess.run(['sh', '-c', script], text=True, capture_output=True,
                                   env=dict(os.environ, RC=str(code), EXTRA=extra))
@@ -450,8 +549,9 @@ printf 'COUNT=%s\\n' "$(batch_count_from_log "$BATCH_LAST_LOG")"
                 result = self.run_batch_exit(code)
                 self.assertIn('RETURNED=%d' % code, result.stdout)
                 self.assertIn('finished: exit %d' % code, result.stdout)
-        # The chunk count comes from the batch's own start line.
-        self.assertIn('COUNT=37', self.run_batch_exit(0).stdout)
+        # BATCH_LAST_LOG still names this run's own log, which start_first_batch
+        # greps for the empty-partition message.
+        self.assertIn('index=1/37', self.run_batch_exit(0).stdout)
 
     def test_batch_reports_a_lock_exit_as_outside_the_contract(self):
         result = self.run_batch_exit(1, extra='opener writer already active')

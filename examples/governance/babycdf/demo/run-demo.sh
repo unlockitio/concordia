@@ -767,8 +767,8 @@ run_batch() {
   # One log per invocation, so a concurrent batch never appends into the log
   # this run greps for its own lock message and its own start line.
   _blog="$RAW_DIR/batch-$_bkind-$_bindex-$(date +%Y%m%d-%H%M%S)-$$.log"
-  # Published explicitly: start_batch_pair reads the chunk count from THIS log's
-  # start line, so the path is part of the contract rather than a leaked local.
+  # Published explicitly: start_first_batch greps THIS log for the empty-partition
+  # message, so the path is part of the contract rather than a leaked local.
   BATCH_LAST_LOG=$_blog
   _bstat="$_blog.status"
   printf '[batch] %s chunk %s (size %s), journal %s\n' "$_bkind" "$_bindex" "$_bsize" "$_bvolume"
@@ -805,22 +805,6 @@ run_batch() {
     "$_bkind" "$_bindex" "$_bstatus"
   printf '[batch] Full batch log: %s\n' "$_blog"
   return "$_bstatus"
-}
-
-# The chunk count N, read from the batch's OWN start line (`index=i/N`).
-#
-# Nothing exposes a batch count without running a batch: the out-of-range
-# refusal and the start line both happen only after the catalogue sweep and the
-# partition build. Since the oldest chunk has to run anyway, taking N from its
-# start line costs nothing extra and needs no Java change.
-batch_count_from_log() {
-  [ -f "$1" ] || return 1
-  awk 'match($0, /\[Intake\] batch .*index=[0-9]+\/[0-9]+/) {
-         line = substr($0, RSTART, RLENGTH)
-         sub(/.*\//, "", line)
-         print line
-         exit
-       }' "$1"
 }
 
 # Bounded wait for an approval to exist before the MILESTONE batches.
@@ -890,21 +874,23 @@ wait_for_approved_parent() {
   done
 }
 
-# The default `up` batches: oldest and newest proposals, then, once an approval
-# exists, oldest and newest milestones.
+# ONE batch chunk of a kind, index 1, for the default `up`.
 #
-# Deliberately SEQUENTIAL, and deliberately AFTER start_agents. Sequential
-# because N is only knowable from chunk 1's own start line, so chunk N cannot be
-# launched before chunk 1 has printed it. After the agents because a cold
-# catalogue sweep per batch can exceed the 180..1800 s startup bound, which
-# bounds service readiness; these runs are narrated work after the stack is
-# ready, and no batch exit code is allowed to crash `up`.
-start_batch_pair() {
-  _pair_kind=$1
+# Deliberately the FIRST chunk only, and deliberately AFTER start_agents. Chunk
+# 1 is the oldest by catalogue `updated_at`, so the default `up` always exercises
+# the same, lowest-numbered slice of the catalogue: a bounded, predictable amount
+# of opening work. Every other chunk is explicit operator work through
+# `./run-demo.sh batch <kind> <index>`, which is unchanged.
+#
+# After the agents because a cold catalogue sweep per batch can exceed the
+# 180..1800 s startup bound that bounds service readiness; this run is narrated
+# work after the stack is ready, and its exit code is never allowed to crash `up`.
+start_first_batch() {
+  _batch_kind=$1
   BATCH_LAST_LOG=''
-  _pair_code=0
-  run_batch "$_pair_kind" 1 || _pair_code=$?
-  if [ "$_pair_code" -ne 0 ]; then
+  _batch_code=0
+  run_batch "$_batch_kind" 1 || _batch_code=$?
+  if [ "$_batch_code" -ne 0 ]; then
     # An EMPTY partition is not a failure of the run. Java raises
     # "no valid batch indexes (0 batches)" when nothing of that kind is
     # eligible, which for milestones is the ordinary state when approvals
@@ -912,40 +898,25 @@ start_batch_pair() {
     # message keeps a legitimate emptiness out of the failure narration.
     if grep -q 'no valid batch indexes' "${BATCH_LAST_LOG:-/dev/null}" 2>/dev/null; then
       printf '[up] No %s batches to run: the catalogue holds no eligible source of that kind.\n' \
-        "$_pair_kind"
+        "$_batch_kind"
       return 0
     fi
-    printf '[up] Oldest %s batch exited %s; continuing.\n' "$_pair_kind" "$_pair_code" >&2
-  fi
-  _pair_total=$(batch_count_from_log "${BATCH_LAST_LOG:-}" 2>/dev/null || :)
-  case "$_pair_total" in
-    '' | *[!0-9]*)
-      printf '[up] Could not read the %s batch count from the chunk-1 start line; newest chunk skipped.\n' \
-        "$_pair_kind" >&2
-      return 0 ;;
-  esac
-  printf '[up] %s batch count: %s\n' "$_pair_kind" "$_pair_total"
-  if [ "$_pair_total" -le 1 ]; then
-    printf '[up] Oldest and newest %s chunk are the same chunk; it ran once.\n' "$_pair_kind"
-    return 0
-  fi
-  _pair_code=0
-  run_batch "$_pair_kind" "$_pair_total" || _pair_code=$?
-  if [ "$_pair_code" -ne 0 ]; then
-    printf '[up] Newest %s batch exited %s; continuing.\n' "$_pair_kind" "$_pair_code" >&2
+    printf '[up] First %s batch exited %s; continuing.\n' "$_batch_kind" "$_batch_code" >&2
   fi
   return 0
 }
 
 start_batches() {
   echo '[up] Batches open rounds and register delegated votes; FULL stays catalogue-only.'
+  echo '[up] The default up runs ONE proposal chunk and ONE milestone chunk, both index 1.'
+  echo '[up] Every other chunk is explicit: ./run-demo.sh batch <proposals|milestones> <index>'
   echo '[up] Batch journals live for ONE live network: down clears them, behind the'
   echo '[up] same unresolved-intent gate as the other writer journals.'
-  start_batch_pair proposals
+  start_first_batch proposals
   _batches_wait=0
   wait_for_approved_parent || _batches_wait=$?
   case "$_batches_wait" in
-    0) start_batch_pair milestones ;;
+    0) start_first_batch milestones ;;
     2) echo '[up] Milestone batches SKIPPED: no approved parent proposal yet, so every' >&2
        echo '[up] milestone chunk would be empty. This is not a failure. Approve a' >&2
        echo '[up] proposal, then run: ./run-demo.sh batch milestones <index>' >&2 ;;
@@ -959,14 +930,57 @@ start_batches() {
   return 0
 }
 
+# Intake FULL is OPT-IN: `up --full` runs it, the default `up` does not.
+#
+# FULL is a cold ~3500-request catalogue run that takes longer than the
+# 180..1800 s startup bound, so making it the default meant every `up` paid for
+# a lifecycle that usually cannot finish. Nothing needs it any more:
+# INCREMENTAL no longer calls requireCompleted() and BOOTSTRAPS its checkpoint
+# from the ledger's attested catalogue state when none exists. For admit=new, a
+# completed catalogue sweep (INCREMENTAL's own, or a batch's) lets INCREMENTAL
+# establish its admission boundary; INCREMENTAL records it in its own journal,
+# retrying after each completed sweep. A FULL run is only one way to get that
+# completed sweep, not a requirement for it.
+#
+# The service itself is UNCHANGED and stays in the `agents` profile, so `down`'s
+# writer stop, its termination confirmation and the journal gate keep addressing
+# intake-full exactly as before. Only whether this function RUNS it changes.
 start_agents() {
-  up_stage intake-full 'Completing Intake FULL catalogue and checkpoint' compose up --no-deps --build --abort-on-container-exit --exit-code-from intake-full intake-full || return $?
+  if [ "${UP_INTAKE_FULL:-0}" = 1 ]; then
+    up_stage intake-full 'Completing Intake FULL catalogue and checkpoint' compose up --no-deps --build --abort-on-container-exit --exit-code-from intake-full intake-full || return $?
+  fi
   up_stage services 'Waiting for Resolver and Executor first-cycle readiness' compose up -d --no-deps --build --wait --wait-timeout "${BABYCDF_STARTUP_TIMEOUT:-600}" resolver executor || return $?
   up_stage agents 'Starting Reviewer and Intake INCREMENTAL together (no per-round review gate)' compose up -d --no-deps --build reviewer intake
 }
 
 case "${1:-help}" in
   up)
+    # `up` takes either NOTHING or exactly `--full`, and nothing else.
+    #
+    # Allowlisted by name exactly like `batch --size` and `down`'s no-option
+    # check, so a typo is refused rather than ignored. The argument COUNT is
+    # checked too: `up --full extra` is refused rather than silently dropping
+    # `extra`, because ignoring a supplied argument hides a mistaken command
+    # from the operator.
+    UP_INTAKE_FULL=0
+    case "${2:-}" in
+      '') ;;
+      --full) UP_INTAKE_FULL=1 ;;
+      *) printf 'Unknown up option %s; only --full is accepted.\n' "$2" >&2
+         echo 'Usage: ./run-demo.sh up [--full]' >&2
+         echo 'Intake FULL is opt-in: the default up does not run it, because' >&2
+         echo 'INCREMENTAL bootstraps its own checkpoint and does not need one.' >&2
+         exit 2 ;;
+    esac
+    # The option is recognized; now refuse anything AFTER it. Checked second so
+    # an unknown option is always named as such, rather than being reported as
+    # a count problem.
+    if [ "$#" -gt 2 ]; then
+      printf 'up takes no further arguments; got %s after %s.\n' "$(( $# - 2 ))" "$2" >&2
+      echo 'Usage: ./run-demo.sh up [--full]' >&2
+      exit 2
+    fi
+    export UP_INTAKE_FULL
     credential_validity_seconds=$(python3 "$HERE/credential_validity.py" "${BABYCDF_CREDENTIAL_VALIDITY:-30d}") || exit $?
     case "${BABYCDF_STARTUP_TIMEOUT:-600}" in ''|*[!0-9]*|0*|?????*) echo 'BABYCDF_STARTUP_TIMEOUT must be 180..1800 seconds' >&2; exit 2;; esac
     [ "${BABYCDF_STARTUP_TIMEOUT:-600}" -ge 180 ] && [ "${BABYCDF_STARTUP_TIMEOUT:-600}" -le 1800 ] || { echo 'BABYCDF_STARTUP_TIMEOUT must be 180..1800 seconds' >&2; exit 2; }
@@ -1377,10 +1391,17 @@ PY
     exit $?
     ;;
   help)
-    printf 'Usage: sh %s {up|logs|down|step N|batch K I|all|help}\n' "$0"
+    printf 'Usage: sh %s {up [--full]|logs|down|step N|batch K I|all|help}\n' "$0"
     printf '  up        build, start Canton, bootstrap and start the offline agents,\n'
-    printf '            then run the oldest and newest proposal batches and, once an\n'
-    printf '            approval exists, the oldest and newest milestone batches\n'
+    printf '            then run ONE proposal batch (chunk 1) and, once an approval\n'
+    printf '            exists, ONE milestone batch (chunk 1). Every other chunk is\n'
+    printf '            explicit: ./run-demo.sh batch <kind> <index>\n'
+    printf '  up --full also run the one-shot Intake FULL catalogue lifecycle first.\n'
+    printf '            NOT part of the default up: a cold FULL is about 3500 requests\n'
+    printf '            and can exceed the startup bound. INCREMENTAL bootstraps its\n'
+    printf '            own checkpoint without it, and any completed catalogue sweep,\n'
+    printf '            INCREMENTAL own or a batch one, lets INCREMENTAL establish its\n'
+    printf '            admission boundary.\n'
     printf '  batch <proposals|milestones> <index> [--size N]\n'
     printf '            run ONE batch chunk in its own one-shot container and return\n'
     printf '            its exit code unchanged: 0 complete, 2 uncertain, 3 failed,\n'

@@ -9,8 +9,15 @@ legacy ambient GITHUB_TOKEN is ignored. The same Intake validator is reused.
 
 ### Startup sequencing
 
-`up` runs bootstrap, delegation setup and checked publication before Intake FULL.
-FULL is a one-shot live catalogue run: it collects evidence once per source,
+`up` runs bootstrap, delegation setup and checked publication. **Intake FULL is
+opt-in and does NOT run on the default `up`**: select it with `./run-demo.sh up --full`,
+the only option `up` accepts. A cold FULL is about 3500 requests and can exceed the
+startup bound, and nothing requires it any more: INCREMENTAL bootstraps its own
+checkpoint, and a completed catalogue sweep (INCREMENTAL's own, or a batch's) lets
+INCREMENTAL establish its `admit=new` admission boundary, which it records in its own
+journal. The `intake-full` service stays in the `agents`
+Compose profile, so `down`'s writer stop and journal gate are unaffected.
+When selected, FULL is a one-shot live catalogue run: it collects evidence once per source,
 then drains queued openings without recollecting. Opening progress is logged as
 `[Intake] opening N/total`; only newly proven-open rounds count as opened.
 Uncertain or blocked openings stop FULL without a checkpoint. It must exit zero
@@ -30,23 +37,27 @@ still performs the catalogue list sweep every cycle (about 35 list pages), so
 zero requests in skip reports means zero evidence requests only.
 Successful evidence responses with fewer than 200 remaining requests pace new
 requests until a bounded reset time, logging pacing start and end. HTTP 403/429
-handling remains the backstop. A first FULL can exceed the startup wall-time bound. Resolver and Executor then start with a bounded wait
+handling remains the backstop. A first FULL can exceed the startup wall-time bound, which is why it
+is opt-in. Resolver and Executor start first on a default `up`, with a bounded wait
 (`BABYCDF_STARTUP_TIMEOUT`) for each first successful cycle. Their health commands
 require a durable identity-bound marker in their separate journals and a fresh
 read-only discovery. Empty discovery is a completed cycle, so no-round startup
 cannot deadlock. Missing readiness fails startup closed with the stage log.
 Each service clears its readiness marker on process startup before its first cycle.
 
-Reviewer and Intake INCREMENTAL start together next, side by side. INCREMENTAL
-consumes the FULL checkpoint that run just wrote, and no longer requires one: a
-journal that only ran batches bootstraps instead, and `INTAKE_INCREMENTAL_ADMIT`
-(set to `new` for the demo) decides whether it opens new rounds at all: `new` opens
+Reviewer and Intake INCREMENTAL start together next, side by side. INCREMENTAL does
+not require a FULL checkpoint: with FULL opt-in the ordinary `up` journal has none and
+it bootstraps instead, and when `up --full` ran FULL it consumes that checkpoint.
+`INTAKE_INCREMENTAL_ADMIT` (set to `new` for the demo) decides whether it opens new
+rounds at all: `new` opens
 proposals created after a durable PR-number admission boundary, including an amendment
 PR as a plain proposal, while the pre-existing catalogue stays the batches' work and
 costs no requests. It never requires a Reviewer pass.
-After that bring-up, `up` runs four batch chunks: the oldest and newest proposal
-chunks, then, after a bounded wait for an approval to exist, the oldest and newest
-milestone chunks. Batches open rounds and register delegated votes; FULL stays
+After that bring-up, `up` runs TWO batch chunks, both index 1: proposal chunk 1,
+then, after a bounded wait for an approval to exist, milestone chunk 1. Chunk 1 is
+the oldest chunk, so the default `up` does a bounded, predictable amount of opening
+work; every other chunk is explicit operator work. Batches open rounds and register
+delegated votes; FULL stays
 catalogue-only. They run after readiness so a cold catalogue sweep cannot consume
 the `BABYCDF_STARTUP_TIMEOUT` bound, each chunk's summary line and exit code are
 narrated, and a non-zero batch is reported rather than failing `up`. An empty
@@ -226,6 +237,7 @@ Terminal 2, the journey:
 ```sh
 export LEDGER_PORT=41010 AGENT_INTERVAL=5
 sh examples/governance/babycdf/demo/run-demo.sh up
+sh examples/governance/babycdf/demo/run-demo.sh up --full   # additionally run Intake FULL
 sh examples/governance/babycdf/demo/run-demo.sh all    # or: step 2 .. step 5
 sh examples/governance/babycdf/demo/run-demo.sh down
 ```
@@ -236,9 +248,9 @@ refuses unless `bootstrap.json` exists. `help` lists every command.
 
 ### Batch chunks: `run-demo.sh batch`
 
-`up` already runs the oldest and newest proposal chunks, and the oldest and
-newest milestone chunks once an approval exists. Any chunk can also be run ad
-hoc, in its own one-shot container:
+`up` already runs proposal chunk 1, and milestone chunk 1 once an approval
+exists. Every other chunk is explicit operator work, run ad hoc in its own
+one-shot container:
 
 ```sh
 ./run-demo.sh batch <proposals|milestones> <index> [--size N]
@@ -273,7 +285,10 @@ one live network. Milestone chunks only contain milestones whose parent proposal
 is already approved on the ledger, which is why `up` waits for an approval
 first; `BABYCDF_BATCH_APPROVAL_TIMEOUT` (default 300 s) bounds that wait, and a
 timeout, an unreadable approval count or a misconfigured bound each skip the
-milestone chunks with their own message instead of failing. Full detail is in
+milestone chunk with their own message instead of failing. A parent approved
+after that wait has timed out needs an explicit `batch milestones <index>` run:
+under `admit=new` INCREMENTAL admits only numbers above its boundary, so it never
+opens an already-catalogued milestone. Full detail is in
 [INTAKE.md](INTAKE.md#run-demosh-batch-the-supported-entry-point).
 
 `down` **clears** the per-chunk batch journals, together with the Intake,

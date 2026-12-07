@@ -131,6 +131,12 @@ class IntakePackaging(unittest.TestCase):
         self.assertIn('--abort-on-container-exit --exit-code-from intake-full intake-full',runner)
         self.assertIn('resolver executor || return $?',runner)
         self.assertIn('--build reviewer intake\n',runner)
+        # Intake FULL is OPT-IN: present in the runner, but only behind `up --full`,
+        # never in the unconditional agents bring-up.
+        agents_full=runner.split('start_agents() {',1)[1].split('\n}',1)[0]
+        self.assertIn('if [ "${UP_INTAKE_FULL:-0}" = 1 ]; then',agents_full)
+        self.assertLess(agents_full.index('UP_INTAKE_FULL'),agents_full.index('intake-full'))
+        self.assertIn('only --full is accepted',runner)
         compose=(HERE/'compose/compose.yaml').read_text().split('  intake:\n')[1].split('  reviewer:\n')[0]
         for required in ['intake-journal:/journal','read_only: true','cap_drop: [ALL]','no-new-privileges:true','restart: "no"','network_mode: "service:canton"']:
             self.assertIn(required,compose)
