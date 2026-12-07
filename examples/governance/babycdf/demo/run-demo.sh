@@ -801,7 +801,7 @@ run_batch() {
     echo '[batch] Another opener holds that chunk journal. Exit 1 is outside the' >&2
     echo '[batch] 0/2/3/4/5 contract; nothing was opened and no vote was cast.' >&2
   fi
-  printf '[batch] %s chunk %s finished: exit %s (0 complete, 2 uncertain, 3 failed, 4 incomplete, 5 receipt identity mismatch)\n' \
+  printf '[batch] %s chunk %s finished: exit %s (0 complete, 2 uncertain, 3 failed, 4 incomplete/catalogue wait timed out (start up or INCREMENTAL), 5 receipt identity mismatch)\n' \
     "$_bkind" "$_bindex" "$_bstatus"
   printf '[batch] Full batch log: %s\n' "$_blog"
   return "$_bstatus"
@@ -943,7 +943,7 @@ start_batches() {
 # a lifecycle that usually cannot finish. Nothing needs it any more:
 # INCREMENTAL no longer calls requireCompleted() and BOOTSTRAPS its checkpoint
 # from the ledger's attested catalogue state when none exists. For admit=new, a
-# completed catalogue sweep (INCREMENTAL's own, or a batch's) lets INCREMENTAL
+# completed catalogue sweep (INCREMENTAL's own, or FULL's) lets INCREMENTAL
 # establish its admission boundary; INCREMENTAL records it in its own journal,
 # retrying after each completed sweep. A FULL run is only one way to get that
 # completed sweep, not a requirement for it.

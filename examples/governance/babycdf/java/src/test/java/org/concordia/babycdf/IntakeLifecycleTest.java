@@ -427,6 +427,8 @@ class IntakeLifecycleTest {
             var error=assertThrows(IOException.class,()->Intake.explicitLifecycle(lifecycleArgs(),lifecycleEnv("incremental"),config->adapters,
                 millis->fail("unhandled catalogue failure must stop")));
             assertEquals(failure,error.getMessage());
+            assertInstanceOf(IOException.class,error.getCause());
+            assertEquals(failure,error.getCause().getMessage());
         }
     }
     @Test void mainFactoryKeepsUnsetInvocationAndBootstrapsMissingCheckpoint() throws Exception {

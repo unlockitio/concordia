@@ -27,13 +27,37 @@ reviewed reconciliation; do not delete, reinterpret, replay, or bypass them.
 Receipt binding remains over the original exact intent bytes. No batch replay
 is introduced. Credential-bound agenda semantics are deferred to S1b.
 
-This explicit loopback adapter is not wired into polling. Its journal must be an
+Only INCREMENTAL and explicitly requested FULL (`up --full`) write the catalogue.
+BATCH reads existing credentials and waits for `completedFullGeneration >= 1`,
+even while another sweep is in progress. Its default wait is 600000 milliseconds,
+configurable with `INTAKE_BATCH_CATALOGUE_WAIT_MILLIS` (1..3600000). On timeout it
+exits 4 (incomplete), asking the operator to start `up` or INCREMENTAL; it never
+creates a checkpoint or submits catalogue batches. FULL completes before the
+startup script starts INCREMENTAL.
+
+An unconfirmed submission is never resubmitted. Proof lookup waits up to 30 seconds
+for ledger end to advance beyond the intent's stored begin offset, polling every
+250 milliseconds, then validates retained transaction effects and historical ACS.
+A matching transaction writes a CONFIRMED receipt. INCREMENTAL defers only typed
+CatalogueUncertainException acknowledgement uncertainty, with a single-line
+exception-type diagnostic, continues opener maintenance and votes, and reconciles
+again on its next cycle. Other catalogue IO and runtime failures remain fatal.
+Catalogue reads, including UNAVAILABLE and DEADLINE_EXCEEDED reads, are not
+recoverable acknowledgements; their original causes are retained. The source
+sweep runs before vote composition so a fatal read stops before maintenance or votes. On restart,
+receiptless committed intents are reconciled before any new catalogue scan;
+absent evidence still prevents catalogue writes, without authorizing replay.
+The 15-second submit deadline is unchanged: available incident timing does not
+establish a safe replacement latency bound for batches of up to 50 credentials.
+A timeout is an acknowledgement uncertainty, never evidence of rejection.
+
+Its journal must be an
 existing private, non-symlink directory dedicated to one opener/package/repository.
 Do not edit, delete or transplant journal records to make a submission retry.
 
 An exclusive intent is durable before submission. A crash between intent creation
 and RPC cannot distinguish non-submission from a lost response: reconciliation is
-mandatory, and absent transaction evidence blocks progress. Historical ACS pruning
+mandatory, and absent transaction evidence blocks catalogue writes. Historical ACS pruning
 also blocks proof; current ACS is not a substitute. Preserve the journal and obtain
 retained participant transaction/history evidence before an independently reviewed
 operator recovery. There is no automatic or exposed batch retry command in this slice. The sole

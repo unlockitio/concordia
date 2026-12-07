@@ -174,6 +174,7 @@ public final class Intake {
      */
     interface LifecycleAdapters extends AutoCloseable {
         void sweep() throws IOException;
+        default boolean catalogueReady() throws IOException { return false; }
         String openCycle() throws IOException;
         default String fullOpenCycle() throws IOException {
             String result;do{result=openCycle();}while(result.equals("opened"));return result;
@@ -259,9 +260,12 @@ public final class Intake {
                 // A batch is self-contained: it neither requires nor writes the FULL checkpoint, so
                 // it touches IntakeLifecycleState not at all. Its journal is its own, and finishing
                 // a batch never satisfies INCREMENTAL's requireCompleted().
-                var summary=adapters.batch(batchConfig);
-                System.out.println(summary.summaryLine());
-                batchExit=summary.exitCode();
+                if (!awaitCatalogue(adapters,environment,pause,System.out::println)) batchExit=4;
+                else {
+                    var summary=adapters.batch(batchConfig);
+                    System.out.println(summary.summaryLine());
+                    batchExit=summary.exitCode();
+                }
             } else {
                 // State is bound to the connected ledger, so it is created after the adapters exist and
                 // checked before the catalogue performs any mutation.
@@ -293,7 +297,7 @@ public final class Intake {
                         && state.recordedBoundary().isEmpty();
                 var pendingBoundary=new java.util.concurrent.atomic.AtomicBoolean(boundaryPending);
                 IntakeActions.Catalogue catalogue=()->{
-                    adapters.sweep();
+                    if (lifecycle==IntakeLifecycle.FULL) adapters.sweep();
                     // The sweep returned, so a full generation has completed and no sweep is in
                     // progress. This is the first moment a trustworthy high-water mark exists on a
                     // cold journal, so retry here rather than waiting for the next process start.
@@ -313,11 +317,13 @@ public final class Intake {
                     System.out.println("Delegated vote registration: "+composition.voteStatus());
                     var voteVisibility=new IntakeLogState();
                     IntakeComposition.runLifecycle(lifecycle,state,()->{
+                        try { adapters.sweep(); }
+                        catch(IOException failure) { throw new IOException(failure.getMessage(),failure); }
                         var cycle=composition.cycle();
                         // Additive, separate from the terse summary tokens, logged only when changed.
                         if (cycle.votesVisibility()!=null) voteVisibility.observed(cycle.votesVisibility(),System.out::println);
                         else if (cycle.votesFailed()) voteVisibility.observed("[Intake] delegated votes paused: "+cycle.votesFailure(),System.err::println);
-                        if (cycle.catalogueFailed()) throw new IOException(cycle.catalogueFailure());
+                        if (cycle.catalogueFailed()) throw new IOException(cycle.catalogueFailure(),cycle.catalogueCause());
                         return cycle.summary();
                     },pause,sourceInterval(environment),System.out::println);
                 }
@@ -454,6 +460,22 @@ public final class Intake {
         return true;
     }
 
+    static boolean awaitCatalogue(LifecycleAdapters adapters,java.util.Map<String,String> environment,
+            Pause pause,java.util.function.Consumer<String> log) throws IOException,InterruptedException {
+        long budget=Long.parseLong(environment.getOrDefault("INTAKE_BATCH_CATALOGUE_WAIT_MILLIS","600000"));
+        if (budget<1 || budget>3600000) throw new IllegalArgumentException("catalogue wait must be 1..3600000 milliseconds");
+        while (!adapters.catalogueReady()) {
+            if (budget==0) {
+                log.accept("[Intake] batch catalogue unavailable: no completed full generation; start up or INCREMENTAL; exit 4");
+                return false;
+            }
+            long interval=Math.min(1000,budget);
+            pause.sleep(interval);
+            budget-=interval;
+        }
+        return true;
+    }
+
     /** Production wiring: the real ledger, GitHub and queue adapters. */
     static LifecycleAdapters liveAdapters(LifecycleConfig config) throws IOException {
         var pages=liveSourcePages(IntakeGitHub.configured(config.environment()).transport());
@@ -491,11 +513,15 @@ public final class Intake {
             SourceOpenerLedger opener,SourceOpenerQueue queue,JavaSourceIngestion ingestion,
             SourceOpenerScheduler scheduler) {
         return new LifecycleAdapters() {
-            public void sweep() throws IOException { ingestion.completeSweep(); }
+            public boolean catalogueReady() throws IOException { return sources.completedGeneration(); }
+            public void sweep() throws IOException {
+                if (IntakeLifecycle.configured(config.environment())==IntakeLifecycle.INCREMENTAL)
+                    ingestion.incrementalCycle();
+                else ingestion.completeSweep();
+            }
             public String openCycle() throws IOException { return scheduler.automaticCycle(config.amendmentManifest()); }
             public String fullOpenCycle() throws IOException { return scheduler.fullCycle(config.amendmentManifest()); }
             public IntakeBatchOutcome.Summary batch(IntakeBatchConfig batchConfig) throws IOException {
-                ingestion.completeSweep();
                 return batchDriver(config,batchConfig,opener,queue,scheduler).run();
             }
             public IntakeLifecycleState.LedgerAnchor anchor() { return ledgerAnchor(catalogueState(opener,queue)); }

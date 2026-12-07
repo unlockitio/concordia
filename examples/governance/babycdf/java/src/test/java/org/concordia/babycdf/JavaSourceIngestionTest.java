@@ -26,12 +26,12 @@ class JavaSourceIngestionTest {
         }
         public Map<Long,JavaSourceIngestion.Stored> items(Set<Long> n){return Map.copyOf(items);}
         public void commit(JavaSourceIngestion.Batch b) throws IOException {
-            calls++; submitted=b; if(fail) throw new IOException("lost response");
+            calls++; submitted=b; if(fail) throw new JavaSourceIngestion.CatalogueUncertainException("lost response");
             commits.add(b);
             b.page().items().forEach(o->items.compute(o.number(),(n,old)->new JavaSourceIngestion.Stored(o,old==null?1:old.version()+1)));
             if(!foreignProof) proven=b;
             checkpoint=new JavaSourceIngestion.Checkpoint("after-"+b.commandId(),b.before().generation()+1,b.page().nextToken(),!b.page().complete());
-            if(loseResponse) throw new IOException("committed but response lost");
+            if(loseResponse) throw new JavaSourceIngestion.CatalogueUncertainException("committed but response lost");
         }
         public Optional<JavaSourceIngestion.Proof> proof(JavaSourceIngestion.Batch b) throws IOException {
             if(throwProof) throw new IOException("proof unavailable");
@@ -45,6 +45,45 @@ class JavaSourceIngestionTest {
         assertEquals(List.of("Proposal #184 added"),logs);
         logs.clear();
         new JavaSourceIngestion(ledger,source,logs::add).cycle(); assertTrue(logs.isEmpty());
+    }
+    @Test void incrementalUncertaintyDefersWithoutReplayAndReconcilesNextCycle() throws Exception {
+        var ledger=new Ledger(); ledger.loseResponse=true; ledger.missingProof=true;
+        var logs=new ArrayList<String>(); var o=observation();
+        var engine=new JavaSourceIngestion(ledger,c->new JavaSourceIngestion.Page(List.of(o),"",true),logs::add);
+        assertDoesNotThrow(engine::incrementalCycle);
+        assertDoesNotThrow(engine::incrementalCycle);
+        assertEquals(1,ledger.calls);
+        assertEquals(List.of("[Intake] catalogue cycle deferred: CatalogueUncertainException",
+                "[Intake] catalogue cycle deferred: CatalogueUncertainException"),logs);
+        ledger.missingProof=false;
+        assertDoesNotThrow(engine::incrementalCycle);
+        assertEquals(1,ledger.calls);
+    }
+    @Test void incrementalUncertaintyKeepsOpenerMaintenanceAndVotesRunning() throws Exception {
+        var ledger=new Ledger(); ledger.fail=true; var logs=new ArrayList<String>(); var o=observation();
+        var engine=new JavaSourceIngestion(ledger,c->new JavaSourceIngestion.Page(List.of(o),"",true),logs::add);
+        var maintenance=new java.util.concurrent.atomic.AtomicInteger();
+        var votes=new java.util.concurrent.atomic.AtomicInteger();
+        var actions=new IntakeActions(()->{engine.incrementalCycle();maintenance.incrementAndGet();return "idle";},
+                ()->{votes.incrementAndGet();return new DelegatedVoteScanner.Result(List.of());});
+        assertFalse(actions.cycle().catalogueFailed());
+        assertFalse(actions.cycle().catalogueFailed());
+        assertEquals(2,maintenance.get()); assertEquals(2,votes.get()); assertEquals(1,ledger.calls);
+    }
+    @Test void catalogueFailureRetainsOriginalCause() {
+        var cause=new IOException("original");
+        var cycle=new IntakeActions(()->{throw cause;},()->new DelegatedVoteScanner.Result(List.of())).cycle();
+        assertSame(cause,cycle.catalogueCause());
+        assertSame(cause,new IOException(cycle.catalogueFailure(),cycle.catalogueCause()).getCause());
+    }
+    @Test void incrementalAbsentTransactionStaysUncertainWithoutReplay() throws Exception {
+        var ledger=new Ledger(); ledger.fail=true; var logs=new ArrayList<String>(); var o=observation();
+        var engine=new JavaSourceIngestion(ledger,c->new JavaSourceIngestion.Page(List.of(o),"",true),logs::add);
+        assertDoesNotThrow(engine::incrementalCycle);
+        assertDoesNotThrow(engine::incrementalCycle);
+        assertEquals(1,ledger.calls);
+        assertEquals(2,logs.size());
+        assertTrue(logs.stream().noneMatch(line->line.contains("lost response")));
     }
     @Test void uncertainNeverBlindlyReplayedOrLogged() throws Exception {
         var ledger=new Ledger(); ledger.fail=true; var logs=new ArrayList<String>(); var o=observation();

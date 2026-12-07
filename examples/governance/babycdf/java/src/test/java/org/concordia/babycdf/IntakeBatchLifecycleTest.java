@@ -30,6 +30,7 @@ class IntakeBatchLifecycleTest {
         Adapters(IntakeBatchOutcome.Summary summary, IOException failure) {
             this.summary = summary; this.failure = failure;
         }
+        public boolean catalogueReady() { return true; }
         public void sweep() { calls.add("sweep"); }
         public String openCycle() { calls.add("open"); return "idle"; }
         public IntakeLifecycleState.LedgerAnchor anchor() {
@@ -76,6 +77,37 @@ class IntakeBatchLifecycleTest {
         return summary;
     }
 
+    @Test void catalogueBecomingReadyDuringWaitRunsBatchWithoutSweeping() throws Exception {
+        var reads=new java.util.concurrent.atomic.AtomicInteger();var pauses=new ArrayList<Long>();
+        var adapters=new Intake.LifecycleAdapters() {
+            public boolean catalogueReady() { return reads.incrementAndGet()>=3; }
+            public void sweep() { fail("no batch catalogue writes"); }
+            public String openCycle() { return "idle"; }
+            public IntakeLifecycleState.LedgerAnchor anchor() { throw new AssertionError("no lifecycle anchor"); }
+            public IntakeComposition composition(IntakeActions.Catalogue catalogue) { throw new AssertionError("no composition"); }
+            public void close() {}
+        };
+        assertTrue(Intake.awaitCatalogue(adapters,Map.of("INTAKE_BATCH_CATALOGUE_WAIT_MILLIS","2500"),pauses::add,line->fail(line)));
+        assertEquals(List.of(1000L,1000L),pauses);
+    }
+    @Test void unavailableCatalogueWaitIsBoundedAndNeverSweeps() throws Exception {
+        var pauses=new ArrayList<Long>(); var logs=new ArrayList<String>();
+        var adapters=new Intake.LifecycleAdapters() {
+            public void sweep() { fail("BATCH must never sweep"); }
+            public String openCycle() { return "idle"; }
+            public IntakeLifecycleState.LedgerAnchor anchor() { throw new AssertionError("no lifecycle anchor"); }
+            public IntakeComposition composition(IntakeActions.Catalogue catalogue) { throw new AssertionError("no composition"); }
+            public void close() {}
+        };
+        assertFalse(Intake.awaitCatalogue(adapters,Map.of("INTAKE_BATCH_CATALOGUE_WAIT_MILLIS","2500"),pauses::add,logs::add));
+        assertEquals(List.of(1000L,1000L,500L),pauses);
+        assertEquals(List.of("[Intake] batch catalogue unavailable: no completed full generation; start up or INCREMENTAL; exit 4"),logs);
+        var exits=new ArrayList<Integer>();
+        var environment=new java.util.HashMap<>(env("proposals","1","50"));
+        environment.put("INTAKE_BATCH_CATALOGUE_WAIT_MILLIS","1");
+        assertTrue(Intake.explicitLifecycle(args(),environment,c->adapters,pauses::add,exits::add));
+        assertEquals(List.of(4),exits);
+    }
     @Test void batchRunsTheChunkAndExitsWithItsCode() throws Exception {
         var adapters = new Adapters(summary(IntakeBatchOutcome.OPENED));
         var exits = new ArrayList<Integer>();

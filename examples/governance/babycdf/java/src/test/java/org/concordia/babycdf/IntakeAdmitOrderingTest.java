@@ -32,6 +32,7 @@ class IntakeAdmitOrderingTest {
         OrderingAdapters(List<String> order, IntakeBatchOutcome.Summary summary, IOException failure) {
             this.order = order; this.summary = summary; this.failure = failure;
         }
+        public boolean catalogueReady() { return true; }
         public void sweep() { order.add("sweep"); }
         public String openCycle() { order.add("open"); return "idle"; }
         public IntakeLifecycleState.LedgerAnchor anchor() {

@@ -29,6 +29,11 @@ public final class JavaSourceIngestion {
     /** Implementations must read authoritative ledger state, never a client journal/cache. */
     public static final class PreTransmission extends IOException {
         public PreTransmission(String message) {super(message);}
+        public PreTransmission(String message,Throwable cause) {super(message,cause);}
+    }
+    public static final class CatalogueUncertainException extends IOException {
+        public CatalogueUncertainException(String message) {super(message);}
+        public CatalogueUncertainException(String message,Throwable cause) {super(message,cause);}
     }
     public interface Ledger {
         Checkpoint checkpoint() throws IOException;
@@ -44,6 +49,13 @@ public final class JavaSourceIngestion {
     public JavaSourceIngestion(Ledger ledger,Discovery discovery,Consumer<String> log) {
         this.ledger=Objects.requireNonNull(ledger); this.discovery=Objects.requireNonNull(discovery); this.log=Objects.requireNonNull(log);
     }
+    public synchronized void incrementalCycle() throws IOException {
+        try {
+            cycle();
+        } catch(CatalogueUncertainException failure) {
+            log.accept("[Intake] catalogue cycle deferred: "+failure.getClass().getSimpleName());
+        }
+    }
     public synchronized void completeSweep() throws IOException {
         do { cycle(); } while (ledger.checkpoint().inProgress());
     }
@@ -52,7 +64,7 @@ public final class JavaSourceIngestion {
     }
     public synchronized void cycle() throws IOException {
         if(uncertain!=null) {
-            if(!confirmed(uncertain)) throw new IOException("uncertain source commit; proof required, no blind replay");
+            if(!confirmed(uncertain)) throw new CatalogueUncertainException("uncertain source commit; proof required, no blind replay");
             uncertain=null;
             return; // Do not invent mutation labels after loss of pre-state.
         }
@@ -86,10 +98,10 @@ public final class JavaSourceIngestion {
         uncertain=batch;
         try { ledger.commit(batch); }
         catch(PreTransmission failure) {uncertain=null;throw failure;}
-        catch(IOException failure) {
-            if(!confirmed(batch)) throw new IOException("uncertain source commit; no replay",failure);
+        catch(CatalogueUncertainException failure) {
+            if(!confirmed(batch)) throw new CatalogueUncertainException("uncertain source commit; no replay",failure);
         }
-        if(!confirmed(batch)) throw new IOException("source submit lacks authoritative proof");
+        if(!confirmed(batch)) throw new CatalogueUncertainException("source submit lacks authoritative proof");
         uncertain=null;
         changes.forEach(log);
     }

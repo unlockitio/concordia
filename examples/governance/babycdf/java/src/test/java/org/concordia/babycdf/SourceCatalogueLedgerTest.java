@@ -91,7 +91,102 @@ class SourceCatalogueLedgerTest {
             var result=tx.build();history.add(result);if(lose) throw new IOException("lost response");return result;
         }
     }
-    SourceCatalogueLedger adapter(Server server) throws Exception {return new SourceCatalogueLedger(PARTY,PKG,"user",directory.toRealPath(),server);}
+    SourceCatalogueLedger adapter(Server server) throws Exception {
+        var clock=new java.util.concurrent.atomic.AtomicLong();
+        return new SourceCatalogueLedger(PARTY,PKG,"user",directory.toRealPath(),server)
+                .proofWait(clock::get,millis->clock.addAndGet(millis*1000000),1000);
+    }
+    @Test void committedInProgressGenerationAttestsWithoutRelaxingBindings() throws Exception {
+        var server=new Server();server.active.add(created("initial","SourceCheckpoint",checkpoint(5,"previous",true,4,"",1347)));
+        var ledger=adapter(server);var cp=ledger.checkpoint();server.lose=true;
+        var batch=new JavaSourceIngestion.Batch(cp,new JavaSourceIngestion.Page(List.of(),"",true),
+                "babycdf-source-v2-"+"0".repeat(64));
+        assertThrows(IOException.class,()->ledger.commit(batch));
+        var tx=server.history.getLast();var event=tx.getEvents(0).getCreated();
+        server.active.clear();
+        var correct=event.toBuilder().setCreateArguments(checkpoint(5,"",false,5,SourceObservation.hash("(\"\",[])"),1347)).build();
+        server.active.add(correct);
+        server.history.set(0,tx.toBuilder().setEvents(0,EventOuterClass.Event.newBuilder().setCreated(correct)).build());
+        assertTrue(ledger.proof(batch).isPresent());
+        assertEquals(1,server.sends);
+    }
+    @Test void completedGenerationAllowsInProgressReadWithoutSubmission() throws Exception {
+        var server=new Server(); var ledger=adapter(server);
+        assertFalse(ledger.completedGeneration());
+        server.active.add(created("never-completed","SourceCheckpoint",checkpoint(1,"next",true,0,"",1347)));
+        assertFalse(ledger.completedGeneration());
+        server.active.clear();
+        server.active.add(created("partial","SourceCheckpoint",checkpoint(5,"next",true,4,"",1347)));
+        assertTrue(ledger.completedGeneration());
+        assertEquals(0,server.sends);
+    }
+    @Test void twoConcurrentBatchesReadWhileOnlyIncrementalCommits() throws Exception {
+        var server=new Server(); server.active.add(created("initial","SourceCheckpoint",checkpoint(1,"",false,1,"",0)));
+        var writer=adapter(server); var first=adapter(server); var second=adapter(server);
+        var gate=new java.util.concurrent.CountDownLatch(1);
+        try(var workers=java.util.concurrent.Executors.newFixedThreadPool(3)) {
+            var a=workers.submit(()->{try{return first.completedGeneration();}finally{gate.countDown();}});
+            var b=workers.submit(()->{gate.await();return second.completedGeneration();});
+            var incremental=workers.submit(()->{gate.await();
+                new JavaSourceIngestion(writer,c->new JavaSourceIngestion.Page(List.of(),"",true),line->{}).cycle();return true;});
+            assertTrue(a.get());assertTrue(b.get());assertTrue(incremental.get());
+        }
+        assertEquals(1,server.sends);
+    }
+    @Test void attestMismatchRemainsUnconfirmedWithoutReplay() throws Exception {
+        var server=new Server(); var ledger=adapter(server); var cp=ledger.checkpoint(); server.lose=true;
+        var batch=new JavaSourceIngestion.Batch(cp,new JavaSourceIngestion.Page(List.of(),"",true),
+                "babycdf-source-v2-"+"a".repeat(64));
+        assertThrows(IOException.class,()->ledger.commit(batch));
+        var tx=server.history.getLast();
+        int index=tx.getEventsCount()-1;
+        server.history.set(server.history.size()-1,tx.toBuilder().setEvents(index,
+                EventOuterClass.Event.newBuilder().setExercised(tx.getEvents(index).getExercised().toBuilder()
+                        .clearActingParties().addActingParties("other"))).build());
+        assertTrue(ledger.proof(batch).isEmpty());
+        assertFalse(java.nio.file.Files.exists(directory.resolve(batch.commandId()+".receipt")));
+        assertEquals(2,server.sends);
+    }
+    @Test void delayedLedgerEndConfirmsReceiptWithoutReplay() throws Exception {
+        var visible=new java.util.concurrent.atomic.AtomicLong(1);
+        var server=new Server() { public long end() { return lose?visible.get():offset; } };
+        var clock=new java.util.concurrent.atomic.AtomicLong();
+        var ledger=adapter(server).proofWait(clock::get,millis->{clock.addAndGet(millis*1000000);visible.set(server.offset);},1000);
+        var cp=ledger.checkpoint(); visible.set(server.offset); server.lose=true;
+        var batch=new JavaSourceIngestion.Batch(cp,new JavaSourceIngestion.Page(List.of(),"",true),"babycdf-source-v2-"+"8".repeat(64));
+        assertThrows(IOException.class,()->ledger.commit(batch));
+        assertTrue(ledger.proof(batch).isPresent());
+        assertTrue(java.nio.file.Files.exists(directory.resolve(batch.commandId()+".receipt")));
+        assertEquals(2,server.sends);
+        assertEquals(250000000,clock.get());
+        assertTrue(adapter(server).proof(batch).isPresent());
+        assertEquals(2,server.sends);
+    }
+    @Test void receiptlessAbsentIntentStaysUncertainWithoutReplayOnRestart() throws Exception {
+        var server=new Server(); var ledger=adapter(server); var cp=ledger.checkpoint(); server.reject=true;
+        var batch=new JavaSourceIngestion.Batch(cp,new JavaSourceIngestion.Page(List.of(),"",true),
+                "babycdf-source-v2-"+"9".repeat(64));
+        assertThrows(IOException.class,()->ledger.commit(batch));
+        assertTrue(adapter(server).proof(batch).isEmpty());
+        assertThrows(IOException.class,()->adapter(server).checkpoint());
+        assertEquals(2,server.sends);
+        assertFalse(java.nio.file.Files.exists(directory.resolve(batch.commandId()+".receipt")));
+    }
+    @Test void receiptlessCommittedOffsetsReconcileOnRestartWithoutSubmission() throws Exception {
+        for(long offset:List.of(177L,180L,777L)) {
+            var server=new Server(); var ledger=adapter(server); var cp=ledger.checkpoint();
+            server.offset=offset-1;
+            var batch=new JavaSourceIngestion.Batch(cp,new JavaSourceIngestion.Page(List.of(),"",true),
+                    "babycdf-source-v2-"+SourceObservation.hash("restart-"+offset));
+            server.lose=true;
+            assertThrows(IOException.class,()->ledger.commit(batch));
+            assertFalse(java.nio.file.Files.exists(directory.resolve(batch.commandId()+".receipt")));
+            assertEquals(1,adapter(server).checkpoint().generation());
+            assertTrue(adapter(server).proof(batch).isPresent());
+            assertEquals(2,server.sends);
+            assertTrue(java.nio.file.Files.exists(directory.resolve(batch.commandId()+".receipt")));
+        }
+    }
     @Test void wrongDeployedPackageInAcsIsRejected() throws Exception {
         var server=new Server();
         var event=created("wrong","SourceCheckpoint",checkpoint(0,"",false,0,"",0));

@@ -32,6 +32,14 @@ public final class SourceCatalogueLedger implements JavaSourceIngestion.Ledger, 
     private final Path journal;
     private final Rpc rpc;
     private final ManagedChannel channel;
+    private java.util.function.LongSupplier proofClock=System::nanoTime;
+    private Intake.Pause proofPause=Thread::sleep;
+    private long proofWaitMillis=30000;
+    SourceCatalogueLedger proofWait(java.util.function.LongSupplier clock,Intake.Pause pause,long millis) {
+        if(millis<1 || millis>60000) throw new IllegalArgumentException("invalid source proof wait");
+        proofClock=Objects.requireNonNull(clock);proofPause=Objects.requireNonNull(pause);proofWaitMillis=millis;
+        return this;
+    }
     private static final int MAX_EVENTS=10000, MAX_BYTES=20_000_000;
     record State(String cid,ValueOuterClass.Record record,long high,long generation,String phase,String token,
                  boolean progress,long full,long overlaps,String fingerprint) {
@@ -101,7 +109,7 @@ public final class SourceCatalogueLedger implements JavaSourceIngestion.Ledger, 
                 }
             }
             return result;
-        } catch(io.grpc.StatusRuntimeException e) {throw new IOException("catalogue ACS unavailable");}
+        } catch(io.grpc.StatusRuntimeException e) {throw new IOException("catalogue ACS unavailable",e);}
     }
     private State state(EventOuterClass.CreatedEvent event) throws IOException {
         identity(event,"SourceCheckpoint");
@@ -142,7 +150,7 @@ public final class SourceCatalogueLedger implements JavaSourceIngestion.Ledger, 
         intentWriter.write(journal,command+".intent",payload);
     }
     private long end() throws IOException {
-        try {return rpc.end();} catch(io.grpc.StatusRuntimeException e) {throw new IOException("catalogue ledger end unavailable");}
+        try {return rpc.end();} catch(io.grpc.StatusRuntimeException e) {throw new IOException("catalogue ledger end unavailable",e);}
     }
     private Path marker(String command,String suffix) throws IOException {
         if(!command.matches("babycdf-source-v2-[0-9a-f]{64}")) throw new IOException("invalid catalogue command identity");
@@ -192,7 +200,7 @@ public final class SourceCatalogueLedger implements JavaSourceIngestion.Ledger, 
                 for(var value:args.get("items").getList().getElementsList()) observations.add(observation(value.getRecord()));
                 var batch=new JavaSourceIngestion.Batch(pre.checkpoint(),new JavaSourceIngestion.Page(observations,
                         text(args.get("nextToken")),args.get("complete").getBool()),commands.getCommandId());
-                if(proof(batch).isEmpty()) throw new IOException("pending source command requires transaction proof; no new scan or replay");
+                if(proof(batch).isEmpty()) throw new JavaSourceIngestion.CatalogueUncertainException("pending source command requires transaction proof; no new scan or replay");
             }
         }
     }
@@ -215,6 +223,9 @@ public final class SourceCatalogueLedger implements JavaSourceIngestion.Ledger, 
      * <p>Spans BOTH proposals and milestones, because {@code highWater} is maintained over every
      * confirmed observation and GitHub issues and pull requests share one number sequence.
      */
+    public synchronized boolean completedGeneration() throws IOException {
+        return checkpoint(active(end(),"SourceCheckpoint")).filter(state->state.full()>=1).isPresent();
+    }
     public synchronized java.util.OptionalLong completedHighWater() throws IOException {
         var found=checkpoint(active(end(),"SourceCheckpoint"));
         if(found.isEmpty()) return java.util.OptionalLong.empty();
@@ -246,11 +257,11 @@ public final class SourceCatalogueLedger implements JavaSourceIngestion.Ledger, 
             catch(IOException | io.grpc.StatusRuntimeException failure) {
                 // A keyed creation race is reconciled only by authoritative source-key/CID readback.
                 found=checkpoint(active(end(),"SourceCheckpoint"));
-                if(found.isEmpty()) throw new IOException("checkpoint creation uncertain; no replay");
+                if(found.isEmpty()) throw new IOException("checkpoint creation uncertain; no replay",failure);
                 return found.get().checkpoint();
             }
             return checkpoint(active(end(),"SourceCheckpoint")).orElseThrow(()->new IOException("checkpoint create lacks source-key proof")).checkpoint();
-        } catch(io.grpc.StatusRuntimeException e) {throw new IOException("catalogue checkpoint unavailable");}
+        } catch(io.grpc.StatusRuntimeException e) {throw new IOException("catalogue checkpoint unavailable",e);}
     }
     private Map<Long,JavaSourceIngestion.Stored> stored(List<EventOuterClass.CreatedEvent> rows) throws IOException {
         var result=new HashMap<Long,JavaSourceIngestion.Stored>();
@@ -287,12 +298,12 @@ public final class SourceCatalogueLedger implements JavaSourceIngestion.Ledger, 
             offset=end();var before=checkpoint(active(offset,"SourceCheckpoint")).orElseThrow(()->new IOException("source checkpoint absent"));
             request=batchRequest(batch,before);
             if(request.getSerializedSize()>999_992) throw new IOException("source intent exceeds limit; split batch");
-        } catch(IOException failure) {throw new JavaSourceIngestion.PreTransmission("source preflight failed before durable intent or RPC");}
+        } catch(IOException failure) {throw new JavaSourceIngestion.PreTransmission("source preflight failed before durable intent or RPC",failure);}
         try {intent(batch.commandId(),request,offset);}
         catch(IOException | SecurityException failure) {
             if(Files.notExists(marker(batch.commandId(),".intent"),LinkOption.NOFOLLOW_LINKS))
-                throw new JavaSourceIngestion.PreTransmission("source intent persistence failed without marker; no RPC");
-            throw new IOException("source intent exists or persistence state uncertain; no RPC or replay");
+                throw new JavaSourceIngestion.PreTransmission("source intent persistence failed without marker; no RPC",failure);
+            throw new JavaSourceIngestion.CatalogueUncertainException("source intent exists or persistence state uncertain; no RPC or replay",failure);
         } // Existing/partial marker never authorizes a second batch submit.
         try {
             rpc.submit(request); // Response alone is never terminal proof.
@@ -301,9 +312,14 @@ public final class SourceCatalogueLedger implements JavaSourceIngestion.Ledger, 
             if(IntakeLedger.definite(code)) {
                 byte[] bytes=IntakeLedger.readMarker(marker(batch.commandId(),".intent"));
                 terminal(batch.commandId(),bytes,"REJECTED",code+"|-");
-                throw new IOException("source command definitely rejected; cursor unchanged; explicit operator reconciliation required");
+                throw new IOException("source command definitely rejected; cursor unchanged; explicit operator reconciliation required",e);
             }
-            throw new IOException("source submission unconfirmed; reconcile only");
+            throw new JavaSourceIngestion.CatalogueUncertainException("source submission unconfirmed; reconcile only",e);
+        } catch(IOException failure) {
+            for(Throwable cause=failure;cause!=null;cause=cause.getCause())
+                if(cause instanceof io.grpc.StatusRuntimeException status
+                        && IntakeLedger.definite(status.getStatus().getCode().name())) throw failure;
+            throw new JavaSourceIngestion.CatalogueUncertainException("source submission unconfirmed; reconcile only",failure);
         }
     }
     record Receipt(boolean rejected,long offset,String updateId) { }
@@ -352,6 +368,20 @@ public final class SourceCatalogueLedger implements JavaSourceIngestion.Ledger, 
             if(terminal.rejected) return Optional.empty();
             end=terminal.offset;terminalUpdateId=terminal.updateId;
         }
+        if(terminalUpdateId==null && end<=begin) {
+            long started=proofClock.getAsLong(),remaining=proofWaitMillis;
+            while(end<=begin && remaining>0) {
+                long interval=Math.min(250,remaining);
+                try {proofPause.sleep(interval);}
+                catch(InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException("source proof wait interrupted",interrupted);
+                }
+                remaining=Math.min(remaining-interval,proofWaitMillis-
+                        java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(proofClock.getAsLong()-started));
+                end=end();
+            }
+        }
         if(end<=begin) return Optional.empty();
         try {
             var updates=rpc.updates(UpdateServiceOuterClass.GetUpdatesRequest.newBuilder().setBeginExclusive(begin).setEndInclusive(end)
@@ -369,7 +399,7 @@ public final class SourceCatalogueLedger implements JavaSourceIngestion.Ledger, 
                 }
             }
             return found;
-        } catch(io.grpc.StatusRuntimeException e) {throw new IOException("source transaction evidence unavailable");}
+        } catch(io.grpc.StatusRuntimeException e) {throw new IOException("source transaction evidence unavailable",e);}
     }
     // Verbose readback enriches type IDs absent from submitted values. Compare
     // the closed, decoded argument schema, retaining all observation evidence.

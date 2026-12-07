@@ -20,9 +20,12 @@ public final class IntakeActions {
     @FunctionalInterface public interface Catalogue { String cycle() throws IOException; }
     @FunctionalInterface public interface Votes { DelegatedVoteScanner.Result cycle() throws IOException; }
     public record Cycle(String catalogue, String catalogueFailure, String votes, String votesFailure,
-                        String votesVisibility) {
+                        String votesVisibility,Throwable catalogueCause) {
         public Cycle(String catalogue, String catalogueFailure, String votes, String votesFailure) {
-            this(catalogue, catalogueFailure, votes, votesFailure, null);
+            this(catalogue, catalogueFailure, votes, votesFailure, null, null);
+        }
+        public Cycle(String catalogue, String catalogueFailure, String votes, String votesFailure,String votesVisibility) {
+            this(catalogue, catalogueFailure, votes, votesFailure, votesVisibility, null);
         }
         public boolean catalogueFailed() { return catalogueFailure != null; }
         public boolean votesFailed() { return votesFailure != null; }
@@ -42,8 +45,9 @@ public final class IntakeActions {
     /** Runs both actions, isolating each failure so neither can starve the other. */
     public Cycle cycle() {
         String catalogueResult = null, catalogueFailure = null;
+        Throwable catalogueCause=null;
         try { catalogueResult = catalogue.cycle(); }
-        catch (IOException | RuntimeException failure) { catalogueFailure = describe(failure); }
+        catch (IOException | RuntimeException failure) { catalogueFailure = describe(failure); catalogueCause=failure; }
         String votesResult = null, votesFailure = null, votesVisibility = null;
         try {
             var result = votes.cycle();
@@ -51,7 +55,7 @@ public final class IntakeActions {
             votesVisibility = result.visibility();
         }
         catch (IOException | RuntimeException failure) { votesFailure = describe(failure); }
-        return new Cycle(catalogueResult, catalogueFailure, votesResult, votesFailure, votesVisibility);
+        return new Cycle(catalogueResult, catalogueFailure, votesResult, votesFailure, votesVisibility,catalogueCause);
     }
 
     private static String describe(Throwable failure) {
