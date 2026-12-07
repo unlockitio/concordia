@@ -333,6 +333,15 @@ public final class SourceOpenerScheduler {
     continue;
    }
    queue.commitAmendment(binding.roundId(),ledger.commitment(binding.roundId()));var admission=enqueueObserved(capability.get(),binding);if(admission==Admission.accepted)acceptedForOpening++;else if(admission==Admission.already_known)alreadyKnown++;else if(admission==Admission.invalid_pin_schema){skipped(proposalSkips,"invalid_pin_schema");if(perSource!=null)perSource.put(amendment.amending(),IntakeBatchOutcome.SkipReason.INVALID_PIN_SCHEMA);}else if(admission==Admission.conflict){skipped(proposalSkips,"round_evidence_conflict");if(perSource!=null)perSource.put(amendment.amending(),IntakeBatchOutcome.SkipReason.ROUND_EVIDENCE_CONFLICT);}}}
+  // Informational lineage, computed ONCE per cycle from one bounded receipt read, and only when
+  // this cycle actually enqueues a proposal. Lazy on purpose: a cycle with nothing to report
+  // performs no read at all, so an idle cycle costs nothing extra. Zero GitHub requests either
+  // way, because the ready pins are already in hand.
+  //
+  // This decides NOTHING. It runs after bind and enqueue, never before, so it cannot influence
+  // admission, the binding, the round id, the queue state or any watermark. Delete it and every
+  // opening decision in this method is byte-identical.
+  List<SourceLineage.Receipt> lineageReceipts=null;boolean lineageRead=false;
   for(var r:ready.values()){
    if(amended.contains(r.number()))continue;
    // A reserved amending side is skipped rather than opened as a plain proposal, so the amendment
@@ -358,7 +367,29 @@ public final class SourceOpenerScheduler {
     if(perSource!=null)perSource.put(r.number(),IntakeBatchOutcome.SkipReason.INCREMENTAL_ADMIT_DISABLED);
     continue;
    }
-   var admission=enqueueObserved(r,proposalBinding);if(admission==Admission.accepted)acceptedForOpening++;else if(admission==Admission.already_known)alreadyKnown++;else if(admission==Admission.invalid_pin_schema){skipped(proposalSkips,"invalid_pin_schema");if(perSource!=null)perSource.put(r.number(),IntakeBatchOutcome.SkipReason.INVALID_PIN_SCHEMA);}else if(admission==Admission.conflict){skipped(proposalSkips,"round_evidence_conflict");if(perSource!=null)perSource.put(r.number(),IntakeBatchOutcome.SkipReason.ROUND_EVIDENCE_CONFLICT);}}
+   var admission=enqueueObserved(r,proposalBinding);if(admission==Admission.accepted)acceptedForOpening++;else if(admission==Admission.already_known)alreadyKnown++;else if(admission==Admission.invalid_pin_schema){skipped(proposalSkips,"invalid_pin_schema");if(perSource!=null)perSource.put(r.number(),IntakeBatchOutcome.SkipReason.INVALID_PIN_SCHEMA);}else if(admission==Admission.conflict){skipped(proposalSkips,"round_evidence_conflict");if(perSource!=null)perSource.put(r.number(),IntakeBatchOutcome.SkipReason.ROUND_EVIDENCE_CONFLICT);}
+   // Informational only, and only for a proposal this cycle actually took on. Reported for an
+   // accepted OR already-known row, because the operator wants the relation stated for the round
+   // that is open, not only on the single cycle that first enqueued it.
+   if(admission==Admission.accepted||admission==Admission.already_known) {
+    if(!lineageRead){lineageRead=true;try{lineageReceipts=ledger.lineageReceipts();}
+     // Fail OPEN, and say so once. Lineage is informational, so an unavailable receipt read must
+     // never stop a cycle that opens rounds; but silently reporting no relation would be
+     // indistinguishable from genuinely having none, so the degradation is stated once per cycle
+     // rather than per proposal. RuntimeException is caught too: a malformed row can raise one
+     // from a protobuf accessor, and an informational line must not turn that into a failed cycle.
+     //
+     // The exception MESSAGE is deliberately not logged. The IOExceptions on this path carry fixed
+     // strings, but a RuntimeException does not: NumberFormatException echoes its input, and a
+     // decoder message can quote a field value, so the text is partly attacker-influenced source
+     // content. The exception TYPE is a fixed, useful category and is all that is emitted.
+     catch(IOException|RuntimeException unavailable){lineageReceipts=List.of();
+      log.accept(SourceOpenerQueue.oneLine("[Intake] LINEAGE unavailable: reason="
+        +unavailable.getClass().getSimpleName()
+        +"; no relation is reported this cycle and opening is unaffected"));}}
+    var report=SourceLineage.relations(r.number(),SourceLineage.paths(pins.get(r.number()).files()),lineageReceipts);
+    if(report.present())log.accept(SourceOpenerQueue.oneLine(SourceLineage.line(r.number(),report)));
+   }}
   int seenMilestones=0;int eligibleMilestones=0;
   var completeMilestones=new HashSet<Long>();
   // The parent gate runs off two bounded ledger reads, BEFORE any milestone GitHub request, so a

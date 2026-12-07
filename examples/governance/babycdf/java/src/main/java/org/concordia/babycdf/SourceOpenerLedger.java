@@ -123,6 +123,62 @@ public final class SourceOpenerLedger implements SourceOpenerQueue.Ledger,AutoCl
   long number=IntakeLedger.number(observation.getRecord(),"number");
   return number>0?number:null;
  }
+ /**
+  * Active proposal round receipts, reduced to what informational lineage needs.
+  *
+  * <p>ONE bounded ACS read, for the whole cycle, through the same {@code rpc.active} path every
+  * other receipt read uses, so it inherits the existing event, byte and signatory bounds. It is
+  * deliberately NOT folded into {@link #parentStates}: that read is keyed by parent number and
+  * extracts round outcomes, so widening it would change a gate that decides whether milestones
+  * open. Lineage decides nothing, so it gets its own read and cannot perturb the gate.
+  *
+  * <p>Milestones and anything without a usable {@code ProposalPin} are dropped HERE, so the pure
+  * helper never has to know about Daml shapes. A malformed or unreadable receipt is skipped rather
+  * than thrown: lineage is informational, so one bad ACS row must never stop a cycle that opens
+  * rounds. Costs zero GitHub requests.
+  */
+ /**
+  * Counts the receipt reads made by {@link #lineageReceipts} ALONE.
+  *
+  * <p>Test seam, and a narrow one: the queue's own reconciliation reads the same template once per
+  * queued row, so a total read count cannot distinguish "lineage read once per cycle" from
+  * "lineage read once per proposal". This counter is incremented only on the lineage path, so the
+  * per-cycle claim is measurable. Never consulted by production logic.
+  */
+ private int lineageReads;
+ int lineageReads(){return lineageReads;}
+ public List<SourceLineage.Receipt> lineageReceipts()throws IOException {
+  lineageReads++;
+  var out=new ArrayList<SourceLineage.Receipt>();
+  for(var event:rpc.active(RULE,"AgendaRoundReceipt")) {
+   // EVERY per-row step is inside the try, including the roundId read. safe() swallows IOException
+   // but a malformed row can still raise a RuntimeException from the protobuf accessors, and one
+   // bad row must cost only itself: outside the try it would abort the whole read and lose the
+   // relations of every other round.
+   try {
+    String round=safe(event,"roundId");
+    if(round.isEmpty())continue;
+    var optional=IntakeLedger.field(event.getCreateArguments(),"sourceSnapshot");
+    if(!optional.hasOptional()||!optional.getOptional().hasValue()||!optional.getOptional().getValue().hasRecord())continue;
+    var snapshot=optional.getOptional().getValue().getRecord();
+    Long number=proposalNumber(optional);
+    // Not a proposal (a milestone, or an architecture round with no source): never lineage.
+    if(number==null)continue;
+    var pin=IntakeLedger.field(snapshot,"pin");
+    if(!pin.hasVariant()||!pin.getVariant().getConstructor().equals("ProposalPin")
+      ||!pin.getVariant().getValue().hasRecord())continue;
+    var paths=new LinkedHashSet<String>();
+    for(var file:IntakeLedger.field(pin.getVariant().getValue().getRecord(),"files").getList().getElementsList()) {
+     if(!file.hasRecord())continue;
+     String path=IntakeLedger.text(file.getRecord(),"path");
+     if(!path.isBlank())paths.add(path);
+    }
+    if(paths.isEmpty())continue;
+    out.add(new SourceLineage.Receipt(number,round,true,paths));
+   }catch(IOException|RuntimeException malformed){ /* informational only: skip this row, never fail the cycle */ }
+  }
+  return List.copyOf(out);
+ }
  /** True when an execution outcome is a resolved affirmative vote, per the Executor contract. */
  private static boolean affirmative(ValueOuterClass.Value outcome) {
   if(!outcome.hasOptional()||!outcome.getOptional().hasValue())return false;

@@ -31,6 +31,21 @@ public final class AgendaFollowingReview {
   }
   return "[Reviewer] rounds seen="+seen+" reviewed="+reviewed+" held="+held+" skipped="+(skips.isEmpty()?"none":skips.toString());
  }
+ /**
+  * This cycle's lineage view, derived from the agenda events already read for the cycle.
+  *
+  * <p>Read-only and informational: it names other proposal rounds that pinned a path this
+  * round also pins. It is NOT the amendment mechanism, changes no verdict, and is never published.
+  *
+  * <p>ASYMMETRY, stated plainly. Intake reads active {@code AgendaRoundReceipt} contracts; the
+  * Reviewer has no receipt access and reads active {@code AgendaProposal} contracts, which carry
+  * the SAME {@code sourceSnapshot} and therefore the same {@code ProposalPin} paths. A receipt
+  * outlives its proposal, so Intake can see an earlier round whose proposal has been archived
+  * while the Reviewer cannot. Both sides run the identical {@link SourceLineage} rule over the
+  * paths they can see; the visible SET differs because their ledger access differs. The relations
+  * the Reviewer reports are therefore a subset, never a different rule, and it never invents one.
+  */
+ private List<SourceLineage.Receipt> lineage=List.of();
  private final Advisory.Api api;private final Map<String,EvidenceBundle> cache=new HashMap<>();private final SupplementalAssessment supplemental;private final java.util.function.LongSupplier clock;private long cycleStarted;private boolean boundedCycle;
  private void checkDeadline()throws IOException{ReviewDeadline.check();if(boundedCycle&&clock.getAsLong()-cycleStarted>=java.time.Duration.ofSeconds(60).toNanos())throw new IOException("cycle deadline exceeded");}
  private com.fasterxml.jackson.databind.JsonNode evidence(String path)throws IOException,InterruptedException{checkDeadline();var value=api.get(path);checkDeadline();return value;}
@@ -44,7 +59,10 @@ public final class AgendaFollowingReview {
   catch(Exception failure){reportVisibility(Advisory.JSON.createArrayNode());throw failure;}
  }
  private ObjectNode boundedCycle(Reviewer.LedgerRuleGateway ledger)throws Exception {
-  cycleStarted=clock.getAsLong();boundedCycle=true;var events=new ArrayList<>(ledger.agendaEvents());roundsSeen=events.size();var current=new HashSet<String>();events.forEach(e->current.add(e.getContractId()));currentContracts=Set.copyOf(current);if(history!=null){if(events.size()>24)Collections.rotate(events,-Math.floorMod(history.currentRotation(),events.size()));if(!events.isEmpty())history.advanceCurrentRotation(Math.min(24,events.size()));for(var event:events){try{history.remember(event);}catch(Exception failure){skipped(ReviewerSkipReason.rejected(event,failure));throw failure;}}var historical=new ArrayList<EventOuterClass.CreatedEvent>();for(var event:history.knownRounds())if(!current.contains(event.getContractId())&&!history.terminal(event.getContractId()))historical.add(event);if(!historical.isEmpty()){Collections.rotate(historical,-Math.floorMod(history.rotation(),historical.size()));int position=Math.min(24,events.size());events.addAll(position,historical);history.advanceRotation(Math.min(32-Math.min(24,current.size()),historical.size()));}}roundsSeen=events.size();if(events.size()<=1){try{var result=singleCycle(ledger,events);checkDeadline();reportVisibility((ArrayNode)result.path("reviews"));return result;}catch(Exception failure){if(!events.isEmpty())skipped(ReviewerSkipReason.rejected(events.getFirst(),failure));throw failure;}}
+  cycleStarted=clock.getAsLong();boundedCycle=true;var events=new ArrayList<>(ledger.agendaEvents());
+  // Lineage from the events ALREADY read for this cycle: no extra ledger query, and zero GitHub
+  // requests. Computed before the per-round loop so every round sees the same view.
+  lineage=lineageOf(events);roundsSeen=events.size();var current=new HashSet<String>();events.forEach(e->current.add(e.getContractId()));currentContracts=Set.copyOf(current);if(history!=null){if(events.size()>24)Collections.rotate(events,-Math.floorMod(history.currentRotation(),events.size()));if(!events.isEmpty())history.advanceCurrentRotation(Math.min(24,events.size()));for(var event:events){try{history.remember(event);}catch(Exception failure){skipped(ReviewerSkipReason.rejected(event,failure));throw failure;}}var historical=new ArrayList<EventOuterClass.CreatedEvent>();for(var event:history.knownRounds())if(!current.contains(event.getContractId())&&!history.terminal(event.getContractId()))historical.add(event);if(!historical.isEmpty()){Collections.rotate(historical,-Math.floorMod(history.rotation(),historical.size()));int position=Math.min(24,events.size());events.addAll(position,historical);history.advanceRotation(Math.min(32-Math.min(24,current.size()),historical.size()));}}roundsSeen=events.size();if(events.size()<=1){try{var result=singleCycle(ledger,events);checkDeadline();reportVisibility((ArrayNode)result.path("reviews"));return result;}catch(Exception failure){if(!events.isEmpty())skipped(ReviewerSkipReason.rejected(events.getFirst(),failure));throw failure;}}
   var merged=Advisory.JSON.createObjectNode().put("status","evaluated").put("ledger_submission","none: read-only integrated agenda following");var reviews=merged.putArray("reviews");var errors=merged.putArray("errors");var rules=ledger.activeRules();var registries=ledger.registryEvents();long started=cycleStarted;long budget=java.time.Duration.ofSeconds(60).toNanos();int count=0;var seenContracts=new HashSet<String>();
   for(var event:events){
    if(history!=null&&history.terminal(event.getContractId())&&!current.contains(event.getContractId()))continue;
@@ -56,6 +74,23 @@ public final class AgendaFollowingReview {
   }
   if(reviews.isEmpty()&&errors.isEmpty())merged.put("status","IDLE").put("reason","no source agenda pending");reportVisibility(reviews);return merged;
  }
+ /**
+  * Proposal rounds visible this cycle, reduced to number, round and pinned paths.
+  *
+  * <p>A malformed or non-proposal event is skipped, never fatal: lineage is informational, so one
+  * unreadable row must not fail a review cycle. Milestones are excluded by {@code kind}.
+  */
+ private static List<SourceLineage.Receipt> lineageOf(List<EventOuterClass.CreatedEvent> events) {
+  var out=new ArrayList<SourceLineage.Receipt>();
+  for(var event:events)try {
+   var agenda=IntegratedAgendaSnapshot.decode(event);
+   if(agenda==null||!agenda.kind().equals("proposal")||agenda.files().isEmpty())continue;
+   var paths=new java.util.LinkedHashSet<String>();
+   for(var file:agenda.files())if(file.path()!=null&&!file.path().isBlank())paths.add(file.path());
+   if(!paths.isEmpty())out.add(new SourceLineage.Receipt(agenda.number(),agenda.round(),true,paths));
+  }catch(Exception malformed){ /* informational only: skip this row */ }
+  return List.copyOf(out);
+ }
  private ObjectNode singleCycle(Reviewer.LedgerRuleGateway ledger,List<EventOuterClass.CreatedEvent> cycleEvents)throws Exception {
   var result=Advisory.JSON.createObjectNode();var reviews=result.putArray("reviews");result.putArray("errors");result.put("ledger_submission","none: read-only integrated agenda following");
   var agendas=new ArrayList<IntegratedAgendaSnapshot>();for(var event:cycleEvents){var decoded=IntegratedAgendaSnapshot.decode(event);if(decoded!=null)agendas.add(decoded);else skipped("no_snapshot");}
@@ -66,7 +101,12 @@ public final class AgendaFollowingReview {
   if(!"PENDING".equals(outcome)){reviews.addObject().put("round_id",agenda.round()).put("status","INCONCLUSIVE").put("reason","ledger_decision_unknown");return result.put("status","partial");}
   Reviewer.EffectiveRule rule;try{rule=ActivatedRuleSelection.select(ledger,agenda);}catch(Exception unavailable){throw new IntegrationStageFailure(IntegrationStageFailure.Stage.rule_selection);}
   RuleDocument.announceActive(rule,System.err);
-  result.put("rule_version",rule.version()).put("rule_contract_id",rule.contractId()).put("rule_id",rule.ruleId()).put("rule_document_sha256",rule.ruleRef()==null?"":rule.ruleRef().sha256()).put("rule_ref",rule.ruleRef()==null?"":rule.ruleRef().location()).put("status","evaluated");var item=reviews.addObject().put("number",agenda.number()).put("agenda_contract_id",agenda.cid()).put("round_id",agenda.round()).put("url",agenda.url()).put("revision",agenda.fingerprint()).put("rule_version_evaluated",rule.version()).put("rule_contract_id",rule.contractId());var findings=item.putArray("findings");
+  result.put("rule_version",rule.version()).put("rule_contract_id",rule.contractId()).put("rule_id",rule.ruleId()).put("rule_document_sha256",rule.ruleRef()==null?"":rule.ruleRef().sha256()).put("rule_ref",rule.ruleRef()==null?"":rule.ruleRef().location()).put("status","evaluated");var item=reviews.addObject().put("number",agenda.number()).put("agenda_contract_id",agenda.cid()).put("round_id",agenda.round()).put("url",agenda.url()).put("revision",agenda.fingerprint()).put("rule_version_evaluated",rule.version()).put("rule_contract_id",rule.contractId());// Informational lineage for this round, from the same shared helper Intake uses. Added before
+  // the findings so it is present whatever the verdict, and it never participates in one.
+  var lineageReport=SourceLineage.relations(agenda.number(),
+    agenda.files().stream().map(IntegratedAgendaSnapshot.File::path).collect(java.util.stream.Collectors.toSet()),lineage);
+  if(lineageReport.present())item.put("lineage",SourceLineage.sentence(lineageReport));
+  var findings=item.putArray("findings");
   if(agenda.blocked()||rule.ruleFailure()!=null){item.put("pinned",false).put("status","INCONCLUSIVE");findings.addObject().put("status","insufficient_evidence").put("detail","blocked/unknown immutable evidence or rule");return result;}
   String key=agenda.url()+":"+(agenda.delivery()==null?agenda.head()+":"+agenda.files():agenda.delivery().toString());EvidenceBundle bundle=cache.get(key);
   if(bundle==null){String selectedHead=agenda.delivery()==null?agenda.head():agenda.delivery().commit();var selectedFiles=new ArrayList<>(agenda.files());

@@ -375,14 +375,11 @@ what is maintained. The DEFAULT remains `none` rather than following compose to 
 durable boundary, and a deployment that never set the variable never recorded one, so defaulting to
 it would start admitting on an inherited journal.
 
-Batches and FULL are unchanged by `new`. The mode is consulted only by an unrestricted,
-non-draining cycle, so a batch still opens its whole chunk and FULL still admits every eligible
-source, both regardless of the boundary.
-
 FULL and BATCH are unaffected twice over. The mode is consulted only by an unrestricted,
-non-draining cycle, and the variable is PARSED only when the lifecycle is `incremental`, so an
-empty or misspelled value does not stop FULL or BATCH from starting: refusing to run them over a
-setting that cannot affect them would be a failure for nothing.
+non-draining cycle, so a batch still opens its whole chunk and FULL still admits every eligible
+source, both regardless of the boundary; and the variable is PARSED only when the lifecycle is
+`incremental`, so an empty or misspelled value does not stop FULL or BATCH from starting: refusing
+to run them over a setting that cannot affect them would be a failure for nothing.
 
 **Anchor upgrade.** The anchor was write-once per FULL run. A round whose receipt this container
 ADOPTED from another opener (`adopted_existing_receipt`, S3) therefore appeared only after the
@@ -730,6 +727,111 @@ because votes are only registered on rounds that already exist.
 assignee, so on the real repository **few proposal rounds will open** and most proposals will be
 reported as `no_champion`. That is the rule working, not a fault. A demo that needs proposal rounds
 must assign the PRs it intends to open, or use the synthetic fixtures.
+
+## Proposal lineage (informational)
+
+When a proposal opens, Intake says whether it touches files **another proposal round also
+pinned**, and the Reviewer repeats that in one sentence when it narrates the round.
+
+**This is informational only, and it is not the amendment mechanism.** It does not bind anything,
+does not read or write the amendment manifest, never produces a `VerifiedAmendment`, and never
+touches `amendmentOriginal`. A related proposal opens as an ordinary proposal, gets an ordinary
+round, and is voted on exactly as it would have been. Round IDs, votes, watermarks and the opening
+path are all unchanged. The formal amendment mechanism is unaffected and stays exactly as it was.
+If lineage were removed entirely, nothing about what opens or how it is decided would differ.
+
+**The rule.** Proposal X is RELATED to another proposal Y when all of these hold:
+
+- X's pin has at least one file path that also appears in the `ProposalPin.files` of an **active**
+  `AgendaRoundReceipt` for Y;
+- Y is not X;
+- that receipt's source kind is `SourceProposal`.
+
+**Paths only; file status is never consulted.** This is deliberate, and both halves matter.
+
+- It loses nothing worth keeping. If Y's file is already in the tree, X touching that path is a
+  modification of Y's work. If Y has not been merged, X *adding* the same path is a competing
+  proposal for the same file. Voters deciding X want to hear about Y in both cases, so
+  discriminating on status would only discard information.
+- The ledger has no status to consult. The Daml file pin is
+  `data FilePin = FilePin with path : Text; blob : Text`
+  (`impl/daml/Cap/Examples/BabyCdf/SourceAgenda.daml`), and `SourceOpenerLedger.pin` drops the
+  status element of the queue's four-field pin when it writes `ProposalPin`. The Reviewer decodes
+  what is on the ledger, so a status-dependent rule would be computable in Intake and impossible in
+  the Reviewer, and the two would disagree about the same round.
+
+**Renames are invisible, on both sides.** Intake's ready pin carries a `previousPath`; a ledger
+receipt does not. Using it would make Intake claim relations the Reviewer could never reproduce, so
+it is dropped: only the current path enters the comparison. A file renamed onto another proposal's
+path is therefore not reported as lineage. That is a symmetric, deliberate blind spot, chosen so
+that **one shared helper (`SourceLineage`) applies the same rule on both sides** rather than two
+implementations that disagree.
+
+**The relation is symmetric, and the wording says so.** Nothing available to either side
+establishes which round opened first: a receipt carries no opening order, and reading one would be
+another ledger query. Two rounds that are open at once and share a path are therefore each
+reported against the other, which is correct and is why the sentence says "other proposal" rather
+than "earlier". The ordering below is a stable presentation order, not a chronology.
+
+**The Reviewer's set can be a subset of Intake's.** Intake reads active `AgendaRoundReceipt`
+contracts, which outlive the proposals they record; the Reviewer has no receipt access and reads
+active `AgendaProposal` contracts, which carry the same `sourceSnapshot` and so the same pinned
+paths. A round whose proposal has been archived is therefore still visible to Intake and no longer
+visible to the Reviewer. Both run the identical rule over the paths each can see, so the Reviewer
+may report fewer relations, never different ones.
+
+**Edge cases, as decided.**
+
+| Case | Behaviour |
+| --- | --- |
+| X shares paths with two other proposals | Both are listed. |
+| A chain: Z pinned the path, Y pinned it too, X pins it as well | Every other round holding the path is listed. Lineage is a direct overlap against each active receipt, never a transitive walk, so a chain needs no special handling and cannot loop. |
+| Another proposal that never opened a round | Not listed. The ledger is the only authority, and it does not know about a proposal with no receipt. Consulting GitHub instead would cost requests, and the opener's journal is not visible to the Reviewer. |
+| X's own other rounds, for example reopened or diverged | Excluded. A round for the same proposal number shares every path with itself, which would make every proposal "related" to itself and say nothing. |
+| Milestones | Excluded. A milestone pin is a `DeliveryPin` or `BlockedPin` and has no file paths, and a delivery is evidence about already-approved work rather than a competing claim on a file. |
+| More than ten relations | The **first ten in the order below** are named, followed by `+k more`. The count is reported, never silently dropped. |
+
+**Order.** Ascending proposal number, then round ID. This is a presentation ORDER, not a
+chronology: it makes the output deterministic and nothing more. Number first because it is the
+stable identity a human recognises; the round ID breaks the tie if one proposal somehow holds two
+active receipts, which keeps the output stable instead of dependent on ACS iteration order.
+Receipt creation time is not used: it is not carried on the receipt, so reading it would mean
+another ledger query.
+
+**Cost: zero extra GitHub requests, on both sides.** Lineage is computed from data already in hand.
+Intake uses the ready pin it already holds plus **one bounded receipt read per cycle**, reusing the
+existing ACS read path; it is one read for the whole cycle, not one per proposal. The Reviewer uses
+the agenda events it has already read for the cycle and decodes their pins with the existing
+`IntegratedAgendaSnapshot`. Neither side issues a GitHub request for lineage, and the Reviewer
+remains read-only: it has no publication path and posts nothing.
+
+**Not persisted.** Lineage is recomputed each time from the ledger, which is authoritative. Nothing
+is written to the journal, so there is no new durable state, no new crash window and nothing that
+can go stale.
+
+**What you see.** One Intake line per opened or queued proposal that has lineage:
+
+```text
+[Intake] LINEAGE proposal=#412 relates_to=[#184 round=canton-foundation/canton-dev-fund/pull/184] shared_paths=1
+```
+
+The line carries numbers, round identifiers and counts only. **No file paths, bodies, titles or
+digests**: the count is what a reader needs, paths are attacker-influenced source content, and a
+line naming them could not be bounded. It goes through the existing `oneLine` escaper, so a hostile
+round identifier cannot split or forge a second log record. The Reviewer's sentence names the other
+proposals and states that the round is still an ordinary proposal.
+
+**Path comparison is exact and case-sensitive.** `proposals/a.md` and `proposals/a.md.bak` are
+different files, as are `proposals/a.md` and `a.md`, and as are `proposals/A.md` and
+`proposals/a.md`. There is no prefix, directory-ancestor or case-insensitive matching: the pinned
+path strings must be equal. A prefix rule would relate a proposal to every file beneath a shared
+directory, and case folding would depend on a filesystem convention Git does not share.
+
+**If the receipt read fails, lineage degrades and opening does not.** An unavailable read is
+reported once per cycle as `[Intake] LINEAGE unavailable: <reason>`, no relation is claimed for
+that cycle, and every proposal still collects, enqueues and opens exactly as it would have. Saying
+nothing would be worse than saying nothing useful: no relation reported would otherwise be
+indistinguishable from genuinely having none.
 
 ## Milestones open only after their parent proposal is approved
 

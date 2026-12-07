@@ -268,7 +268,19 @@ public final class Intake {
                 var state=new IntakeLifecycleState(config.journal(),
                         config.party()+"\n"+config.impl()+"\n"+config.demo()+"\n"+config.governor(),adapters.anchor());
                 boolean started=lifecycle == IntakeLifecycle.INCREMENTAL;
-                if (started) incrementalStart(state,environment,System.out::println,adapters);
+                // The boundary retry below runs on EVERY cycle while the boundary is still pending,
+                // and a catalogue that is legitimately empty keeps it pending indefinitely, so the
+                // unchanged "not established" reason was restated once per cycle. The reason is
+                // presentation state, so it is deduplicated: the first occurrence prints, an
+                // identical immediate repeat is silent, and a CHANGED reason still prints at once.
+                // The start narration shares this sink so the reason is stated once per process
+                // rather than once by the start and again by the first retry. Startup lines are
+                // distinct from each other, so none of them is suppressed. This narrows logging
+                // only; the retry itself, and whether a boundary is recorded, are untouched.
+                var boundaryNarration=new IntakeLogState();
+                java.util.function.Consumer<String> narrate=
+                        line->boundaryNarration.observed(line,System.out::println);
+                if (started) incrementalStart(state,environment,narrate,adapters);
                 else state.beginFull();
                 // Whether admit=new still needs its boundary. The start above may legitimately have
                 // declined to record one, because incrementalStart runs BEFORE the first sweep and a
@@ -286,7 +298,7 @@ public final class Intake {
                     // progress. This is the first moment a trustworthy high-water mark exists on a
                     // cold journal, so retry here rather than waiting for the next process start.
                     if (pendingBoundary.get()
-                            && establishAdmissionBoundary(state,admitMode,System.out::println,adapters))
+                            && establishAdmissionBoundary(state,admitMode,narrate,adapters))
                         pendingBoundary.set(false);
                     String result=lifecycle==IntakeLifecycle.FULL?adapters.fullOpenCycle():adapters.openCycle();
                     if (result.equals("proof-pending") || result.equals("blocked"))

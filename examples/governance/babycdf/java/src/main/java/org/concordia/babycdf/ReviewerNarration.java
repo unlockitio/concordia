@@ -145,11 +145,20 @@ final class ReviewerNarration {
             Recommendation.Verdict verdict = Recommendation.verdict(findings);
             String label = DemoLog.subjectLabel(review);
             String key = "review:" + Advisory.value(review, "kind") + ":" + Advisory.number(review);
+            String lineage = Advisory.value(review, "lineage");
+            // Lineage is deliberately NOT part of this key. It is not an input to the verdict, so
+            // a new related proposal must not make the round reprint "Re-evaluating ... Result:
+            // ..." as though the evaluation had moved; that would be a false statement about an
+            // unchanged verdict. The sentence below carries its own dedup key, so a changed
+            // relation still prints exactly once on its own.
             String state = ruleContractId + "|v" + ruleVersion + "|"
                     + Advisory.value(review, "revision") + "|" + Advisory.value(review, "body_sha256")
                     + "|" + verdict + "|" + DemoLog.reason(verdict, findings);
             demo.evaluated(key, label, "using rule v" + ruleVersion, state,
                     verdict.name(), DemoLog.reason(verdict, findings));
+            // Informational only, said after the verdict so it cannot be mistaken for a reason
+            // behind it. The sentence itself states that the round is an ordinary proposal.
+            if (!lineage.isBlank()) demo.observed(key + ":lineage", lineage);
         }
     }
 

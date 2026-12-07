@@ -239,6 +239,53 @@ class SourceCatalogueLedgerTest {
             throw io.grpc.Status.OUT_OF_RANGE.asRuntimeException();}};
         assertThrows(IOException.class,()->adapter(pruned).items(Set.of(1L)));
     }
+    /**
+     * The admission-boundary guard, directly on the ledger seam that owns it.
+     *
+     * <p>{@code completedHighWater()} is the only thing standing between {@code admit=new} and a
+     * boundary taken from an INCOMPLETE catalogue, which would be immovable and too low, so every
+     * uncatalogued proposal above it would then count as new. The guard is one line with two
+     * independent halves, and empty is the SAFE answer for both, so a test that only ever saw the
+     * happy path would not notice either half disappearing. Each case below therefore fixes one
+     * reason for empty, and the last fixes the one case that may return a number.
+     */
+    @Test void absentCheckpointEstablishesNoHighWater() throws Exception {
+        var server=new Server();
+        try(var ledger=adapter(server)) {
+            // No SourceCheckpoint contract at all: nothing has ever swept, so there is no
+            // high-water mark to report and certainly not zero.
+            assertTrue(ledger.completedHighWater().isEmpty());
+            assertEquals(0,server.sends,"reading the high-water mark must submit nothing");
+        }
+    }
+    @Test void sweepInProgressEstablishesNoHighWaterEvenWithACompletedGeneration() throws Exception {
+        var server=new Server();
+        server.active.add(created("in-progress","SourceCheckpoint",checkpoint(1,"",true,1,"",700)));
+        try(var ledger=adapter(server)) {
+            // A completed full generation exists, but a sweep is RUNNING. CommitBatch commits page
+            // by page in ascending updated order, so the maximum number visible mid-sweep is
+            // arbitrary rather than the real maximum.
+            assertTrue(ledger.completedHighWater().isEmpty());
+        }
+    }
+    @Test void noCompletedFullGenerationEstablishesNoHighWater() throws Exception {
+        var server=new Server();
+        server.active.add(created("never-completed","SourceCheckpoint",checkpoint(1,"",false,0,"",700)));
+        try(var ledger=adapter(server)) {
+            // No sweep is running, but no full generation has ever COMPLETED, so the catalogue has
+            // never been known to span the whole repository.
+            assertTrue(ledger.completedHighWater().isEmpty());
+        }
+    }
+    @Test void completedQuietCheckpointEstablishesItsRecordedHighWater() throws Exception {
+        var server=new Server();
+        server.active.add(created("complete","SourceCheckpoint",checkpoint(1,"",false,1,"",742)));
+        try(var ledger=adapter(server)) {
+            // Both halves satisfied: a full generation completed and no sweep is in progress. The
+            // recorded highWater is returned exactly, never recomputed from inventory.
+            assertEquals(742L,ledger.completedHighWater().orElseThrow());
+        }
+    }
     @Test void rejectedBatchDoesNotAdvanceAndRestartDoesNotReplay() throws Exception {
         var server=new Server();var ledger=adapter(server);var cp=ledger.checkpoint();server.reject=true;
         var batch=new JavaSourceIngestion.Batch(cp,new JavaSourceIngestion.Page(List.of(SourceCatalogueCodecTest.sample()),"",true),

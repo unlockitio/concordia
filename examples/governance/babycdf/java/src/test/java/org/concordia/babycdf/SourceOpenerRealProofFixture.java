@@ -323,7 +323,13 @@ final class SourceOpenerRealProofFixture {
             // the same log consumer. Those lines are progress, not conflicts, so the conflict
             // assertions below select the diagnostics only; their semantics are unchanged: exactly
             // one conflict diagnostic when the credential was renewed, and none otherwise.
-            var conflicts=logs.stream().filter(line->!line.startsWith("[Intake] catalogue ")).toList();
+            //
+            // Informational LINEAGE lines are excluded for the same reason, and this fixture does
+            // emit one: proposal 185 is added below with the same pinned path as 184, so it is
+            // genuinely related to it. That is a statement about shared files, not a conflict, and
+            // the conflict assertions stay exactly as strict.
+            var conflicts=logs.stream().filter(line->!line.startsWith("[Intake] catalogue ")
+                &&!line.startsWith("[Intake] LINEAGE ")).toList();
             if(renew) {
                 if(conflicts.size()!=1||!conflicts.getFirst().contains("round="+opened.roundId())||!conflicts.getFirst().contains("fields=[credentialCid]"))throw new AssertionError("missing conflict diagnostic: "+conflicts);
             } else if(!conflicts.isEmpty())throw new AssertionError("unchanged source conflicted: "+conflicts);

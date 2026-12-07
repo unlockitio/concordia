@@ -438,4 +438,201 @@ class IntakeAdmissionBoundaryTest {
         Intake.incrementalStart(state(), admit("new"), line -> { });
         assertFalse(state().boundaryPresent());
     }
+
+    // ----- the retry as the real lifecycle actually runs it -----
+
+    /**
+     * Adapters that record the ORDER of everything the lifecycle drives.
+     *
+     * <p>{@link BoundaryAdapters} proves the retry in isolation, by calling
+     * {@code establishAdmissionBoundary} directly. That cannot see the thing most likely to break:
+     * the retry lives inside the catalogue lambda {@code explicitLifecycle} builds, between
+     * {@code sweep()} and the open cycle, and ordering there is the whole point. A boundary pushed
+     * AFTER the cycle it is supposed to govern would leave that first cycle admitting on an unset
+     * boundary, and every assertion in this file would still pass. So this fake records one ordered
+     * trace and the tests below assert positions in it.
+     *
+     * <p>The high-water flips to complete when the sweep runs, which is exactly the real sequencing:
+     * {@code incrementalStart} runs BEFORE the first sweep, so the first read is necessarily
+     * incomplete, and the sweep is what makes a trustworthy mark exist.
+     */
+    private static final class OrderedAdapters implements Intake.LifecycleAdapters {
+        final List<String> trace = new ArrayList<>();
+        final List<Long> applied = new ArrayList<>();
+        private java.util.OptionalLong highWater = java.util.OptionalLong.empty();
+        private final long completesAt;
+        private final int sweepsBeforeComplete;
+        int highWaterReads;
+        int sweeps;
+        /** @param sweepsBeforeComplete how many sweeps must run before the catalogue is complete */
+        OrderedAdapters(long completesAt, int sweepsBeforeComplete) {
+            this.completesAt = completesAt; this.sweepsBeforeComplete = sweepsBeforeComplete;
+        }
+        public void sweep() {
+            trace.add("sweep");
+            if (++sweeps >= sweepsBeforeComplete) highWater = java.util.OptionalLong.of(completesAt);
+        }
+        public String openCycle() { trace.add("open"); return "idle"; }
+        public IntakeLifecycleState.LedgerAnchor anchor() {
+            return new IntakeLifecycleState.LedgerAnchor() {
+                public String snapshot() { return "anchor"; }
+                public void verify(String recorded) { }
+            };
+        }
+        public java.util.OptionalLong catalogueHighWater() {
+            highWaterReads++;
+            trace.add(highWater.isPresent() ? "high-water:" + highWater.getAsLong() : "high-water:empty");
+            return highWater;
+        }
+        public void admissionBoundary(long boundary) {
+            trace.add("boundary:" + boundary); applied.add(boundary);
+        }
+        public IntakeComposition composition(IntakeActions.Catalogue catalogue) {
+            // Empty environment: the delegated action is disabled before any RPC is opened.
+            return IntakeComposition.configured(Map.of(), 6865, "opener", "impl", "governor", "user",
+                    Path.of(System.getProperty("java.io.tmpdir")), catalogue);
+        }
+        public void close() { trace.add("close"); }
+    }
+
+    private String[] lifecycleArgs() throws Exception {
+        return new String[]{"--automatic-source", "6865", "opener", "impl", "demo", "governor", "user",
+                journal.toRealPath().toString()};
+    }
+
+    /**
+     * The same state binding the real entry point derives from {@link #lifecycleArgs()}.
+     *
+     * <p>Two things must match {@code explicitLifecycle}, and both caused a real refusal before any
+     * cycle ran. It binds the journal to {@code party\nimpl\ndemo\ngovernor}, so the plain
+     * {@link #state()} above, bound to {@code "governor"} alone, is a DIFFERENT journal identity.
+     * And it builds the state from {@code adapters.anchor()}, so the recorded anchor must be the
+     * adapters' own, not a catalogue-derived one, or the monotone upgrade check refuses it.
+     */
+    private IntakeLifecycleState productionState() throws Exception {
+        return new IntakeLifecycleState(journal.toRealPath(), "opener\nimpl\ndemo\ngovernor",
+                new OrderedAdapters(0, 1).anchor());
+    }
+
+    private static Map<String, String> incrementalNew() {
+        return Map.of("INTAKE_LIFECYCLE", "incremental", "INTAKE_DISCOVERY_MODE", "live",
+                IntakeIncrementalAdmit.VARIABLE, "new");
+    }
+
+    /**
+     * An injectable pause that stops the lifecycle loop after a bounded number of cycles.
+     *
+     * <p>No real sleep and no {@code System.exit}: the loop is ended by interrupting it, which is
+     * the mechanism the existing lifecycle tests use, so the adapters still close normally.
+     */
+    private static Intake.Pause cycles(int allowed) {
+        var remaining = new java.util.concurrent.atomic.AtomicInteger(allowed);
+        return millis -> {
+            if (remaining.decrementAndGet() <= 0) throw new InterruptedException("bounded test cycles");
+        };
+    }
+
+    /**
+     * THE RETRY, through the real entry point. The first high-water read is incomplete, the sweep
+     * makes it complete, and the boundary is then recorded and pushed WITHIN THE SAME PROCESS.
+     *
+     * <p>The ordering assertions are the substance. The boundary must be pushed before the open
+     * cycle it governs, because a cycle that opens first would admit against an unset boundary.
+     */
+    @Test void theRetryInsideTheCatalogueLambdaEstablishesTheBoundaryBeforeTheOpenCycle() throws Exception {
+        openedRounds.add(184L);
+        productionState().complete();
+        // Completes on the first sweep, which is the earliest the retry can succeed.
+        var adapters = new OrderedAdapters(3400, 1);
+        assertThrows(InterruptedException.class, () -> Intake.explicitLifecycle(lifecycleArgs(),
+                incrementalNew(), config -> adapters, cycles(1)));
+        // Recorded in THIS process: no restart was needed.
+        assertEquals(3400, productionState().recordedBoundary().orElseThrow());
+        assertEquals(List.of(3400L), adapters.applied);
+        // The start read an incomplete catalogue, because it runs before the first sweep.
+        assertEquals("high-water:empty", adapters.trace.getFirst(), adapters.trace.toString());
+        int boundary = adapters.trace.indexOf("boundary:3400");
+        int firstOpen = adapters.trace.indexOf("open");
+        int sweep = adapters.trace.indexOf("sweep");
+        assertTrue(boundary >= 0, adapters.trace.toString());
+        assertTrue(firstOpen >= 0, adapters.trace.toString());
+        // Sweep, then boundary, then open: the boundary governs the very first cycle that opens.
+        assertTrue(sweep < boundary, "the boundary must be taken after a sweep: " + adapters.trace);
+        assertTrue(boundary < firstOpen, "the boundary must be pushed before the open cycle: " + adapters.trace);
+        // Exactly two reads: the incomplete one at start and the successful retry. Not one per cycle.
+        assertEquals(2, adapters.highWaterReads, adapters.trace.toString());
+    }
+
+    /**
+     * While the catalogue stays incomplete the retry keeps trying and nothing is admitted, then the
+     * sweep that finally completes records the boundary, still inside one process.
+     */
+    @Test void theRetryKeepsWithholdingTheBoundaryUntilASweepCompletes() throws Exception {
+        openedRounds.add(184L);
+        productionState().complete();
+        // Three sweeps are needed, so the first two cycles must record and admit nothing.
+        var adapters = new OrderedAdapters(3600, 3);
+        assertThrows(InterruptedException.class, () -> Intake.explicitLifecycle(lifecycleArgs(),
+                incrementalNew(), config -> adapters, cycles(3)));
+        assertEquals(3, adapters.sweeps, adapters.trace.toString());
+        assertEquals(3600, productionState().recordedBoundary().orElseThrow());
+        assertEquals(List.of(3600L), adapters.applied, "the boundary is pushed exactly once");
+        // Two cycles opened with no boundary in force, which admits nothing, and that is the
+        // intended wait: the scheduler-side proof that an unset boundary admits nothing is
+        // IncrementalAdmitNewSchedulerTest.newWithNoBoundarySetAdmitsNothingAndCostsNothing.
+        int boundary = adapters.trace.indexOf("boundary:3600");
+        assertTrue(boundary > adapters.trace.indexOf("open"), adapters.trace.toString());
+        // Still ordered correctly on the cycle that does establish it.
+        assertTrue(adapters.trace.lastIndexOf("sweep") < boundary, adapters.trace.toString());
+        assertTrue(boundary < adapters.trace.lastIndexOf("open"), adapters.trace.toString());
+    }
+
+    /**
+     * Once established the retry stops: no further high-water read happens on later cycles, and the
+     * boundary is never pushed twice. Without the pending flag this would re-read every cycle.
+     */
+    @Test void theRetryStopsOnceTheBoundaryExistsAndNeverPushesItTwice() throws Exception {
+        openedRounds.add(184L);
+        productionState().complete();
+        var adapters = new OrderedAdapters(3700, 1);
+        assertThrows(InterruptedException.class, () -> Intake.explicitLifecycle(lifecycleArgs(),
+                incrementalNew(), config -> adapters, cycles(4)));
+        assertEquals(4, adapters.sweeps, adapters.trace.toString());
+        // Two reads only: the incomplete start and the one successful retry, across four cycles.
+        assertEquals(2, adapters.highWaterReads, adapters.trace.toString());
+        assertEquals(List.of(3700L), adapters.applied, "the boundary must be pushed once, not per cycle");
+        assertEquals(1, adapters.trace.stream().filter(entry -> entry.startsWith("boundary:")).count(),
+                adapters.trace.toString());
+    }
+
+    /**
+     * The empty-catalogue reason is stated ONCE per process, not once per cycle.
+     *
+     * <p>A legitimately empty catalogue keeps the boundary pending forever, so the retry runs on
+     * every cycle and used to restate the same sentence every time. The retry is unchanged; only
+     * the narration is deduplicated, so the operator still learns the reason, once.
+     */
+    @Test void theUnchangedWithheldReasonIsStatedOncePerProcessNotOncePerCycle() throws Exception {
+        openedRounds.add(184L);
+        productionState().complete();
+        var output = new java.io.ByteArrayOutputStream();
+        var original = System.out;
+        // An empty catalogue: completedHighWater reports 0, so the boundary is withheld every cycle.
+        var adapters = new OrderedAdapters(0, 1);
+        try {
+            System.setOut(new java.io.PrintStream(output, true, java.nio.charset.StandardCharsets.UTF_8));
+            assertThrows(InterruptedException.class, () -> Intake.explicitLifecycle(lifecycleArgs(),
+                    incrementalNew(), config -> adapters, cycles(4)));
+        } finally {
+            System.setOut(original);
+        }
+        assertFalse(productionState().boundaryPresent(), "an empty catalogue must still record no boundary");
+        assertTrue(adapters.applied.isEmpty(), "nothing may be admitted without a boundary");
+        // The retry itself still ran every cycle: four sweeps, and a read for each plus the start.
+        assertEquals(4, adapters.sweeps, adapters.trace.toString());
+        assertEquals(5, adapters.highWaterReads, adapters.trace.toString());
+        String printed = output.toString(java.nio.charset.StandardCharsets.UTF_8);
+        long stated = printed.lines().filter(line -> line.contains("the ledger catalogue is empty")).count();
+        assertEquals(1, stated, "the unchanged reason must be stated once, not per cycle:\n" + printed);
+    }
 }
