@@ -83,7 +83,7 @@ interface Voting where
   -- MUST compare any action passed in with the stored one by typed value or
   -- contract id, never by ActionId. They MUST act on the records' timing
   -- (expectSameExecutionTiming): with ET_Atomic, execute the action in the
-  -- closing transaction; with ET_Scheduled, create an Executable under the stored
+  -- closing transaction; with ET_Timelocked, create a Timelock under the stored
   -- terms, and not execute the action.
   nonconsuming choice Voting_Close : Voting_CloseResult
     with

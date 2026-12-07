@@ -26,7 +26,7 @@ voting flow built on them.
 | --- | --- |
 | Weighted-vote implementation | [`examples/governance/babydso/impl`](examples/governance/babydso/impl) — weights read by [`VotingRights.daml`](cap-governance/utils/daml/Cap/Governance/Utils/VotingRights.daml) (`HasWeights`) and given to the mechanism by `finalVotes` in [`Close.daml`](cap-governance/utils/daml/Cap/Governance/Utils/Close.daml) · [sequence diagrams](examples/governance/DEMOS-happy.md#babydso) |
 | Quorum, threshold, and approval logic for supported governance formats | [`Mechanism.daml`](cap-governance/utils/daml/Cap/Governance/Utils/Mechanism.daml) (`VoteMechanism`, `Verdict`, `byzantineQuorum`) and the Splice vote in [`Mechanisms/Splice.daml`](cap-governance/utils/daml/Cap/Governance/Mechanisms/Splice.daml) |
-| Downstream execution hooks for approved proposals | `ExternalAction` and `Executable` in [`ExecutionV1`](cap-governance/execution/daml/Cap/Governance/ExecutionV1.daml) · target checks in [`Execute.daml`](cap-governance/utils/daml/Cap/Governance/Utils/Execute.daml) · drift checks in the BabyDso flow: [`BabyDso/ExecutionDemo.daml`](examples/governance/babydso/demo/daml/Cap/Examples/BabyDso/ExecutionDemo.daml) |
+| Downstream execution hooks for approved proposals | `ExternalAction` and `Timelock` in [`ExecutionV1`](cap-governance/execution/daml/Cap/Governance/ExecutionV1.daml) · target checks in [`Execute.daml`](cap-governance/utils/daml/Cap/Governance/Utils/Execute.daml) · drift checks in the BabyDso flow: [`BabyDso/ExecutionDemo.daml`](examples/governance/babydso/demo/daml/Cap/Examples/BabyDso/ExecutionDemo.daml) |
 | Daml Script and sandbox integration tests for supported governance formats | [`babydso/demo`](examples/governance/babydso/demo) and [`private-majority-vote/demo`](examples/governance/private-majority-vote/demo) — [how to run](#running-the-demos) · [`scripts/sandbox-test.sh`](scripts/sandbox-test.sh) — [how to run](#on-a-canton-sandbox) · library tests in [`cap-governance/tests`](cap-governance/tests) |
 
 M3 tracks as [issue #540](https://github.com/canton-foundation/canton-dev-fund/issues/540).
@@ -86,7 +86,7 @@ does not know at compile time. Everything else is stored types and helpers.
 - **`cap-governance`** — four frozen packages, one module each, and one
   utility package ([0020](docs/decisions/layout.md#0020-the-packages-of-cap-governance)):
   - **`cap-governance-execution-v1`** (`Cap.Governance.ExecutionV1`): the
-    `Target`, `Executable` and `ExternalAction` interfaces, `Snapshot`,
+    `Target`, `Timelock`, `PendingEffect` and `ExternalAction` interfaces, `Snapshot`,
     `ExecutionTerms`, `ActionId` and `ExecutionTiming`. The other packages
     depend on it.
   - **`cap-governance-vote-v1`** (`Cap.Governance.VoteV1`): the `VoteRecord`
@@ -110,7 +110,7 @@ does not know at compile time. Everything else is stored types and helpers.
       contracts (`HasWeights`, `fetchSummedWeights`, the instances on
       `VotingRights`);
     - `Execute`: the code that executes an action: `ExternalAction`,
-      `Executable` and target templates (`HasState`, execution checks, drift
+      `Timelock` and target templates (`HasState`, execution checks, drift
       policies, target checks).
 
     Each mechanism is a module under `Cap.Governance.Mechanisms`. The first
@@ -134,7 +134,7 @@ concordia/
 │   ├── base/                          #   Checks, Authorization, Time, Fetch, AnyValue, Optional
 │   └── tests/{unit,ledger}
 ├── cap-governance/                    # Tier 2: governance
-│   ├── execution/                     #   Target, Snapshot, Executable, ExternalAction, ActionId, ExecutionTiming
+│   ├── execution/                     #   Target, Snapshot, Timelock, PendingEffect, ExternalAction, ActionId, ExecutionTiming
 │   ├── vote/                          #   ResolutionInfo, VoteRecord, Vote, CastVote, Reason, VoteResult
 │   ├── resolver/                      #   Resolver
 │   ├── voting-rights/                 #   VotingRights

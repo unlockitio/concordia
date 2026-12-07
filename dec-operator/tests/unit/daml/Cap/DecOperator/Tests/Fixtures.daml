@@ -62,18 +62,21 @@ rulesView ps enableReadmission = DecOperatorRulesView with
         participantNode = node "alice"
         status = Active
         admittedAt = fixtureTime
+        admissionNumber = 0
         payoutWeight = 2.5)
     , ("bank", Member with
         actingParties = Set.singleton ps.bank
         participantNode = node "bank"
         status = Admitted
         admittedAt = fixtureTime
+        admissionNumber = 0
         payoutWeight = 1.25)
     ]
   formerMembers = Map.fromList
     [ (partyToText ps.former, FormerMember with
         actingParties = Set.singleton ps.former
-        participantNode = node "former")
+        participantNode = node "former"
+        admissionNumber = 0)
     ]
   config =
     let base = configOf (Fraction 2 3)

@@ -15,7 +15,7 @@
 --   acting parties on one.
 -- * Cap.Governance.Utils.Execute: the code that executes an action: the
 --   target owner's ExternalAction and target templates, the app's native
---   actions, and the resolver app's Executable templates.
+--   actions, and the resolver app's Timelock templates.
 --
 -- Import this module, or one of the seven. Each vote mechanism is a module
 -- under Cap.Governance.Mechanisms.

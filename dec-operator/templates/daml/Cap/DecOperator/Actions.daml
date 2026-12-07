@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- | Executes the decentralized operator's own actions, the variants of
--- `DecOperatorAction`, and the activation of a member (decision 0023). Each
+-- `DecOperatorAction`, and the activation of a member. Each
 -- function takes the view of the rules contract and returns the new view. The
 -- app re-creates its rules contract from the new view in the same
 -- transaction, with the authority of the decentralized party.
@@ -25,6 +25,7 @@ module Cap.DecOperator.Actions
   , withMemberActivated
   , withPayoutWeight
   , withSynchronizerState
+  , nextAdmissionNumber
   ) where
 
 import qualified DA.Map as Map
@@ -37,7 +38,7 @@ import Cap.Core.Identity (Identity)
 import Cap.DecOperator.DecOperatorRulesV1
 
 import Cap.DecOperator.MembershipRequest (MembershipRequest, MembershipRequest_Admit (..), validMembershipRequest)
-import Cap.DecOperator.MemberState (MemberState (..))
+import Cap.DecOperator.MemberState (ArchiveMemberState (..), MemberState (..))
 import Cap.DecOperator.Rules (validateIsAdmittedMember, validateIsMember, validateIsUnusedBy, validateIsPartyOfAnyActiveMember, validRulesView)
 
 
@@ -45,7 +46,8 @@ import Cap.DecOperator.Rules (validateIsAdmittedMember, validateIsMember, valida
 
 -- | Executes the action at the ledger time, and returns the new view and the
 -- contracts it created: the applicant's `MemberState` for `DOA_AddMember`,
--- none for the others. Called with the authority of the decentralized party.
+-- the `ArchiveMemberState` pending effect for `DOA_RemoveMember`, none for the others. Called with the authority of the decentralized
+-- party.
 --
 -- For `DOA_AddMember`, it fetches the applicant's `MembershipRequest` from
 -- `requestCid`, checks that it states what `AddMember` admits, and archives
@@ -65,9 +67,17 @@ executeDecOperatorAction rules action = do
         decOperatorRulesId = rules.decOperatorRulesId
         member = addMember.applicant
         actingParties = addMember.actingParties
-        admittedAt = now
+        admissionNumber = nextAdmissionNumber rules addMember.applicant
         beneficiaries = None
       pure [coerceContractId cid]
+    DOA_RemoveMember identity -> do
+      let removed = optional [] pure (Map.lookup identity rules.members)
+      forA removed \member -> do
+        cid <- create ArchiveMemberState with
+          decOperatorRulesId = rules.decOperatorRulesId
+          member = identity
+          admissionNumber = member.admissionNumber
+        pure (coerceContractId cid)
     _ -> pure []
   pure (withDecOperatorAction now action rules, created)
 
@@ -98,7 +108,7 @@ withDecOperatorAction now action rules = case action of
   DOA_SetSynchronizerState change -> withSynchronizerState change rules
 
 -- | Activates an Admitted member, for `DecOperatorRules_ActivateMember`.
--- The actor is an acting party of any Active member (decision 0032).
+-- The actor is an acting party of any Active member.
 activateMember : DecOperatorRulesView -> Party -> Identity -> Update DecOperatorRulesView
 activateMember rules actor identity = do
   requireMet (validateIsPartyOfAnyActiveMember rules actor <> validateIsAdmittedMember rules identity)
@@ -151,8 +161,8 @@ validSetSynchronizerState rules change =
 
 ------------------  VIEW UPDATES  ------------------
 
--- | Adds the applicant as Admitted at the time, and deletes its former member
--- entry.
+-- | Adds the applicant as Admitted at the time, with its next admission
+-- number, and deletes its former member entry.
 withMemberAdded : Time -> AddMember -> DecOperatorRulesView -> DecOperatorRulesView
 withMemberAdded admittedAt addMember rules =
   let newMember = Member with
@@ -160,21 +170,33 @@ withMemberAdded admittedAt addMember rules =
         participantNode = addMember.participantNode
         status = Admitted
         admittedAt
+        admissionNumber = nextAdmissionNumber rules addMember.applicant
         payoutWeight = addMember.payoutWeight
   in rules with
        members = Map.insert addMember.applicant newMember rules.members
        formerMembers = Map.delete addMember.applicant rules.formerMembers
 
--- | Moves the member to the former members, with its acting parties and
--- participant node. A view without the member is returned unchanged.
+-- | Moves the member to the former members, with its acting parties,
+-- participant node and admission number. A view without the member is
+-- returned unchanged.
 withMemberRemoved : Identity -> DecOperatorRulesView -> DecOperatorRulesView
 withMemberRemoved identity rules = case Map.lookup identity rules.members of
   None -> rules
   Some member -> rules with
     members = Map.delete identity rules.members
     formerMembers = Map.insert identity
-      (FormerMember with actingParties = member.actingParties; participantNode = member.participantNode)
+      (FormerMember with
+        actingParties = member.actingParties
+        participantNode = member.participantNode
+        admissionNumber = member.admissionNumber)
       rules.formerMembers
+
+-- | The admission number of the identity's next admission, as `Member`
+-- describes it. A former member entry is deleted only by a readmission,
+-- which reads it first, so no two admissions of an identity share a number.
+nextAdmissionNumber : DecOperatorRulesView -> Identity -> Int
+nextAdmissionNumber rules identity =
+  optional 0 (\former -> former.admissionNumber + 1) (Map.lookup identity rules.formerMembers)
 
 withMemberActivated : Identity -> DecOperatorRulesView -> DecOperatorRulesView
 withMemberActivated identity rules = rules with

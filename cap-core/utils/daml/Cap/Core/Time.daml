@@ -10,12 +10,6 @@
 -- * an earliest time, such as effectiveAt: Window (Some earliest) None;
 -- * an expiry: the window Window None expiresAt is closed. Without an expiry,
 --   it never closes.
---
--- A WindowPhase says where a time is relative to a window. phaseAt computes it
--- from a known time. currentPhase computes it from the ledger time with
--- isLedgerTimeLT, as assertWithinDeadline in DA.Assert does, and not with
--- getTime, so a transaction does not have to be submitted within the
--- tolerance of getTime after its preparation. Checks take the phase.
 module Cap.Core.Time
   ( -- * Windows
     Window (..)
@@ -63,8 +57,7 @@ validWindow what window =
 
 ------------------  PHASES  ------------------
 
--- | Where a time is relative to a window. Each constructor holds the bound
--- that decides it, for the messages of the checks.
+-- | Whether a time is before, in or after a window.´
 data WindowPhase
   = WP_NotOpen Time
   -- ^ Before the window: the time is before opensAt.
@@ -82,8 +75,7 @@ phaseAt now window = case (window.opensAt, window.closesAt) of
   _ -> WP_Open window.closesAt
 
 -- | The phase of the window at the ledger time of the transaction. It
--- compares the ledger time with at most two bounds, with isLedgerTimeLT,
--- and does not call getTime.
+-- compares the ledger time with at most two bounds.
 currentPhase : Window -> Update WindowPhase
 currentPhase window = case window.opensAt of
   Some opensAt -> do

@@ -17,7 +17,7 @@ import DA.Traversable (Traversable (..))
 import Splice.Api.Token.MetadataV1
 
 import Cap.Core.AuthenticIdV1 (AuthenticId)
-import Cap.Governance.ExecutionV1 (ActionId, Executable, ExecutionTiming, Snapshot)
+import Cap.Governance.ExecutionV1 (ActionId, Timelock, ExecutionTiming, Snapshot)
 
 
 ------------------  DECISION  ------------------
@@ -130,7 +130,7 @@ data VoteRecordView = VoteRecordView
     schedule : DecisionSchedule
     timing : ExecutionTiming
     -- ^ Which transaction executes the accepted action: the closing, or a
-    -- later one through an Executable. The app's code sets it when it
+    -- later one through a Timelock. The app's code sets it when it
     -- creates the record, so voters see it. A closing choice MUST take the 
     -- execution timing and the execution terms stored here, and a re-created
     -- record MUST keep it.
@@ -202,10 +202,10 @@ data ClosingOutput
         -- ExternalAction_Execute returns them for an external action, or as
         -- the app's code reports them for a native action. Empty when the
         -- action created none.
-  | CO_Scheduled
+  | CO_Timelocked
       with
-        executableCid : ContractId Executable
-        -- ^ ET_Scheduled: the Executable that executes the action later.
+        timelockCid : ContractId Timelock
+        -- ^ ET_Timelocked: the Timelock that executes the action later.
   deriving (Eq, Show)
 
 -- | What closing a decision returns. The vote records are archived at

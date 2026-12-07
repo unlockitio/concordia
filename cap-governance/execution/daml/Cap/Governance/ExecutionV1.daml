@@ -2,8 +2,9 @@
 
 -- | The contracts a decision changes, and how its accepted action executes:
 -- Target names a contract by an AuthenticId, ExternalAction is an action that
--- is a contract and executes on its targets, and Executable executes a
--- scheduled action in a later transaction.
+-- is a contract and executes on its targets, Timelock executes an accepted
+-- action in a later transaction, after a delay and unless it is cancelled,
+-- and PendingEffect is work that an execution leaves for later.
 module Cap.Governance.ExecutionV1 where
 
 import DA.Map (Map)
@@ -54,25 +55,25 @@ type ActionId = Text
 data ExecutionTiming
   = ET_Atomic
   -- ^ The transaction that closes the decision executes the action.
-  | ET_Scheduled
+  | ET_Timelocked
       with
         executionTerms : ExecutionTerms
-        -- ^ The closing creates an Executable under these terms, and does
-        -- not execute the action. The Executable executes it later.
+        -- ^ The closing creates a Timelock under these terms, and does
+        -- not execute the action. The Timelock executes it later.
   deriving (Eq, Show)
 
 
 ------------------  EXECUTABLE  ------------------
 
--- | Who may execute or cancel a scheduled action, and when. The vote record
--- stores them in ET_Scheduled, and the Executable that the closing creates
+-- | Who may execute or cancel a timelocked action, and when. The vote record
+-- stores them in ET_Timelocked, and the Timelock that the closing creates
 -- stores them in its view.
 data ExecutionTerms = ExecutionTerms
   with
     executors : [[Party]]
-    -- ^ The actors of Executable_Execute include every party of one set.
+    -- ^ The actors of Timelock_Execute include every party of one set.
     cancellers : [[Party]]
-    -- ^ The actors of Executable_Cancel include every party of one set.
+    -- ^ The actors of Timelock_Cancel include every party of one set.
     opensAt : Time
     -- ^ The earliest time the action executes.
     cancelAfter : Time
@@ -82,12 +83,12 @@ data ExecutionTerms = ExecutionTerms
     meta : Metadata
   deriving (Eq, Show)
 
-data ExecutableView = ExecutableView
+data TimelockView = TimelockView
   with
     resolverId : AuthenticId
-    -- ^ The resolver that scheduled the action. 
+    -- ^ The resolver that timelocked the action.
     actionId : ActionId
-    -- ^ The scheduled action.
+    -- ^ The timelocked action.
     executionTerms : ExecutionTerms
     snapshots : Map AuthenticId Snapshot
     -- ^ The snapshots taken at closing. The execution checks the targets
@@ -97,64 +98,65 @@ data ExecutableView = ExecutableView
     -- among several actions.
   deriving (Eq, Show)
 
-data Executable_ExecuteResult = Executable_ExecuteResult
+data Timelock_ExecuteResult = Timelock_ExecuteResult
   with
     created : [AnyContractId]
     -- ^ The contracts the action created, including re-created targets.
     meta : Metadata
   deriving (Eq, Show)
 
-data Executable_CancelResult = Executable_CancelResult
+data Timelock_CancelResult = Timelock_CancelResult
   with
     meta : Metadata
   deriving (Eq, Show)
 
-data Executable_ExpireResult = Executable_ExpireResult
+data Timelock_ExpireResult = Timelock_ExpireResult
   with
     meta : Metadata
   deriving (Eq, Show)
 
--- | A scheduled action. With ET_Scheduled, the closing creates it instead of
--- executing the action. The Executable executes it later.
-interface Executable where
-  viewtype ExecutableView
+-- | A timelocked action. With ET_Timelocked, the closing creates it instead
+-- of executing the action. The Timelock executes it later, from opensAt,
+-- unless a canceller cancels it or it expires.
+interface Timelock where
+  viewtype TimelockView
 
-  executable_executeImpl : Executable_Execute -> Update Executable_ExecuteResult
-  executable_cancelImpl : Executable_Cancel -> Update Executable_CancelResult
-  executable_expireImpl : Executable_Expire -> Update Executable_ExpireResult
+  timelock_executeImpl : Timelock_Execute -> Update Timelock_ExecuteResult
+  timelock_cancelImpl : Timelock_Cancel -> Update Timelock_CancelResult
+  timelock_expireImpl : Timelock_Expire -> Update Timelock_ExpireResult
 
-  -- | Executes the scheduled action. Implementations MUST require that the
+  -- | Executes the timelocked action. Implementations MUST require that the
   -- execution window is open (opensAt <= now < expiresAt) and that the
   -- actors are one of the executors (validExecution). They MUST execute the
   -- action with the code that executes it with ET_Atomic:
   -- ExternalAction_Execute for an external action, the app's code for a
   -- native action.
-  choice Executable_Execute : Executable_ExecuteResult
+  choice Timelock_Execute : Timelock_ExecuteResult
     with
       actors : [Party]
       targetCids : Map AuthenticId AnyContractId
       -- ^ The current contract id of every target.
       extraArgs : ExtraArgs
     controller actors
-    do executable_executeImpl this arg
+    do timelock_executeImpl this arg
 
-  -- | Cancels the scheduled action. Implementations MUST require that now is
+  -- | Cancels the timelocked action. Implementations MUST require that now is
   -- at or after cancelAfter and that the actors are one of the cancellers
   -- (validCancellation). They MAY add conditions of their own.
-  choice Executable_Cancel : Executable_CancelResult
+  choice Timelock_Cancel : Timelock_CancelResult
     with
       actors : [Party]
       extraArgs : ExtraArgs
     controller actors
-    do executable_cancelImpl this arg
+    do timelock_cancelImpl this arg
 
-  -- | Archives a scheduled action that did not execute in time.
+  -- | Archives a timelocked action that did not execute in time.
   -- Implementations MUST require that expiresAt has passed (validExpiry).
-  choice Executable_Expire : Executable_ExpireResult
+  choice Timelock_Expire : Timelock_ExpireResult
     with
       actor : Party
     controller actor
-    do executable_expireImpl this arg
+    do timelock_expireImpl this arg
 
 
 ------------------  EXTERNAL ACTION  ------------------
@@ -181,8 +183,8 @@ data ExternalAction_ExecuteResult = ExternalAction_ExecuteResult
   deriving (Eq, Show)
 
 -- | An external action: a stored action that is a contract. The closing
--- executes it through ExternalAction_Execute with ET_Atomic, and an
--- Executable does with ET_Scheduled. It MUST stay active until it executes.
+-- executes it through ExternalAction_Execute with ET_Atomic, and a
+-- Timelock does with ET_Timelocked. It MUST stay active until it executes.
 interface ExternalAction where
   viewtype ExternalActionView
 
@@ -196,8 +198,8 @@ interface ExternalAction where
   -- MUST check every target they act on against its snapshot
   -- (fetchTargetMatchingSnapshot, fetchTargetMatchingIdentity). An
   -- implementation that aborts on a drifted target aborts the transaction
-  -- that executes it: the closing with ET_Atomic, or Executable_Execute
-  -- with ET_Scheduled.
+  -- that executes it: the closing with ET_Atomic, or Timelock_Execute
+  -- with ET_Timelocked.
   nonconsuming choice ExternalAction_Execute : ExternalAction_ExecuteResult
     with
       actors : [Party]
@@ -211,3 +213,80 @@ interface ExternalAction where
       extraArgs : ExtraArgs
     controller actors
     do externalAction_executeImpl this self arg
+
+
+------------------  PENDING EFFECT  ------------------
+
+data PendingEffectView = PendingEffectView
+  with
+    resolverId : AuthenticId
+    -- ^ The resolver whose execution left the pending effect. Its
+    -- authorities sign it.
+    targets : [AuthenticId]
+    -- ^ The targets the effect acts on. A client finds the current contract
+    -- id of each through the Target view.
+    expiresAt : Optional Time
+    -- ^ From this time, PendingEffect_Expire needs no decision. None: no
+    -- expiry.
+    meta : Metadata
+  deriving (Eq, Show)
+
+data PendingEffect_ExecuteResult = PendingEffect_ExecuteResult
+  with
+    created : [AnyContractId]
+    -- ^ The contracts the effect created, including re-created targets.
+    meta : Metadata
+  deriving (Eq, Show)
+
+data PendingEffect_ExpireResult = PendingEffect_ExpireResult
+  with
+    meta : Metadata
+  deriving (Eq, Show)
+
+-- | Work that an execution leaves for a later transaction, with no delay and
+-- no cancellation. An off-ledger service finds it with a query,
+-- finds the current contract of each target through the Target view, and
+-- executes it. Unlike a Timelock, it holds nothing that the voters can still
+-- stop: the decision that left it has already taken effect.
+--
+-- Implementations and their targets MUST follow these rules, so that a
+-- pending effect can always execute:
+--
+-- * While the pending effect is active, only it archives its targets. Every
+--   other consuming choice of a target re-creates it with the same id.
+-- * Executing needs no input other than the targets' contract ids: no
+--   extraArgs and no disclosed contracts that only an app holds.
+interface PendingEffect where
+  viewtype PendingEffectView
+
+  pendingEffect_executeImpl : PendingEffect_Execute -> Update PendingEffect_ExecuteResult
+  pendingEffect_expireImpl : PendingEffect_Expire -> Update PendingEffect_ExpireResult
+
+  -- | Executes the effect and archives the pending effect. Implementations
+  -- MUST check the actor by a rule of their own, MUST check every target
+  -- against its id (fetchCheckedAny), and MUST act only on the targets in
+  -- the view.
+  choice PendingEffect_Execute : PendingEffect_ExecuteResult
+    with
+      actor : Party
+      -- ^ The party that executes the effect. It chooses only when.
+      targetCids : Map AuthenticId AnyContractId
+      -- ^ The current contract id of every target.
+    controller actor
+    do pendingEffect_executeImpl this arg
+
+  -- | Archives the pending effect without executing it. It is for clean-up
+  -- only: a pending effect SHOULD execute, and this choice SHOULD NOT be
+  -- needed. It ends an effect that cannot execute, for example because its
+  -- target was archived against the rules above. Implementations MUST allow
+  -- it in two cases and refuse it otherwise:
+  --
+  -- * By decision: the actors include every authority of resolverId, which
+  --   takes a decision of the resolver.
+  -- * By expiry: expiresAt has passed. The implementation checks the actors
+  --   by a rule of its own, as for PendingEffect_Execute.
+  choice PendingEffect_Expire : PendingEffect_ExpireResult
+    with
+      actors : [Party]
+    controller actors
+    do pendingEffect_expireImpl this arg

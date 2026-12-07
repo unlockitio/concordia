@@ -4,9 +4,9 @@
 
 -- | For the code that executes an action and the templates it acts on: the
 -- target owner's ExternalAction and target templates, the app's code for its
--- native actions, and the resolver app's Executable templates. The state
+-- native actions, and the resolver app's Timelock templates. The state
 -- that an action snapshots, the checks that ExternalAction_Execute and the
--- Executable choices require, merging the snapshots taken at closing into the action's, and
+-- Timelock choices require, merging the snapshots taken at closing into the action's, and
 -- checking each target against its snapshot at execution. Every check aborts:
 -- targets are never ignored.
 module Cap.Governance.Utils.Execute
@@ -15,7 +15,7 @@ module Cap.Governance.Utils.Execute
   , readState
   , readIdentity
 
-    -- * Checks of ExternalAction and Executable
+    -- * Checks of ExternalAction and Timelock
   , validAuthorizers
   , executionWindow
   , cancellationWindow
@@ -83,7 +83,7 @@ readIdentity targetId cid = do
 
 
 ------------------  CHECKS OF ACTION AND EXECUTABLE  ------------------
--- The checks that the ExternalAction and Executable interfaces require of their
+-- The checks that the ExternalAction and Timelock interfaces require of their
 -- implementations. An implementation passes the current time and calls
 -- requireMet on the check for its choice first.
 
@@ -100,21 +100,21 @@ executionWindow terms = Window with opensAt = Some terms.opensAt; closesAt = ter
 cancellationWindow : ExecutionTerms -> Window
 cancellationWindow terms = Window with opensAt = Some terms.cancelAfter; closesAt = None
 
--- | For Executable_Execute: the execution window is open and the actors are
+-- | For Timelock_Execute: the execution window is open and the actors are
 -- one of the executors.
 validExecution : ExecutionTerms -> [Party] -> Time -> Unmet
 validExecution terms actors now =
   validateIsOpen "the execution window" (phaseAt now (executionWindow terms))
     <> validActors "execute" terms.executors actors
 
--- | For Executable_Cancel: the cancellation window is open and the actors are
+-- | For Timelock_Cancel: the cancellation window is open and the actors are
 -- one of the cancellers.
 validCancellation : ExecutionTerms -> [Party] -> Time -> Unmet
 validCancellation terms actors now =
   validateIsOpen "the cancellation window" (phaseAt now (cancellationWindow terms))
     <> validActors "cancel" terms.cancellers actors
 
--- | For Executable_Expire: the execution window has closed. An execution
+-- | For Timelock_Expire: the execution window has closed. An execution
 -- without expiresAt never expires.
 validExpiry : ExecutionTerms -> Time -> Unmet
 validExpiry terms now = validateIsClosed "the execution window" (phaseAt now (executionWindow terms))

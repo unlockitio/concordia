@@ -60,8 +60,11 @@ data Member = Member
     participantNode : ParticipantNode
     status : MemberStatus
     admittedAt : Time
-    -- ^ Also in its `MemberState`, to tell it from an earlier admission of
-    -- the same identity.
+    -- ^ When the member was admitted.
+    admissionNumber : Int
+    -- ^ The number of this admission of the identity: 0 for the first, one
+    -- more than its `FormerMember` entry for a readmission. Also in its
+    -- `MemberState`, to tell it from an earlier admission.
     payoutWeight : Decimal
     -- ^ Share of payouts and app rewards: this weight over the sum of the
     -- Active members' weights. Not used in votes.
@@ -74,6 +77,8 @@ data FormerMember = FormerMember
   with
     actingParties : Set Party
     participantNode : ParticipantNode
+    admissionNumber : Int
+    -- ^ The number of its last admission. A readmission takes the next one.
   deriving (Eq, Show)
 
 
@@ -277,7 +282,7 @@ interface DecOperatorRules requires Voting where
 
   -- | Ends a member's onboarding. Any Active member's DecOperator service
   -- exercises it once the member's participant node has Confirmation
-  -- permission and its namespace is an owner (decision 0032).
+  -- permission and its namespace is an owner.
   choice DecOperatorRules_ActivateMember : DecOperatorRules_ActivateMemberResult
     with
       actor : Party

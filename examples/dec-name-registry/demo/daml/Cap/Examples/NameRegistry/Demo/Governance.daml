@@ -100,8 +100,7 @@ castChecks = do
   _ <- cast env env.rA "a" recordCid no
   pure ()
 
--- | Any party that can see the rules contract closes a decision (decision
--- 0011), including a party that acts for no member.
+-- | Any party that can see the rules contract closes a decision, including a party that acts for no member.
 anyPartyCloses : Script ()
 anyPartyCloses = do
   env <- setupAndBootstrap

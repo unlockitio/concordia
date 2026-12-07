@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- | A requester's own statement of what a `DOA_AddMember` vote admits
--- (decision 0035). The requester's acting parties sign it before the vote.
+-- | A requester's own statement of what a `DOA_AddMember` vote admits.
+-- The requester's acting parties sign it before the vote.
 -- The vote's `AddMember` carries its contract ID, and the admission checks it
 -- against `AddMember` and archives it (executeDecOperatorAction in
 -- Cap.DecOperator.Actions).

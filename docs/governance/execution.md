@@ -16,8 +16,8 @@ describes the flow and the design options an app has.
   stores by its contract ID. `ExternalAction_Execute` executes it. (explain decision)
 - **Atomic (`ET_Atomic`).** The transaction that closes the decision executes
   the action.
-- **Scheduled (`ET_Scheduled`).** The closing creates an `Executable` instead.
-  The `Executable` executes the action in a later transaction, within its
+- **Timelocked (`ET_Timelocked`).** The closing creates a `Timelock` instead.
+  The `Timelock` executes the action in a later transaction, within its
   execution window. 
 
 The action does not receive the timing, so the same code executes it in both
@@ -31,9 +31,9 @@ cast      the voters accept or reject the action and its timing together
 close     the mechanism evaluates the votes
           DO_Accepted: select the stored action and its input
             ET_Atomic    → execute the action      → output: CO_Executed
-            ET_Scheduled → create an Executable    → output: CO_Scheduled
-later     Executable_Execute executes the action, or
-          Executable_Cancel and Executable_Expire archive it
+            ET_Timelocked → create a Timelock    → output: CO_Timelocked
+later     Timelock_Execute executes the action, or
+          Timelock_Cancel and Timelock_Expire archive it
 ```
 
 1. **Request.** Your resolver's own choice creates the vote records. It
@@ -43,14 +43,14 @@ later     Executable_Execute executes the action, or
    they vote.
 3. **Close.** On `DO_Accepted`, the closing selects the stored action and
    builds the `AcceptedAction`: its id and its input. It then executes the
-   action or creates the `Executable`. The party that closes chooses neither
+   action or creates the `Timelock`. The party that closes chooses neither
    the action nor the timing. (explain decision)
-4. **Execute later.** For a scheduled action, an executor exercises
-   `Executable_Execute` between `opensAt` and `expiresAt`. From `cancelAfter`,
-   a canceller can exercise `Executable_Cancel` instead.
+4. **Execute later.** For a timelocked action, an executor exercises
+   `Timelock_Execute` between `opensAt` and `expiresAt`. From `cancelAfter`,
+   a canceller can exercise `Timelock_Cancel` instead.
 
 
-Your resolver app implements `Executable` with its own cancellation policy.
+Your resolver app implements `Timelock` with its own cancellation policy.
 
 
 ## Option: atomic or scheduled
@@ -67,7 +67,7 @@ then. Splice uses only this (`targetEffectiveAt` in `DsoRules`).
 | A failed execution does not block the closing | scheduled |
 | Executors other than the party that closes | scheduled |
 
-A scheduled action costs a second transaction, an `Executable` template, and a
+A timelocked action costs a second transaction, a `Timelock` template, and a
 contract that holds the resolver's authority until it executes, is cancelled
 or expires.
 
@@ -100,7 +100,52 @@ does not support:
 After the request, three checks enforce when the action executes:
 
 - **`effectiveAt`.** The closing does not accept the decision before it.
-- **The execution window.** `Executable_Execute` requires that the window from
+- **The execution window.** `Timelock_Execute` requires that the window from
   `opensAt` to `expiresAt` is open (`validExecution`).
 - **The action's own conditions.** An external action's `ExternalAction_Execute`
   can require a time of its own, such as a deadline, whoever calls it.
+
+## Pending effects
+
+An execution can leave work for a later transaction: a **pending effect**
+(`PendingEffect`, decision 0045). A pending effect has no delay and no cancellers,
+so the voters cannot stop it. The decision that left it has
+already taken effect. Use it for work that the closing cannot do, such as
+archiving a contract whose holder can re-create it and change its contract ID.
+
+| | `Timelock` | `PendingEffect` |
+|---|---|---|
+| Created by | The closing, with `ET_Timelocked` | The action's execution |
+| Delays | The whole action, until `opensAt` | Nothing; the action has executed |
+| Cancellers | Named in `ExecutionTerms` | None |
+| Expiry | `expiresAt`, optional | `expiresAt`, optional, for clean-up only |
+| Executors | Fixed sets of parties | Checked by the implementation when it executes |
+
+A pending effect names its targets by `Target` id. An off-ledger service finds
+it with a query, finds the current contract of each target through the
+`Target` view, and exercises `PendingEffect_Execute` with their contract IDs.
+If a holder re-creates a target in between, the execution fails and the
+service retries in its next run.
+
+Your pending effect and its targets must follow two rules:
+
+- **Only the pending effect archives its targets.** Every other consuming
+  choice of a target re-creates it with the same id. Daml cannot prove that a
+  contract is absent, so an effect whose target is archived another way
+  cannot execute.
+- **Executing needs only the targets' contract IDs.** A generic service has no
+  `extraArgs` and no app-specific disclosed contracts.
+
+`PendingEffect_Expire` archives an effect without executing it. It is for
+clean-up only: a pending effect should execute. The implementation allows it
+in two cases:
+
+- **By decision.** The actors include every authority of the resolver, so a
+  decision of the resolver expires it at any time.
+- **By expiry.** `expiresAt` has passed. The implementation checks the actors
+  by its own rule. With `expiresAt` set to `None`, only a decision expires
+  the effect.
+
+dec-operator uses one pending effect: a member's removal leaves an
+`ArchiveMemberState` that archives the removed admission's `MemberState`
+(decision 0047). It has no expiry.

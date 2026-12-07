@@ -9,25 +9,25 @@ import qualified DA.Map as Map
 import DA.Set (Set)
 import qualified DA.Set as Set
 
-import Cap.Core.AuthenticIdV1 (AuthenticId)
+import Splice.Api.Token.MetadataV1 (emptyMetadata)
+
+import Cap.Core.AuthenticIdV1 (AuthenticId (..))
 import Cap.Core.Checks (Check, requireMet, validateAreDistinct)
+import Cap.Core.Fetch (HasCheckedFetch (..), fetchCheckedAny)
 import Cap.Core.Identity (HasActingParties (..), Identity, validPartyActingFor)
+import Cap.Governance.ExecutionV1
 
 import Cap.DecOperator.DecOperatorRulesV1
 
-import Cap.DecOperator.Rules
-
 
 -- | `executeDecOperatorAction` or `DecOperatorBootstrap_Complete` creates it
--- at admission, with no beneficiaries, and only its own choices re-create it.
--- When the member is removed, any Active member archives it with
--- `MemberState_Archive`.
+-- at admission, with no beneficiaries. Its only consuming choice re-creates
+-- it with the same `Target` id, so the `ArchiveMemberState` that a removal
+-- leaves finds it.
 --
 -- `MemberState_SetBeneficiaries` checks only this contract, so it also runs
--- on a stale contract: a removed member's, or one of an earlier admission.
--- Every reader MUST therefore check the member and its `admittedAt` against
--- the rules contract, and ignore the contract otherwise (decision 0034):
--- reward assignment, and Daml code with isCurrentAdmission.
+-- on a removed member's contract before `ArchiveMemberState` executes. Every
+-- reader MUST check it with `isCurrentAdmission` and ignore it otherwise.
 template MemberState
   with
     decOperatorRulesId : AuthenticId
@@ -36,8 +36,8 @@ template MemberState
     -- ^ The member's identity.
     actingParties : Set Party
     -- ^ The member's acting parties at admission. They observe the contract.
-    admittedAt : Time
-    -- ^ The admission this contract belongs to: the member's `admittedAt` in
+    admissionNumber : Int
+    -- ^ The admission this contract belongs to: the member's `admissionNumber` in
     -- the rules contract.
     beneficiaries : Optional [(Party, Decimal)]
     -- ^ Who receives the member's payouts; the shares sum to 1.0. None until
@@ -58,21 +58,10 @@ template MemberState
         requireMet (validPartyActingFor this member actor <> validBeneficiaries newBeneficiaries)
         create this with beneficiaries = Some newBeneficiaries
 
-    -- | Removes the contract of a former member, or of an earlier admission
-    -- of a member that was admitted again.
-    choice MemberState_Archive : ()
-      with
-        actor : Party
-        -- ^ An acting party of any Active member.
-        rulesCid : ContractId DecOperatorRules
-      controller actor
-      do
-        rules <- fetchRulesView decOperatorRulesId rulesCid
-        requireMet
-          (validateIsPartyOfAnyActiveMember rules actor
-            <> [ "the contract belongs to the current admission of " <> show member
-               | isCurrentAdmission rules this
-               ])
+    interface instance Target for MemberState where
+      view = TargetView with
+        id = memberStateId decOperatorRulesId member admissionNumber
+        meta = emptyMetadata
 
 
 -- | The member's acting parties at admission. No action changes them during
@@ -82,11 +71,24 @@ instance HasActingParties MemberState where
     | identity == state.member = state.actingParties
     | otherwise = Set.empty
 
+-- | A `MemberState` is named by its memberStateId. The id's authorities are
+-- its signatories, so a contract with the id is signed by them.
+instance HasCheckedFetch MemberState AuthenticId where
+  contractGroupId state = memberStateId state.decOperatorRulesId state.member state.admissionNumber
+
+-- | The id of the `MemberState` of one admission of a member. The admission
+-- number keeps it unique among active contracts while a removed admission's
+-- contract waits for its `ArchiveMemberState`.
+memberStateId : AuthenticId -> Identity -> Int -> AuthenticId
+memberStateId decOperatorRulesId member admissionNumber = AuthenticId with
+  authorities = decOperatorRulesId.authorities
+  name = decOperatorRulesId.name <> "/member-state/" <> member <> "/" <> show admissionNumber
+
 -- | Whether the contract belongs to the member's current admission: the rules
--- contract has the member, admitted at the contract's `admittedAt`.
+-- contract has the member, with the contract's admission number.
 isCurrentAdmission : DecOperatorRulesView -> MemberState -> Bool
 isCurrentAdmission rules state =
-  optional False (\m -> m.admittedAt == state.admittedAt) (Map.lookup state.member rules.members)
+  optional False (\m -> m.admissionNumber == state.admissionNumber) (Map.lookup state.member rules.members)
 
 -- | Validates that there is at least one beneficiary, that no beneficiary
 -- appears twice, that every share is positive and that the shares sum to 1.0.
@@ -104,3 +106,49 @@ validBeneficiaries beneficiaries =
        ]
   where
     total = sum (map snd beneficiaries)
+
+
+------------------  ARCHIVING A REMOVED ADMISSION  ------------------
+
+-- | The pending effect that a member's removal leaves: it archives the
+-- `MemberState` of the removed admission. The removal cannot archive it
+-- itself, because the member can re-create it and change its contract ID.
+--
+-- Any party that sees it may execute it: the removal already decided the
+-- effect, and the executor chooses only when. The decentralized party's
+-- services read it as that party.
+template ArchiveMemberState
+  with
+    decOperatorRulesId : AuthenticId
+    -- ^ The id of the operator's rules contract; authorities = {decentralized party}.
+    member : Identity
+    -- ^ The removed member's identity.
+    admissionNumber : Int
+    -- ^ The removed admission.
+  where
+    signatory decOperatorRulesId.authorities
+
+    interface instance PendingEffect for ArchiveMemberState where
+      view = PendingEffectView with
+        resolverId = decOperatorRulesId
+        targets = [memberStateId decOperatorRulesId member admissionNumber]
+        expiresAt = None
+        meta = emptyMetadata
+
+      pendingEffect_executeImpl arg = do
+        let targetId = memberStateId decOperatorRulesId member admissionNumber
+        stateCid <- case Map.lookup targetId arg.targetCids of
+          None -> fail ("no contract id for the target " <> show targetId)
+          Some cid -> pure cid
+        (typedCid, _) <- fetchCheckedAny @MemberState targetId stateCid
+        archive typedCid
+        pure PendingEffect_ExecuteResult with created = []; meta = emptyMetadata
+
+      -- No expiry: the removed member could keep re-creating its
+      -- MemberState until the expiry passed.
+      pendingEffect_expireImpl arg = do
+        requireMet
+          [ "only a decision of the decentralized party expires this pending effect"
+          | not (all (`elem` arg.actors) (Set.toList decOperatorRulesId.authorities))
+          ]
+        pure PendingEffect_ExpireResult with meta = emptyMetadata

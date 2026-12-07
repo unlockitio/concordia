@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # A utility package: no template, interface, exception or serializable data
-# type, so no interface package may depend on it (decisions 0002 and 0019).
+# type, so no interface package may depend on it.
 
 sdk-version: 3.5.11
 name: cap-governance-utils

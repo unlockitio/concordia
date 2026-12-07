@@ -122,6 +122,7 @@ founders env now = Map.fromList
       participantNode = nodeOf identity
       status = Active
       admittedAt = now
+      admissionNumber = 0
       payoutWeight = 1.0)
   | (identity, party) <- [("a", env.rA), ("b", env.rB), ("c", env.rC)]
   ]

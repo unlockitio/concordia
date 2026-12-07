@@ -34,7 +34,8 @@ template DecOperatorBootstrap
     -- ^ The members. All are Active: their participant nodes host the
     -- decentralized party from the start. They pass validMembers. A party
     -- may act for several.
-    -- Complete sets their admittedAt to the time of the bootstrap.
+    -- Complete sets their admittedAt to the time of the bootstrap and their
+    -- admission to 0.
     config : DecOperatorConfig
     -- ^ Passes validConfig.
     signers : Map Identity Party
@@ -88,13 +89,13 @@ template DecOperatorBootstrap
           , not (Map.member identity signers)
           ]
         now <- getTime
-        let admitted = fmap (\m -> m with admittedAt = now) members
+        let admitted = fmap (\m -> m with admittedAt = now; admissionNumber = 0) members
         memberStates <- Map.fromList <$> forA (Map.toList admitted) \(identity, m) -> do
           cid <- create MemberState with
             decOperatorRulesId
             member = identity
             actingParties = m.actingParties
-            admittedAt = now
+            admissionNumber = 0
             beneficiaries = None
           pure (identity, cid)
         pure DecOperatorBootstrap_CompleteResult with

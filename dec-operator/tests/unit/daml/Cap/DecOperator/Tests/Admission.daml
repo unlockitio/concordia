@@ -1,7 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- | The membership request that a DOA_AddMember admission needs (decision
--- 0035): validMembershipRequest, and executeDecOperatorAction with a
+-- | The membership request that a DOA_AddMember admission needs: validMembershipRequest, and executeDecOperatorAction with a
 -- mismatched, a withdrawn and a matching request.
 module Cap.DecOperator.Tests.Admission where
 

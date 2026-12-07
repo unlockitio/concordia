@@ -92,6 +92,7 @@ bootstrapWith ps config = DecOperatorBootstrap with
         participantNode = node "alice"
         status = Active
         admittedAt = fixtureTime
+        admissionNumber = 0
         payoutWeight = 2.5)
     ]
   config
@@ -117,6 +118,7 @@ bootstrapRefusesSharedNodes = do
         participantNode = node "fund"
         status = Active
         admittedAt = fixtureTime
+        admissionNumber = 0
         payoutWeight = 1.25
       withFund member = base with members = Map.insert "fund" member base.members
   _ <- submit ps.alice $ createCmd (withFund fund)
@@ -135,6 +137,7 @@ bootstrapSignNamesTheMember = do
         participantNode = node "fund"
         status = Active
         admittedAt = fixtureTime
+        admissionNumber = 0
         payoutWeight = 1.25
   bootstrap <- submit ps.alice $ createCmd
     (base with members = Map.insert "fund" fund base.members)

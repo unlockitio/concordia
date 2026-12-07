@@ -128,7 +128,7 @@ validRulesView rules =
        | SS_Active `notElem` Map.values rules.synchronizers
        ]
 
--- | Validates the member list (decision 0026): at least one member is
+-- | Validates the member list: at least one member is
 -- Active, every member has an acting party and a positive payout weight, and
 -- no two members share a participant node or a namespace key
 -- (validateAreDistinctNodes).

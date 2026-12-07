@@ -28,7 +28,7 @@ bids: a template the app writes in cap-governance, the auction in cap-auctions.
 `DecisionInfo.resolverId` is its id.
 
 **Resolution** — the step that runs a mechanism and decides the outcome. In
-cap-governance it creates an `Executable` when the mechanism decides. Resolution
+cap-governance it creates a `Timelock` when the mechanism decides. Resolution
 means the act of resolving, not the adopted outcome.
 
 **Resolution info** — names the resolver, the mechanism and the resolution a
@@ -61,7 +61,7 @@ and its weight come from voting rights ·
 
 **Outcome** — what a mechanism decides. The resolver passes it to
 `Action_Execute` as `outcome`. An action that defers execution stores it in
-the `Executable` it creates.
+the `Timelock` it creates.
 
 **Parameters** — what the action applies to its targets. They come from the
 outcome (for example, the median of the proposed fees) or are fixed by the
@@ -88,10 +88,17 @@ on, judged by a policy the action supplies. `DriftPolicy` and `fetchTargetMatchi
 **Action** — implemented by the owner of a target to let a decentralized party authorize
 changes to it. It declares its targets and authorizers and reads its targets'
 state for snapshots. `Action` in `Cap.Governance.ExecutionV1` ·
-[Action and Executable](docs/governance/rationale.md#action-and-executable).
+[Action and Timelock](docs/governance/rationale.md#action-and-timelock).
 
-**Executable** — an authorized execution, carrying the snapshots it was
-authorized under and the outcome. `Executable` in `Cap.Governance.ExecutionV1`.
+**Timelock** — an accepted action that executes in a later transaction, from
+`opensAt`, unless a canceller cancels it or it expires. The closing creates it
+with `ET_Timelocked`, with the snapshots taken at closing. `Timelock` in
+`Cap.Governance.ExecutionV1` (decision 0044).
+
+**Pending effect** — work that an execution leaves for a later transaction,
+with no delay and no cancellers. It names its targets by
+`Target` id, so an off-ledger service finds and executes it without knowing
+the app. `PendingEffect` in `Cap.Governance.ExecutionV1` (decision 0045).
 
 
 **Voting right** — a contract the app registers that gives one or more holders

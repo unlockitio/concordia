@@ -62,7 +62,7 @@ The voters submit "many things" to the resolver, it is useful to find a term for
 We write again what we already defined in the section above:
 - *Voter*: A party allowed to submit a vote record to a resolver (in the canton network governance, the SVs).
 - *Resolver*: A contract, where the voters' vote is collected, an outcome is decided and authority is collected.
-- *Resolution*: The final step on running mechanism. That is, submitting the transaction that will compute mechanism and produce an *Executable*. The executable might be consumed in the same transaction that is created. 
+- *Resolution*: The final step on running mechanism. That is, submitting the transaction that will compute mechanism and produce an *Timelock*. The executable might be consumed in the same transaction that is created. 
 - *Target*: A contract that will be changed by the governance flow, specifically by an action.
 - *Action*: A predefined change to one or more targets.
 - *Execution*: The final step on applying an action. That is, submitting the transaction that will change the state of the target.
@@ -141,13 +141,13 @@ classDiagram
     class MyAction {
       «template»
     }
-    class Executable {
+    class Timelock {
       «interface»
       executionTerms : ExecutionTerms
       outcome
-      Executable_Execute()
-      Executable_Cancel()
-      Executable_Expire()
+      Timelock_Execute()
+      Timelock_Cancel()
+      Timelock_Expire()
     }
     class MyExecution {
       «template»
@@ -167,7 +167,7 @@ classDiagram
   Resolver ..> Action : exercises Action_Execute
   OtherResolver ..> Action : exercises Action_Execute
   MyAction ..|> Action : implements
-  MyExecution ..|> Executable : implements
+  MyExecution ..|> Timelock : implements
   MyAction ..> MyExecution : creates
   MyAction --> Target : AuthenticId
   MyExecution ..> Target : exercises target choices

@@ -43,7 +43,7 @@ The POC builds the governance part only: a one-time bootstrap, then decisions fr
 - **Five actions:** `DOA_AddMember`, `DOA_RemoveMember`, `DOA_SetConfig`, `GA_UpdateFees` and `GA_Unpause`.
 - **Left out:** name registration, shards, `NameRecord`, transfers, Canton Coin payments, `Treasury`, action confirmations and the credential interfaces.
 - **No external actions.** Records store `GovernanceAction` values. `ExternalAction` and `fetchActionIds` are not used.
-- **Only `ET_Atomic`.** `ET_Scheduled` would need the app to have its own `Executable` template (decision 0022), so no record uses it.
+- **Only `ET_Atomic`.** `ET_Timelocked` would need the app to have its own `Timelock` template (decision 0022), so no record uses it.
 - **No action input.** Each decision is a yes/no vote on one action, so `actionInput` is `None`.
 
 ## Actions

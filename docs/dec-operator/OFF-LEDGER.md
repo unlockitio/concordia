@@ -144,7 +144,7 @@ Member automation exercises the library's choices that the reconciler's state ma
 | Choice | Ends |
 | --- | --- |
 | `DecOperatorRules_ActivateMember` | The onboarding of an Admitted member whose node has Confirmation permission and whose key owns the namespace |
-| `MemberState_Archive` | The `MemberState` of a former member, or of an earlier admission |
+| `PendingEffect_Execute` | A pending effect that the rules contract's executions left, such as the `ArchiveMemberState` of a removed member. The service finds each target through the `Target` view. |
 
 Member automation adds no authority. Each choice checks the contracts and fails when it is exercised too early. When several services exercise the same choice, one transaction commits and the others fail, so each service waits a random delay first.
 
@@ -165,7 +165,7 @@ Reward assignment pays the decparty's app rewards to the members. The rewards ac
 The split has two levels:
 
 - **Between members:** by `payoutWeight` in the rules contract, over the Active members.
-- **Within a member:** by the `beneficiaries` in the `MemberState` of its current admission, which the member sets without a vote. A `MemberState` whose `admittedAt` differs from the rules contract is ignored, and a member that has not set its beneficiaries is skipped.
+- **Within a member:** by the `beneficiaries` in the `MemberState` of its current admission, which the member sets without a vote. A `MemberState` whose `admissionNumber` differs from the rules contract is ignored, and a member that has not set its beneficiaries is skipped.
 
 The service reads the split from the contracts at each payout. A membership change or a new payout weight therefore applies to the next payout, without a separate vote on the split.
 

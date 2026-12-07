@@ -8,14 +8,16 @@ module Cap.Examples.NameRegistry.Demo.Members where
 
 import DA.Assert ((===))
 import DA.List (sort)
+import qualified DA.Map as Map
 import qualified DA.Set as Set
 import Daml.Script
 
 import Cap.Core.FractionV1 (Fraction (..))
+import Cap.Governance.ExecutionV1
 
 import Cap.DecOperator.DecOperatorRulesV1
 import Cap.DecOperator.MembershipRequest (MembershipRequest (..))
-import Cap.DecOperator.MemberState (MemberState (..), MemberState_Archive (..))
+import Cap.DecOperator.MemberState (MemberState (..))
 
 import Cap.Examples.NameRegistry.Actions (GovernanceAction (..))
 
@@ -23,7 +25,7 @@ import Cap.Examples.NameRegistry.Demo.Setup
 
 
 -- | d applies, the registrars admit it by vote, and an Active member
--- activates it (decision 0032). An Admitted member does not vote. Once d is
+-- activates it. An Admitted member does not vote. Once d is
 -- Active, four members vote, so two thirds is three votes.
 addMemberThenActivate : Script ()
 addMemberThenActivate = do
@@ -60,8 +62,9 @@ addMemberThenActivate = do
   result <- close env env.rC recordCid
   expectAccepted result
 
--- | A removed member no longer votes, and an Active member archives its
--- MemberState.
+-- | A removed member no longer votes. The removal leaves a pending effect
+-- that archives its MemberState, and an Active member
+-- executes it with the target it finds through the Target view.
 removeMember : Script ()
 removeMember = do
   env <- setupAndBootstrap
@@ -73,13 +76,18 @@ removeMember = do
   recordCid <- request env env.rA "a" (GA_UpdateFees newFees)
   castMustFail env env.rC "c" recordCid yes
 
-  states <- query @MemberState env.dro
-  rulesCid <- rulesCidOf env
-  case [stateCid | (stateCid, state) <- states, state.member == "c"] of
-    [stateCid] -> submit (asMember env env.rA) $ exerciseCmd stateCid MemberState_Archive with
-      actor = env.rA
-      rulesCid = toInterfaceContractId rulesCid
-    stateCids -> abort ("expected one MemberState of c, found " <> show (length stateCids))
+  [(effectCid, Some effect)] <- queryInterface @PendingEffect env.dro
+  targets <- queryInterface @Target env.dro
+  let targetCids = Map.fromList
+        [ (targetId, coerceContractId cid)
+        | targetId <- effect.targets
+        , (cid, Some target) <- targets
+        , target.id == targetId
+        ]
+  Map.size targetCids === 1
+  submit (asMember env env.rA) $ exerciseCmd effectCid PendingEffect_Execute with
+    actor = env.rA
+    targetCids
   states <- query @MemberState env.dro
   sort [state.member | (_, state) <- states] === ["a", "b"]
 

@@ -17,6 +17,7 @@ packages:
 - ./dec-operator/rules
 - ./dec-operator/templates
 - ./dec-operator/tests/unit
+- ./dec-operator/tests/service
 - ./cap-auctions/interfaces/bid
 - ./cap-auctions/interfaces/settlement
 - ./cap-auctions/utils
@@ -30,4 +31,4 @@ packages:
 # The other examples are left out until they are rewritten for the current library:
 # the governance examples (babydso, private-majority-vote), and the auction
 # examples (sealed-single-lot, dutch-single-lot, demo), which depend on
-# cap-auctions-types-0.1.0 (now cap-auctions-types-v1, decision 0015).
+# cap-auctions-types-0.1.0 (now cap-auctions-types-v1).

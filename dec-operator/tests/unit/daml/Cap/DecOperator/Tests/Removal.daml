@@ -1,0 +1,135 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | Removal and readmission: admission numbers and the
+-- ArchiveMemberState pending effect.
+module Cap.DecOperator.Tests.Removal where
+
+import DA.Assert ((===))
+import DA.Time (days)
+import qualified DA.Map as Map
+import Daml.Script hiding (AnyContractId)
+
+import Splice.Api.Token.MetadataV1 (AnyContractId)
+
+import Cap.Core.AuthenticIdV1 (AuthenticId)
+import Cap.Governance.ExecutionV1
+
+import Cap.DecOperator.DecOperatorRulesV1
+import Cap.DecOperator.MemberState
+
+import Cap.DecOperator.Tests.Admission (ExecuteHarness (..), ExecuteHarness_Execute (..), addMemberFor, fundRequest)
+import Cap.DecOperator.Tests.Fixtures
+
+
+------------------  FIXTURES  ------------------
+
+-- | Admits fund from a new membership request. Returns the new view and
+-- fund's MemberState.
+admitFund : Parties -> ContractId ExecuteHarness -> DecOperatorRulesView -> Script (DecOperatorRulesView, ContractId MemberState)
+admitFund ps harness rules = do
+  let request = fundRequest ps
+  requestCid <- submit ps.outsider $ createCmd request
+  (admitted, [stateCid]) <- submit ps.operator $ exerciseCmd harness ExecuteHarness_Execute with
+    rules; action = DOA_AddMember (addMemberFor requestCid request)
+  pure (admitted, coerceContractId stateCid)
+
+-- | Removes fund. Returns the new view and the pending effect.
+removeFund : Parties -> ContractId ExecuteHarness -> DecOperatorRulesView -> Script (DecOperatorRulesView, ContractId PendingEffect)
+removeFund ps harness rules = do
+  (removed, [effectCid]) <- submit ps.operator $ exerciseCmd harness ExecuteHarness_Execute with
+    rules; action = DOA_RemoveMember "fund"
+  pure (removed, coerceContractId effectCid)
+
+-- | The id that names the MemberState: its target id.
+stateId : MemberState -> AuthenticId
+stateId state = memberStateId state.decOperatorRulesId state.member state.admissionNumber
+
+-- | The current contract id of each target of the pending effect, found
+-- through the Target view as a service finds it.
+targetCidsOf : Party -> ContractId PendingEffect -> Script (Map.Map AuthenticId AnyContractId)
+targetCidsOf reader effectCid = do
+  Some effect <- queryInterfaceContractId reader effectCid
+  targets <- queryInterface @Target reader
+  pure $ Map.fromList
+    [ (targetId, coerceContractId cid)
+    | targetId <- effect.targets
+    , (cid, Some target) <- targets
+    , target.id == targetId
+    ]
+
+
+------------------  ADMISSION NUMBERS  ------------------
+
+-- A removal and a readmission at the same time give the two admissions
+-- different numbers, so only the new MemberState is current.
+readmissionAtTheSameTimeKeepsAdmissionsApart : Script ()
+readmissionAtTheSameTimeKeepsAdmissionsApart = do
+  ps <- allocate "unit-readmission"
+  harness <- submit ps.operator $ createCmd ExecuteHarness with operator = ps.operator
+  (admitted, firstCid) <- admitFund ps harness (rulesView ps True)
+  (removed, _) <- removeFund ps harness admitted
+  (readmitted, secondCid) <- admitFund ps harness removed
+
+  fmap (.admissionNumber) (Map.lookup "fund" admitted.members) === Some 0
+  fmap (.admissionNumber) (Map.lookup "fund" removed.formerMembers) === Some 0
+  fmap (.admissionNumber) (Map.lookup "fund" readmitted.members) === Some 1
+
+  Some first <- queryContractId ps.operator firstCid
+  Some second <- queryContractId ps.operator secondCid
+  isCurrentAdmission readmitted first === False
+  isCurrentAdmission readmitted second === True
+  (stateId first == stateId second) === False
+
+
+------------------  THE PENDING EFFECT  ------------------
+
+-- The removal leaves an ArchiveMemberState. Any party that sees it executes
+-- it on the current MemberState, after the member re-created it, and only
+-- the removed admission's contract is archived.
+removalLeavesAPendingEffectThatArchivesTheMemberState : Script ()
+removalLeavesAPendingEffectThatArchivesTheMemberState = do
+  ps <- allocate "unit-pending-effect"
+  harness <- submit ps.operator $ createCmd ExecuteHarness with operator = ps.operator
+  (admitted, stateCid) <- admitFund ps harness (rulesView ps True)
+  (removed, effectCid) <- removeFund ps harness admitted
+  (_, newStateCid) <- admitFund ps harness removed
+
+  -- The removed member re-creates its contract: the id stays, the contract
+  -- id changes, and the effect fails on the old contract id.
+  Some state <- queryContractId ps.operator stateCid
+  stateCid' <- submit ps.outsider $ exerciseCmd stateCid MemberState_SetBeneficiaries with
+    actor = ps.outsider; newBeneficiaries = [(ps.outsider, 1.0)]
+  Some state' <- queryContractId ps.operator stateCid'
+  stateId state' === stateId state
+  let executor = actAs ps.alice <> readAs ps.operator
+  submitMustFail executor $ exerciseCmd effectCid PendingEffect_Execute with
+    actor = ps.alice; targetCids = Map.singleton (stateId state) (coerceContractId stateCid)
+
+  targetCids <- targetCidsOf ps.operator effectCid
+  Map.values targetCids === [coerceContractId stateCid']
+  submit executor $ exerciseCmd effectCid PendingEffect_Execute with actor = ps.alice; targetCids
+
+  archived <- queryContractId ps.operator stateCid'
+  archived === None
+  current <- queryContractId ps.operator newStateCid
+  fmap (.admissionNumber) current === Some 1
+  effect <- queryInterfaceContractId ps.operator effectCid
+  effect === None
+
+-- An ArchiveMemberState has no expiry: an Active member cannot expire it,
+-- even long after the removal. Only a decision of the decentralized party
+-- archives it unexecuted.
+onlyADecisionExpiresArchiveMemberState : Script ()
+onlyADecisionExpiresArchiveMemberState = do
+  ps <- allocate "unit-expire"
+  harness <- submit ps.operator $ createCmd ExecuteHarness with operator = ps.operator
+  (admitted, _) <- admitFund ps harness (rulesView ps True)
+  (_, effectCid) <- removeFund ps harness admitted
+
+  Some effect <- queryInterfaceContractId ps.operator effectCid
+  effect.expiresAt === None
+  passTime (days 365)
+  submitMustFail (actAs ps.alice <> readAs ps.operator) $
+    exerciseCmd effectCid PendingEffect_Expire with actors = [ps.alice]
+  submit ps.operator $ exerciseCmd effectCid PendingEffect_Expire with actors = [ps.operator]
+  pure ()

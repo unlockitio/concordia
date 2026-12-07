@@ -142,9 +142,9 @@ CAP defines an interface only where we expect code to work with a contract
 whose template it cannot know when it is compiled. Elsewhere it uses templates,
 type classes and helper functions.
 
-### Action and Executable
+### Action and Timelock
 
-`Action` and `Executable` separate a governance app from the contracts it
+`Action` and `Timelock` separate a governance app from the contracts it
 changes. Through them, a decentralized party can govern contracts in other
 packages or owned by other parties, without its package depending on theirs,
 and one action contract can be used by several governance mechanisms.
@@ -157,7 +157,7 @@ knowing the action's package. The action's signatories don't have to be the
 resolver's signatories, so a target owner can delegate authority over it to a
 decentralized party.
 
-`Executable` is an interface because it is what that call returns, and an
+`Timelock` is an interface because it is what that call returns, and an
 executor app can execute it without knowing the action's package.
 
 The diagram shows how a governance app uses an action and its targets. The
@@ -173,7 +173,7 @@ flowchart LR
 
   subgraph ACT["Action package"]
     Action["Action<br/>view: authorizers, snapshots"]
-    Executable["Executable<br/>(execution window, entitled actors)"]
+    Timelock["Timelock<br/>(execution window, entitled actors)"]
   end
 
   Targets["Targets<br/>any contract the action names"]
@@ -181,8 +181,8 @@ flowchart LR
   VoteRecord -- "① action_readStateImpl<br/>snapshotStates / snapshotCids" --> Action
   Action -. "reads state" .-> Targets
   Resolver -- "② Action_Execute<br/>outcome + snapshots" --> Action
-  Action -- "mergeSnapshots, creates" --> Executable
-  Executable -- "③ Executable_Execute<br/>fetchTargetMatchingSnapshot + DriftPolicy" --> Targets
+  Action -- "mergeSnapshots, creates" --> Timelock
+  Timelock -- "③ Timelock_Execute<br/>fetchTargetMatchingSnapshot + DriftPolicy" --> Targets
 ```
 
 1. When a vote record is cast or at resolution, the governance app reads the
@@ -190,8 +190,8 @@ flowchart LR
    `snapshotCids`. The result is a `Snapshot` per target.
 2. The resolver's choice that runs the mechanism exercises `Action_Execute` with the
    `outcome` (vote aggregation) and the snapshots. The action merges them into its own targets
-   using `mergeSnapshots` and creates an `Executable`.
-3. An entitled actor exercises `Executable_Execute` and presents the target
+   using `mergeSnapshots` and creates a `Timelock`.
+3. An entitled actor exercises `Timelock_Execute` and presents the target
    contracts (`targetCids`). `fetchTargetMatchingSnapshot` compares each target's live state with its snapshot using
    the action's `DriftPolicy`, and the action then changes the targets.
 
@@ -234,7 +234,7 @@ what they share:
     mechanism decides before it
     ([0014](../decisions/governance.md#0014-when-an-accepted-action-takes-effect)).
 - `timing` is the `ExecutionTiming`: in the closing transaction, or through
-  `Executable` contracts under the terms the record stores.
+  `Timelock` contracts under the terms the record stores.
 - `votes` holds one `CastVote` per identity that voted: the vote, the acting
   party that cast it, its reason and its time.
 - `targets` holds the snapshots of the contracts the actions change.

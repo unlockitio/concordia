@@ -4,11 +4,12 @@
 -- DecOperatorRules and Voting, and requests decisions. The decentralized
 -- party signs it, so its choices run with that party's authority. The
 -- request and the cast check that the actor acts for an Active member. Any
--- party closes a decision (decision 0011).
+-- party closes a decision.
 module Cap.Examples.NameRegistry.Rules where
 
 import DA.Map (Map)
 import qualified DA.Map as Map
+import DA.Optional (whenSome)
 import DA.Time (addRelTime)
 
 import Splice.Api.Token.MetadataV1 (Metadata, emptyMetadata)
@@ -17,6 +18,7 @@ import Cap.Core.AuthenticIdV1 (AuthenticId (..))
 import Cap.Core.Checks (requireMet)
 import Cap.Core.Fetch (HasCheckedFetch (..))
 import Cap.Core.Identity (Identity)
+import Cap.Core.Time (Window (..), requireOpen)
 import Cap.Governance.Mechanisms.Splice (spliceMechanism, spliceMechanismName)
 import Cap.Governance.Utils
   ( consumeVoteRecords
@@ -62,7 +64,7 @@ template NamingRules
 
     -- | An Active member requests a decision on one action. The record is
     -- named by its first contract id: the choice creates it, archives it,
-    -- and creates it again with trackingCid set (decision 0021).
+    -- and creates it again with trackingCid set.
     nonconsuming choice NamingRules_RequestDecision : ContractId NamingVoteRecord
       with
         actor : Party
@@ -141,12 +143,6 @@ withRulesView view rules = rules with
   meta = view.meta
 
 
-
-------------------  CAST  ------------------
-
--- | Stores the vote of an Active member in the record of the decision. A
--- member votes at most once per castCooldown on one record, and only before
--- the record's voteBefore. Absent withdraws the member's vote.
 castVote : NamingRules -> Voting_CastVote -> Update Voting_CastVoteResult
 castVote rules arg = do
   now <- getTime
@@ -156,11 +152,11 @@ castVote rules arg = do
   requireMet
     (validateIsPartyOfActiveMember rulesView arg.identity arg.actor
       <> validCast (spliceMechanism rules.config.thresholds.vote) arg.vote
-      <> optional [] (validateReasonWithinLength rules.config.maxTextLength) arg.reason
-      <> [ show arg.identity <> " voted at " <> show previous.castAt <> ", within the cast cooldown"
-         | Some previous <- [Map.lookup arg.identity record.votes]
-         , now < addRelTime previous.castAt rules.config.voting.castCooldown
-         ])
+      <> optional [] (validateReasonWithinLength rules.config.maxTextLength) arg.reason)
+  whenSome (Map.lookup arg.identity record.votes) \previous ->
+    requireOpen ("the next cast of " <> show arg.identity) Window with
+      opensAt = Some (addRelTime previous.castAt rules.config.voting.castCooldown)
+      closesAt = None
   let votes = case arg.vote of
         Absent -> Map.delete arg.identity record.votes
         vote -> Map.insert arg.identity
@@ -173,14 +169,6 @@ castVote rules arg = do
     meta = emptyMetadata
 
 
-------------------  CLOSE  ------------------
-
--- | Closes a decision. Any party that can see this contract closes it. The
--- mechanism evaluates the votes of the Active members of this rules
--- contract, each with weight 1, against its vote threshold. The close fails
--- while the decision is pending. It archives the record and, when the
--- decision accepts the action, executes it in the same transaction. A
--- GA_DecOperator action re-creates this rules contract.
 closeDecision : NamingRules -> ContractId Voting -> Voting_Close -> Update Voting_CloseResult
 closeDecision rules self arg = do
   now <- getTime
