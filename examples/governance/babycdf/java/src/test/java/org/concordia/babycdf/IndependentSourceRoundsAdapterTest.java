@@ -40,7 +40,7 @@ rows.put("RegisteredVotingRight",PrimaryRightsFixtures.rights("opener","test-cdf
    else if(path.contains("commits"))body="{\"sha\":\""+head+"\",\"commit\":{\"committer\":{\"date\":\"2026-11-21T00:00:00Z\"}}}";
    else if(path.endsWith("files"))body="[{\"filename\":\"proposals/concordia-new.md\",\"status\":\"added\",\"sha\":\""+blob+"\"}]";
    else if(path.contains("trees"))body="{\"truncated\":false,\"tree\":[{\"path\":\"proposals/concordia-new.md\",\"type\":\"blob\",\"sha\":\""+blob+"\"}]}";
-   else body="{\"body\":\"body\",\"updated_at\":\"2026-11-21T00:00:00Z\",\"created_at\":\"2026-01-01T00:00:00Z\",\"head\":{\"sha\":\""+head+"\"}}";
+   else body="{\"body\":\"body\",\"updated_at\":\"2026-11-21T00:00:00Z\",\"created_at\":\"2026-01-01T00:00:00Z\",\"assignees\":[{\"login\":\"champion\"}],\"head\":{\"sha\":\""+head+"\"}}";
    return new SourceEvidenceFetch.Response(200,body.getBytes(),"","",Map.of());
   },Clock.fixed(now,ZoneOffset.UTC)));
   var rpc=new SourceOpenerLedger.Rpc(){

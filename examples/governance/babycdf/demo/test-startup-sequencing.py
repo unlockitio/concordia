@@ -211,8 +211,6 @@ wait_for_approved_parent() { return "$APPROVAL"; }
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / 'ledger.sh').write_text(
-                '#!/bin/sh\nprintf \'%s\\n\' "$VOTES_OUTPUT"\nexit %s\n' % votes_status
-                if False else
                 '#!/bin/sh\nprintf \'%%s\\n\' "$VOTES_OUTPUT"\nexit %s\n' % votes_status)
             script = '''set -eu
 HERE=''' + str(root) + '''
@@ -279,15 +277,14 @@ wait_for_approved_parent() { return ''' + str(code) + ''' ; }
                 self.assertEqual(0, result.returncode, result.stderr)
                 self.assertEqual(['PAIR proposals'], order.read_text().split('\n')[:-1])
                 self.assertIn(expected, result.stderr)
-        if True:
-            # And code 3 must not claim that no approval exists.
-            script = '''set -eu
+        # And code 3 must not claim that no approval exists.
+        script = '''set -eu
 start_batch_pair() { :; }
 wait_for_approved_parent() { return 3; }
 ''' + self.function('start_batches') + '\nstart_batches\n'
-            result = subprocess.run(['sh', '-c', script], text=True, capture_output=True)
-            self.assertIn('UNKNOWN', result.stderr)
-            self.assertIn('not evidence that no approval exists', result.stderr)
+        result = subprocess.run(['sh', '-c', script], text=True, capture_output=True)
+        self.assertIn('UNKNOWN', result.stderr)
+        self.assertIn('not evidence that no approval exists', result.stderr)
 
     def run_pair_with_log(self, log_text, code=0, count_ok=True):
         """T7: start_batch_pair against a real log file written by a stub run_batch."""
@@ -470,7 +467,10 @@ printf 'COUNT=%s\\n' "$(batch_count_from_log "$BATCH_LAST_LOG")"
         without a container.
         """
         source = (HERE / 'run-demo.sh').read_text()
-        marker = '    # A RUNNING batch is live work'
+        # Anchored at the leftover cleanup, which is where the tail now begins: the running-batch
+        # refusal moved ahead of the writer stop, so it is no longer part of the tail and is
+        # covered by run_down_from_start instead.
+        marker = '    # Exited leftovers from an interrupted'
         tail = marker + source.split(marker, 1)[1]
         tail = tail.split('    rm -f -- "$HERE/compose/state/readback"', 1)[0]
         script = '''set -eu
@@ -562,15 +562,96 @@ docker() {
         self.assertIn('No batch journal volumes to remove', result.stdout)
 
     def test_down_refuses_while_a_batch_container_is_running(self):
-        """C2: live work is never killed, and it is named."""
-        result, acts = self.run_down_tail(self.ALL_VOLUMES,
-                                          running='abc123 babycdf-live-intake-batch-run-1')
+        """C2: live work is never killed, and it is named.
+
+        Driven from the start of `down`, because the refusal now runs before the writer stop.
+        """
+        result, acts = self.run_down_from_start(
+            running='abc123 babycdf-live-intake-batch-run-1', volumes=self.ALL_VOLUMES)
         self.assertNotEqual(0, result.returncode)
         self.assertIn('still running', result.stderr)
         self.assertIn('babycdf-live-intake-batch-run-1', result.stderr)
         self.assertNotIn('CONTAINER_RM', acts)
         self.assertEqual(set(), self.removed_volumes(acts))
         self.assertNotIn('COMPOSE down --volumes', acts)
+
+    def run_down_from_start(self, running='', volumes=()):
+        """The real down body from its FIRST statement, so ordering is actually exercised.
+
+        run_down_tail starts at the running-batch marker and therefore cannot see whether the
+        writer stop happens before or after the refusal. This runs the whole down body with
+        `compose` and `docker` stubbed, which is the only way to prove nothing was stopped.
+        """
+        source = (HERE / 'run-demo.sh').read_text()
+        body = source.split('  down)', 1)[1].split('    rm -f -- "$HERE/compose/state/readback"', 1)[0]
+        script = '''set -eu
+HERE=''' + str(HERE) + '''
+compose() {
+  printf 'COMPOSE %s\\n' "$*" >> "$ACT"
+  case "$1" in
+    ps) printf '[{"State":"exited"}]\\n' ;;
+    images) printf 'abc123\\n' ;;
+  esac
+}
+docker() {
+  case "$1 $2" in
+    "ps -a") printf '%s\\n' "$LEFTOVERS"; printf 'PS_ALL %s\\n' "$*" >> "$ACT" ;;
+    "ps --filter") printf '%s\\n' "$RUNNING"; printf 'PS_RUNNING %s\\n' "$*" >> "$ACT" ;;
+    "volume ls") printf '%s\\n' "$VOLS" ;;
+    "volume rm") printf 'VOLUME_RM %s\\n' "$3" >> "$ACT" ;;
+    "volume inspect") printf 'VOLUME_INSPECT %s\\n' "$3" >> "$ACT" ;;
+    "rm "*|"rm") printf 'CONTAINER_RM %s\\n' "$2" >> "$ACT" ;;
+    "compose -p") printf 'GATE %s\\n' "${BABYCDF_JOURNAL_VOLUME:-}" >> "$ACT" ;;
+  esac
+  return 0
+}
+set -- ''' + '\n' + body
+        with tempfile.TemporaryDirectory() as directory:
+            act = Path(directory) / 'acts'
+            act.touch()
+            result = subprocess.run(['sh', '-c', script], text=True, capture_output=True,
+                                    env=dict(os.environ, ACT=str(act), VOLS='\n'.join(volumes),
+                                             LEFTOVERS='', RUNNING=running,
+                                             BABYCDF_JOURNAL_VOLUME=''))
+            return result, act.read_text()
+
+    def test_a_refused_down_stops_nothing_and_leaves_the_agents_running(self):
+        """C2: refusing must be non-destructive, so the refusal precedes the writer stop."""
+        result, acts = self.run_down_from_start(
+            running='abc123 babycdf-live-intake-batch-run-1', volumes=self.ALL_VOLUMES)
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn('still running', result.stderr)
+        self.assertIn('Nothing was stopped', result.stderr)
+        # The whole point: no writer was stopped, so the agents are still up.
+        self.assertNotIn('COMPOSE stop', acts)
+        self.assertNotIn('stop intake-full intake resolver executor', acts)
+        # And nothing else was torn down either.
+        self.assertNotIn('COMPOSE down --volumes', acts)
+        self.assertEqual(set(), self.removed_volumes(acts))
+        self.assertNotIn('CONTAINER_RM', acts)
+        self.assertNotIn('GATE ', acts)
+
+    def test_the_running_batch_refusal_precedes_the_writer_stop_in_source(self):
+        """The ordering is structural, not incidental."""
+        down = (HERE / 'run-demo.sh').read_text().split('  down)', 1)[1].split('\n  step)', 1)[0]
+        refusal = down.index('# A RUNNING batch is live work')
+        stop = down.index('compose stop intake-full intake resolver executor')
+        self.assertLess(refusal, stop,
+                        'the refusal must run before any writer is stopped')
+        # Exactly one refusal block, so the old later copy is gone.
+        self.assertEqual(1, down.count('batch_running=$('))
+
+    def test_an_unrefused_down_still_stops_the_writers_first(self):
+        """The reorder must not skip the stop when no batch is running."""
+        result, acts = self.run_down_from_start(running='', volumes=self.ALL_VOLUMES)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn('COMPOSE stop intake-full intake resolver executor', acts)
+        # The batch check happened, and the writers were still stopped before any journal gate.
+        self.assertIn('PS_RUNNING', acts)
+        self.assertLess(acts.index('PS_RUNNING'),
+                        acts.index('COMPOSE stop intake-full intake resolver executor'))
+        self.assertLess(acts.index('COMPOSE stop intake-full intake resolver executor'),
+                        acts.index('GATE '))
 
     def test_down_removes_only_exited_leftover_batch_containers(self):
         """C2: exited leftovers go, with rm and never rm -f."""

@@ -67,7 +67,7 @@ class BatchSchedulerTest extends AllEligibleSourceRoundsTest {
             else if (p.endsWith("/files"))
                 body = "[{\"filename\":\"" + path(number) + "\",\"status\":\"added\",\"sha\":\"" + blob(number) + "\"}]";
             else body = "{\"body\":\"body\",\"updated_at\":\"2026-11-21T00:00:00Z\",\"created_at\":\"2026-01-01T00:00:00Z\""
-                    + ",\"state\":\"open\",\"head\":{\"sha\":\"" + head(number) + "\"}}";
+                    + ",\"state\":\"open\",\"assignees\":[{\"login\":\"champion\"}],\"head\":{\"sha\":\"" + head(number) + "\"}}";
             return new SourceEvidenceFetch.Response(200, body.getBytes(java.nio.charset.StandardCharsets.UTF_8), "", "", Map.of());
         }, java.time.Clock.fixed(NOW, java.time.ZoneOffset.UTC)));
     }

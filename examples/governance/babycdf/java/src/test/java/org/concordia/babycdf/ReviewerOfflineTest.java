@@ -41,7 +41,7 @@ class ReviewerOfflineTest {
                 if (path.startsWith("search/issues?"))
                     return Advisory.JSON.readTree(path.contains("is%3Apr") ? "{\"items\":[{\"number\":184}]}" : "{\"items\":[]}");
                 if (path.endsWith("/pulls/184"))
-                    return Advisory.JSON.readTree("{\"number\":184,\"head\":{\"sha\":\"" + "c".repeat(40) + "\"},\"html_url\":\"https://github.com/canton-foundation/canton-dev-fund/pull/184\"}");
+                    return Advisory.JSON.readTree("{\"number\":184,\"assignees\":[{\"login\":\"champion\"}],\"head\":{\"sha\":\"" + "c".repeat(40) + "\"},\"html_url\":\"https://github.com/canton-foundation/canton-dev-fund/pull/184\"}");
                 if (path.contains("/pulls/184/files?"))
                     return Advisory.JSON.readTree("[{\"filename\":\"proposals/concordia.md\",\"sha\":\"" + sha + "\"}]");
                 if (path.endsWith("/git/blobs/" + sha))

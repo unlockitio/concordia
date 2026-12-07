@@ -102,9 +102,10 @@ class IntakeBatchOutcomeTest {
             + " parent_pending=0 parent_rejected=0 parent_absent=0 skipped=1"
             + " skipped_no_complete_ready_pin=0 skipped_invalid_pin_schema=1 skipped_unsafe_pin_path=0 skipped_pin_too_large=0"
             + " skipped_no_recognized_milestone_vote_comment=0 skipped_round_evidence_conflict=0"
-            + " skipped_amendment_outside_chunk=0"
+            + " skipped_amendment_outside_chunk=0 skipped_amendment_side_not_ready=0"
             + " skipped_outside_curated_demo_scope=0 skipped_unreadable_pin=0"
             + " skipped_incremental_admit_disabled=0"
+            + " skipped_no_champion=0"
             + " skipped_parent_pending=0 skipped_parent_absent=0 skipped_parent_rejected=0"
             + " votes_found_on_github=5 votes_registered_now=2 votes_already_recorded=1"
             + " votes_skipped_unmapped=2 votes_skipped_no_evidence=0 votes_skipped_already_voted=0 votes_skipped_blocked=0 votes_skipped_uncertain=0";

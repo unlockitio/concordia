@@ -110,7 +110,7 @@ final class SourceOpenerRealProofFixture {
                     ? "[{\"filename\":\"proposals/p\",\"status\":\"added\",\"sha\":\""+blob+"\"}]"
                     : uri.getPath().contains("trees")
                     ? "{\"truncated\":false,\"tree\":[{\"type\":\"blob\",\"path\":\"proposals/p\",\"sha\":\""+blob+"\"}]}"
-                    : "{\"created_at\":\"2026-01-01T00:00:00Z\",\"head\":{\"sha\":\""+sha+"\"}}";
+                    : "{\"created_at\":\"2026-01-01T00:00:00Z\",\"assignees\":[{\"login\":\"champion\"}],\"head\":{\"sha\":\""+sha+"\"}}";
             return new SourceEvidenceFetch.Response(200,body.getBytes(java.nio.charset.StandardCharsets.UTF_8),"","",Map.of());
         },Clock.fixed(NOW,ZoneOffset.UTC));
         collector=new SourceEvidenceCollector(fetch);
@@ -196,7 +196,7 @@ final class SourceOpenerRealProofFixture {
                     ? "[{\"filename\":\"proposals/p\",\"status\":\"added\",\"sha\":\""+blob+"\"}]"
                     : uri.getPath().contains("trees")
                     ? "{\"truncated\":false,\"tree\":[{\"type\":\"blob\",\"path\":\"proposals/p\",\"sha\":\""+blob+"\"}]}"
-                    : "{\"created_at\":\"2026-01-01T00:00:00Z\",\"head\":{\"sha\":\""+head+"\"}}";
+                    : "{\"created_at\":\"2026-01-01T00:00:00Z\",\"assignees\":[{\"login\":\"champion\"}],\"head\":{\"sha\":\""+head+"\"}}";
             return new SourceEvidenceFetch.Response(200,body.getBytes(java.nio.charset.StandardCharsets.UTF_8),"","",Map.of());
         },Clock.fixed(NOW,ZoneOffset.UTC));
         var evidence=new SourceEvidenceCollector(fetch).readyAmendment(verified,NOW).orElseThrow();

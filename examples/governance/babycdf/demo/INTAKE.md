@@ -550,9 +550,17 @@ Only after the gate passes for every batch journal is anything removed, and the 
 exactly those volumes: the INCREMENTAL, Resolver and Executor journals are excluded by exact name as
 well as by the pattern, and `down --volumes` already owns those three.
 
+**The gate checks vote, resolve and execute intents only.** Opener queue rows are deliberately not
+gated, because the ledger is destroyed together with the journal: a row describes an opening
+against a ledger that will no longer exist, so retaining it could not help anyone, while an
+unresolved vote, resolve or execute intent may still correspond to a real submission that needs
+reconciliation.
+
 **A running batch refuses `down`.** A batch holds its journal's exclusive opener lock and may have a
 submission in flight, so a running `intake-batch` container is never terminated: `down` refuses and
-names it. Only containers that have already exited are removed, with `docker rm` and never
+names it. That refusal is checked **before any writer is stopped**, so a refused `down` changes
+nothing and the agents keep running; reading `docker ps` needs nothing stopped, so checking first
+costs nothing. Only containers that have already exited are removed, with `docker rm` and never
 `docker rm -f`, which covers a `run --rm` that was interrupted before Compose could clean up.
 
 **`up` refuses a stale batch journal.** As defence in depth, `up` also refuses to start a fresh
@@ -560,6 +568,76 @@ network while any `babycdf-live_intake-batch-*-journal` still exists, for exampl
 `docker compose down` run by hand, which does not load the batch overlay and so does not remove
 these volumes. The refusal names the volumes and the reason, in the same shape as the existing
 writer-journal refusal.
+
+## Champion rule: a proposal opens only if someone owns it
+
+A proposal round opens only if the proposal has a **champion**. The champion is the pull request's
+GitHub **assignee**. With no assignee there is no champion, and no round opens.
+
+- **One or more assignees counts as having a champion.** The rule asks whether anyone owns the
+  proposal, not how many do, so two or seven assignees are the same as one.
+- **It applies to proposal PRs, including amending PRs**, each gated on its own assignees. It does
+  **not** apply to milestones, which are already gated by an APPROVED parent
+  ([below](#milestones-open-only-after-their-parent-proposal-is-approved)). A milestone with no
+  assignee still opens once its parent is approved.
+- **It gates OPENING only.** It is evaluated where a round would be opened. A round that is
+  already open is untouched, and a proposal losing its champion afterwards is an out-of-scope edge
+  case, as it is for a parent that loses its champion after approval.
+
+Unchampioned proposals are skipped and counted as `no_champion`, per source and in the catalogue
+summary. A batch reports them as `SKIPPED(no_champion)` and still **exits 0**: a proposal nobody
+has picked up is not a failure.
+
+**Cost: one request per unchampioned proposal per cycle.** The assignees are read from the **first**
+`/pulls/<n>` response and the collection **stops there**, before `/pulls/<n>/files`, the head tree
+and the uncached re-read. So an unchampioned proposal costs exactly **1 GitHub request per cycle**
+under `admit=all`, instead of the 4 a full collection makes, and **0** under `admit=none`, where a
+source with no journal row is not collected at all. A championed proposal pays nothing extra: the
+first response is handed on to the full collection rather than fetched again. Only the assignee
+COUNT is retained; a login is personal data and never reaches the durable evidence manifest.
+
+**Nothing is retained for an unchampioned proposal.** This is what makes the repeated re-read safe.
+The evidence manifest hashes the collection timestamps, so retaining a batch on every cycle would
+write a new `evidence-<hash>.json` each time, nothing prunes them, and `retainEvidence` refuses at
+1000 files. That would eventually fail **every** cycle, championed proposals included, with no
+recovery. Since no round follows from an unchampioned proposal, no evidence is kept for it.
+
+**The trade-off, stated plainly.** Because the gate now runs before the files are fetched, the more
+specific reason no longer wins for an unchampioned proposal: a PR that is both unchampioned and has
+an unsafe pin path is reported as `no_champion`, not `unsafe_pin_path`. That is deliberate. Nobody
+has picked the proposal up, so the pin problem is not yet actionable, and it is reported as soon as
+the PR gains a champion.
+
+**Retryable, and the watermark stays put.** A no-champion skip must never make the source
+invisible, so its collection watermark is **not** advanced, exactly as for `parent_pending` and
+`parent_absent`. Assignment happens on GitHub, and nothing in this repository establishes that
+GitHub bumps a pull request's `updated_at` when an assignee is added: this repository documents
+only that a new comment does change it, and that ledger approval does not. Rather than rely on an
+unverified assumption, the conservative choice is taken, so when an assignee is added the next
+eligible cycle re-evaluates the proposal and opens the round.
+
+**The champion is judged on the snapshot the round would bind.** The short-circuit reads the first
+response, while the pin is built from the uncached re-read. If the assignee is removed in between,
+the round does **not** open: a proposal unchampioned at the moment its evidence was pinned is never
+opened. The opposite race is harmless, because a proposal that gains an assignee simply opens on a
+later cycle.
+
+**Amendments.** An amending PR without a champion opens nothing, and in particular never opens as
+a plain proposal: a plain binding carries an empty `amendmentOriginal`, so a later cycle binding
+the same `roundId` with the amendment lineage would collide on `RoundEvidenceConflict` and leave
+the amendment round blocked for good. An unchampioned side also has no ready pin, which
+`VerifiedAmendment.parse` requires for both sides of every entry, so such a manifest is dropped
+before parsing instead of aborting the cycle, and its amending sides stay reserved. The manifest
+bytes are never rewritten, for the digest reason given in the batch section.
+
+**Lifecycles.** FULL stays catalogue-only. The rule applies wherever rounds open: BATCH, and
+INCREMENTAL with `admit=all`. Under `admit=none` nothing new opens anyway. Delegated votes are
+unaffected, because votes are only registered on rounds that already exist.
+
+**Demo impact, stated plainly.** Few `canton-foundation/canton-dev-fund` proposal PRs carry an
+assignee, so on the real repository **few proposal rounds will open** and most proposals will be
+reported as `no_champion`. That is the rule working, not a fault. A demo that needs proposal rounds
+must assign the PRs it intends to open, or use the synthetic fixtures.
 
 ## Milestones open only after their parent proposal is approved
 

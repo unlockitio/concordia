@@ -15,7 +15,7 @@ class RequestBudgetManifestTest extends AllEligibleSourceRoundsTest {
    if(p.contains("/trees/")){long owner=Long.parseLong(p.substring(p.lastIndexOf('/')+1),16)-0x7EAD0000L;body="{\"truncated\":false,\"tree\":[{\"path\":\""+path(owner)+"\",\"type\":\"blob\",\"sha\":\""+blob(owner)+"\"}]}";}
    else if(p.endsWith("/comments"))body="[{\"id\":123,\"body\":\"amends:2000\",\"created_at\":\"2026-01-01T00:00:00Z\",\"updated_at\":\"2026-01-01T00:00:00Z\",\"issue_url\":\"https://api.github.com/repos/"+SourceEvidenceCollector.REPO+"/issues/"+n+"\",\"html_url\":\"https://github.com/"+SourceEvidenceCollector.REPO+"/issues/"+n+"#issuecomment-123\"}]";
    else if(p.endsWith("/files"))body="[{\"filename\":\""+path(n)+"\",\"status\":\"added\",\"sha\":\""+blob(n)+"\"}]";
-   else body="{\"body\":\"body\",\"created_at\":\"2026-01-01T00:00:00Z\",\"head\":{\"sha\":\""+head(n)+"\"}}";
+   else body="{\"body\":\"body\",\"created_at\":\"2026-01-01T00:00:00Z\",\"assignees\":[{\"login\":\"champion\"}],\"head\":{\"sha\":\""+head(n)+"\"}}";
    return new SourceEvidenceFetch.Response(200,body.getBytes(java.nio.charset.StandardCharsets.UTF_8),"","",Map.of());
   },Clock.fixed(NOW,ZoneOffset.UTC)));
   var originalReady=collector.readyProposal(2000,NOW).orElseThrow();

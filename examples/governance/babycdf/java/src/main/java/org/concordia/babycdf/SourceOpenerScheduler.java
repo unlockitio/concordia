@@ -178,7 +178,10 @@ public final class SourceOpenerScheduler {
   }
   // When no manifest is parsed, no amending side may open at all. When one IS parsed, the parsed
   // amended set already covers its entries and this reservation is redundant but harmless.
-  var reservedAmending=manifestBytes==null?Set.copyOf(manifestAmendingSides):Set.<Long>of();
+  // Mutable, because a manifest may ALSO be dropped later, after collection, when a side turns out
+  // to have no ready pin (an unchampioned proposal). The reservation must cover that case too, or
+  // the amending side would fall through and open as a plain proposal.
+  var reservedAmending=new HashSet<Long>(manifestBytes==null?manifestAmendingSides:Set.<Long>of());
   // The dropped entries are always reported, even when none of their amending sides is ready
   // enough to reach the enqueue loop below.
   //
@@ -215,6 +218,29 @@ public final class SourceOpenerScheduler {
    else {String reason=collector.proposalRejection(number);skipped(proposalSkips,reason);if(perSource!=null)perSource.put(number,skipReason(reason));if(reason.equals("pin_too_large")||reason.equals("unsafe_pin_path"))log.accept("[Intake] skipped round="+SourceEvidenceCollector.REPO+"/pull/"+number+" subject="+number+" reason="+reason+" rule="+(reason.equals("pin_too_large")?"pin.max_length_131072":"proposal.file_path"));}
    if(++seenProposals%INVENTORY_CHUNK==0||seenProposals==proposals.size())log.accept("[Intake] catalogue "+seenProposals+"/"+proposals.size()+" proposals");}
   List<VerifiedAmendment> amendments=List.of();
+  // CHAMPION + AMENDMENTS: VerifiedAmendment.parse requires a ready pin for BOTH sides of every
+  // entry it sees, and an unchampioned proposal has no ready pin. Parsing such a manifest would
+  // throw "invalid checked amendment manifest" and abort the WHOLE cycle, exactly as the F1 bug
+  // did for a withheld cycle. So a manifest naming a side this cycle holds no ready pin for is
+  // DROPPED here, before parse, and its amending sides stay reserved by the block below: they are
+  // skipped rather than opened as plain proposals, so the amendment round remains openable once a
+  // champion exists. The manifest bytes are never rewritten, for the digest reason stated above.
+  if(manifestBytes!=null&&!manifestSources.isEmpty()&&!manifestSources.stream().allMatch(pins::containsKey)){
+   // Name the sides, so the drop is not silent. Without this the operator sees an amendment that
+   // never opens and no statement of which side was not ready, or why.
+   var notReady=manifestSources.stream().filter(number->!pins.containsKey(number)).sorted().toList();
+   var reasons=new ArrayList<String>();
+   for(long number:notReady)reasons.add(number+"="+collector.proposalRejection(number));
+   log.accept("[Intake] amendment manifest dropped; no ready pin for "+String.join(",",reasons)
+     +"; no amendment round opens this cycle and the amending sides are not opened as plain proposals");
+   manifestSources.clear();
+   manifestBytes=null;
+   // The amending sides stay reserved, so none of them opens as a plain proposal below. The
+   // per-source REASON is not set here: a side with no ready pin was already counted in the
+   // collection loop with its own specific reason (no_champion for an unchampioned proposal), and
+   // overwriting it would hide why the amendment could not be processed.
+   reservedAmending.addAll(manifestAmendingSides);
+  }
   if(manifestBytes!=null&&(!ready.isEmpty()||manifestChanged)){byte[] bytes=manifestBytes;
    // Source IDs must be collector-observed comment IDs; arbitrary manifest IDs cannot self-authorize.
    var sourceIds=new HashSet<Long>();for(long number:manifestSources)sourceIds.addAll(collector.observedSourceIds(number));amendments=VerifiedAmendment.parse(bytes,pins,sourceIds);}
@@ -241,8 +267,16 @@ public final class SourceOpenerScheduler {
    // A reserved amending side is skipped rather than opened as a plain proposal, so the amendment
    // round stays openable later instead of being permanently blocked by an evidence conflict.
    if(reservedAmending.contains(r.number())){
-    skipped(proposalSkips,"amendment_outside_chunk");
-    if(perSource!=null)perSource.put(r.number(),IntakeBatchOutcome.SkipReason.AMENDMENT_OUTSIDE_CHUNK);
+    // The label must name the REAL cause. "amendment_outside_chunk" is only true when a chunk
+    // exists, which is BATCH; in FULL and INCREMENTAL there is no chunk, and the manifest was
+    // dropped because some side had no ready pin. Those are different facts and get different
+    // reasons, so a reader is not told about a chunk that does not exist.
+    // The literal keys are spelled out so the emitter audit in IntakeBatchOutcomeTest can find
+    // them in this source, as it does for every other reason.
+    skipped(proposalSkips,restriction!=null?"amendment_outside_chunk":"amendment_side_not_ready");
+    var reason=restriction!=null?IntakeBatchOutcome.SkipReason.AMENDMENT_OUTSIDE_CHUNK
+      :IntakeBatchOutcome.SkipReason.AMENDMENT_SIDE_NOT_READY;
+    if(perSource!=null)perSource.put(r.number(),reason);
     continue;
    }
    var proposalBinding=ledger.bind(r);
@@ -297,18 +331,48 @@ public final class SourceOpenerScheduler {
     if(scope==Scope.GENERIC||ConcordiaDemoScope.milestone(binding.repo(),Long.parseLong(binding.amendmentOriginal()))){eligibleMilestones++;var admission=enqueueObserved(capability,binding);if(admission==Admission.accepted)acceptedForOpening++;else if(admission==Admission.already_known)alreadyKnown++;else if(admission==Admission.invalid_pin_schema){skipped(milestoneSkips,"invalid_pin_schema");if(perSource!=null)perSource.put(number,IntakeBatchOutcome.SkipReason.INVALID_PIN_SCHEMA);}else if(admission==Admission.conflict){skipped(milestoneSkips,"round_evidence_conflict");if(perSource!=null)perSource.put(number,IntakeBatchOutcome.SkipReason.ROUND_EVIDENCE_CONFLICT);}}
     else skipped(milestoneSkips,"outside_curated_demo_scope");}
    if(++seenMilestones%INVENTORY_CHUNK==0||seenMilestones==milestones.size())log.accept("[Intake] catalogue "+seenMilestones+"/"+milestones.size()+" milestones");}
+  // "Complete" here means ONLY "this cycle finished deciding about every proposal", which is what
+  // the SHARED manifest watermark records. It is not a claim that every proposal produced evidence.
+  //
+  // A no_champion source deliberately produces NO batch, so a null batch alone cannot mean
+  // incomplete: otherwise ONE unchampioned PR in the inventory would hold the manifest watermark
+  // back for good. On a fresh journal the stored manifest is "unknown"
+  // (SourceCollectionJournal.java:56), so manifestChanged would stay true every cycle, and the
+  // `if(manifestChanged)unchanged.removeAll(proposals)` above would then void EVERY per-source
+  // watermark on every cycle. Every championed PR would be recollected (4 requests) and retained
+  // again, which is exactly the unbounded growth this task set out to remove, reached by a longer
+  // route. A mixed inventory is the normal demo state, so this is the common case, not a corner.
+  //
+  // A no_champion decision is final for this cycle and costs one request, so it is COMPLETE for
+  // the shared signal. It still gets no PER-SOURCE watermark; that is the loop further down, which
+  // keeps the source visible so it opens as soon as it gains a champion.
   boolean completeProposals=true;
   for(long number:proposals)if(!unchanged.contains(number)){
-   var batch=collector.lastProposalBatch(number);if(batch==null||!batch.gaps().isEmpty())completeProposals=false;
+   var batch=collector.lastProposalBatch(number);
+   if(batch==null&&collector.proposalRejection(number).equals("no_champion"))continue;
+   if(batch==null||!batch.gaps().isEmpty())completeProposals=false;
   }
   // C4: the manifest watermark is a SHARED signal meaning "manifest changed, recollect every
   // proposal". A batch only ever sees its own chunk, so recording it here would consume that
   // signal on INCREMENTAL's behalf and the proposals outside this chunk would never be
   // recollected. Only an unrestricted cycle may advance it.
   if(completeProposals&&restriction==null)watermarks.manifest(manifestDigest);
+  // A proposal skipped for no_champion must stay VISIBLE. Assignment happens on GitHub and nothing
+  // here establishes that it moves the PR's updated_at, so advancing this watermark could mark the
+  // source unchanged and the round would never open once a champion appeared. The skip is treated
+  // exactly like a retryable parent gate.
+  //
+  // COST of that retry: readyProposal reads the assignees from the FIRST /pulls/<n> response and
+  // stops there, so an unchampioned proposal costs ONE request per cycle under admit=all, not the
+  // four a full collection makes. Under admit=none it costs ZERO, because a source with no journal
+  // row is never collected. Nothing is retained for it either, which is what keeps the repeated
+  // re-read safe: the evidence manifest hashes the collection timestamps, so retaining a batch on
+  // every cycle would grow the journal until retainEvidence refused at 1000 files and then EVERY
+  // cycle would fail, championed sources included.
   for(long number:proposals)if(!unchanged.contains(number)&&updates.containsKey(number)){
    var batch=collector.lastProposalBatch(number);
-   if(batch!=null&&batch.gaps().isEmpty())watermarks.collected(number,updates.get(number));
+   if(batch!=null&&batch.gaps().isEmpty()&&!collector.proposalRejection(number).equals("no_champion"))
+    watermarks.collected(number,updates.get(number));
   }
   for(long number:completeMilestones)if(updates.containsKey(number))watermarks.collected(number,updates.get(number));
   // Approval happens on the ledger, so a gated milestone's GitHub updated_at never changes when its
@@ -341,6 +405,7 @@ public final class SourceOpenerScheduler {
     +" collected="+collected+" unchanged_skipped="+unchanged.size()
     +" opened="+provenOpen
     +(withheld?" admit=none":"")
+    +" no_champion="+proposalSkips.getOrDefault("no_champion",0)
     +" parent_pending="+gated.values().stream().filter(s->s==SourceOpenerLedger.ParentState.PENDING).count()
     +" parent_absent="+gated.values().stream().filter(s->s==SourceOpenerLedger.ParentState.ABSENT).count()
     +" parent_rejected="+gated.values().stream().filter(s->s==SourceOpenerLedger.ParentState.REJECTED).count()

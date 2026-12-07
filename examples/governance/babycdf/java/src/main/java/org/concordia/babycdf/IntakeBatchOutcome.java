@@ -63,6 +63,18 @@ public enum IntakeBatchOutcome {
          * the whole entry, or by FULL.
          */
         AMENDMENT_OUTSIDE_CHUNK,
+        /**
+         * An amending side that could not be processed because some side of its manifest entry had
+         * no ready pin, in a cycle that has NO CHUNK (FULL or INCREMENTAL). It is the chunkless
+         * counterpart of {@link #AMENDMENT_OUTSIDE_CHUNK}: the manifest was dropped before parsing,
+         * because {@code VerifiedAmendment.parse} requires a ready pin for both sides and would
+         * otherwise abort the cycle. The amending side is skipped rather than opened as a plain
+         * proposal, for the same lineage reason, and the cycle log names the unready sides and why.
+         *
+         * <p>Reporting this as {@code amendment_outside_chunk} would claim a chunk boundary that
+         * does not exist in those lifecycles.
+         */
+        AMENDMENT_SIDE_NOT_READY,
         OUTSIDE_CURATED_DEMO_SCOPE,
         UNREADABLE_PIN,
         /**
@@ -71,6 +83,30 @@ public enum IntakeBatchOutcome {
          * Opening it is a batch's job; the source is neither failed nor lost.
          */
         INCREMENTAL_ADMIT_DISABLED,
+        /**
+         * A proposal with no champion. The champion is the pull request's GitHub ASSIGNEE, and one
+         * or more assignees is a champion; an unassigned proposal has none and opens no vote round.
+         *
+         * <p>Retryable, and deliberately so: assignment happens on GitHub, and this repository
+         * records no evidence that GitHub bumps a pull request's {@code updated_at} when an
+         * assignee is added. Advancing the collection watermark for an unassigned proposal could
+         * therefore hide it forever, exactly as it would for {@link #PARENT_PENDING}.
+         *
+         * <p>COST of that retry: the assignees are read from the FIRST {@code /pulls/<n>} response
+         * and the collection stops there, so an unchampioned proposal costs exactly ONE GitHub
+         * request per cycle under {@code admit=all}, rather than the four a full collection makes.
+         * Under {@code admit=none} it costs ZERO, because a source with no journal row is not
+         * collected at all. A championed proposal pays nothing extra: the first response is reused.
+         *
+         * <p>Nothing is retained for an unchampioned proposal, which is what keeps the retry safe:
+         * the evidence manifest hashes the collection timestamps, so retaining a batch every cycle
+         * would grow the journal without bound until {@code retainEvidence} refused at 1000 files
+         * and every cycle failed.
+         *
+         * <p>The rule gates OPENING only. A round already open is untouched, and losing the
+         * champion afterwards is out of scope.
+         */
+        NO_CHAMPION,
         /** A parent round is open on the demo ledger without a resolution; retried each cycle. */
         PARENT_PENDING,
         /** No parent round exists on the demo ledger; retried each cycle. */

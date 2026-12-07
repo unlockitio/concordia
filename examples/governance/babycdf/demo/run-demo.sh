@@ -1189,6 +1189,35 @@ PY
          echo 'destroyed ledger and cannot be reused against the next one.' >&2
          exit 2 ;;
     esac
+    # A RUNNING batch is live work: never killed, and it blocks `down`.
+    #
+    # A batch holds its journal's exclusive opener lock and may have a
+    # submission in flight, so terminating it could strand an uncertain cast.
+    # Only an EXITED leftover from an interrupted `run --rm` is removed, and
+    # only with `docker rm` (no -f), which cannot stop a running container.
+    #
+    # This refusal runs BEFORE the writer stop below, so a refused `down`
+    # changes nothing at all: the agents keep running. Stopping the writers
+    # first and only then refusing left the stack half torn down, which is
+    # neither a completed shutdown nor the state the operator started in, and
+    # the operator had to bring the agents back by hand to reach the running
+    # batch. Reading `docker ps` needs no writer stopped, so nothing is lost
+    # by checking first.
+    batch_running=$(docker ps \
+      --filter 'label=com.docker.compose.project=babycdf-live' \
+      --filter 'label=com.docker.compose.service=intake-batch' \
+      --format '{{.ID}} {{.Names}}' 2>/dev/null || :)
+    if [ -n "$batch_running" ]; then
+      echo 'Refused down: a batch container is still running; all journals retained.' >&2
+      printf '%s\n' "$batch_running" | while read -r running_batch; do
+        [ -n "$running_batch" ] || continue
+        printf '  %s\n' "$running_batch" >&2
+      done
+      echo 'A batch holds its journal lock and may have a submission in flight.' >&2
+      echo 'Nothing was stopped; the agents are still running.' >&2
+      echo 'Wait for it to finish, then run down again.' >&2
+      exit 2
+    fi
     # Stop every writer before inspecting any journal or deleting project volumes.
     if ! compose stop intake-full intake resolver executor < /dev/null; then
       echo 'Refused down: writer stop failed; all journals retained.' >&2
@@ -1239,26 +1268,10 @@ PY
         exit 2
       fi
     fi
-    # A RUNNING batch is live work: never killed, and it blocks `down`.
-    #
-    # A batch holds its journal's exclusive opener lock and may have a
-    # submission in flight, so terminating it could strand an uncertain cast.
-    # Only an EXITED leftover from an interrupted `run --rm` is removed, and
-    # only with `docker rm` (no -f), which cannot stop a running container.
-    batch_running=$(docker ps \
-      --filter 'label=com.docker.compose.project=babycdf-live' \
-      --filter 'label=com.docker.compose.service=intake-batch' \
-      --format '{{.ID}} {{.Names}}' 2>/dev/null || :)
-    if [ -n "$batch_running" ]; then
-      echo 'Refused down: a batch container is still running; all journals retained.' >&2
-      printf '%s\n' "$batch_running" | while read -r running_batch; do
-        [ -n "$running_batch" ] || continue
-        printf '  %s\n' "$running_batch" >&2
-      done
-      echo 'A batch holds its journal lock and may have a submission in flight.' >&2
-      echo 'Wait for it to finish, then run down again.' >&2
-      exit 2
-    fi
+    # Exited leftovers from an interrupted `run --rm`. The running-batch
+    # refusal above already guaranteed no batch container is live, so every
+    # container matched here has stopped on its own; `docker rm` (never -f)
+    # cannot stop a running one either way.
     batch_leftovers=$(docker ps -a \
       --filter 'label=com.docker.compose.project=babycdf-live' \
       --filter 'label=com.docker.compose.service=intake-batch' \

@@ -72,7 +72,7 @@ class AllEligibleSourceRoundsTest {
    else if(p.endsWith("/events"))body="[]";
    else if(p.contains("/commits"))body="{\"sha\":\""+head(number)+"\",\"commit\":{\"committer\":{\"date\":\"2026-11-21T00:00:00Z\"}}}";
    else if(p.endsWith("/files"))body="[{\"filename\":\""+path(number)+"\",\"status\":\"added\",\"sha\":\""+blob(number)+"\"}]";
-   else body="{\"body\":\"body\",\"updated_at\":\"2026-11-21T00:00:00Z\",\"created_at\":\"2026-01-01T00:00:00Z\",\"state\":\"open\",\"head\":{\"sha\":\""+head(number)+"\"}}";
+   else body="{\"body\":\"body\",\"updated_at\":\"2026-11-21T00:00:00Z\",\"created_at\":\"2026-01-01T00:00:00Z\",\"state\":\"open\",\"assignees\":[{\"login\":\"champion\"}],\"head\":{\"sha\":\""+head(number)+"\"}}";
    return new SourceEvidenceFetch.Response(200,body.getBytes(java.nio.charset.StandardCharsets.UTF_8),"","",Map.of());
   },Clock.fixed(NOW,ZoneOffset.UTC)));
  }
@@ -297,7 +297,7 @@ class AllEligibleSourceRoundsTest {
   var collector=new SourceEvidenceCollector(new SourceEvidenceFetch((uri,etag)->{
    String p=uri.getPath();String body=p.endsWith("/files")?"[]"
      :p.contains("/trees")?"{\"truncated\":false,\"tree\":[]}"
-     :"{\"created_at\":\"2026-01-01T00:00:00Z\",\"updated_at\":\"2026-11-21T00:00:00Z\",\"head\":{\"sha\":\""+head(2000)+"\"}}";
+     :"{\"created_at\":\"2026-01-01T00:00:00Z\",\"updated_at\":\"2026-11-21T00:00:00Z\",\"assignees\":[{\"login\":\"champion\"}],\"head\":{\"sha\":\""+head(2000)+"\"}}";
    return new SourceEvidenceFetch.Response(200,body.getBytes(),"","",Map.of());
   },Clock.fixed(NOW,ZoneOffset.UTC)));
   scheduler(rows,journal,logs,collector).automaticCycle(null);

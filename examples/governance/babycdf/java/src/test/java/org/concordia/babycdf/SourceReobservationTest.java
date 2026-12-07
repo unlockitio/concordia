@@ -9,7 +9,7 @@ class SourceReobservationTest {
  @TempDir Path root;
  SourceEvidenceCollector.Ready ready(long number,String body,String head)throws Exception {
   var fetch=new SourceEvidenceFetch((u,e)->{
-   String data=u.getPath().endsWith("files")?"[{\"filename\":\"proposals/p\",\"status\":\"added\",\"sha\":\""+"b".repeat(40)+"\"}]":u.getPath().contains("trees")?"{\"truncated\":false,\"tree\":[{\"type\":\"blob\",\"path\":\"proposals/p\",\"sha\":\""+"b".repeat(40)+"\"}]}":"{\"created_at\":\"2026-01-01T00:00:00Z\",\"body\":\""+body+"\",\"head\":{\"sha\":\""+head+"\"}}";
+   String data=u.getPath().endsWith("files")?"[{\"filename\":\"proposals/p\",\"status\":\"added\",\"sha\":\""+"b".repeat(40)+"\"}]":u.getPath().contains("trees")?"{\"truncated\":false,\"tree\":[{\"type\":\"blob\",\"path\":\"proposals/p\",\"sha\":\""+"b".repeat(40)+"\"}]}":"{\"created_at\":\"2026-01-01T00:00:00Z\",\"body\":\""+body+"\",\"assignees\":[{\"login\":\"champion\"}],\"head\":{\"sha\":\""+head+"\"}}";
    return new SourceEvidenceFetch.Response(200,data.getBytes(),"","",Map.of());
   },Clock.systemUTC());
   return new SourceEvidenceCollector(fetch).readyProposal(number,Instant.now()).orElseThrow();

@@ -75,7 +75,39 @@ public final class SourceEvidenceCollector {
  public Batch lastProposalBatch(long number){return lastProposalBatches.get(number);}
  public Optional<Ready> readyProposal(long number,Instant asOf)throws IOException {
   proposalRejections.remove(number);
-  var batch=proposal(number,asOf);lastProposalBatches.put(number,batch);if(!batch.gaps().isEmpty()||batch.entries().size()!=1)return Optional.empty();
+  // CHAMPION SHORT-CIRCUIT, before the rest of the collection.
+  //
+  // A proposal opens a vote round only if it has a champion: at least one GitHub assignee. The
+  // assignees are already in the FIRST /pulls/<n> response, so an unchampioned proposal is refused
+  // here and costs exactly ONE request per cycle, instead of the four a full collection makes
+  // (/pulls/<n>, /pulls/<n>/files, /git/trees/<head>, and the uncached fresh() re-read).
+  //
+  // Stopping here also means NO evidence batch is produced for this number, so nothing is retained
+  // for it. That matters: the evidence manifest hashes asOf and retrievedAt, so under a real clock
+  // every recollection would write a new evidence-<hash>.json, and SourceOpenerQueue.retainEvidence
+  // refuses at 1000 files. Retaining evidence for a source that is re-read every cycle and never
+  // opens would therefore fill the journal and then fail EVERY cycle, championed sources included.
+  //
+  // TRADE-OFF, deliberate: the more specific reason no longer wins for an unchampioned proposal.
+  // An unchampioned PR that ALSO has an unsafe pin path reports no_champion, not unsafe_pin_path,
+  // because the gate now runs before the files are fetched. Nobody has picked the proposal up, so
+  // the pin problem is not yet actionable; it is reported as soon as the PR gains a champion.
+  var first=object("/pulls/"+positive(number));
+  // An INCOMPLETE first capture proves nothing about assignees. A 5xx, a rate-limit backoff or a
+  // partial read all yield an empty or truncated body, and counting zero champions on that would
+  // report a transport failure as "nobody has picked this up", which is a different and misleading
+  // fact. Fall through to the full collection instead: it records the batch with its gaps, so the
+  // source is reported with the existing incomplete-capture reason (no_complete_ready_pin) and the
+  // cycle is correctly NOT complete for the manifest watermark.
+  if(first.complete()&&champions(first.data())<1) {
+   // No batch is recorded for this number, so the caller retains NOTHING for it. Any batch from an
+   // earlier cycle is dropped too, so a stale one cannot be re-retained every cycle.
+   lastProposalBatches.remove(number);
+   proposalRejections.put(number,"no_champion");return Optional.empty();
+  }
+  // The first response is handed on, so a championed proposal is NOT fetched twice: the full
+  // collection reuses it and the request count for a championed source is unchanged.
+  var batch=proposal(number,asOf,first);lastProposalBatches.put(number,batch);if(!batch.gaps().isEmpty()||batch.entries().size()!=1)return Optional.empty();
   var entry=batch.entries().getFirst();
   for(var f:entry.payload().get("files")instanceof List<?> l?l:List.of())
    if(f instanceof List<?> row&&row.size()==4&&(!SourceEvidence.safePinPath(String.valueOf(row.get(0)))
@@ -84,6 +116,18 @@ public final class SourceEvidenceCollector {
   if(!Boolean.TRUE.equals(entry.payload().get("eligible"))||!"ready".equals(entry.payload().get("pin_status")))return Optional.empty();
   String pin;try{pin=json.writeValueAsString(List.of(entry.payload().get("head"),entry.payload().get("files")));}catch(Exception invalid){throw new IOException("invalid ready proposal pin");}
   if(pin.length()>131072){proposalRejections.put(number,"pin_too_large");return Optional.empty();}
+  // CHAMPION RE-CHECK on the snapshot the round would actually bind.
+  //
+  // The short-circuit above judged the FIRST response; the pin is built from the uncached fresh()
+  // re-read. If the assignee was removed in between, the snapshot that would be bound has no
+  // champion, so the safe behaviour is to refuse: never open a round for a proposal that is
+  // unchampioned at the moment its evidence was pinned. The reverse race is harmless, because a
+  // proposal that gains an assignee simply opens on a later cycle.
+  //
+  // This costs no request: the count comes from the fresh() response the pin was built from.
+  if(!(entry.payload().get("champions") instanceof Integer champions)||champions<1) {
+   proposalRejections.put(number,"no_champion");return Optional.empty();
+  }
   return Optional.of(new Ready(number,entry.roundId(),String.valueOf(entry.payload().get("head")),pin,String.valueOf(entry.payload().get("body_digest")),entry.at()));
  }
  public static final String REPO="canton-foundation/canton-dev-fund";
@@ -119,7 +163,17 @@ public final class SourceEvidenceCollector {
   return new Capture(rows,retrieved,pages.status().equals("complete"),pages.status());
  }
  public Batch proposal(long number,Instant asOf)throws IOException {
-  var metadata=object("/pulls/"+positive(number));var files=array("/pulls/"+number+"/files?per_page=100");
+  return proposal(number,asOf,null);
+ }
+ /**
+  * Collects a proposal, optionally reusing a {@code /pulls/<n>} response the caller already has.
+  *
+  * <p>{@code prefetched} exists so the champion short-circuit in {@link #readyProposal} can decide
+  * from the first response without making a championed proposal pay for a second one. When it is
+  * null the method fetches the metadata itself, which is the original behaviour.
+  */
+ Batch proposal(long number,Instant asOf,Capture prefetched)throws IOException {
+  var metadata=prefetched!=null?prefetched:object("/pulls/"+positive(number));var files=array("/pulls/"+number+"/files?per_page=100");
   String head=metadata.data().path("head").path("sha").asText();
   Capture tree=head.matches("[0-9a-f]{40}")?object("/git/trees/"+head+"?recursive=1"):new Capture(json.nullNode(),Instant.EPOCH,false,"missing_head");
   var reread=fetch.fresh(ROOT+"/pulls/"+number);
@@ -141,7 +195,13 @@ public final class SourceEvidenceCollector {
   if(!at.isAfter(asOf)) {
    var payload=new TreeMap<String,Object>();payload.put("body_digest",SourceObservation.hash(metadata.data().path("body").asText("")));payload.put("eligible",proposal.eligible());payload.put("pin_status",proposal.status());payload.put("head",head);
    payload.put("files",proposal.files().stream().map(f->List.of(f.path(),f.status(),f.blob(),f.previousPath())).toList());
-   payload.put("vote_result","unresolved");payload.put("amendment","unproven");
+   // CHAMPION: the assignee count on the snapshot this pin is built from, which is the uncached
+    // fresh() re-read. readyProposal already refused an unchampioned proposal from the FIRST
+    // response, so this value exists to re-check the bound snapshot and catch an assignee removed
+    // in between. Only the COUNT is kept: a login is personal data that would otherwise reach the
+    // durable evidence manifest, and the rule needs nothing beyond "has at least one assignee".
+    payload.put("champions",champions(metadata.data()));
+    payload.put("vote_result","unresolved");payload.put("amendment","unproven");
    payload.put("provider_state",metadata.data().path("state").asText());payload.put("merged_is_vote",false);
    payload.put("source_retrievals",List.of(List.of("metadata",metadata.retrievedAt().toString(),metadata.status()),List.of("files",files.retrievedAt().toString(),files.status()),List.of("tree",tree.retrievedAt().toString(),tree.status())));
    rows.add(new SourceEvidence.Entry(at,"proposal",REPO,number,number,REPO+"/pull/"+number,"",payload));
@@ -249,6 +309,27 @@ public final class SourceEvidenceCollector {
   var out=new ArrayList<>(prior);out.add(correction);return List.copyOf(out);
  }
  public static String entryDigest(SourceEvidence.Entry entry) {return SourceEvidence.digest(SourceEvidence.manifest(Instant.EPOCH,Instant.EPOCH,List.of(entry)));}
+ /**
+  * Number of champions a pull-request response declares: its GitHub ASSIGNEES.
+  *
+  * <p>Counted from {@code assignees} when GitHub supplies that array, which it does for the
+  * {@code /pulls/<n>} response, and otherwise from the legacy single {@code assignee} object. Only
+  * entries that actually identify a user are counted, so a malformed or null element is not a
+  * champion. A missing field means zero champions, never "unknown": an unassigned proposal is
+  * exactly the case the gate must refuse, so absence must read as absence.
+  */
+ static int champions(JsonNode pull) {
+  if(pull==null)return 0;
+  var assignees=pull.path("assignees");
+  if(assignees.isArray()) {
+   int count=0;
+   for(var assignee:assignees)if(assignee.isObject()&&assignee.path("login").isTextual()
+     &&!assignee.path("login").asText().isBlank())count++;
+   return count;
+  }
+  var single=pull.path("assignee");
+  return single.isObject()&&single.path("login").isTextual()&&!single.path("login").asText().isBlank()?1:0;
+ }
  private static long positive(long n){if(n<1)throw new IllegalArgumentException("invalid source number");return n;}
  private static Instant time(JsonNode n,String field){try{return Instant.parse(n.path(field).asText());}catch(RuntimeException bad){throw new IllegalArgumentException("missing evidence timestamp");}}
  private static Instant max(Instant... times){return Arrays.stream(times).max(Comparator.naturalOrder()).orElse(Instant.EPOCH);}

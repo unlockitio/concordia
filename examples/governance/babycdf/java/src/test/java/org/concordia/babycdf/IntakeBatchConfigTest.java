@@ -75,6 +75,47 @@ class IntakeBatchConfigTest {
         assertEquals(1000, IntakeBatchConfig.configured(env("proposals", "1", "1000")).size());
     }
 
+    @Test void onlyTheCanonicalSpellingOfTheIndexIsAccepted() {
+        // INTAKE_BATCH_INDEX reaches a Docker volume name
+        // (babycdf-live_intake-batch-<kind>-<index>-journal in intake-batch.yaml), so " 1", "01"
+        // and "+1" would select chunk 1 while naming a DIFFERENT journal volume. A direct compose
+        // run could then reach a second journal for the same chunk and the exclusive opener lock
+        // would not be shared. Only the canonical spelling is accepted.
+        for (String index : java.util.List.of(" 1", "1 ", " 1 ", "01", "001", "+1", "\t1", "1\n")) {
+            var failure = assertThrows(IllegalArgumentException.class,
+                    () -> IntakeBatchConfig.configured(env("proposals", index, null)),
+                    "non-canonical index must be refused: " + index);
+            assertTrue(failure.getMessage().contains(IntakeBatchConfig.INDEX), failure.getMessage());
+            assertTrue(failure.getMessage().contains("canonical form"), failure.getMessage());
+        }
+        // The canonical spellings still work, including multi-digit ones.
+        assertEquals(1, IntakeBatchConfig.configured(env("proposals", "1", null)).index());
+        assertEquals(10, IntakeBatchConfig.configured(env("proposals", "10", null)).index());
+        assertEquals(37, IntakeBatchConfig.configured(env("proposals", "37", null)).index());
+        // A canonical zero or negative is still reported as a RANGE fault, not a spelling fault, so
+        // the existing 1-based message is preserved.
+        for (String index : java.util.List.of("0", "-1"))
+            assertTrue(assertThrows(IllegalArgumentException.class,
+                    () -> IntakeBatchConfig.configured(env("proposals", index, null)))
+                    .getMessage().contains("1-based"), index);
+    }
+
+    @Test void theSizeFollowsTheSameCanonicalRule() {
+        // The size does NOT reach a volume name; only the index does. It shares the one parsing
+        // helper, so it is held to the same rule deliberately: one spelling per configuration
+        // value, and " 50" can never silently mean 50 in a place a reader compares strings.
+        for (String size : java.util.List.of(" 50", "50 ", "050", "+50"))
+            assertTrue(assertThrows(IllegalArgumentException.class,
+                    () -> IntakeBatchConfig.configured(env("proposals", "1", size)))
+                    .getMessage().contains("canonical form"), size);
+        assertEquals(50, IntakeBatchConfig.configured(env("proposals", "1", "50")).size());
+        assertEquals(1000, IntakeBatchConfig.configured(env("proposals", "1", "1000")).size());
+        // A canonical out-of-range size keeps its range message.
+        assertTrue(assertThrows(IllegalArgumentException.class,
+                () -> IntakeBatchConfig.configured(env("proposals", "1", "1001")))
+                .getMessage().contains("1..1000"));
+    }
+
     @Test void rejectedValuesAreEchoedBoundedAndWithoutControlCharacters() {
         var injected = assertThrows(IllegalArgumentException.class,
                 () -> IntakeBatchConfig.configured(env("proposals\n injected=1", "1", null)));

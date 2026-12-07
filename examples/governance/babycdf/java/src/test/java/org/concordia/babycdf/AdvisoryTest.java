@@ -33,7 +33,7 @@ class AdvisoryTest {
             if (path.startsWith("search/issues?"))
                 return obj(path.contains("is%3Apr") ? "{\"items\":[{\"number\":184}]}" : "{\"items\":[{\"number\":540}]}");
             if (path.endsWith("/pulls/184"))
-                return obj("{\"number\":184,\"head\":{\"sha\":\"" + "c".repeat(40) + "\"},\"state\":\"closed\",\"merged_at\":\"2026-06-11\",\"html_url\":\"https://github.com/canton-foundation/canton-dev-fund/pull/184\"}");
+                return obj("{\"number\":184,\"assignees\":[{\"login\":\"champion\"}],\"head\":{\"sha\":\"" + "c".repeat(40) + "\"},\"state\":\"closed\",\"merged_at\":\"2026-06-11\",\"html_url\":\"https://github.com/canton-foundation/canton-dev-fund/pull/184\"}");
             if (path.contains("/pulls/184/files?"))
                 return obj("[{\"filename\":\"proposals/concordia.md\",\"sha\":\"" + (invalidPin ? "bad" : blobSha()) + "\"}]");
             if (path.contains("/git/blobs/"))

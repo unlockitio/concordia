@@ -33,7 +33,7 @@ class RequestBudgetSchedulerTest extends AllEligibleSourceRoundsTest {
   var collector=new SourceEvidenceCollector(new SourceEvidenceFetch((uri,etag)->{
    paths.add(uri.getPath());
    if(fail.get()&&uri.getPath().endsWith("/files"))return new SourceEvidenceFetch.Response(500,new byte[0],"","",Map.of());
-   String body=uri.getPath().endsWith("/files")?"[{\"filename\":\""+path(2000)+"\",\"status\":\"added\",\"sha\":\""+blob(2000)+"\"}]":uri.getPath().contains("/trees/")?"{\"truncated\":false,\"tree\":[{\"path\":\""+path(2000)+"\",\"type\":\"blob\",\"sha\":\""+blob(2000)+"\"}]}":"{\"body\":\"body\",\"updated_at\":\"2026-11-21T00:00:00Z\",\"created_at\":\"2026-01-01T00:00:00Z\",\"state\":\"open\",\"head\":{\"sha\":\""+head(2000)+"\"}}";
+   String body=uri.getPath().endsWith("/files")?"[{\"filename\":\""+path(2000)+"\",\"status\":\"added\",\"sha\":\""+blob(2000)+"\"}]":uri.getPath().contains("/trees/")?"{\"truncated\":false,\"tree\":[{\"path\":\""+path(2000)+"\",\"type\":\"blob\",\"sha\":\""+blob(2000)+"\"}]}":"{\"body\":\"body\",\"updated_at\":\"2026-11-21T00:00:00Z\",\"created_at\":\"2026-01-01T00:00:00Z\",\"state\":\"open\",\"assignees\":[{\"login\":\"champion\"}],\"head\":{\"sha\":\""+head(2000)+"\"}}";
    return new SourceEvidenceFetch.Response(200,body.getBytes(java.nio.charset.StandardCharsets.UTF_8),"","",Map.of());
   },java.time.Clock.fixed(NOW,java.time.ZoneOffset.UTC)));
   var scheduler=scheduler(rows,journal,logs,collector);scheduler.automaticCycle(null);

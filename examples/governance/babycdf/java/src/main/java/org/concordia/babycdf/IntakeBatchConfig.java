@@ -47,8 +47,26 @@ public record IntakeBatchConfig(String kind, int index, int size) {
                         : integer(SIZE, environment.get(SIZE)));
     }
 
+    /**
+     * Parses configuration text as an integer, accepting only its CANONICAL spelling: no leading
+     * zeros, no {@code +} and no surrounding whitespace.
+     *
+     * <p>{@link #INDEX} reaches a Docker volume name. {@code intake-batch.yaml} expands the journal
+     * volume as {@code babycdf-live_intake-batch-<kind>-<index>-journal} from the raw environment
+     * value, so {@code 01}, {@code +1} and {@code " 1"} select the SAME chunk as {@code 1} while
+     * naming a DIFFERENT volume. A direct {@code docker compose} run could therefore reach a second
+     * journal for one chunk, and the exclusive opener lock that makes a re-run idempotent would not
+     * be shared between them. Compose expands that name before this process starts, so refusing the
+     * non-canonical spelling here is the only point at which Java can prevent it.
+     *
+     * <p>Zero and negative values are still parsed, so the 1-based range check in the constructor
+     * reports them as a range fault rather than as a spelling fault.
+     */
     private static int integer(String name, String value) {
-        try { return Integer.parseInt(value.strip()); }
+        if (!value.matches("0|-[0-9]+|[1-9][0-9]*"))
+            throw new IllegalArgumentException(name + " must be an integer in canonical form,"
+                    + " without leading zeros, a sign or surrounding whitespace, not " + token(value));
+        try { return Integer.parseInt(value); }
         catch (NumberFormatException invalid) {
             throw new IllegalArgumentException(name + " must be an integer, not " + token(value));
         }

@@ -314,7 +314,7 @@ class IncrementalAdmitSchedulerTest extends AllEligibleSourceRoundsTest {
             else if (p.endsWith("/files"))
                 body = "[{\"filename\":\"" + path(number) + "\",\"status\":\"added\",\"sha\":\"" + blob(number) + "\"}]";
             else body = "{\"body\":\"body\",\"updated_at\":\"2026-11-21T00:00:00Z\",\"created_at\":\"2026-01-01T00:00:00Z\""
-                    + ",\"state\":\"open\",\"head\":{\"sha\":\"" + head(number) + "\"}}";
+                    + ",\"state\":\"open\",\"assignees\":[{\"login\":\"champion\"}],\"head\":{\"sha\":\"" + head(number) + "\"}}";
             return new SourceEvidenceFetch.Response(200, body.getBytes(java.nio.charset.StandardCharsets.UTF_8),
                     "", "", Map.of());
         }, java.time.Clock.fixed(NOW, java.time.ZoneOffset.UTC)));
@@ -514,7 +514,7 @@ class IncrementalAdmitSchedulerTest extends AllEligibleSourceRoundsTest {
             else if (p.contains("/commits"))
                 body = "{\"sha\":\"" + head(7001) + "\",\"commit\":{\"committer\":{\"date\":\"2026-11-21T00:00:00Z\"}}}";
             else body = "{\"body\":\"body\",\"updated_at\":\"2026-11-21T00:00:00Z\",\"created_at\":\"2026-01-01T00:00:00Z\""
-                    + ",\"state\":\"open\",\"head\":{\"sha\":\"" + head(7001) + "\"}}";
+                    + ",\"state\":\"open\",\"assignees\":[{\"login\":\"champion\"}],\"head\":{\"sha\":\"" + head(7001) + "\"}}";
             return new SourceEvidenceFetch.Response(200, body.getBytes(java.nio.charset.StandardCharsets.UTF_8),
                     "", "", Map.of());
         }, java.time.Clock.fixed(NOW, java.time.ZoneOffset.UTC)));
@@ -608,7 +608,7 @@ class IncrementalAdmitSchedulerTest extends AllEligibleSourceRoundsTest {
                         + "{\"filename\":\"" + path(2000) + "\",\"status\":\"modified\",\"sha\":\"" + blob(2000) + "\"}]";
             else if (p.endsWith("/comments") || p.endsWith("/events")) body = "[]";
             else body = "{\"body\":\"body\",\"updated_at\":\"2026-11-21T00:00:00Z\",\"created_at\":\"2026-01-01T00:00:00Z\""
-                    + ",\"state\":\"open\",\"head\":{\"sha\":\"" + head(2000) + "\"}}";
+                    + ",\"state\":\"open\",\"assignees\":[{\"login\":\"champion\"}],\"head\":{\"sha\":\"" + head(2000) + "\"}}";
             return new SourceEvidenceFetch.Response(200, body.getBytes(java.nio.charset.StandardCharsets.UTF_8),
                     "", "", Map.of());
         }, java.time.Clock.fixed(NOW, java.time.ZoneOffset.UTC)));

@@ -1519,6 +1519,20 @@ Use `BABYCDF_HTTP_VIA=host ./ledger.sh http contracts` or `BABYCDF_HTTP_VIA=host
 
 Steps 3 and 4 select existing open, published, unresolved proposal and milestone rounds respectively, without curated subject numbers. Selection requires a fresh Intake journal observation of a correlated pending GitVote and no delegated-vote receipt. Unknown evidence is ineligible. A read-only ledger candidate query and offline journal selector run before the attempt marker; several eligible rounds list round IDs, subject URLs, closing times and exact selector commands. Step 3 now accepts the same explicit round selector as step 4. The milestone requires an actual pinned approval of its own original proposal. Live acceptance remains pending.
 
+A proposal round only ever **opens** if the proposal has a **champion**, meaning at least one GitHub
+assignee on the pull request; an unassigned proposal has no champion and opens nothing, counted as
+`no_champion`. One assignee is as good as several, the rule gates opening only so rounds already
+open are untouched, and milestones are exempt because they are already gated by an approved parent.
+The assignees are read from the **first** `/pulls/<n>` response and collection stops there, so an
+unchampioned proposal costs **one GitHub request per cycle** under `admit=all` instead of the four
+a full collection makes, and **none** under `admit=none`; a championed proposal pays nothing extra.
+No evidence is retained for an unchampioned proposal, which is what keeps that repeated re-read
+safe. The skip is retryable with its watermark deliberately left in place, so adding an assignee
+opens the round on the next eligible cycle. Note the demo consequence:
+few `canton-dev-fund` proposal PRs carry an assignee, so on the real repository **few proposal
+rounds will open** unless the PRs you intend to open are assigned. [INTAKE.md](INTAKE.md#champion-rule-a-proposal-opens-only-if-someone-owns-it)
+states the rule in full, including the amendment and watermark reasoning.
+
 A milestone round also only ever **opens** once its parent proposal is approved on the demo ledger, so step 4 finds milestone rounds only for approved parents. The approval must be an `ApprovedGrantProposal` the Executor created from a resolved affirmative round; a merged or approved pull request on GitHub is never an approval here and is never consulted. The parent is the proposal number the milestone's catalogue credential records as `parentPR`, matched exactly, so an approval for a different proposal does not unlock the milestone. A parent round that is open with no resolution yet counts as `parent_pending` and a milestone with no parent round at all counts as `parent_absent`: both are retried on later cycles and cost **zero GitHub requests**, because the gate is checked from the ledger before any evidence collection and the parent number is already catalogued. A parent resolved no, lapsed or undecided counts as `parent_rejected` and is skipped permanently. Because approval happens on the ledger, a milestone's GitHub `updated_at` does not change when its parent is approved, so pending and absent milestones keep their collection watermarks and are re-evaluated every cycle; rejected ones may advance and stop being re-read. The catalogue summary reports the three counts, change-only, with no line per milestone per cycle. An approved amendment does not unlock milestones of a rejected original, because an amendment is its own proposal and its approval records the amending number, not the original's; a milestone pointing at the rejected original stays skipped. A parent that loses its champion after approval is a known unhandled edge case: its milestones stay eligible, and revisiting a granted approval is follow-up work. [INTAKE.md](INTAKE.md) states the gate in full, including why the four ledger reads run in lifecycle order and why a malformed approval is held absent rather than aborting the cycle.
 
 ### What does not change

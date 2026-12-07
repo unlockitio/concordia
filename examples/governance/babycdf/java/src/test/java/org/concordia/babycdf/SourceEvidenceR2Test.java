@@ -26,7 +26,7 @@ class SourceEvidenceR2Test {
  }
  @Test void concurrentHeadRereadIsUncachedAndBlocks()throws Exception {
   var calls=new java.util.concurrent.atomic.AtomicInteger();var fetch=new SourceEvidenceFetch((uri,etag)->{
-   String body;if(uri.getPath().contains("/pulls/1")&&!uri.getPath().endsWith("files")){int n=calls.incrementAndGet();assertEquals("",etag);body="{\"head\":{\"sha\":\""+(n==1?"a":"b").repeat(40)+"\"},\"created_at\":\"2026-01-01T00:00:00Z\"}";}
+   String body;if(uri.getPath().contains("/pulls/1")&&!uri.getPath().endsWith("files")){int n=calls.incrementAndGet();assertEquals("",etag);body="{\"assignees\":[{\"login\":\"champion\"}],\"head\":{\"sha\":\""+(n==1?"a":"b").repeat(40)+"\"},\"created_at\":\"2026-01-01T00:00:00Z\"}";}
    else if(uri.getPath().endsWith("files"))body="[]";else body="{\"truncated\":false,\"tree\":[]}";
    return new SourceEvidenceFetch.Response(200,body.getBytes(),"tag","",Map.of());},Clock.fixed(now,ZoneOffset.UTC));
   assertEquals("partial_files",new SourceEvidenceCollector(fetch).proposal(1,now).entries().getFirst().payload().get("pin_status"));assertEquals(2,calls.get());
