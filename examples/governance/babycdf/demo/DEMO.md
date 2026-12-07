@@ -51,8 +51,9 @@ it bootstraps instead, and when `up --full` ran FULL it consumes that checkpoint
 `INTAKE_INCREMENTAL_ADMIT` (set to `new` for the demo) decides whether it opens new
 rounds at all: `new` opens
 proposals created after a durable PR-number admission boundary, including an amendment
-PR as a plain proposal, while the pre-existing catalogue stays the batches' work and
-costs no requests. It never requires a Reviewer pass.
+PR as a plain proposal, and additionally opens any milestone whose parent proposal is
+`APPROVED` on the ledger, capped at ten per cycle, while the rest of the pre-existing
+catalogue stays the batches' work and costs no requests. It never requires a Reviewer pass.
 After that bring-up, `up` runs TWO batch chunks, both index 1: proposal chunk 1,
 then, after a bounded wait for an approval to exist, milestone chunk 1. Chunk 1 is
 the oldest chunk, so the default `up` does a bounded, predictable amount of opening
@@ -286,9 +287,12 @@ is already approved on the ledger, which is why `up` waits for an approval
 first; `BABYCDF_BATCH_APPROVAL_TIMEOUT` (default 300 s) bounds that wait, and a
 timeout, an unreadable approval count or a misconfigured bound each skip the
 milestone chunk with their own message instead of failing. A parent approved
-after that wait has timed out needs an explicit `batch milestones <index>` run:
-under `admit=new` INCREMENTAL admits only numbers above its boundary, so it never
-opens an already-catalogued milestone. Full detail is in
+after that wait has timed out no longer needs an operator: under `admit=new`
+INCREMENTAL also admits a milestone whose parent is `APPROVED` on the ledger, so
+it opens such a milestone on its next cycle even when the number is at or below
+its boundary; detection costs no GitHub request, each newly admitted milestone
+costs 3 requests once, and at most 10 are admitted per cycle, oldest first. The
+explicit `batch milestones <index>` run remains available. Full detail is in
 [INTAKE.md](INTAKE.md#run-demosh-batch-the-supported-entry-point).
 
 `down` **clears** the per-chunk batch journals, together with the Intake,

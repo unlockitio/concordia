@@ -294,10 +294,15 @@ catalogue, about 3500 requests per cycle, which is the exact cost batches exist 
   id when a newer vote command appears on its issue. That round is withheld like any other, and the
   number then records no completion watermark for the cycle, so the new round stays visible to a
   later `all` cycle instead of being hidden until the issue's `updated_at` moves again.
-- `new` (what the `intake` service sets). Everything `none` does, plus ONE bounded opening duty: a
-  source is admitted when it is NEW, meaning its number lies beyond a durable admission boundary.
-  Known rows are maintained exactly as under `none`, so maintenance is unchanged and this mode is
-  honestly describable as "`none` plus new proposals".
+- `new` (what the `intake` service sets). Everything `none` does, plus TWO bounded opening duties.
+  A source is admitted when EITHER holds:
+  1. its number lies beyond a durable admission boundary (it is NEW); or
+  2. it is a MILESTONE whose catalogued `parentPR` is `APPROVED` on the ledger, it has no journal
+     row, and no round is already open for it ([below](#late-approved-milestones-under-new)).
+
+  Known rows are maintained exactly as under `none`, so maintenance is unchanged. The second clause
+  is milestone-only and additive: it never widens what a proposal may do, and it never narrows what
+  the boundary already admits.
 
   **The boundary is a PR-NUMBER high-water mark**, recorded durably as
   `incremental-admission-v1.boundary` in the journal. A number STRICTLY GREATER than the mark is
@@ -322,10 +327,11 @@ catalogue, about 3500 requests per cycle, which is the exact cost batches exist 
   INCREMENTAL start under `new` **that observes a COMPLETE catalogue**, from the catalogue's own
   high-water mark, and then never moves in either direction. Forwards would silently turn proposals
   that were new a moment ago into old ones; backwards would re-admit the whole old catalogue. So a
-  proposal that already existed at that moment but was NOT covered by any batch is never opened by
+  PROPOSAL that already existed at that moment but was NOT covered by any batch is never opened by
   `new`. **That is intended**: it is old by this measure, and finishing the pre-existing catalogue is
   the batches' job. If such a proposal must open, run the batch that holds it, or switch to `all`
-  long enough to drain it.
+  long enough to drain it. An old MILESTONE is the one documented exception, and only when its
+  parent is approved: see [late-approved milestones](#late-approved-milestones-under-new).
 
   **The catalogue must be complete, and this is load-bearing.** INCREMENTAL's start gate runs
   BEFORE its first catalogue sweep, and a sweep commits page by page in ascending `updated` order,
@@ -362,6 +368,103 @@ catalogue, about 3500 requests per cycle, which is the exact cost batches exist 
   watermark, so it opens as soon as it gains a champion. Every S6 property is preserved: no
   per-source watermark is recorded for a withheld source, the shared manifest watermark is only ever
   advanced by an unrestricted cycle, and no evidence is retained for a source that is not admitted.
+
+  <a id="late-approved-milestones-under-new"></a>
+  **Late-approved milestones (the second admission clause).** A milestone at or below the boundary
+  is old by number, so clause 1 withholds it forever. Approval happens on the LEDGER and never moves
+  the milestone's GitHub `updated_at`, so no watermark signal ever reconsiders it either. The only
+  route used to be a manual `./run-demo.sh batch milestones <index>`. Clause 2 closes that: when a
+  milestone's catalogued `parentPR` becomes `APPROVED`, INCREMENTAL opens it on the next cycle.
+
+  All three conditions are required, and all three are read from the LEDGER:
+
+  - the parent is `APPROVED` by the **existing S4 `parentStates` lookup**, exact match on the
+    proposal number the milestone's own credential records. `PENDING`, `ABSENT` and `REJECTED`
+    (which is also how an Undecided resolution presents) are never admitted, and a malformed
+    approval is held `ABSENT`, never approved;
+  - the milestone has **no journal row** (one that does is already maintained, as under `none`);
+  - **no round is already open** for it on the ledger.
+
+  **Cost, measured rather than asserted, and not flattered.**
+
+  - **Detection costs ZERO GitHub requests.** Every input is ledger data: the milestone catalogue
+    inventory with `parentPR` (`milestoneParents()`), the `parentStates` lookup, the journal rows
+    from the queue snapshot, and the catalogue `updated_at` map used for ordering and for the
+    watermark test.
+  - **Detection is NOT free in LEDGER reads, and an earlier version of this section wrongly said it
+    was.** The honest figure, per `admit=new` cycle: **one** `milestoneParents` read, **four** bounded
+    `parentStates` scans, and **zero or one** round-receipt scan for the already-open check, taken
+    lazily and only when a candidate exists. The four scans are paid ONCE, because the S4 gate below
+    reuses the same map rather than reading again, but they are genuinely new work: scoped by the
+    gate alone the parent set is often empty, and `parentStates` over an empty set reads nothing, so
+    a steady-state cycle that previously made no approval read now makes four. The cost is bounded,
+    per-cycle, and independent of how large the catalogue is. A skip optimisation was considered and
+    deliberately not added, because it would spread admission logic across a second watermark test
+    to save a constant. **`none` and `all` never enter this clause, so their read counts are
+    unchanged.**
+  - **X = 3 GitHub requests per newly admitted milestone, once**: the issue, its comments and its
+    events, which is exactly what the normal milestone evidence path issues. Nothing else is added.
+  - **No repeat cost, and no slot leak.** After collection the ordinary watermark semantics apply
+    unchanged, so while the milestone's catalogue `updated_at` is unchanged later cycles re-fetch
+    nothing. A milestone admitted with **no recognized vote comment** is also not re-collected every
+    cycle: its capture is complete with no gaps, so its watermark advances under the EXISTING rule,
+    the same one a FULL or batch collection uses. Such a milestone has a watermark but **no journal
+    row**, and the same is true of one whose round was refused as `invalid_pin_schema` or
+    `round_evidence_conflict`. A candidate is therefore also required to be **not already
+    watermarked**: without that, those milestones would be re-admitted every cycle, consume the cap
+    and starve newer approved milestones while opening nothing, and the reported `admitted=` count
+    would describe work that never happened.
+  - **An unavailable ledger admits nothing rather than failing the cycle.** ALL THREE of this
+    clause's reads fail OPEN: the hoisted `milestoneParents`, the hoisted `parentStates`, and the
+    lazy already-open receipt read. If any of them finds the ACS unavailable or over its bounds, no
+    approved-parent milestone is admitted that cycle, one notice is logged carrying the exception
+    TYPE only (never its message, which can quote source content), and known-row maintenance, vote
+    registration and verdict refresh continue untouched. Nothing is watermarked and no row is
+    created, so the next cycle simply retries.
+
+    This matters because the two hoisted reads sit on the REQUIRED path: they exist for this
+    OPTIONAL feature, so without the catch an unavailable `parentStates` would abort every
+    `admit=new` cycle and take all of that maintenance with it. When the hoist fails, **the S4 gate
+    falls back to its own pre-change scoped read**, `parentStates` over just the milestones it
+    gates, and still gates them; if that read also fails it propagates exactly as it did before
+    this feature existed. The gate is never skipped, and no parent is ever treated as approved
+    because a read failed. Admission therefore fails CLOSED (nothing admitted) while availability
+    fails OPEN (the cycle completes). S3 reconciliation stays the authority on not double-opening,
+    so skipping the filter can cost some requests on an already-open milestone but can never cause
+    a double open.
+  - **Per-cycle cap: 10**, matching the verdict-refresh cap, because each admission costs three
+    requests and one approval of a widely-referenced parent could otherwise turn a single cycle into
+    hundreds of requests. The remainder is not dropped; it waits for the next cycle. The order is
+    deterministic, **oldest first by `(updated_at, number)`**, the same ordering the batch partition
+    uses, with a missing `updated_at` sorting last and the number breaking every tie, so the
+    sequence is total and the same inventory always defers the same milestones.
+
+  **What this clause deliberately does NOT cover.** A milestone that already has a `Milestone` round
+  receipt is never admitted by it, so if such a milestone needs a FURTHER round, for example a later
+  delivery on the same issue, it opens through the existing known-row path when a newer vote command
+  appears and moves the issue's `updated_at`, exactly as before; this clause only ever opens a
+  milestone's FIRST round. Journals are separate per container, so a batch's rows are not
+  INCREMENTAL's to finish: `compose/intake-batch.yaml:24-26` mounts `intake-batch-journal` and
+  `compose/intake-batch.yaml:43-44` names it
+  `babycdf-live_intake-batch-<kind>-<index>-journal`, one volume per `(kind, index)`, while the
+  `intake` service mounts its own `intake-journal` (`compose/compose.yaml:37-39`, declared at
+  `compose/compose.yaml:140-141`). The lock reasoning is at
+  [Journals: one per container](#incremental-after-batches) (INTAKE.md:222-239).
+
+  **Safety.** The S4 parent gate still runs before collection and still decides; this clause only
+  widens what reaches it, and only for an `APPROVED` parent. A concurrent milestone batch cannot
+  cause a double open: S3 reconciliation applies unchanged, so an existing exact receipt is adopted
+  (`adopted_existing_receipt`, `[Intake] ALREADY OPEN`) rather than resubmitted. The pre-collection
+  already-open check is a cost optimization on top of that, not the safety property. The champion
+  rule still does not apply to milestones. Binding, round IDs, votes, the manifest and Daml are
+  untouched.
+
+  **Narration.** One single-line record per newly admitted milestone, through the `oneLine` escaper:
+
+  ```text
+  [Intake] admitted milestone=#7001 parent=#184 reason=parent_approved
+  [Intake] approved-parent admission admitted=10 deferred=3 cap=10; the deferred milestones wait for the next cycle, oldest first by (updated_at, number)
+  ```
 
   **Amendments.** A new PR that modifies an older proposal's files opens as an ORDINARY proposal
   when it has a champion. It is not linked to the proposal it amends; linking is a later task, and
@@ -625,12 +728,15 @@ Each outcome is narrated for what it actually is, and all of them skip rather th
 
 The milestone chunks can always be run later with `./run-demo.sh batch milestones <index>`.
 
-**A parent approved after the wait times out.** Nothing opens its milestones automatically. The
-`up` wait runs once, and under `admit=new` INCREMENTAL admits only numbers STRICTLY ABOVE its
-admission boundary, so a milestone that was already catalogued when the boundary was taken is not
-`new` and is never opened by INCREMENTAL, however late its parent is approved. Finishing the
-pre-existing catalogue is the batches' job: run `./run-demo.sh batch milestones <index>` once the
-approval exists. The runner's skip message says exactly that.
+**A parent approved after the wait times out.** INCREMENTAL opens its milestones on the next cycle.
+The `up` wait runs once, but under `admit=new` a milestone is admitted either by being above the
+admission boundary OR by having an `APPROVED` parent, so an already-catalogued milestone is no
+longer stranded when its approval lands late. Detection costs zero GitHub requests, each newly
+admitted milestone costs 3 requests once, and at most 10 are admitted per cycle, oldest first by
+`(updated_at, number)`; see
+[late-approved milestones](#late-approved-milestones-under-new). The explicit
+`./run-demo.sh batch milestones <index>` remains available and is still the way to drain a whole
+chunk at once, including milestones whose parent is not approved.
 
 **No approved-parent milestones is not a failure either.** When approvals exist but no milestone has
 an approved parent, the milestone partition is empty and Java reports

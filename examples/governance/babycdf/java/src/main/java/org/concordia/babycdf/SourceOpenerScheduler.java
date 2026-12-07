@@ -94,6 +94,16 @@ public final class SourceOpenerScheduler {
   return admit.admitsByBoundary()&&admissionBoundary>=0&&number>admissionBoundary;
  }
  /**
+  * How many approved-parent milestones ONE {@code admit=new} cycle may newly admit.
+  *
+  * <p>Ten, matching {@link VerdictRefreshPolicy#MAX_REFRESHES_PER_CYCLE}, and for the same reason:
+  * each admission costs three GitHub requests, so an uncapped clause would let a single approval of
+  * a widely-referenced parent turn one cycle into hundreds of requests. The remainder is not
+  * dropped, it waits for the next cycle, and because the order is deterministic the deferral is a
+  * delay rather than a lottery.
+  */
+ static final int MAX_APPROVED_PARENT_ADMISSIONS_PER_CYCLE=10;
+ /**
   * Whether a narrowed cycle may open this ROUND, the backstop at each enqueue site.
   *
   * <p>Round-level, because one KNOWN milestone number can still produce a new round id. Under
@@ -175,12 +185,154 @@ public final class SourceOpenerScheduler {
   var knownNumbers=withheld
     ?queue.snapshot().stream().map(row->row.binding().number()).collect(java.util.stream.Collectors.toSet())
     :Set.<Long>of();
+  // LATE APPROVAL, admit=new only. A milestone at or below the boundary is "old" by number, so the
+  // clause above withholds it forever, however late its parent is approved: approval happens on the
+  // LEDGER and never moves the milestone's GitHub updated_at, so no watermark or boundary signal
+  // ever reconsiders it. That left the only route a manual `run-demo.sh batch milestones <i>`.
+  //
+  // So a second, independent admission clause: a milestone is admitted when its catalogued parentPR
+  // is APPROVED on the ledger, it has no journal row, and no round is already open for it. It is
+  // ADDITIVE and milestone-only; nothing here widens what a proposal may do, and nothing narrows
+  // what the boundary already admits.
+  //
+  // COST, stated honestly rather than favourably.
+  //
+  // GitHub: detection costs ZERO requests. Every input is ledger data: milestoneParents(),
+  // parentStates(), the queue snapshot for knownNumbers, and `updates` for ordering and the
+  // watermark term. A newly admitted milestone then costs 3 requests, once.
+  //
+  // LEDGER: this is NOT free, and an earlier version of this comment wrongly claimed it was. The
+  // hoisted parentStates() is asked about every catalogued parent, so under admit=new it performs
+  // its FOUR bounded scans on any cycle where some milestone records a parent. The S4 gate below
+  // reuses this same map, so the four scans are paid once per cycle and not twice; but the gate on
+  // its own used to scope the set to not-yet-unchanged milestones, and parentStates(empty) returns
+  // an empty map after ZERO reads, so a steady-state cycle that previously did no approval read now
+  // does four. Plus at most ONE further bounded receipt scan, taken lazily, only when a candidate
+  // actually exists. Per admit=new cycle: 1 milestoneParents + 4 parentStates + 0..1 receipt.
+  //
+  // That is the price of answering "is any parent approved?" at all, and it is bounded, per-cycle
+  // and independent of the inventory size. A skip optimisation was considered and deliberately NOT
+  // added: it would make admission depend on watermark state in a second place and buy back only a
+  // constant. admit=none and admit=all do not enter this block, so their read counts are unchanged.
+  // Read here rather than further down because the approved-parent clause below needs both: the
+  // journal for its watermark test and the catalogue updated_at for its ordering. These TWO reads
+  // (collectionJournal and sourceUpdates) are genuinely the same reads as before, merely earlier in
+  // the method, and no caller, mode or watermark semantics change with the position.
+  //
+  // That is NOT true of milestoneParents/parentStates further down, which are a different matter:
+  // under admit=new those are hoisted AND widened to every catalogued parent, which costs four
+  // bounded scans on cycles that previously made none. The cost note at the clause below states
+  // that honestly; do not read this comment as covering it.
+  var watermarks=queue.collectionJournal();var updates=ledger.sourceUpdates();
+  var approvedParentAdmitted=new java.util.LinkedHashSet<Long>();
+  int approvedParentDeferred=0;
+  Map<Long,Long> hoistedParents=null;Map<Long,SourceOpenerLedger.ParentState> hoistedParentStates=null;
+  if(withheld&&admit.admitsByBoundary()) {
+   // FAIL OPEN around the HOISTED reads too, not only around the already-open read.
+   //
+   // This is an availability fix. These two reads exist for an OPTIONAL admission feature, but
+   // hoisting them put them on the REQUIRED path: an over-bounds or unavailable ACS read of
+   // SourceObservationCredential or of the four parentStates templates would abort every admit=new
+   // cycle, taking known-row maintenance, vote registration and verdict refresh with it. Before this
+   // feature the gate's own parentStates was scoped to the milestones it actually gates and often
+   // read nothing at all in steady state, so the hoist could only ever ADD ways to fail.
+   //
+   // On failure: admit nothing, say so once, leave hoistedParents/hoistedParentStates null. The S4
+   // gate below then takes its ORIGINAL path, reading parentStates scoped to the milestones it
+   // gates, and if THAT read fails it propagates exactly as it did before this feature existed. The
+   // gate is never skipped and no parent is ever treated as approved because a read failed.
+   try {
+    hoistedParents=ledger.milestoneParents();
+    // Every parent any catalogued milestone names, deliberately a SUPERSET of what the S4 gate below
+    // needs: the gate runs over the NARROWED inventory, so a superset guarantees every lookup it
+    // makes is present, while parentStates performs the same four scans either way.
+    var referencedParents=new HashSet<Long>();
+    for(long number:milestones){Long parent=hoistedParents.get(number);if(parent!=null)referencedParents.add(parent);}
+    hoistedParentStates=ledger.parentStates(referencedParents);
+   }
+   catch(IOException|RuntimeException unavailable) {
+    log.accept(SourceOpenerQueue.oneLine("[Intake] approved-parent admission unavailable: reason="
+      +unavailable.getClass().getSimpleName()+"; nothing admitted this cycle"));
+    // Both must be null together: a half-populated hoist would let the gate below reuse a parent map
+    // without the state map it was derived from.
+    hoistedParents=null;hoistedParentStates=null;
+   }
+   if(hoistedParents!=null) {
+   // Candidates: old by number, no journal row, not already watermarked, parent APPROVED.
+   //
+   // The WATERMARK term is load-bearing, not tidiness. An approved-parent milestone can be
+   // collected completely and still produce NO journal row: no recognized /vote comment yet, or the
+   // round was refused as invalid_pin_schema or round_evidence_conflict. A complete capture advances
+   // the watermark, so without this term that milestone stays a candidate on every later cycle: it
+   // would be narrated as admitted, consume one of the cap slots, and then be skipped as unchanged
+   // by the collection loop below. Ten such milestones would starve every newer approved milestone
+   // for good, and the admitted=/deferred= counts would describe work that never happened.
+   //
+   // Excluding them changes nothing else, because the collection loop already skips `unchanged`
+   // numbers, so a watermarked candidate could never have been collected by this clause anyway. In
+   // particular the documented REJECTED-then-reapproved permanence is untouched: it rests on that
+   // same collection-loop skip, not on this filter.
+   var candidates=new ArrayList<Long>();
+   for(long number:milestones) {
+    if(knownNumbers.contains(number)||beyondBoundary(number))continue;
+    if(watermarks.unchanged(number,updates.get(number)))continue;
+    Long parent=hoistedParents.get(number);
+    if(parent==null)continue;
+    if(hoistedParentStates.get(parent)!=SourceOpenerLedger.ParentState.APPROVED)continue;
+    candidates.add(number);
+   }
+   // The already-open read is LAZY: a cycle with no candidate never performs it.
+   if(!candidates.isEmpty()) {
+    // FAIL OPEN, exactly as informational lineage does below. This read is an ADMISSION FILTER, so
+    // an unavailable or over-bounds ACS must never abort a cycle that would otherwise maintain every
+    // known row: letting the IOException escape would take down proposal maintenance, milestone
+    // maintenance, vote registration and verdict refresh along with it, to decide whether to open
+    // one extra milestone. On failure this cycle admits NOTHING and says so once; the next cycle
+    // retries, because nothing was watermarked and no row was created.
+    //
+    // S3 reconciliation remains the authority on not double-opening, so skipping this filter costs
+    // at most some requests on a milestone that turns out to be open already, never a double open.
+    //
+    // RuntimeException is caught for the same reason lineage catches it: a malformed ACS row can
+    // raise one from a protobuf accessor. The exception MESSAGE is deliberately never logged, only
+    // the TYPE: a decoder message can quote attacker-influenced source content, while the type is a
+    // fixed, useful category.
+    Set<Long> alreadyOpen=null;
+    try{alreadyOpen=ledger.openedMilestoneNumbers();}
+    catch(IOException|RuntimeException unavailable) {
+     log.accept(SourceOpenerQueue.oneLine("[Intake] approved-parent admission unavailable: reason="
+       +unavailable.getClass().getSimpleName()+"; nothing admitted this cycle"));
+    }
+    // The ordinary aggregate line is deliberately NOT emitted on the failure path. "admitted=0
+    // deferred=0" would read as "there was nothing to admit", which is the opposite of what
+    // happened: there were candidates and the check could not be made. The notice above is the
+    // whole report for this cycle, so exactly one line explains it.
+    if(alreadyOpen!=null) {
+     candidates.removeIf(alreadyOpen::contains);
+    // Deterministic, oldest first by (updated_at, number), the same order the batch partition uses.
+    // A missing updated_at sorts last rather than throwing, and the number breaks every tie, so the
+    // sequence is TOTAL: the same inventory always defers the same milestones to the next cycle.
+    candidates.sort(Comparator.<Long,Instant>comparing(number->updates.get(number),
+      Comparator.nullsLast(Comparator.naturalOrder())).thenComparing(Comparator.naturalOrder()));
+    for(long number:candidates) {
+     if(approvedParentAdmitted.size()>=MAX_APPROVED_PARENT_ADMISSIONS_PER_CYCLE){approvedParentDeferred++;continue;}
+     approvedParentAdmitted.add(number);
+     log.accept(SourceOpenerQueue.oneLine("[Intake] admitted milestone=#"+number
+       +" parent=#"+hoistedParents.get(number)+" reason=parent_approved"));
+    }
+    log.accept(SourceOpenerQueue.oneLine("[Intake] approved-parent admission admitted="+approvedParentAdmitted.size()
+      +" deferred="+approvedParentDeferred+" cap="+MAX_APPROVED_PARENT_ADMISSIONS_PER_CYCLE
+      +(approvedParentDeferred>0?"; the deferred milestones wait for the next cycle, oldest first by (updated_at, number)":"")));
+    }
+   }
+    }
+  }
   // The numbers this cycle may own: every known row, plus (under admit=new) every catalogued
   // number beyond the boundary. Under admit=none this is exactly the known-row set, unchanged.
   // Known rows are kept whole, not intersected with this cycle's inventories, because this set is
   // also the amendment ownable set below and a manifest may name a known row of the other kind.
   var knownAdmissible=withheld
-    ?java.util.stream.Stream.concat(knownNumbers.stream(),
+    ?java.util.stream.Stream.concat(java.util.stream.Stream.concat(knownNumbers.stream(),approvedParentAdmitted.stream()),
       java.util.stream.Stream.concat(proposals.stream(),milestones.stream()).filter(this::beyondBoundary))
       .collect(java.util.stream.Collectors.toSet())
     :Set.<Long>of();
@@ -196,7 +348,6 @@ public final class SourceOpenerScheduler {
   byte[] manifestBytes=null;
   if(manifest!=null){if(java.nio.file.Files.isSymbolicLink(manifest)||!java.nio.file.Files.isRegularFile(manifest)||java.nio.file.Files.size(manifest)>131072)throw new IOException("invalid amendment manifest file");manifestBytes=java.nio.file.Files.readAllBytes(manifest);}
   String manifestDigest=manifestBytes==null?"none":SourceEvidence.digest(manifestBytes);
-  var watermarks=queue.collectionJournal();var updates=ledger.sourceUpdates();
   boolean manifestChanged=!watermarks.manifestUnchanged(manifestDigest);
   var manifestSources=new HashSet<Long>();
   // A batch rewrites the manifest down to its chunk-closed entries BEFORE anything parses it.
@@ -396,9 +547,21 @@ public final class SourceOpenerScheduler {
   // milestone whose parent is not approved on the demo ledger costs zero GitHub requests. The
   // parent number comes from the catalogue credential (Observation.parentPR), never from an issue
   // body, so no collection is needed to learn it.
-  var milestoneParents=ledger.milestoneParents();
+  // REUSED when the approved-parent clause above already read them, so the four parentStates scans
+  // are paid ONCE per cycle rather than twice: its parent set is a superset of this gate's, and
+  // parentStates costs the same four scans for either set.
+  //
+  // Note honestly what the reuse does and does not buy. It prevents a SECOND set of scans in the
+  // same cycle; it does not make the clause free. Scoped by this gate alone the set is often empty
+  // and parentStates(empty) reads nothing, so under admit=new a steady-state cycle now pays four
+  // bounded scans where it previously paid none. See the cost note at the clause above.
+  //
+  // Under admit=none and admit=all nothing was hoisted and these are read here exactly as before,
+  // with the same scoping, so those modes keep their previous read count.
+  var milestoneParents=hoistedParents!=null?hoistedParents:ledger.milestoneParents();
   var gated=new HashMap<Long,SourceOpenerLedger.ParentState>();
-  var parentStates=ledger.parentStates(milestones.stream().filter(number->!unchanged.contains(number))
+  var parentStates=hoistedParentStates!=null?hoistedParentStates
+    :ledger.parentStates(milestones.stream().filter(number->!unchanged.contains(number))
     .map(milestoneParents::get).filter(Objects::nonNull).collect(java.util.stream.Collectors.toSet()));
   for(long number:milestones){if(unchanged.contains(number))continue;
    Long parent=milestoneParents.get(number);
@@ -418,7 +581,11 @@ public final class SourceOpenerScheduler {
    if(collection.batch().gaps().isEmpty())completeMilestones.add(number);
    if(collection.ready().isEmpty()){skipped(milestoneSkips,"no_recognized_milestone_vote_comment");if(perSource!=null)perSource.put(number,IntakeBatchOutcome.SkipReason.NO_RECOGNIZED_MILESTONE_VOTE_COMMENT);}
    for(var capability:collection.ready()){var binding=ledger.bind(capability);
-    if(withheld&&!admissibleRound(number,binding.roundId(),knownRounds)){
+    // The approved-parent admission must reach the enqueue site too. This backstop is round-level
+    // and a newly admitted milestone has no known round id and no number beyond the boundary, so
+    // without this term the milestone would be collected (three requests) and then withheld here:
+    // the clause would cost requests and open nothing, which is the opposite of the intent.
+    if(withheld&&!approvedParentAdmitted.contains(number)&&!admissibleRound(number,binding.roundId(),knownRounds)){
      skipped(milestoneSkips,"incremental_admit_disabled");
      if(perSource!=null)perSource.put(number,IntakeBatchOutcome.SkipReason.INCREMENTAL_ADMIT_DISABLED);
      // F2: a KNOWN milestone number can still yield a NEW round id, when a newer vote command

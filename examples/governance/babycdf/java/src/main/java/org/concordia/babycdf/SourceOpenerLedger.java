@@ -372,6 +372,63 @@ public final class SourceOpenerLedger implements SourceOpenerQueue.Ledger,AutoCl
   var b=v.toBuilder();if(v.hasRecord()){var r=v.getRecord().toBuilder().clearRecordId().clearFields();for(var f:v.getRecord().getFieldsList())r.addFields(f.toBuilder().setValue(normalized(f.getValue())));b.setRecord(r);}else if(v.hasVariant())b.setVariant(v.getVariant().toBuilder().clearVariantId().setValue(normalized(v.getVariant().getValue())));else if(v.hasList()){var l=v.getList().toBuilder().clearElements();for(var e:v.getList().getElementsList())l.addElements(normalized(e));b.setList(l);}return b.build();
  }
  private static String safe(EventOuterClass.CreatedEvent e,String label){try{return IntakeLedger.text(e.getCreateArguments(),label);}catch(IOException invalid){return "";}}
+ /**
+  * Counts the receipt reads made by {@link #openedMilestoneNumbers} ALONE.
+  *
+  * <p>Test seam, and a narrow one, for the same reason {@link #lineageReads} exists: the queue's
+  * reconciliation and the parent gate read the same template in the same cycle, so a TOTAL read
+  * count cannot distinguish "the admission filter read once" from "the admission filter did not run
+  * and something else read twice". Laziness is only provable against a counter scoped to this one
+  * call. Never consulted by production logic.
+  */
+ private int openedMilestoneReads;
+ int openedMilestoneReads(){return openedMilestoneReads;}
+ /**
+  * Milestone NUMBERS this ledger already attests a round receipt for, from ONE bounded receipt
+  * read and no GitHub request.
+  *
+  * <p>Exists for the approved-parent admission clause of {@code admit=new}, which must decide
+  * "is this milestone already open?" BEFORE any collection. {@link #milestoneAlreadyOpened} cannot
+  * answer that: it takes a {@link SourceOpenerQueue.Binding}, which only exists after the three
+  * evidence requests have already been spent, so using it would make the admission decision cost
+  * exactly what the decision is supposed to avoid.
+  *
+  * <p>Deliberately NARROWER than {@link #milestoneAlreadyOpened}: it reports presence only. The
+  * duplicate-receipt refusal and the receipt-less active proposal refusal stay where they are, on
+  * the opening path, because this read informs an ADMISSION filter and a filter must not be able to
+  * fail a cycle over a reconciliation condition that the opening path already handles. A malformed
+  * agenda is skipped here for the same reason.
+  *
+  * <p>Called LAZILY, only on a cycle that has at least one approved-parent candidate, so an idle
+  * cycle performs no read at all. S3 reconciliation remains the authority on not double-opening;
+  * this only keeps the common case from paying requests to rediscover it.
+  *
+  * <p>This method still THROWS when the ACS is unavailable or exceeds its bounds, exactly like every
+  * other read here. The caller is required to fail OPEN around it: the scheduler catches both
+  * {@code IOException} and {@code RuntimeException}, admits no approved-parent milestone for that
+  * cycle and logs one notice, because an admission filter must never abort a cycle that would
+  * otherwise maintain every known row. Keeping the throw here rather than swallowing it inside
+  * leaves that policy where it is visible, and leaves this method honest about having read nothing.
+  */
+ public Set<Long> openedMilestoneNumbers()throws IOException {
+  openedMilestoneReads++;
+  var opened=new HashSet<Long>();
+  String prefix="https://github.com/"+SourceEvidenceCollector.REPO+"/issues/";
+  for(var receipt:rpc.active(RULE,"AgendaRoundReceipt")) {
+   try {
+    var agenda=IntakeLedger.field(receipt.getCreateArguments(),"agenda");
+    if(!agenda.hasVariant()||!agenda.getVariant().getConstructor().equals("Milestone"))continue;
+    var subject=agenda.getVariant().getValue();
+    if(!subject.hasRecord())continue;
+    String url=IntakeLedger.text(subject.getRecord(),"url");
+    if(!url.startsWith(prefix))continue;
+    String tail=url.substring(prefix.length());
+    if(!tail.matches("[1-9][0-9]{0,18}"))continue;
+    opened.add(Long.parseLong(tail));
+   }catch(IOException|RuntimeException malformed){ /* admission filter only: never fail the cycle */ }
+  }
+  return Set.copyOf(opened);
+ }
  public boolean milestoneAlreadyOpened(SourceOpenerQueue.Binding b)throws IOException {
   String url="https://github.com/"+b.repo()+"/issues/"+b.number();
   int matches=0;

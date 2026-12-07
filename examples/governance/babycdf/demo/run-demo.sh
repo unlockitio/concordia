@@ -910,6 +910,8 @@ start_batches() {
   echo '[up] Batches open rounds and register delegated votes; FULL stays catalogue-only.'
   echo '[up] The default up runs ONE proposal chunk and ONE milestone chunk, both index 1.'
   echo '[up] Every other chunk is explicit: ./run-demo.sh batch <proposals|milestones> <index>'
+  echo '[up] Milestones whose parent is approved later are opened by INCREMENTAL itself,'
+  echo '[up] at most ten per cycle; the explicit milestone batch stays available.'
   echo '[up] Batch journals live for ONE live network: down clears them, behind the'
   echo '[up] same unresolved-intent gate as the other writer journals.'
   start_first_batch proposals
@@ -919,7 +921,11 @@ start_batches() {
     0) start_first_batch milestones ;;
     2) echo '[up] Milestone batches SKIPPED: no approved parent proposal yet, so every' >&2
        echo '[up] milestone chunk would be empty. This is not a failure. Approve a' >&2
-       echo '[up] proposal, then run: ./run-demo.sh batch milestones <index>' >&2 ;;
+       echo '[up] proposal and INCREMENTAL will open its milestones on a later cycle,' >&2
+       echo '[up] without a batch: under admit=new a milestone whose parent is APPROVED' >&2
+       echo '[up] is admitted even below the admission boundary, at most ten per cycle.' >&2
+       echo '[up] To open a whole chunk at once instead, run it explicitly:' >&2
+       echo '[up]   ./run-demo.sh batch milestones <index>' >&2 ;;
     3) echo '[up] Milestone batches SKIPPED: the approval count could not be read, so' >&2
        echo '[up] whether a parent is approved is UNKNOWN. Failing closed to a skip;' >&2
        echo '[up] this is not evidence that no approval exists.' >&2 ;;
@@ -1396,6 +1402,9 @@ PY
     printf '            then run ONE proposal batch (chunk 1) and, once an approval\n'
     printf '            exists, ONE milestone batch (chunk 1). Every other chunk is\n'
     printf '            explicit: ./run-demo.sh batch <kind> <index>\n'
+    printf '            A milestone whose parent is approved AFTER that wait is opened\n'
+    printf '            by INCREMENTAL itself under admit=new, at most ten per cycle;\n'
+    printf '            the explicit milestone batch remains available.\n'
     printf '  up --full also run the one-shot Intake FULL catalogue lifecycle first.\n'
     printf '            NOT part of the default up: a cold FULL is about 3500 requests\n'
     printf '            and can exceed the startup bound. INCREMENTAL bootstraps its\n'
