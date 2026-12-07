@@ -40,8 +40,10 @@ Each service clears its readiness marker on process startup before its first cyc
 Reviewer and Intake INCREMENTAL start together next, side by side. INCREMENTAL
 consumes the FULL checkpoint that run just wrote, and no longer requires one: a
 journal that only ran batches bootstraps instead, and `INTAKE_INCREMENTAL_ADMIT`
-(set to `none` for the demo) decides whether it opens new rounds at all. It never
-requires a Reviewer pass.
+(set to `new` for the demo) decides whether it opens new rounds at all: `new` opens
+proposals created after a durable PR-number admission boundary, including an amendment
+PR as a plain proposal, while the pre-existing catalogue stays the batches' work and
+costs no requests. It never requires a Reviewer pass.
 After that bring-up, `up` runs four batch chunks: the oldest and newest proposal
 chunks, then, after a bounded wait for an approval to exist, the oldest and newest
 milestone chunks. Batches open rounds and register delegated votes; FULL stays
@@ -1524,8 +1526,9 @@ assignee on the pull request; an unassigned proposal has no champion and opens n
 `no_champion`. One assignee is as good as several, the rule gates opening only so rounds already
 open are untouched, and milestones are exempt because they are already gated by an approved parent.
 The assignees are read from the **first** `/pulls/<n>` response and collection stops there, so an
-unchampioned proposal costs **one GitHub request per cycle** under `admit=all` instead of the four
-a full collection makes, and **none** under `admit=none`; a championed proposal pays nothing extra.
+unchampioned proposal costs **one GitHub request per cycle** under `admit=all`, or under `admit=new`
+when it is a new proposal, instead of the four a full collection makes, and **none** under
+`admit=none` or for an old proposal under `admit=new`; a championed proposal pays nothing extra.
 No evidence is retained for an unchampioned proposal, which is what keeps that repeated re-read
 safe. The skip is retryable with its watermark deliberately left in place, so adding an assignee
 opens the round on the next eligible cycle. Note the demo consequence:

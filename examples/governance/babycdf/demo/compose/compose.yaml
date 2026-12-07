@@ -41,10 +41,13 @@ services:
       # Real catalogue ingestion by default; fixture is explicit offline test data only.
       INTAKE_DISCOVERY_MODE: live
       INTAKE_LIFECYCLE: incremental
-      # Batches open rounds; INCREMENTAL maintains them. Set EXPLICITLY rather
-      # than relying on the identical default, so the topology is readable here
-      # and a later default change cannot silently re-enable opening.
-      INTAKE_INCREMENTAL_ADMIT: none
+      # Batches open the catalogue that already existed; INCREMENTAL maintains
+      # those rounds and opens only proposals created AFTER its admission
+      # boundary, so a PR raised after the batches ran (an amendment included)
+      # is not stranded while the old catalogue is never re-collected. Set
+      # EXPLICITLY rather than relying on the default, so the topology is
+      # readable here and a later default change cannot silently widen opening.
+      INTAKE_INCREMENTAL_ADMIT: new
       INTAKE_DELEGATED_IDENTITY_FILE: /state/delegated-identities.json
       INTAKE_GOVERNOR_CID_FILE: /state/delegated-governor
       INTAKE_SOURCE_INTERVAL_MILLIS: ${INTAKE_SOURCE_INTERVAL_MILLIS:-30000}

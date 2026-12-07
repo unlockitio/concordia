@@ -187,6 +187,37 @@ public final class Intake {
         }
         /** Authoritative ledger-derived anchor: catalogue state the FULL run actually created. */
         IntakeLifecycleState.LedgerAnchor anchor();
+        /**
+         * Highest catalogued source number, ONLY when the catalogue is complete; empty otherwise.
+         *
+         * <p>This is the candidate INCREMENTAL admission boundary for {@code admit=new}: everything
+         * at or below it was already catalogued when the boundary was taken and so belongs to the
+         * batches. A LEDGER read, never a GitHub request, so establishing the boundary costs no
+         * requests at all.
+         *
+         * <p>EMPTY means "no boundary can be established yet", never "every source is new". It is
+         * empty in three distinct situations, and all three must decline rather than guess: no
+         * checkpoint exists at all; a sweep is in progress; or no full generation has completed.
+         * The last two matter most, because {@code incrementalStart} runs BEFORE the first
+         * {@code sweep()} and a sweep commits page by page in ascending {@code updated} order, so
+         * an interrupted sweep leaves a partial catalogue with an arbitrary maximum number.
+         * Recording that would pin an immovable boundary that is too LOW, and every uncatalogued
+         * proposal above it would then be treated as new, collected, and opened if championed.
+         *
+         * <p>Delegates to {@code SourceCatalogueLedger.completedHighWater()}, which owns the
+         * {@code !inProgress && completedFullGeneration >= 1} test against the ledger checkpoint.
+         */
+        default java.util.OptionalLong catalogueHighWater() throws IOException {
+            return java.util.OptionalLong.empty();
+        }
+        /**
+         * Applies the established admission boundary to the opener cycle.
+         *
+         * <p>A no-op by default, because only the production adapter set owns a scheduler. The
+         * boundary is durable state, so it is read once at start and pushed in here rather than
+         * re-read on the hot path.
+         */
+        default void admissionBoundary(long boundary) { }
         IntakeComposition composition(IntakeActions.Catalogue catalogue) throws IOException;
     }
     @FunctionalInterface interface LifecycleWiring { LifecycleAdapters open(LifecycleConfig config) throws IOException; }
@@ -236,10 +267,27 @@ public final class Intake {
                 // checked before the catalogue performs any mutation.
                 var state=new IntakeLifecycleState(config.journal(),
                         config.party()+"\n"+config.impl()+"\n"+config.demo()+"\n"+config.governor(),adapters.anchor());
-                if (lifecycle == IntakeLifecycle.INCREMENTAL) incrementalStart(state,environment,System.out::println);
+                boolean started=lifecycle == IntakeLifecycle.INCREMENTAL;
+                if (started) incrementalStart(state,environment,System.out::println,adapters);
                 else state.beginFull();
+                // Whether admit=new still needs its boundary. The start above may legitimately have
+                // declined to record one, because incrementalStart runs BEFORE the first sweep and a
+                // boundary may only be taken from a COMPLETED catalogue. The sweep below is what
+                // makes the catalogue complete, so the boundary is retried after it until it exists.
+                // Once it exists this flag is false for the rest of the process and the recorded
+                // boundary is never touched again.
+                var admitMode=started?IntakeIncrementalAdmit.configured(environment):IntakeIncrementalAdmit.NONE;
+                boolean boundaryPending=started && admitMode.admitsByBoundary()
+                        && state.recordedBoundary().isEmpty();
+                var pendingBoundary=new java.util.concurrent.atomic.AtomicBoolean(boundaryPending);
                 IntakeActions.Catalogue catalogue=()->{
                     adapters.sweep();
+                    // The sweep returned, so a full generation has completed and no sweep is in
+                    // progress. This is the first moment a trustworthy high-water mark exists on a
+                    // cold journal, so retry here rather than waiting for the next process start.
+                    if (pendingBoundary.get()
+                            && establishAdmissionBoundary(state,admitMode,System.out::println,adapters))
+                        pendingBoundary.set(false);
                     String result=lifecycle==IntakeLifecycle.FULL?adapters.fullOpenCycle():adapters.openCycle();
                     if (result.equals("proof-pending") || result.equals("blocked"))
                         throw new IOException("catalogue opening incomplete: "+result+"; reconcile existing queue before FULL completion");
@@ -288,6 +336,33 @@ public final class Intake {
      */
     static void incrementalStart(IntakeLifecycleState state,java.util.Map<String,String> environment,
             java.util.function.Consumer<String> log) throws IOException {
+        incrementalStart(state,environment,log,null);
+    }
+
+    /**
+     * The same start gate, additionally establishing the {@code admit=new} admission boundary from
+     * the connected ledger's catalogue high-water mark.
+     *
+     * <p>The boundary is set ONCE, at the first INCREMENTAL start under {@code new} that observes a
+     * COMPLETE catalogue, and is then durable and immovable. Timing is the whole semantics, so it
+     * is worth stating plainly: a proposal is "new" relative to the catalogue as it stood when the
+     * boundary was taken, NOT relative to what the batches actually managed to open. A proposal
+     * that already existed at that moment but was never covered by any batch is therefore never
+     * opened by {@code new}. That is intended: it is old by this measure and finishing the
+     * pre-existing catalogue is the batches' job.
+     *
+     * <p>COMPLETENESS IS LOAD-BEARING, and this is why the sweep check below is not optional.
+     * {@code incrementalStart} runs BEFORE the first {@code adapters.sweep()}, and the sweep
+     * commits page by page in ascending {@code updated} order, so an interrupted sweep leaves a
+     * PARTIAL catalogue whose maximum number is arbitrary. A boundary taken from that would be too
+     * LOW and, being immovable, would stay too low: every uncatalogued old proposal above it would
+     * then count as new, be collected, and open if championed. That is the failure direction this
+     * mode exists to prevent, so the boundary is taken only from a completed generation with no
+     * sweep in progress. The one-way failure claim stated elsewhere, that a wrong boundary can only
+     * cause a missed opening and never a wrong one, holds ONLY because of that guard.
+     */
+    static void incrementalStart(IntakeLifecycleState state,java.util.Map<String,String> environment,
+            java.util.function.Consumer<String> log,LifecycleAdapters adapters) throws IOException {
         var admit=IntakeIncrementalAdmit.configured(environment);
         if (!state.checkpointPresent()) {
             // No FULL has ever completed in this journal: adopt the ledger's current state as the
@@ -295,7 +370,11 @@ public final class Intake {
             state.bootstrapFromLedger();
             log.accept("[Intake] INCREMENTAL bootstrap: no FULL checkpoint existed, adopted the connected ledger's"
                     + " attested catalogue state as the checkpoint; admit="+admit.key()
-                    + "; opening new rounds remains the batches' job");
+                    + (admit.admitsByBoundary()
+                        ? "; only proposals created after the admission boundary open, and the pre-existing"
+                          + " catalogue remains the batches' job"
+                        : "; opening new rounds remains the batches' job"));
+            establishAdmissionBoundary(state,admit,log,adapters);
             return;
         }
         state.requireCompleted();
@@ -303,6 +382,64 @@ public final class Intake {
             log.accept("[Intake] INCREMENTAL anchor upgraded: the FULL checkpoint now records every round the"
                     + " connected ledger attests, including rounds adopted from another opener");
         log.accept("[Intake] INCREMENTAL admit="+admit.key());
+        establishAdmissionBoundary(state,admit,log,adapters);
+    }
+
+    /**
+     * Records the admission boundary on first use and reports the one in force.
+     *
+     * <p>Only {@code admit=new} consults a boundary, so no other mode writes one: switching to
+     * {@code none} or {@code all} and back leaves the recorded boundary exactly as it was. This is
+     * also the UPGRADE path for a journal whose receipt predates the boundary entirely: no file
+     * means no boundary, so the first start under {@code new} writes it.
+     *
+     * <p>Two conditions must BOTH hold before anything is recorded, and each fails closed by
+     * recording nothing rather than by recording a guess:
+     *
+     * <ul>
+     *   <li>the catalogue must report a COMPLETED full generation with no sweep in progress, so the
+     *       high-water mark is the real maximum and not the high point of a partial sweep; and</li>
+     *   <li>the high-water mark must be positive. An empty catalogue records NOTHING, because
+     *       recording 0 would make every catalogued source new and the next cycle would recollect
+     *       the whole catalogue.</li>
+     * </ul>
+     *
+     * <p>While no boundary exists, {@code new} admits nothing and costs nothing, which is the same
+     * behaviour as {@code none}. That is the safe side to fail to: the cost is a missed opening,
+     * recoverable on any later start or sweep, never an unwanted open or a recollection.
+     */
+    static boolean establishAdmissionBoundary(IntakeLifecycleState state,IntakeIncrementalAdmit admit,
+            java.util.function.Consumer<String> log,LifecycleAdapters adapters) throws IOException {
+        if (!admit.admitsByBoundary() || adapters==null) return false;
+        var existing=state.recordedBoundary();
+        if (existing.isPresent()) {
+            long boundary=existing.getAsLong();
+            log.accept("[Intake] INCREMENTAL admission boundary "+boundary+" (recorded earlier, never moved)");
+            adapters.admissionBoundary(boundary);
+            return true;
+        }
+        var highWater=adapters.catalogueHighWater();
+        if (highWater.isEmpty()) {
+            // The catalogue has not yet completed a full generation, or a sweep is running. Record
+            // NOTHING: see the completeness note on this method. The retry after each completed
+            // sweep picks this up within the same process, so this is a wait, not a dead end.
+            log.accept("[Intake] INCREMENTAL admission boundary not established: catalogue sweep incomplete,"
+                    + " so the catalogue high-water mark is not yet the real maximum; nothing new will open"
+                    + " until a full sweep completes, and the boundary is then recorded once");
+            return false;
+        }
+        if (highWater.getAsLong()<1) {
+            log.accept("[Intake] INCREMENTAL admission boundary not established: the ledger catalogue is empty,"
+                    + " so no source can yet be classified as new; nothing new will open until a catalogued"
+                    + " source is observed");
+            return false;
+        }
+        long boundary=state.establishBoundary(highWater.getAsLong());
+        log.accept("[Intake] INCREMENTAL admission boundary established at proposal number "+boundary
+                + " from a completed catalogue sweep: numbers above it are new and may open, numbers at or"
+                + " below it are the batches' work");
+        adapters.admissionBoundary(boundary);
+        return true;
     }
 
     /** Production wiring: the real ledger, GitHub and queue adapters. */
@@ -350,6 +487,27 @@ public final class Intake {
                 return batchDriver(config,batchConfig,opener,queue,scheduler).run();
             }
             public IntakeLifecycleState.LedgerAnchor anchor() { return ledgerAnchor(catalogueState(opener,queue)); }
+            public java.util.OptionalLong catalogueHighWater() throws IOException {
+                // The CATALOGUE's own checkpoint high-water, not a max over inventory(). Two
+                // reasons, and the first is a correctness bug the second would not have caught:
+                //
+                // 1. COMPLETENESS. completedHighWater() returns empty unless a full generation has
+                //    completed with no sweep in progress. A max over inventory() cannot know that,
+                //    so on a cold journal whose first sweep was interrupted it would happily report
+                //    the high point of a PARTIAL catalogue and pin an immovable boundary too low.
+                // 2. It is already maintained over every confirmed observation of both kinds, and
+                //    is nondecreasing, so it spans the shared issue/PR number sequence by
+                //    construction rather than by me joining two inventories.
+                //
+                // Scope note: the compose intake service runs --integrated-demo, which
+                // callerScope maps to Scope.GENERIC (SourceOpenerScheduler.callerScope), so the
+                // scheduler narrows with inventory() and never demoInventory(). The checkpoint
+                // high-water is therefore the right counterpart; a STATIC_DEMO deployment would
+                // narrow to a curated allowlist and must not be given a boundary derived from it,
+                // which is why no curated variant is offered here.
+                return sources.completedHighWater();
+            }
+            public void admissionBoundary(long boundary) { scheduler.admissionBoundary(boundary); }
             public IntakeComposition composition(IntakeActions.Catalogue catalogue) {
                 return IntakeComposition.configured(config.environment(),config.port(),config.party(),
                         config.impl(),config.governor(),config.user(),config.journal(),catalogue);

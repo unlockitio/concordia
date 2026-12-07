@@ -32,22 +32,77 @@ public final class SourceOpenerScheduler {
  public String automaticCycle(java.nio.file.Path manifest)throws IOException {return automaticCycle(manifest,false,null,null,false);}
  public String fullCycle(java.nio.file.Path manifest)throws IOException {return automaticCycle(manifest,true,null,null,false);}
  /**
-  * Admission mode for an unrestricted INCREMENTAL cycle. Defaults to {@link
-  * IntakeIncrementalAdmit#ALL}, which is the pre-batch behaviour, so FULL, BATCH and every existing
-  * caller are unaffected; only an INCREMENTAL run configured with {@code none} withholds admission.
+  * Admission mode for an unrestricted INCREMENTAL cycle.
+  *
+  * <p>This FIELD defaults to {@link IntakeIncrementalAdmit#ALL}, which is the pre-batch behaviour,
+  * so FULL, BATCH and every existing caller that never calls {@link #admit} are unaffected. That is
+  * deliberately NOT the same as the configuration default: an unset
+  * {@code INTAKE_INCREMENTAL_ADMIT} parses to {@link IntakeIncrementalAdmit#NONE}
+  * ({@code IntakeIncrementalAdmit.configured}), and production always passes the parsed mode in.
+  * Only an INCREMENTAL run configured with {@code none} or {@code new} withholds admission.
   */
  private IntakeIncrementalAdmit admit=IntakeIncrementalAdmit.ALL;
  /** Selects the INCREMENTAL admission mode for this scheduler. */
  public SourceOpenerScheduler admit(IntakeIncrementalAdmit mode){this.admit=Objects.requireNonNull(mode,"admit mode");return this;}
  /**
-  * True when this cycle must NOT enqueue a source that the journal does not already know.
+  * The durable PR-number admission boundary for {@code admit=new}; -1 when none is in force.
+  *
+  * <p>A number STRICTLY GREATER than this is new and may open; anything at or below it is old and
+  * belongs to the batches. Supplied by {@code Intake.incrementalStart} from
+  * {@link IntakeLifecycleState}, so the scheduler never decides durability for itself.
+  */
+ private long admissionBoundary=-1;
+ /**
+  * Sets the boundary {@code admit=new} decides against.
+  *
+  * <p>Fails closed on a negative value, because -1 is the internal "no boundary" marker: silently
+  * accepting it would turn {@code new} into {@code all} on the whole catalogue. Under
+  * {@code admit=new} a cycle with no boundary set admits nothing new, so a wiring mistake costs
+  * missed openings, never a 3500-request recollection.
+  */
+ public SourceOpenerScheduler admissionBoundary(long boundary){
+  if(boundary<0)throw new IllegalArgumentException("admission boundary must not be negative");
+  this.admissionBoundary=boundary;return this;
+ }
+ /**
+  * True when this cycle must narrow the inventories instead of admitting every eligible source.
   *
   * <p>Restricted (BATCH) and draining (FULL) cycles are never affected: a batch exists precisely to
   * open rounds, and FULL is the cold catalogue pass. Only an unrestricted non-draining cycle, which
-  * is INCREMENTAL, consults the mode.
+  * is INCREMENTAL, consults the mode. Both {@code none} and {@code new} narrow; they differ only in
+  * how wide the narrowed set is, which {@link #admissibleNumber(long,Set)} decides.
   */
  private boolean admissionWithheld(boolean drain,Set<Long> restriction){
-  return !drain&&restriction==null&&!admit.admitsNew();
+  return !drain&&restriction==null&&!admit.admitsEveryEligibleSource();
+ }
+ /**
+  * Whether a narrowed cycle may own this source NUMBER.
+  *
+  * <p>A known row is always ownable, so maintenance under {@code new} is identical to {@code none}.
+  * Under {@code new} a number beyond the boundary is additionally ownable: that is the whole of the
+  * "is this new?" test, and it is answered from LEDGER data alone, before any GitHub request, so an
+  * old proposal without a journal row still costs zero requests.
+  *
+  * <p>The boundary is NOT consulted under {@code none}, and an unset boundary admits nothing, so a
+  * missing boundary can never widen admission.
+  */
+ private boolean admissibleNumber(long number,Set<Long> known){
+  return known.contains(number)||beyondBoundary(number);
+ }
+ /** True when {@code admit=new} is in force with a boundary and this number lies beyond it. */
+ private boolean beyondBoundary(long number){
+  return admit.admitsByBoundary()&&admissionBoundary>=0&&number>admissionBoundary;
+ }
+ /**
+  * Whether a narrowed cycle may open this ROUND, the backstop at each enqueue site.
+  *
+  * <p>Round-level, because one KNOWN milestone number can still produce a new round id. Under
+  * {@code none} only an already-known round is openable, which preserves that withholding exactly.
+  * Under {@code new} a round on a number beyond the boundary is openable even when it is new,
+  * including a second round on a new number, because such a round is itself new.
+  */
+ private boolean admissibleRound(long number,String roundId,Set<String> knownRounds){
+  return knownRounds.contains(roundId)||beyondBoundary(number);
  }
  /** One batch collection: the tick result plus why each chunk source produced no openable round. */
  public record BatchCollection(String tick,Map<Long,IntakeBatchOutcome.SkipReason> skips) {
@@ -102,6 +157,13 @@ public final class SourceOpenerScheduler {
   // source unchanged, so a later switch to admit=all, or a later FULL, would skip it until its
   // GitHub updated_at happened to move. On a fresh journal this also avoids collecting the whole
   // catalogue (about 3500 requests) only to withhold every source of it.
+  //
+  // admit=new narrows in the SAME place and keeps every one of those properties; it merely widens
+  // the ownable set to include numbers beyond the durable admission boundary. That test reads the
+  // catalogue NUMBER only, which inventory() already supplies, so an old proposal is still declined
+  // before any request. A created_at boundary could not do this: the catalogue observation has no
+  // created_at, so deciding by creation time would cost one /pulls/<n> request per old proposal per
+  // cycle, which is precisely the recollection this narrowing exists to prevent.
   boolean withheld=admissionWithheld(drain,restriction);
   // Membership is by ROUND, taken from the queue's own persisted bindings, never parsed out of a
   // round identifier. The number set used for the restriction comes from those same bindings.
@@ -110,8 +172,17 @@ public final class SourceOpenerScheduler {
   // The numbers a withheld cycle may own: exactly those already carrying a journal row. Empty for
   // every other mode, where it is unused. This doubles as the amendment restriction below, which is
   // why it is computed once here rather than re-derived.
-  var knownAdmissible=withheld
+  var knownNumbers=withheld
     ?queue.snapshot().stream().map(row->row.binding().number()).collect(java.util.stream.Collectors.toSet())
+    :Set.<Long>of();
+  // The numbers this cycle may own: every known row, plus (under admit=new) every catalogued
+  // number beyond the boundary. Under admit=none this is exactly the known-row set, unchanged.
+  // Known rows are kept whole, not intersected with this cycle's inventories, because this set is
+  // also the amendment ownable set below and a manifest may name a known row of the other kind.
+  var knownAdmissible=withheld
+    ?java.util.stream.Stream.concat(knownNumbers.stream(),
+      java.util.stream.Stream.concat(proposals.stream(),milestones.stream()).filter(this::beyondBoundary))
+      .collect(java.util.stream.Collectors.toSet())
     :Set.<Long>of();
   if(withheld) {
    for(long number:proposals)if(!knownAdmissible.contains(number))withheldSources.add(number);
@@ -256,7 +327,7 @@ public final class SourceOpenerScheduler {
     .filter(a->knownAdmissible.contains(a.original())&&knownAdmissible.contains(a.amending())).toList();
   var amended=amendments.stream().map(VerifiedAmendment::amending).collect(java.util.stream.Collectors.toSet());
   for(var amendment:amendments){if(!ready.containsKey(amendment.amending()))continue;var capability=collector.readyAmendment(amendment,clock.instant());var batch=collector.lastProposalBatch(amendment.amending());if(batch!=null)queue.retainEvidence(batch);if(capability.isPresent()){var binding=ledger.bindAmendment(capability.get(),amendment);
-   if(withheld&&!knownRounds.contains(binding.roundId())){
+   if(withheld&&!admissibleRound(amendment.amending(),binding.roundId(),knownRounds)){
     skipped(proposalSkips,"incremental_admit_disabled");
     if(perSource!=null)perSource.put(amendment.amending(),IntakeBatchOutcome.SkipReason.INCREMENTAL_ADMIT_DISABLED);
     continue;
@@ -280,9 +351,9 @@ public final class SourceOpenerScheduler {
     continue;
    }
    var proposalBinding=ledger.bind(r);
-   // Admission withheld: this round has no journal row, so opening it is a batch's job. The
+   // Admission withheld: this round is neither known nor new, so opening it is a batch's job. The
    // evidence stays collected and the source is reported, never silently dropped.
-   if(withheld&&!knownRounds.contains(proposalBinding.roundId())){
+   if(withheld&&!admissibleRound(r.number(),proposalBinding.roundId(),knownRounds)){
     skipped(proposalSkips,"incremental_admit_disabled");
     if(perSource!=null)perSource.put(r.number(),IntakeBatchOutcome.SkipReason.INCREMENTAL_ADMIT_DISABLED);
     continue;
@@ -316,7 +387,7 @@ public final class SourceOpenerScheduler {
    if(collection.batch().gaps().isEmpty())completeMilestones.add(number);
    if(collection.ready().isEmpty()){skipped(milestoneSkips,"no_recognized_milestone_vote_comment");if(perSource!=null)perSource.put(number,IntakeBatchOutcome.SkipReason.NO_RECOGNIZED_MILESTONE_VOTE_COMMENT);}
    for(var capability:collection.ready()){var binding=ledger.bind(capability);
-    if(withheld&&!knownRounds.contains(binding.roundId())){
+    if(withheld&&!admissibleRound(number,binding.roundId(),knownRounds)){
      skipped(milestoneSkips,"incremental_admit_disabled");
      if(perSource!=null)perSource.put(number,IntakeBatchOutcome.SkipReason.INCREMENTAL_ADMIT_DISABLED);
      // F2: a KNOWN milestone number can still yield a NEW round id, when a newer vote command
@@ -365,7 +436,10 @@ public final class SourceOpenerScheduler {
   // COST of that retry: readyProposal reads the assignees from the FIRST /pulls/<n> response and
   // stops there, so an unchampioned proposal costs ONE request per cycle under admit=all, not the
   // four a full collection makes. Under admit=none it costs ZERO, because a source with no journal
-  // row is never collected. Nothing is retained for it either, which is what keeps the repeated
+  // row is never collected. Under admit=new the cost splits by age: an unchampioned NEW proposal
+  // (number beyond the boundary) costs the same ONE request per cycle, while an unchampioned OLD
+  // one costs ZERO, because it is narrowed out before collection exactly as under none.
+  // Nothing is retained for it either, which is what keeps the repeated
   // re-read safe: the evidence manifest hashes the collection timestamps, so retaining a batch on
   // every cycle would grow the journal until retainEvidence refused at 1000 files and then EVERY
   // cycle would fail, championed sources included.
@@ -404,7 +478,7 @@ public final class SourceOpenerScheduler {
     +" accepted_for_opening="+acceptedForOpening+" already_known="+alreadyKnown
     +" collected="+collected+" unchanged_skipped="+unchanged.size()
     +" opened="+provenOpen
-    +(withheld?" admit=none":"")
+    +(withheld?" admit="+admit.key():"")
     +" no_champion="+proposalSkips.getOrDefault("no_champion",0)
     +" parent_pending="+gated.values().stream().filter(s->s==SourceOpenerLedger.ParentState.PENDING).count()
     +" parent_absent="+gated.values().stream().filter(s->s==SourceOpenerLedger.ParentState.ABSENT).count()

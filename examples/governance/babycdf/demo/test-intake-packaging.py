@@ -135,8 +135,9 @@ class IntakePackaging(unittest.TestCase):
         for required in ['intake-journal:/journal','read_only: true','cap_drop: [ALL]','no-new-privileges:true','restart: "no"','network_mode: "service:canton"']:
             self.assertIn(required,compose)
         self.assertNotIn('LLM_API_KEY',compose)
-        # Batches open rounds; INCREMENTAL maintains them, so it admits nothing new.
-        self.assertIn('INTAKE_INCREMENTAL_ADMIT: none',compose)
+        # Batches open the pre-existing catalogue; INCREMENTAL maintains those rounds
+        # and admits only proposals created after its durable admission boundary.
+        self.assertIn('INTAKE_INCREMENTAL_ADMIT: new',compose)
         self.assertIn('compose down --volumes',runner)
         self.assertLess(runner.index('docker volume inspect "babycdf-live_${writer}-journal"'),runner.index('up_stage canton'))
         self.assertIn('"$STATE/readback-intake" "$STATE/intake-demo-package"',runner)

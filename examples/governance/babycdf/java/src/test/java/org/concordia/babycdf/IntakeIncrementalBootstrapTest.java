@@ -322,10 +322,20 @@ class IntakeIncrementalBootstrapTest {
                 IntakeIncrementalAdmit.configured(Map.of(IntakeIncrementalAdmit.VARIABLE, "none")));
         assertEquals(IntakeIncrementalAdmit.ALL,
                 IntakeIncrementalAdmit.configured(Map.of(IntakeIncrementalAdmit.VARIABLE, "all")));
-        assertFalse(IntakeIncrementalAdmit.NONE.admitsNew());
-        assertTrue(IntakeIncrementalAdmit.ALL.admitsNew());
+        assertEquals(IntakeIncrementalAdmit.NEW,
+                IntakeIncrementalAdmit.configured(Map.of(IntakeIncrementalAdmit.VARIABLE, "new")));
         assertEquals("none", IntakeIncrementalAdmit.NONE.key());
         assertEquals("all", IntakeIncrementalAdmit.ALL.key());
+        assertEquals("new", IntakeIncrementalAdmit.NEW.key());
+        // Only ALL skips the narrowing; NEW narrows like NONE and merely owns a wider set, which is
+        // what keeps an old proposal free of requests under NEW.
+        assertTrue(IntakeIncrementalAdmit.ALL.admitsEveryEligibleSource());
+        assertFalse(IntakeIncrementalAdmit.NEW.admitsEveryEligibleSource());
+        assertFalse(IntakeIncrementalAdmit.NONE.admitsEveryEligibleSource());
+        // Only NEW consults the durable boundary.
+        assertTrue(IntakeIncrementalAdmit.NEW.admitsByBoundary());
+        assertFalse(IntakeIncrementalAdmit.NONE.admitsByBoundary());
+        assertFalse(IntakeIncrementalAdmit.ALL.admitsByBoundary());
     }
 
     @Test void anUnrecognizedAdmitValueIsAConfigurationErrorNotASilentDefault() {
@@ -333,7 +343,7 @@ class IntakeIncrementalBootstrapTest {
             var failure = assertThrows(IllegalArgumentException.class,
                     () -> IntakeIncrementalAdmit.configured(Map.of(IntakeIncrementalAdmit.VARIABLE, invalid)));
             assertTrue(failure.getMessage().contains(IntakeIncrementalAdmit.VARIABLE), failure.getMessage());
-            assertTrue(failure.getMessage().contains("must be none or all"), failure.getMessage());
+            assertTrue(failure.getMessage().contains("must be none, new or all"), failure.getMessage());
         }
     }
 

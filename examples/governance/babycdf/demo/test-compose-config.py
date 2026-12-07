@@ -171,9 +171,9 @@ for side_by_side, other in (('reviewer', 'intake'), ('intake', 'reviewer')):
     assert other not in (model['services'][side_by_side].get('depends_on') or {})
 assert model['services']['intake-full']['build'] == model['services']['intake']['build']
 assert model['services']['intake-full']['volumes'] == model['services']['intake']['volumes']
-assert model['services']['intake']['environment']['INTAKE_INCREMENTAL_ADMIT'] == 'none'
+assert model['services']['intake']['environment']['INTAKE_INCREMENTAL_ADMIT'] == 'new'
 for variant in (model, fixture, budget_model, mode_model):
-    assert variant['services']['intake']['environment']['INTAKE_INCREMENTAL_ADMIT'] == 'none'
+    assert variant['services']['intake']['environment']['INTAKE_INCREMENTAL_ADMIT'] == 'new'
 # A batch run is a separate container behind its own profile: never in a default
 # `up`, never in the agents bring-up, and it must not require the batch variables
 # of anybody who is not running a batch.

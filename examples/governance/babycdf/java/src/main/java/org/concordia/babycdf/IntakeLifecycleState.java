@@ -34,12 +34,76 @@ final class IntakeLifecycleState {
         void verify(String recorded) throws IOException;
     }
     private final Path receipt;
+    private final Path boundary;
     private final String configuration;
+    private final String boundaryConfiguration;
     private final LedgerAnchor anchor;
     IntakeLifecycleState(Path journal, String binding, LedgerAnchor anchor) throws IOException {
-        this.receipt = IntakeLedger.validateJournal(journal).resolve("full-catalogue-v1.receipt");
+        Path validated = IntakeLedger.validateJournal(journal);
+        this.receipt = validated.resolve("full-catalogue-v1.receipt");
+        this.boundary = validated.resolve("incremental-admission-v1.boundary");
         this.configuration = "babycdf-full-v2\n" + binding + "\n";
+        this.boundaryConfiguration = "babycdf-admission-v1\n" + binding + "\n";
         this.anchor = java.util.Objects.requireNonNull(anchor, "ledger anchor required");
+    }
+
+    /**
+     * The durable INCREMENTAL admission boundary: the PR-number high-water mark below which a
+     * source is OLD and belongs to the batches.
+     *
+     * <p>Deliberately a SEPARATE file rather than a fourth line in the FULL receipt. The receipt's
+     * anchor token is parsed as "everything after the configuration prefix, stripped", so appending
+     * to it would fold the boundary into the anchor and break verification of every existing
+     * receipt. A separate file keeps the receipt byte-identical, which is also what gives old
+     * journals their upgrade path for free: no file means no boundary yet.
+     *
+     * <p>It carries the same configuration binding as the receipt, so a boundary written for
+     * another governor/package is refused rather than adopted.
+     */
+    boolean boundaryPresent() {
+        return Files.exists(boundary, LinkOption.NOFOLLOW_LINKS);
+    }
+
+    /** The recorded boundary, or empty when none has been established in this journal yet. */
+    java.util.OptionalLong recordedBoundary() throws IOException {
+        if (!boundaryPresent()) return java.util.OptionalLong.empty();
+        if (Files.isSymbolicLink(boundary) || !Files.isRegularFile(boundary, LinkOption.NOFOLLOW_LINKS)
+                || Files.size(boundary) > 4096)
+            throw new IOException("unusable INCREMENTAL admission boundary file; existing state was not reset");
+        String recorded = Files.readString(boundary);
+        if (!recorded.startsWith(boundaryConfiguration))
+            throw new IOException("incompatible INCREMENTAL admission boundary; it was written for a different"
+                    + " governor/package configuration; existing state was not reset");
+        String token = recorded.substring(boundaryConfiguration.length()).strip();
+        // A recorded boundary must be a POSITIVE number. 0 is rejected on READ, not merely on
+        // write, because a hand-written or corrupted 0 is the single most dangerous value this file
+        // can hold: "number > 0" admits every catalogued source, so one edited byte would turn
+        // admit=new into a full catalogue recollection. No legitimate value can be 0 either, which
+        // is what makes rejecting it free: GitHub numbers are >= 1, and an EMPTY catalogue records
+        // no file at all rather than recording 0 (see Intake.establishAdmissionBoundary). So 0 can
+        // only ever mean tampering or corruption, and it gets the same fail-closed treatment.
+        if (!token.matches("[1-9][0-9]{0,18}"))
+            throw new IOException("invalid INCREMENTAL admission boundary; it must be a positive number,"
+                    + " and a recorded zero would admit the entire catalogue; existing state was not reset");
+        return java.util.OptionalLong.of(Long.parseLong(token));
+    }
+
+    /**
+     * Establishes the boundary ONCE, at the first INCREMENTAL start under {@code admit=new}.
+     *
+     * <p>Returns the boundary actually in force. An already-recorded boundary is returned unchanged
+     * and is never moved, in EITHER direction: forwards would silently abandon proposals that were
+     * new a moment ago, and backwards would re-admit the old catalogue this mode exists to skip.
+     * That makes repeated starts idempotent and a restart a no-op.
+     */
+    long establishBoundary(long candidate) throws IOException {
+        // Symmetric with recordedBoundary: only a positive boundary may ever be written, so the
+        // file can never come to hold the catalogue-wide-admission value 0.
+        if (candidate < 1) throw new IOException("INCREMENTAL admission boundary must be a positive number");
+        var recorded = recordedBoundary();
+        if (recorded.isPresent()) return recorded.getAsLong();
+        writeTo(boundary, boundaryConfiguration + candidate + "\n");
+        return candidate;
     }
     private String binding() throws IOException {
         String digest = anchor.snapshot();
@@ -160,13 +224,17 @@ final class IntakeLifecycleState {
         write(binding());
     }
     private void write(String contents) throws IOException {
-        Path next = Files.createTempFile(receipt.getParent(), "full-catalogue-", ".pending");
+        writeTo(receipt, contents);
+    }
+    /** The same atomic, fsynced write the receipt uses, so the boundary is equally durable. */
+    private void writeTo(Path target, String contents) throws IOException {
+        Path next = Files.createTempFile(target.getParent(), "full-catalogue-", ".pending");
         try (var output = FileChannel.open(next, StandardOpenOption.WRITE)) {
             ByteBuffer bytes = StandardCharsets.UTF_8.encode(contents);
             while (bytes.hasRemaining()) output.write(bytes);
             output.force(true);
         }
-        Files.move(next, receipt, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-        try (var directory = FileChannel.open(receipt.getParent(), StandardOpenOption.READ)) { directory.force(true); }
+        Files.move(next, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        try (var directory = FileChannel.open(target.getParent(), StandardOpenOption.READ)) { directory.force(true); }
     }
 }

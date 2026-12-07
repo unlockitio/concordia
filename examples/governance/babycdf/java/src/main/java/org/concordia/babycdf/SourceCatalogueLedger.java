@@ -196,6 +196,32 @@ public final class SourceCatalogueLedger implements JavaSourceIngestion.Ledger, 
             }
         }
     }
+    /**
+     * The catalogue's own PR-number high-water mark, but ONLY when it can be trusted as COMPLETE.
+     *
+     * <p>Empty unless a full generation has completed ({@code completedFullGeneration >= 1}) and no
+     * sweep is currently in progress ({@code !inProgress}). Both halves are required, and this is
+     * why: {@code CommitBatch} commits page by page in ascending {@code updated} order, so a sweep
+     * that is still running, or one that was interrupted, leaves a PARTIAL catalogue whose maximum
+     * number is arbitrary rather than the real maximum. {@code highWater} itself is nondecreasing
+     * and derived only from confirmed batch item numbers, so it never regresses; what it cannot do
+     * on its own is tell a caller whether it has yet SEEN the whole repository.
+     *
+     * <p>Exists for {@code INTAKE_INCREMENTAL_ADMIT=new}, whose admission boundary is exactly this
+     * number and must never be taken from an incomplete catalogue: a boundary that is too low is
+     * immovable, so every uncatalogued proposal above it would be treated as new. Empty therefore
+     * means "do not establish a boundary yet", never "the boundary is zero".
+     *
+     * <p>Spans BOTH proposals and milestones, because {@code highWater} is maintained over every
+     * confirmed observation and GitHub issues and pull requests share one number sequence.
+     */
+    public synchronized java.util.OptionalLong completedHighWater() throws IOException {
+        var found=checkpoint(active(end(),"SourceCheckpoint"));
+        if(found.isEmpty()) return java.util.OptionalLong.empty();
+        var state=found.get();
+        if(state.progress() || state.full()<1) return java.util.OptionalLong.empty();
+        return java.util.OptionalLong.of(state.high());
+    }
     public synchronized JavaSourceIngestion.Checkpoint checkpoint() throws IOException {
         reconcilePending();
         try {

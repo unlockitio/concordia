@@ -78,9 +78,14 @@ public enum IntakeBatchOutcome {
         OUTSIDE_CURATED_DEMO_SCOPE,
         UNREADABLE_PIN,
         /**
-         * An eligible source that INCREMENTAL did not admit for opening because
-         * {@code INTAKE_INCREMENTAL_ADMIT=none} is in force and the source has no journal row yet.
-         * Opening it is a batch's job; the source is neither failed nor lost.
+         * An eligible source that INCREMENTAL did not admit for opening, because the configured
+         * {@code INTAKE_INCREMENTAL_ADMIT} mode does not own it and it has no journal row yet.
+         *
+         * <p>Emitted under BOTH narrowing modes, for the same underlying fact with a different
+         * width: under {@code none} for any source without a journal row, and under {@code new}
+         * for a source that is OLD, meaning its number is at or below the durable admission
+         * boundary (or no boundary is established yet). Opening it is a batch's job; the source is
+         * neither failed nor lost.
          */
         INCREMENTAL_ADMIT_DISABLED,
         /**

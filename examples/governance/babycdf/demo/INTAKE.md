@@ -190,8 +190,9 @@ checkpoint; what changed is that INCREMENTAL no longer demands one. See
 
 ## INCREMENTAL after batches
 
-Batches open rounds; INCREMENTAL maintains them. That split is what this section settles, and it
-replaces the open question the batch section used to end with.
+Batches open the catalogue that already existed; INCREMENTAL maintains those rounds and, under the
+demo's `admit=new`, additionally opens proposals created after its admission boundary. That split is
+what this section settles, and it replaces the open question the batch section used to end with.
 
 **Bootstrap without a FULL checkpoint.** INCREMENTAL used to call `requireCompleted()` and refuse to
 start unless a FULL run had completed in the same journal. After batch runs that was unsatisfiable
@@ -257,6 +258,11 @@ finish: the batch journals are cleared with the other writer journals, because t
 opening. It is an admission setting only: it never changes collection, the selector, the parent
 gate, proof requirements, vote registration or failure handling.
 
+There are THREE modes. `new` is what the `intake` service sets, because `none` and `all` leave a
+real gap between them: under `none` a proposal raised AFTER the batches ran is never opened at all
+unless someone re-runs a batch by hand, and under `all` INCREMENTAL re-collects the entire old
+catalogue, about 3500 requests per cycle, which is the exact cost batches exist to avoid.
+
 - `none` (the DEFAULT, and what an unset variable means). No source without an existing journal row
   is enqueued for opening. Sources already known are still collected, revalidated, reconciled and
   drained; `queued` and `submission_uncertain` rows are still never watermark-skipped; verdicts are
@@ -285,13 +291,93 @@ gate, proof requirements, vote registration or failure handling.
   id when a newer vote command appears on its issue. That round is withheld like any other, and the
   number then records no completion watermark for the cycle, so the new round stays visible to a
   later `all` cycle instead of being hidden until the issue's `updated_at` moves again.
+- `new` (what the `intake` service sets). Everything `none` does, plus ONE bounded opening duty: a
+  source is admitted when it is NEW, meaning its number lies beyond a durable admission boundary.
+  Known rows are maintained exactly as under `none`, so maintenance is unchanged and this mode is
+  honestly describable as "`none` plus new proposals".
+
+  **The boundary is a PR-NUMBER high-water mark**, recorded durably as
+  `incremental-admission-v1.boundary` in the journal. A number STRICTLY GREATER than the mark is
+  new and may open; anything at or below it is old and belongs to the batches.
+
+  **Why a number and not `created_at`.** The boundary must answer "old or new?" from LEDGER data
+  BEFORE any GitHub request, or an old proposal costs a request just to be declined. The catalogue
+  observation carries `number` (it is part of the `(opener, repository, number)` key) but it carries
+  NO `created_at`: the only creation timestamp lives in the per-PR `/pulls/<n>` response. A
+  `created_at` boundary would therefore cost one request per old proposal per cycle, which is the
+  recollection this mode exists to prevent. The number is already there for free.
+
+  **The assumption this rests on, stated honestly.** GitHub issues and pull requests share one
+  per-repository number namespace, which this repository documents, and the boundary spans BOTH
+  inventories for that reason: taking only proposals would leave a milestone-numbered gap below the
+  mark. That numbers are also assigned in CREATION order is NOT documented anywhere in this
+  repository, and it was not verified against GitHub for this change. It is the one unverified
+  premise, and the consequence of it being wrong is bounded: a proposal could be misclassified as
+  old and simply not open, never opened twice and never opened wrongly.
+
+  **Where the boundary is set, and what that excludes.** It is established ONCE, at the first
+  INCREMENTAL start under `new` **that observes a COMPLETE catalogue**, from the catalogue's own
+  high-water mark, and then never moves in either direction. Forwards would silently turn proposals
+  that were new a moment ago into old ones; backwards would re-admit the whole old catalogue. So a
+  proposal that already existed at that moment but was NOT covered by any batch is never opened by
+  `new`. **That is intended**: it is old by this measure, and finishing the pre-existing catalogue is
+  the batches' job. If such a proposal must open, run the batch that holds it, or switch to `all`
+  long enough to drain it.
+
+  **The catalogue must be complete, and this is load-bearing.** INCREMENTAL's start gate runs
+  BEFORE its first catalogue sweep, and a sweep commits page by page in ascending `updated` order,
+  so a sweep that is still running or was interrupted leaves a PARTIAL catalogue whose maximum
+  number is arbitrary. A boundary taken from that would be too LOW, and because it never moves it
+  would stay too low: every uncatalogued old proposal above it would then count as new, be
+  collected, and open if championed. The boundary is therefore taken only when the catalogue
+  checkpoint reports a completed full generation with no sweep in progress
+  (`completedFullGeneration >= 1` and `!inProgress`). Otherwise nothing is recorded and the start
+  narrates `admission boundary not established: catalogue sweep incomplete`. The boundary is retried
+  after each completed sweep within the same process, so a cold start does not have to wait for a
+  restart, and once it exists it is never touched again.
+
+  This guard is why the failure direction is one-way. Without it a wrong boundary could cause
+  unwanted OPENS; with it, the only thing a missing or withheld boundary can cost is a missed
+  opening, recoverable on any later sweep or start.
+
+  An EMPTY catalogue records NO boundary and admits nothing, rather than recording 0. Recording 0
+  would make every catalogued source new and the next cycle would recollect everything, so the start
+  narration says the boundary was not established instead. A recorded `0` is also refused when READ,
+  with the same fail-closed handling as tampering, because no legitimate boundary can be 0: GitHub
+  numbers start at 1 and an empty catalogue writes no file at all. An unset boundary likewise admits
+  nothing: a wiring mistake costs missed openings, never a 3500-request recollection.
+
+  **Upgrade path.** A journal whose receipt predates this feature has no boundary file, and no file
+  means no boundary, so the first start under `new` writes it once. The FULL receipt is not touched:
+  the boundary is a separate durable file precisely so the receipt's bytes and its anchor
+  verification stay exactly as they were.
+
+  **Cost.** An old proposal with no journal row costs **zero** requests, because the inventories are
+  narrowed before collection exactly as under `none`. A new proposal is collected normally, and the
+  champion rule still applies: an unchampioned new proposal costs **1 request per cycle** (the first
+  `/pulls/<n>` response, where collection stops), opens nothing, retains nothing and records no
+  watermark, so it opens as soon as it gains a champion. Every S6 property is preserved: no
+  per-source watermark is recorded for a withheld source, the shared manifest watermark is only ever
+  advanced by an unrestricted cycle, and no evidence is retained for a source that is not admitted.
+
+  **Amendments.** A new PR that modifies an older proposal's files opens as an ORDINARY proposal
+  when it has a champion. It is not linked to the proposal it amends; linking is a later task, and
+  with no manifest supplied no amendment reservation applies, so nothing withholds it in the
+  meantime. When a manifest IS supplied the chunk-closed rule above still governs, with the ownable
+  set widened to include numbers beyond the boundary.
 - `all`. Every eligible catalogued source is admitted, which is exactly what INCREMENTAL did before
   batches existed. Retained for a deployment that runs no batches and wants one continuous opener.
 
 Any other value, including an empty one, is a configuration error that fails before the checkpoint
 is touched. A typo can never silently re-enable opening. Membership is decided by ROUND, resolved
 through the queue's own persisted bindings, so a changed round-ID convention cannot quietly change
-what is maintained.
+what is maintained. The DEFAULT remains `none` rather than following compose to `new`: `new` needs a
+durable boundary, and a deployment that never set the variable never recorded one, so defaulting to
+it would start admitting on an inherited journal.
+
+Batches and FULL are unchanged by `new`. The mode is consulted only by an unrestricted,
+non-draining cycle, so a batch still opens its whole chunk and FULL still admits every eligible
+source, both regardless of the boundary.
 
 FULL and BATCH are unaffected twice over. The mode is consulted only by an unrestricted,
 non-draining cycle, and the variable is PARSED only when the lifecycle is `incremental`, so an
@@ -412,8 +498,9 @@ that do not load the batch overlay, and naming an undefined service there would 
 the whole project.
 
 Running INCREMENTAL alongside batches needs no extra flag: the `intake` service sets
-`INTAKE_INCREMENTAL_ADMIT=none` explicitly, so it maintains rounds and admits nothing new, and it
-keeps its own `babycdf-live_intake-journal`.
+`INTAKE_INCREMENTAL_ADMIT=new` explicitly, so it maintains rounds, opens proposals created after its
+admission boundary, never re-collects the old catalogue, and keeps its own
+`babycdf-live_intake-journal`.
 
 ### `run-demo.sh batch`, the supported entry point
 
@@ -592,7 +679,10 @@ has picked up is not a failure.
 `/pulls/<n>` response and the collection **stops there**, before `/pulls/<n>/files`, the head tree
 and the uncached re-read. So an unchampioned proposal costs exactly **1 GitHub request per cycle**
 under `admit=all`, instead of the 4 a full collection makes, and **0** under `admit=none`, where a
-source with no journal row is not collected at all. A championed proposal pays nothing extra: the
+source with no journal row is not collected at all. Under `admit=new` the cost splits by age: an
+unchampioned **new** proposal costs the same **1 request per cycle**, while an unchampioned **old**
+one costs **0**, because it is narrowed out before collection exactly as under `none`.
+A championed proposal pays nothing extra: the
 first response is handed on to the full collection rather than fetched again. Only the assignee
 COUNT is retained; a login is personal data and never reaches the durable evidence manifest.
 
@@ -631,8 +721,10 @@ before parsing instead of aborting the cycle, and its amending sides stay reserv
 bytes are never rewritten, for the digest reason given in the batch section.
 
 **Lifecycles.** FULL stays catalogue-only. The rule applies wherever rounds open: BATCH, and
-INCREMENTAL with `admit=all`. Under `admit=none` nothing new opens anyway. Delegated votes are
-unaffected, because votes are only registered on rounds that already exist.
+INCREMENTAL with `admit=all` or `admit=new`. Under `admit=none` nothing new opens anyway. Under
+`admit=new` an unchampioned NEW proposal costs the same 1 request per cycle and opens nothing, while
+an unchampioned OLD one costs zero because it is never collected. Delegated votes are unaffected,
+because votes are only registered on rounds that already exist.
 
 **Demo impact, stated plainly.** Few `canton-foundation/canton-dev-fund` proposal PRs carry an
 assignee, so on the real repository **few proposal rounds will open** and most proposals will be
