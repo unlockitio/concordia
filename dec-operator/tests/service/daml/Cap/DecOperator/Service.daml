@@ -3,7 +3,8 @@
 -- | One member's DecOperator service, for the tasks that act on the ledger:
 -- reading the rules contract, member automation and pending effects.
 -- It uses only what the service knows:
--- DecOperatorRules and the library's templates, never the app's.
+-- DecOperatorRules and the library's templates, never the app's. The pending
+-- effects run through Cap.Governance.Service.
 --
 -- Topology is read through the Admin API, which Daml Script cannot reach.
 -- The caller passes a Topology for each synchronizer.
@@ -11,15 +12,11 @@ module Cap.DecOperator.Service
   ( Service (..)
   , Topology (..)
   , MemberAutomationRunResult (..)
-  , PendingEffectOutcome (..)
-  , serviceOptions
-  , findRules
+  , submitOptionsFor
+  , findRulesByInterface
   , isActiveService
   , getDueActivations
-  , getPendingEffects
-  , findTargetCidsForPendingEffect
   , activate
-  , executePendingEffect
   , runMemberAutomationIfActive
   , runMemberAutomation
   , runPendingEffects
@@ -29,13 +26,12 @@ import DA.Map (Map)
 import qualified DA.Map as Map
 import DA.Set (Set)
 import qualified DA.Set as Set
-import Daml.Script hiding (AnyContractId)
-
-import Splice.Api.Token.MetadataV1 (AnyContractId)
+import Daml.Script
 
 import Cap.Core.AuthenticIdV1 (AuthenticId)
 import Cap.Core.Identity (Identity)
-import Cap.Governance.ExecutionV1
+import Cap.Governance.Service (PendingEffectsRun (..))
+import qualified Cap.Governance.Service as Governance
 
 import Cap.DecOperator.DecOperatorRulesV1
 
@@ -68,37 +64,23 @@ data MemberAutomationRunResult = MemberAutomationRunResult
   with
     activated : [Identity]
     -- ^ The members it activated.
-    executed : [ContractId PendingEffect]
-    -- ^ The pending effects it executed.
-    refused : [Text]
-    -- ^ The submissions that the ledger refused, with the error. The next
+    refusedActivations : [(Identity, SubmitError)]
+    -- ^ The activations that the ledger refused, with the error. The next
     -- run tries again.
-    missing : [(ContractId PendingEffect, [AuthenticId])]
-    -- ^ The pending effects with targets that it found no contract for. They
-    -- break the rules of PendingEffect, so the service raises an alert.
-    duplicates : [(ContractId PendingEffect, [AuthenticId])]
-    -- ^ The pending effects with targets that it found more than one
-    -- contract for. A Target id must be unique, so the service raises an
-    -- alert.
-  deriving (Eq, Show)
+    pendingEffects : PendingEffectsRun
+    -- ^ What it did with the pending effects of the rules contract.
+  deriving (Show)
+  -- No Eq: SubmitError has none. Tests compare the fields.
 
 -- | The service submits as its member's acting party and reads as the
 -- decentralized party, whose contracts its participant node stores. The
 -- decentralized party never submits.
-serviceOptions : Service -> SubmitOptions
-serviceOptions service = actAs service.actorP <> readAs service.decOperator
+submitOptionsFor : Service -> SubmitOptions
+submitOptionsFor service = actAs service.actorP <> readAs service.decOperator
 
--- | Submits as the service. A refusal returns the error instead of aborting.
-trySubmitAsService : Service -> Commands a -> Script (Either Text a)
-trySubmitAsService service commands = do
-  result <- trySubmit (serviceOptions service) commands
-  pure case result of
-    Left err -> Left (show err)
-    Right ok -> Right ok
-
--- | The rules contract with the service's rules id. Queried by the interface.
-findRules : Service -> Script (ContractId DecOperatorRules, DecOperatorRulesView)
-findRules service = do
+-- | The rules contract with the service's rules id.
+findRulesByInterface : Service -> Script (ContractId DecOperatorRules, DecOperatorRulesView)
+findRulesByInterface service = do
   found <- queryInterface @DecOperatorRules [service.actorP, service.decOperator]
   case [(cid, rules) | (cid, Some rules) <- found, rules.decOperatorRulesId == service.rulesId] of
     [one] -> pure one
@@ -127,99 +109,43 @@ getDueActivations topologies rules =
         Set.member node.participantId topology.confirming
           && Set.member node.namespace topology.owners
 
--- | The pending effects that the rules contract's executions left, such as
--- the ArchiveMemberState of a removal. Queried by the interface, so an app's
--- pending effects with the same resolver are found too.
-getPendingEffects : Service -> Script [(ContractId PendingEffect, PendingEffectView)]
-getPendingEffects service = do
-  found <- queryInterface @PendingEffect [service.actorP, service.decOperator]
-  pure [(cid, effect) | (cid, Some effect) <- found, effect.resolverId == service.rulesId]
-
--- | The current contract id of each target of the pending effect, found
--- through the Target view. Fails with a MissingTargets outcome for the ids
--- that match no contract, and a DuplicatedTargets outcome for those that
--- match more than one.
-findTargetCidsForPendingEffect : Service -> ContractId PendingEffect -> PendingEffectView -> Script (Either [PendingEffectOutcome] (Map AuthenticId AnyContractId))
-findTargetCidsForPendingEffect service effectCid effect = do
-  targets <- queryInterface @Target [service.actorP, service.decOperator]
-  let matches targetId = [coerceContractId cid | (cid, Some target) <- targets, target.id == targetId]
-      found = [(targetId, matches targetId) | targetId <- effect.targets]
-      missing = [targetId | (targetId, []) <- found]
-      duplicates = [targetId | (targetId, _ :: _ :: _) <- found]
-      failures =
-        [MissingTargets with effectCid; targetIds = missing | not (null missing)]
-          <> [DuplicatedTargets with effectCid; targetIds = duplicates | not (null duplicates)]
-  pure if null failures
-    then Right (Map.fromList [(targetId, cid) | (targetId, [cid]) <- found])
-    else Left failures
-
 activate : Service -> ContractId DecOperatorRules -> Identity -> Commands DecOperatorRules_ActivateMemberResult
 activate service rulesCid identity =
   exerciseCmd rulesCid DecOperatorRules_ActivateMember with actor = service.actorP; identity
 
-executePendingEffect : Service -> ContractId PendingEffect -> Map AuthenticId AnyContractId -> Commands PendingEffect_ExecuteResult
-executePendingEffect service effectCid targetCids =
-  exerciseCmd effectCid PendingEffect_Execute with actor = service.actorP; targetCids
-
--- | runMemberAutomation, for a service that checks that himself is an Active member
+-- | runMemberAutomation, for a service that checks that its own member is
+-- Active.
 runMemberAutomationIfActive : Service -> Map Text Topology -> Script MemberAutomationRunResult
 runMemberAutomationIfActive service topologies = do
-  (_, rules) <- findRules service
+  (_, rules) <- findRulesByInterface service
   if not (isActiveService service rules)
-    then pure MemberAutomationRunResult with activated = []; executed = []; refused = []; missing = []; duplicates = []
+    then pure MemberAutomationRunResult with
+      activated = []
+      refusedActivations = []
+      pendingEffects = PendingEffectsRun with executed = []; refused = []; lookupFailed = []
     else runMemberAutomation service topologies rules
 
--- | One run of member automation: 
--- - activates each due member, 
+-- | One run of member automation:
+-- - activates each due member,
 -- - then executes each pending effect (runPendingEffects).
--- 
--- Each activation re-creates the rules contract, so the service reads it again 
+--
+-- Each activation re-creates the rules contract, so the service reads it again
 -- before the next.
 --
 -- Refusals are collected and ignored.
 runMemberAutomation : Service -> Map Text Topology -> DecOperatorRulesView -> Script MemberAutomationRunResult
 runMemberAutomation service topologies rules = do
-  allDueActivations <- forA (getDueActivations topologies rules) \identity -> do
-    (rulesCid, _) <- findRules service
-    result <- trySubmitAsService service (activate service rulesCid identity)
-    pure (fmap (const identity) result)
-  effects <- runPendingEffects service
-  pure effects with
-    activated = [identity | Right identity <- allDueActivations]
-    refused = [err | Left err <- allDueActivations] <> effects.refused
-
--- | Executes each pending effect whose targets findTargetCidsForPendingEffect
--- finds, with their current contract ids. The ledger refuses an execution
--- whose target was re-created since the query.
-runPendingEffects : Service -> Script MemberAutomationRunResult
-runPendingEffects service = do
-  effects <- getPendingEffects service
-  outcomes <- concat <$> forA effects \(effectCid, effect) -> do
-    targets <- findTargetCidsForPendingEffect service effectCid effect
-    case targets of
-      Left failures -> pure failures
-      Right targetCids -> do
-        result <- trySubmitAsService service (executePendingEffect service effectCid targetCids)
-        pure case result of
-          Left err -> [Refused err]
-          Right _ -> [Executed effectCid]
+  activations <- forA (getDueActivations topologies rules) \identity -> do
+    (rulesCid, _) <- findRulesByInterface service
+    result <- trySubmit (submitOptionsFor service) (activate service rulesCid identity)
+    pure (identity, result)
+  pendingEffects <- runPendingEffects service
   pure MemberAutomationRunResult with
-    activated = []
-    executed = [effectCid | Executed effectCid <- outcomes]
-    refused = [err | Refused err <- outcomes]
-    missing = [(outcome.effectCid, outcome.targetIds) | outcome@MissingTargets{} <- outcomes]
-    duplicates = [(outcome.effectCid, outcome.targetIds) | outcome@DuplicatedTargets{} <- outcomes]
+    activated = [identity | (identity, Right _) <- activations]
+    refusedActivations = [(identity, err) | (identity, Left err) <- activations]
+    pendingEffects
 
--- | What runPendingEffects did with one pending effect. An effect with both
--- missing and duplicated targets has one outcome of each.
-data PendingEffectOutcome
-  = Executed (ContractId PendingEffect)
-  | Refused Text
-  | MissingTargets with
-      effectCid : ContractId PendingEffect
-      targetIds : [AuthenticId]
-      -- ^ The targets that no contract has.
-  | DuplicatedTargets with
-      effectCid : ContractId PendingEffect
-      targetIds : [AuthenticId]
-      -- ^ The targets that more than one contract has.
+-- | Executes the pending effects of the service's rules contract, such as
+-- the ArchiveMemberState of a removal.
+runPendingEffects : Service -> Script PendingEffectsRun
+runPendingEffects service = Governance.runPendingEffects service.actorP [service.decOperator] service.rulesId

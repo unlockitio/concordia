@@ -47,12 +47,13 @@ template RecordResolver
   where
     signatory owner
 
-    nonconsuming choice FetchRecords : [ContractId FetchedRecord]
+    nonconsuming choice FetchRecords : (DecisionInfo, [ContractId FetchedRecord])
       with
-        decision : DecisionInfo
         cids : [ContractId FetchedRecord]
       controller owner
-      do map fst <$> fetchVoteRecords this decision cids
+      do
+        (decision, presented) <- fetchVoteRecords this cids
+        pure (decision, map fst presented)
 
 instance HasCheckedFetch RecordResolver AuthenticId where
   contractGroupId resolver = idIn resolver.owner "resolver"
@@ -70,14 +71,15 @@ setupRecordResolver ns = do
   resolver <- submit owner (createCmd RecordResolver with owner)
   pure (owner, resolver)
 
-fetchVoteRecordsReturnsTheRecordsOfTheDecision : Script ()
-fetchVoteRecordsReturnsTheRecordsOfTheDecision = do
+-- The first record names the decision.
+fetchVoteRecordsReturnsTheDecisionAndTheRecords : Script ()
+fetchVoteRecordsReturnsTheDecisionAndTheRecords = do
   (owner, resolver) <- setupRecordResolver "records-ok"
   let decision = decisionOf owner "d"
   a <- submit owner (createCmd FetchedRecord with signer = owner; decision; voter = "alice")
   b <- submit owner (createCmd FetchedRecord with signer = owner; decision; voter = "bob")
-  result <- submit owner (exerciseCmd resolver FetchRecords with decision; cids = [a, b])
-  result === [a, b]
+  result <- submit owner (exerciseCmd resolver FetchRecords with cids = [a, b])
+  result === (decision, [a, b])
 
 fetchVoteRecordsKeepsAVoterOnTwoRecords : Script ()
 fetchVoteRecordsKeepsAVoterOnTwoRecords = do
@@ -85,8 +87,8 @@ fetchVoteRecordsKeepsAVoterOnTwoRecords = do
   let decision = decisionOf owner "d"
   a <- submit owner (createCmd FetchedRecord with signer = owner; decision; voter = "alice")
   b <- submit owner (createCmd FetchedRecord with signer = owner; decision; voter = "alice")
-  result <- submit owner (exerciseCmd resolver FetchRecords with decision; cids = [a, b])
-  result === [a, b]
+  result <- submit owner (exerciseCmd resolver FetchRecords with cids = [a, b])
+  result === (decision, [a, b])
 
 fetchVoteRecordsRefusesADuplicate : Script ()
 fetchVoteRecordsRefusesADuplicate = do
@@ -94,24 +96,23 @@ fetchVoteRecordsRefusesADuplicate = do
   let decision = decisionOf owner "d"
   a <- submit owner (createCmd FetchedRecord with signer = owner; decision; voter = "alice")
   submitMustFailContaining "the presented vote records are distinct" owner $
-    exerciseCmd resolver FetchRecords with decision; cids = [a, a]
+    exerciseCmd resolver FetchRecords with cids = [a, a]
 
-fetchVoteRecordsRefusesARecordOfAnotherDecision : Script ()
-fetchVoteRecordsRefusesARecordOfAnotherDecision = do
+fetchVoteRecordsRefusesRecordsOfTwoDecisions : Script ()
+fetchVoteRecordsRefusesRecordsOfTwoDecisions = do
   (owner, resolver) <- setupRecordResolver "records-other"
-  let decision = decisionOf owner "d"
-  a <- submit owner (createCmd FetchedRecord with signer = owner; decision; voter = "alice")
+  a <- submit owner (createCmd FetchedRecord with signer = owner; decision = decisionOf owner "d"; voter = "alice")
   b <- submit owner (createCmd FetchedRecord with signer = owner; decision = decisionOf owner "e"; voter = "bob")
   submitMustFailContaining "Contract group identifier mismatch" owner $
-    exerciseCmd resolver FetchRecords with decision; cids = [a, b]
+    exerciseCmd resolver FetchRecords with cids = [a, b]
 
 fetchVoteRecordsRefusesADecisionOfAnotherResolver : Script ()
 fetchVoteRecordsRefusesADecisionOfAnotherResolver = do
   (owner, resolver) <- setupRecordResolver "records-resolver"
   let decision = (decisionOf owner "d") with resolverId = idIn owner "other"
+  a <- submit owner (createCmd FetchedRecord with signer = owner; decision; voter = "alice")
   submitMustFailContaining "the decision's resolver is" owner $
-    exerciseCmd resolver FetchRecords with decision; cids = []
-
+    exerciseCmd resolver FetchRecords with cids = [a]
 
 -- Stored actions
 -----------------

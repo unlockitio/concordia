@@ -102,7 +102,7 @@ template NamingRules
 
     interface instance Voting for NamingRules where
       view = VotingView with
-        idName = decOperatorRulesId.name
+        resolverId = decOperatorRulesId
         mechanisms = [spliceMechanismName]
         meta = emptyMetadata
       voting_castVoteImpl _ arg = castVote this arg
@@ -174,7 +174,7 @@ closeDecision rules self arg = do
   now <- getTime
   let rulesView = rulesViewOf rules
   let recordCids = map (fromInterfaceContractId @NamingVoteRecord) arg.voteRecordCids
-  presented <- fetchVoteRecords rules arg.decision recordCids
+  (decision, presented) <- fetchVoteRecords rules recordCids
   let records = map snd presented
   let (actionId, action) = expectSingleAction records
   let (outcome, uncounted) =
@@ -196,7 +196,7 @@ closeDecision rules self arg = do
     _ -> pure None
   pure Voting_CloseResult with
     result = DecisionResult with
-      decision = arg.decision
+      decision
       closedAt = now
       outcome = fmap (const accepted) outcome
       output

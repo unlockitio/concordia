@@ -1,0 +1,263 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | Leftover action confirmations (decision 0011). The execution archives
+-- only the confirmations it is given, so the others count towards a second
+-- execution of the same action. An action that snapshots the contract id of
+-- a target it re-creates cannot execute twice. An action that changes no
+-- contract can, until its leftovers expire.
+module Cap.Governance.Tests.Confirmations where
+
+import DA.Assert ((===))
+import DA.Foldable (forA_)
+import DA.List (unique)
+import DA.Map (Map)
+import qualified DA.Map as Map
+import DA.Action (unless)
+import qualified DA.Text as Text
+import DA.Time (RelTime, addRelTime, days)
+import Daml.Script hiding (AnyContractId)
+
+import Splice.Api.Token.MetadataV1 (AnyContractId, emptyMetadata)
+
+import Cap.Core.AuthenticIdV1 (AuthenticId)
+import Cap.Core.Checks (require, requireMet)
+import Cap.Core.Fetch (fetchCheckedAny)
+import Cap.Core.FractionV1 (Fraction (..))
+import Cap.Governance.ConfirmationV1
+import Cap.Governance.ExecutionV1 (Snapshot (..))
+import Cap.Governance.Utils (validCidForSnapshot, validTargetsForSnapshots, votersForShare)
+
+import Cap.Governance.Tests.Harness (TestTarget (..), targetId)
+
+
+------------------  FIXTURE  ------------------
+
+-- | Increment re-creates a target, so a confirmation snapshots its contract
+-- id. Mint creates a record and changes no contract, so it has no target.
+data TestAction
+  = Increment AuthenticId
+  | Mint Int
+  deriving (Eq, Show)
+
+-- | What a Mint creates.
+template Minted
+  with
+    owner : Party
+    amount : Int
+  where
+    signatory owner
+
+template TestConfirmation
+  with
+    owner : Party
+    -- ^ The resolver's party.
+    resolverId : AuthenticId
+    confirmer : Party
+    action : TestAction
+    expiresAt : Time
+    targets : Map AuthenticId Snapshot
+  where
+    signatory owner
+
+    interface instance ActionConfirmation for TestConfirmation where
+      view = ActionConfirmationView with
+        resolverId
+        confirmer = partyToText confirmer
+        action = show action
+        expiresAt
+        targets
+        meta = emptyMetadata
+
+-- | Each confirmer in `confirmers` confirms actions through it, and any
+-- party executes a confirmed action. It checks every target against the
+-- snapshot of every presented confirmation, as decision 0011 recommends.
+template TestConfirmationRules
+  with
+    owner : Party
+    resolverId : AuthenticId
+    confirmers : [Party]
+    threshold : Fraction
+  where
+    signatory owner
+    observer confirmers
+
+    nonconsuming choice TestConfirmationRules_Confirm : ContractId TestConfirmation
+      with
+        confirmer : Party
+        action : TestAction
+        targetCids : Map AuthenticId AnyContractId
+        -- ^ The current contract of the target of an Increment.
+      controller confirmer
+      do
+        require "the confirmer is eligible" (confirmer `elem` confirmers)
+        now <- getTime
+        targets <- case action of
+          Increment id -> case Map.lookup id targetCids of
+            None -> abort ("the target " <> show id <> " is not presented")
+            Some cid -> pure (Map.singleton id (Snapshot with state = None; cid = Some cid))
+          Mint _ -> pure Map.empty
+        create TestConfirmation with
+          owner; resolverId; confirmer; action; targets
+          expiresAt = addRelTime now testConfirmationTimeout
+
+    interface instance ActionConfirmationRules for TestConfirmationRules where
+      view = ActionConfirmationRulesView with
+        resolverId; threshold; confirmationTimeout = testConfirmationTimeout; meta = emptyMetadata
+
+      actionConfirmationRules_executeImpl _ arg = do
+        now <- getTime
+        presented <- forA arg.confirmationCids \cid -> do
+          let typed = fromInterfaceContractId @TestConfirmation cid
+          confirmation <- fetch typed
+          archive typed
+          pure confirmation
+        action <- case presented of
+          [] -> abort "no confirmations are presented"
+          first :: _ -> pure first.action
+        let presentedConfirmers = map (.confirmer) presented
+        require "the confirmations hold the same action" (all ((== action) . (.action)) presented)
+        require "the confirmers are distinct" (unique presentedConfirmers)
+        require "the confirmers are eligible" (all (`elem` confirmers) presentedConfirmers)
+        require "no confirmation has expired" (all ((now <) . (.expiresAt)) presented)
+        require "the confirmations reach the threshold"
+          (length presented >= votersForShare threshold (length confirmers))
+        forA_ presented \confirmation ->
+          requireMet
+            (validTargetsForSnapshots confirmation.targets arg.targetCids
+              <> concat
+                [ validCidForSnapshot id snapshot cid
+                | (id, snapshot) <- Map.toList confirmation.targets
+                , Some cid <- [Map.lookup id arg.targetCids]
+                ])
+        case action of
+          Increment id -> do
+            cid <- case Map.lookup id arg.targetCids of
+              None -> abort ("the target " <> show id <> " is not presented")
+              Some cid -> pure cid
+            (targetCid, target) <- fetchCheckedAny @TestTarget id cid
+            archive targetCid
+            _ <- create target with value = target.value + 1
+            pure ()
+          Mint amount -> do
+            _ <- create Minted with owner; amount
+            pure ()
+        pure ActionConfirmationRules_ExecuteResult with meta = emptyMetadata
+
+      actionConfirmationRules_expireImpl arg = do
+        now <- getTime
+        let typed = fromInterfaceContractId @TestConfirmation arg.confirmationCid
+        confirmation <- fetch typed
+        require "the confirmation has expired" (confirmation.expiresAt <= now)
+        archive typed
+        pure ActionConfirmationRules_ExpireResult with meta = emptyMetadata
+
+testConfirmationTimeout : RelTime
+testConfirmationTimeout = days 1
+
+
+------------------  SETUP  ------------------
+
+data Env = Env
+  with
+    owner : Party
+    -- ^ The resolver's party.
+    a : Party
+    b : Party
+    c : Party
+    rulesCid : ContractId TestConfirmationRules
+
+-- | Three confirmers at a threshold of 2/3: two confirmations execute.
+setup : Text -> Script Env
+setup ns = do
+  owner <- allocateParty (ns <> "-owner")
+  a <- allocateParty (ns <> "-a")
+  b <- allocateParty (ns <> "-b")
+  c <- allocateParty (ns <> "-c")
+  rulesCid <- submit owner $ createCmd TestConfirmationRules with
+    owner
+    resolverId = targetId owner "rules"
+    confirmers = [a, b, c]
+    threshold = Fraction 2 3
+  pure Env with ..
+
+confirm : Env -> Party -> TestAction -> Map AuthenticId AnyContractId -> Script (ContractId ActionConfirmation)
+confirm env confirmer action targetCids = do
+  cid <- submit (actAs confirmer <> readAs env.owner) $
+    exerciseCmd env.rulesCid TestConfirmationRules_Confirm with confirmer; action; targetCids
+  pure (toInterfaceContractId cid)
+
+executeCommand : Env -> [ContractId ActionConfirmation] -> Map AuthenticId AnyContractId -> Commands ActionConfirmationRules_ExecuteResult
+executeCommand env confirmationCids targetCids =
+  exerciseCmd (toInterfaceContractId @ActionConfirmationRules env.rulesCid) ActionConfirmationRules_Execute with
+    actor = env.a; confirmationCids; targetCids
+
+-- | a executes, reading as the resolver's party.
+execute : Env -> [ContractId ActionConfirmation] -> Map AuthenticId AnyContractId -> Script ()
+execute env confirmationCids targetCids = do
+  _ <- submit (actAs env.a <> readAs env.owner) (executeCommand env confirmationCids targetCids)
+  pure ()
+
+-- | The resolver's one TestTarget "counter", with its value.
+counterOf : Env -> Script (ContractId TestTarget, Int)
+counterOf env = do
+  targets <- query @TestTarget env.owner
+  case targets of
+    [(cid, target)] -> pure (cid, target.value)
+    _ -> abort ("expected one counter, found " <> show (length targets))
+
+
+------------------  TESTS  ------------------
+
+-- The attack on an action without a target. a and b's confirmations execute
+-- Mint, and c's stays active. A second Mint then executes with c's leftover
+-- and one new confirmation, below the threshold of new confirmers.
+leftoverConfirmationsReplayAnActionWithoutATarget : Script ()
+leftoverConfirmationsReplayAnActionWithoutATarget = do
+  env <- setup "leftover-mint"
+  fromA <- confirm env env.a (Mint 10) Map.empty
+  fromB <- confirm env env.b (Mint 10) Map.empty
+  leftover <- confirm env env.c (Mint 10) Map.empty
+  execute env [fromA, fromB] Map.empty
+
+  againFromA <- confirm env env.a (Mint 10) Map.empty
+  execute env [leftover, againFromA] Map.empty
+  minted <- query @Minted env.owner
+  map ((.amount) . snd) minted === [10, 10]
+
+-- The recommended protection. Increment snapshots the counter's contract id,
+-- and the first execution re-creates the counter. c's leftover names the old
+-- contract id, so the second execution fails.
+snapshottedTargetStopsASecondExecution : Script ()
+snapshottedTargetStopsASecondExecution = do
+  env <- setup "leftover-increment"
+  let counterId = targetId env.owner "counter"
+  counterCid <- submit env.owner $ createCmd TestTarget with owner = env.owner; tag = "counter"; value = 0
+  let firstTargets = Map.singleton counterId (coerceContractId counterCid)
+  fromA <- confirm env env.a (Increment counterId) firstTargets
+  fromB <- confirm env env.b (Increment counterId) firstTargets
+  leftover <- confirm env env.c (Increment counterId) firstTargets
+  execute env [fromA, fromB] firstTargets
+  (newCounterCid, value) <- counterOf env
+  value === 1
+
+  let newTargets = Map.singleton counterId (coerceContractId newCounterCid)
+  againFromA <- confirm env env.a (Increment counterId) newTargets
+  result <- trySubmit (actAs env.a <> readAs env.owner) (executeCommand env [leftover, againFromA] newTargets)
+  case result of
+    Left err -> unless ("is not the one its snapshot recorded" `Text.isInfixOf` show err) $
+      fail ("expected a snapshot failure, got " <> show err)
+    Right _ -> fail "the second execution succeeded"
+  (_, value) <- counterOf env
+  value === 1
+
+-- The executor convention: presenting every live confirmation leaves none
+-- for a second execution.
+presentingEveryConfirmationLeavesNone : Script ()
+presentingEveryConfirmationLeavesNone = do
+  env <- setup "present-all"
+  fromA <- confirm env env.a (Mint 10) Map.empty
+  fromB <- confirm env env.b (Mint 10) Map.empty
+  fromC <- confirm env env.c (Mint 10) Map.empty
+  execute env [fromA, fromB, fromC] Map.empty
+  remaining <- queryInterface @ActionConfirmation env.owner
+  length remaining === 0

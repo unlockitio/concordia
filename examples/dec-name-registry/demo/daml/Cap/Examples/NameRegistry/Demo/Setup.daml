@@ -240,30 +240,27 @@ castMustFail env actor identity recordCid vote = do
 
 ------------------  CLOSE  ------------------
 
--- | Closes the decision with the record, presenting NameRegistry as the
--- target.
-closeCommandWith : Env -> Party -> DecisionInfo -> ContractId NamingVoteRecord -> Script (Commands Voting_CloseResult)
-closeCommandWith env actor decision recordCid = do
+-- | Closes the decision that the records name, presenting NameRegistry as
+-- the target.
+closeCommandWith : Env -> Party -> [ContractId NamingVoteRecord] -> Script (Commands Voting_CloseResult)
+closeCommandWith env actor recordCids = do
   rulesCid <- rulesCidOf env
   (registryCid, registry) <- registryOf env
   pure $ exerciseCmd (toInterfaceContractId @Voting rulesCid) Voting_Close with
     actors = [actor]
-    decision
-    voteRecordCids = [toInterfaceContractId recordCid]
+    voteRecordCids = map toInterfaceContractId recordCids
     targetCids = Map.fromList [(registry.registryId, coerceContractId registryCid)]
     extraArgs = noExtraArgs
 
 -- | The actor closes the decision of the vote record.
 close : Env -> Party -> ContractId NamingVoteRecord -> Script DecisionResult
 close env actor recordCid = do
-  decision <- decisionOf env recordCid
-  commands <- closeCommandWith env actor decision recordCid
+  commands <- closeCommandWith env actor [recordCid]
   (.result) <$> submit (asMember env actor) commands
 
 closeMustFail : Env -> Party -> ContractId NamingVoteRecord -> Script ()
 closeMustFail env actor recordCid = do
-  decision <- decisionOf env recordCid
-  commands <- closeCommandWith env actor decision recordCid
+  commands <- closeCommandWith env actor [recordCid]
   submitMustFail (asMember env actor) commands
 
 -- | A decision that a requests, a and b accept, and a closes. With three

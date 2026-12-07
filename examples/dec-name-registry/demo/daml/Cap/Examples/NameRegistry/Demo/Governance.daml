@@ -126,10 +126,10 @@ decisionIsNamedByItsTrackingCid = do
   first <- cast env env.rA "a" first yes
   decisionAfterCast <- decisionOf env first
   decisionAfterCast === firstDecision
-  -- The record of one decision does not close the other.
+  -- The records of two decisions do not close together.
   second <- cast env env.rA "a" second yes
   second <- cast env env.rB "b" second yes
-  commands <- closeCommandWith env env.rC firstDecision second
+  commands <- closeCommandWith env env.rC [second, first]
   submitMustFail (asMember env env.rC) commands
   result <- close env env.rC second
   expectAccepted result

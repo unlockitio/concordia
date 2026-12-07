@@ -111,6 +111,13 @@ Naming conventions for the Daml packages in this repository.
 
 - Name a contract filter `ignore<What it ignores>`.
 - Name a function that fetches contracts `fetch<Thing>`.
+- End the name of a Daml Script helper that models an off-ledger component
+  and queries the ledger in `ByInterface` when it queries by interface
+  (`queryInterface`, `queryInterfaceContractId`), and in `ByAppTemplate`
+  when it queries an app's template (`query @T`). The suffix shows which
+  component can run the query: only the app backend has the app's
+  templates, and the DecOperator service depends on no app. Examples:
+  `findRulesByInterface`, `getPendingEffectsByInterface`.
 
 ## Optional results
 

@@ -3,8 +3,9 @@
 -- | Casts votes on, and closes, the decisions of a resolver without knowing
 -- the resolver's template. A resolver implements Voting to offer its
 -- decisions to such clients, and MAY close them through choices of its own
--- instead. Implementations MUST dispatch on decision.mechanism and MUST
--- reject a decision that does not name this resolver.
+-- instead. Implementations MUST dispatch on the mechanism of the decision
+-- that the vote records name, and MUST reject a decision that does not name
+-- this resolver.
 module Cap.Governance.VotingV1 where
 
 import DA.Map (Map)
@@ -12,13 +13,13 @@ import DA.Map (Map)
 import Splice.Api.Token.MetadataV1
 
 import Cap.Core.AuthenticIdV1 (AuthenticId)
-import Cap.Governance.VoteV1 (DecisionInfo, DecisionResult, Reason, Vote, VoteRecord)
+import Cap.Governance.VoteV1 (DecisionResult, Reason, Vote, VoteRecord)
 
 
 data VotingView = VotingView
   with
-    idName : Text
-    -- ^ The name part of the resolver's AuthenticId.
+    resolverId : AuthenticId
+    -- ^ The resolver a contract that implements this interface
     mechanisms : [Text]
     -- ^ The names of the mechanisms that the resolver evaluates.
     meta : Metadata
@@ -88,9 +89,9 @@ interface Voting where
   nonconsuming choice Voting_Close : Voting_CloseResult
     with
       actors : [Party]
-      decision : DecisionInfo
       voteRecordCids : [ContractId VoteRecord]
-      -- ^ Every vote record of the decision.
+      -- ^ Every vote record of the decision. The records name the decision:
+      -- they MUST all carry the same DecisionInfo.
       targetCids : Map AuthenticId AnyContractId
       -- ^ The current contract id of every target that the closing executes
       -- the action on or snapshots.

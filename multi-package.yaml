@@ -12,6 +12,7 @@ packages:
 - ./cap-governance/confirmation
 - ./cap-governance/voting-rights
 - ./cap-governance/utils
+- ./cap-governance/tests/service
 - ./cap-governance/tests/unit
 - ./cap-governance/tests/ledger
 - ./dec-operator/rules

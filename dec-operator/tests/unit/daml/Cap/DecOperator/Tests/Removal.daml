@@ -46,8 +46,8 @@ stateId state = memberStateId state.decOperatorRulesId state.member state.admiss
 
 -- | The current contract id of each target of the pending effect, found
 -- through the Target view as a service finds it.
-targetCidsOf : Party -> ContractId PendingEffect -> Script (Map.Map AuthenticId AnyContractId)
-targetCidsOf reader effectCid = do
+targetCidsByInterface : Party -> ContractId PendingEffect -> Script (Map.Map AuthenticId AnyContractId)
+targetCidsByInterface reader effectCid = do
   Some effect <- queryInterfaceContractId reader effectCid
   targets <- queryInterface @Target reader
   pure $ Map.fromList
@@ -105,7 +105,7 @@ removalLeavesAPendingEffectThatArchivesTheMemberState = do
   submitMustFail executor $ exerciseCmd effectCid PendingEffect_Execute with
     actor = ps.alice; targetCids = Map.singleton (stateId state) (coerceContractId stateCid)
 
-  targetCids <- targetCidsOf ps.operator effectCid
+  targetCids <- targetCidsByInterface ps.operator effectCid
   Map.values targetCids === [coerceContractId stateCid']
   submit executor $ exerciseCmd effectCid PendingEffect_Execute with actor = ps.alice; targetCids
 

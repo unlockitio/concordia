@@ -48,6 +48,11 @@ interface ActionConfirmation where
 -- with its own action.
 data ActionConfirmationRulesView = ActionConfirmationRulesView
   with
+    resolverId : AuthenticId
+    -- ^ The resolver: the resolverId of the action confirmations it
+    -- executes. Its authorities sign the contract. A client checks that they
+    -- are among the signatories, because a view states what the contract
+    -- claims.
     threshold : Fraction
     -- ^ The fraction of the eligible confirmers whose live action
     -- confirmations an action needs. The implementation defines the eligible
@@ -76,6 +81,14 @@ interface ActionConfirmationRules where
   -- that their confirmers are distinct and eligible, that none has expired,
   -- and that they reach the threshold. They archive the confirmations and
   -- execute the action in the same transaction.
+  --
+  -- The execution archives only the presented confirmations. An executor
+  -- that presents only as many as the threshold needs leaves the others
+  -- active, and they count towards a second execution of the same action. To
+  -- protect against this, a confirmed action SHOULD snapshot the contract id
+  -- of a target that it archives or re-creates, and implementations SHOULD
+  -- check every target against its snapshot: a second execution then fails.
+  -- Executors SHOULD present every live confirmation of the action.
   actionConfirmationRules_executeImpl : ContractId ActionConfirmationRules -> ActionConfirmationRules_Execute -> Update ActionConfirmationRules_ExecuteResult
 
   -- | Implementations MUST fail unless the action confirmation has expired.
