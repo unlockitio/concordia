@@ -124,6 +124,16 @@ public final class SourceOpenerLedger implements SourceOpenerQueue.Ledger,AutoCl
   return number>0?number:null;
  }
  /**
+  * Counts the receipt reads made by {@link #lineageReceipts} ALONE.
+  *
+  * <p>Test seam, and a narrow one: the queue's own reconciliation reads the same template once per
+  * queued row, so a total read count cannot distinguish "lineage read once per cycle" from
+  * "lineage read once per proposal". This counter is incremented only on the lineage path, so the
+  * per-cycle claim is measurable. Never consulted by production logic.
+  */
+ private int lineageReads;
+ int lineageReads(){return lineageReads;}
+ /**
   * Active proposal round receipts, reduced to what informational lineage needs.
   *
   * <p>ONE bounded ACS read, for the whole cycle, through the same {@code rpc.active} path every
@@ -137,16 +147,6 @@ public final class SourceOpenerLedger implements SourceOpenerQueue.Ledger,AutoCl
   * than thrown: lineage is informational, so one bad ACS row must never stop a cycle that opens
   * rounds. Costs zero GitHub requests.
   */
- /**
-  * Counts the receipt reads made by {@link #lineageReceipts} ALONE.
-  *
-  * <p>Test seam, and a narrow one: the queue's own reconciliation reads the same template once per
-  * queued row, so a total read count cannot distinguish "lineage read once per cycle" from
-  * "lineage read once per proposal". This counter is incremented only on the lineage path, so the
-  * per-cycle claim is measurable. Never consulted by production logic.
-  */
- private int lineageReads;
- int lineageReads(){return lineageReads;}
  public List<SourceLineage.Receipt> lineageReceipts()throws IOException {
   lineageReads++;
   var out=new ArrayList<SourceLineage.Receipt>();

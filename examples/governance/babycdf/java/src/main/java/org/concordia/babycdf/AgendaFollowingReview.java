@@ -40,7 +40,7 @@ public final class AgendaFollowingReview {
   * <p>ASYMMETRY, stated plainly. Intake reads active {@code AgendaRoundReceipt} contracts; the
   * Reviewer has no receipt access and reads active {@code AgendaProposal} contracts, which carry
   * the SAME {@code sourceSnapshot} and therefore the same {@code ProposalPin} paths. A receipt
-  * outlives its proposal, so Intake can see an earlier round whose proposal has been archived
+  * outlives its proposal, so Intake can see another round whose proposal has been archived
   * while the Reviewer cannot. Both sides run the identical {@link SourceLineage} rule over the
   * paths they can see; the visible SET differs because their ledger access differs. The relations
   * the Reviewer reports are therefore a subset, never a different rule, and it never invents one.
