@@ -11,6 +11,19 @@ final class ServiceLedgerValues {
     static ValueOuterClass.Value value(ValueOuterClass.Record record, String name) throws IOException {
         return IntakeLedger.field(record, name);
     }
+    /**
+     * Reads a DECLARED TRAILING Optional field. The Ledger API normal form elides such a field
+     * when it is None, so an absent label IS None. When the last K declared fields are all
+     * Optional and all None, all K are elided; because this matches by LABEL rather than by
+     * position, each one independently resolves to None.
+     *
+     * <p>This is the single shared mechanism for tolerated trailing Optionals: it delegates to
+     * {@link IntakeLedger#optionalField}, so the strictness rules live in exactly one place and
+     * cannot drift per call site. Nothing else is relaxed.
+     */
+    static ValueOuterClass.Value optionalValue(ValueOuterClass.Record record, String name) throws IOException {
+        return IntakeLedger.optionalField(record, name);
+    }
     static String party(ValueOuterClass.Record record, String name) throws IOException {
         var value = value(record, name);
         if (!value.hasParty() || value.getParty().isBlank()) throw new IOException("BLOCKED: expected party " + name);

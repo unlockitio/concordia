@@ -148,6 +148,34 @@ public final class IntakeLedger implements Intake.Transport, AutoCloseable {
     static long number(ValueOuterClass.Record r,String label) throws IOException {
         var v=field(r,label); if(!v.hasInt64()) throw new IOException("BLOCKED: expected int64"); return v.getInt64();
     }
+    /** Reads a DECLARED TRAILING Optional field. The Ledger API normal form elides such a field
+     * when it is None, so an absent label is None, exactly as CanonicalSourceCredential already
+     * compensates for. Nothing else is relaxed: a duplicated label, a label without a value and a
+     * non-optional value all stay rejected, so only the absent-means-None shape is admitted. */
+    static ValueOuterClass.Value optionalField(ValueOuterClass.Record r,String label) throws IOException {
+        var fields=r.getFieldsList().stream().filter(f->f.getLabel().equals(label)).toList();
+        if(fields.isEmpty()) return ValueOuterClass.Value.newBuilder()
+                .setOptional(ValueOuterClass.Optional.getDefaultInstance()).build();
+        if(fields.size()!=1 || !fields.getFirst().hasValue()) throw new MalformedLedgerEvidence("BLOCKED: malformed field "+label);
+        var value=fields.getFirst().getValue();
+        if(!value.hasOptional()) throw new MalformedLedgerEvidence("BLOCKED: expected optional "+label);
+        return value;
+    }
+    /** Mirrors the SourceObservationCredential ensure clause exactly: version 1 carries no
+     * predecessor, every later version pins a valid predecessor digest. Returns null for None. */
+    static String credentialPreviousDigest(ValueOuterClass.Record credential,long version) throws IOException {
+        var value=optionalField(credential,"previousDigest");
+        String prior=null;
+        if(value.getOptional().hasValue()) {
+            var inner=value.getOptional().getValue();
+            if(!inner.hasText()) throw new MalformedLedgerEvidence("BLOCKED: expected text previousDigest");
+            prior=inner.getText();
+        }
+        if(version<1) throw new MalformedLedgerEvidence("BLOCKED: invalid credential version");
+        if((version==1)!=(prior==null)) throw new MalformedLedgerEvidence("BLOCKED: previousDigest lineage mismatch");
+        if(prior!=null && !prior.matches("[0-9a-f]{64}")) throw new MalformedLedgerEvidence("BLOCKED: malformed previousDigest");
+        return prior;
+    }
     public List<Intake.Request> requests() throws IOException {
         List<Intake.Request> result=new ArrayList<>();
         for(var event:active(demo,TRIGGER,"IntakeRequest")) {
@@ -285,7 +313,9 @@ public final class IntakeLedger implements Intake.Transport, AutoCloseable {
                 || number(snapshot,"version")!=number(source,"expectedVersion")
                 || !sameValue(field(snapshot,"pin"),field(source,"pin"))
                 || number(snapshot,"originalProposal")!=number(source,"originalProposal")
-                || !sameValue(field(snapshot,"previousRound"),field(source,"previousRound"))
+                // previousRound is the LAST declared field of both SourceAgendaSnapshot (11/11) and
+                // SourceAgendaRequest (6/6), so it is elided on either side when it is None.
+                || !sameValue(optionalField(snapshot,"previousRound"),optionalField(source,"previousRound"))
                 || !text(snapshot,"roundId").equals(plan.roundId())) throw new IOException("BLOCKED: copied source pin mismatch");
     }
     static boolean proof(Intake.Request request,IntakePlan plan,List<EventOuterClass.CreatedEvent> proposals,

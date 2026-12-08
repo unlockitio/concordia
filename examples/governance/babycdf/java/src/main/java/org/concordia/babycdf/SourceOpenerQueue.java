@@ -356,7 +356,21 @@ public final class SourceOpenerQueue implements AutoCloseable {
   for(var row:ordered()) {
    if(!inScope(scope,row.binding().roundId()))continue;
    if(row.state()==State.blocked||row.state()==State.opened_elsewhere||row.state()==State.opened_elsewhere_diverged)continue;
-   if((row.state()==State.queued||row.state()==State.submission_uncertain)&&reconcile(row))continue;
+   // A deterministic malformed-evidence failure returns the same bytes on every re-read, so it
+  // can only burn the tick budget. Block THIS row and let the remaining rows proceed; genuinely
+  // transient IOExceptions still propagate and keep their bounded retry.
+  if(row.state()==State.queued||row.state()==State.submission_uncertain) {
+   boolean reconciled;
+   try{reconciled=reconcile(row);}
+   catch(MalformedLedgerEvidence malformed){
+    // Never submitted: this row cannot be opened from this evidence, so block it and move on.
+    // Already submitted: the submission may have landed, so uncertainty and the no-replay
+    // protection are KEPT; only the whole-tick abort is dropped so sibling rows still progress.
+    if(row.state()==State.queued){rows.put(row.binding().roundId(),new Row(row.binding(),State.blocked,"malformed ledger evidence: "+malformed.getMessage()));persist();}
+    continue;
+   }
+   if(reconciled)continue;
+  }
    if(row.state()==State.submission_uncertain&&retryHead(row))continue;
    if(row.state()==State.queued&&row.binding().kind().equals("milestone")) {
     try {if(ledger.milestoneAlreadyOpened(row.binding())) {rows.put(row.binding().roundId(),new Row(row.binding(),State.blocked,"milestone already has a vote; comment retained as evidence"));persist();continue;}}
@@ -387,7 +401,10 @@ public final class SourceOpenerQueue implements AutoCloseable {
    try{prepared=ledger.prepare(row.binding());}
    catch(LineageMismatch mismatch){rows.put(row.binding().roundId(),new Row(row.binding(),State.blocked,"milestone_lineage_mismatch"));persist();continue;}
    if(!prepared.equals(row.binding())){if(!prepared.kind().equals("milestone")||!sameEvidence(prepared,row.binding()))throw new IOException("prepare altered immutable evidence");rows.put(prepared.roundId(),new Row(prepared,State.queued,""));persist();row=new Row(prepared,State.queued,"");}
-   try{ledger.validate(row.binding());}catch(IOException invalid){rows.put(row.binding().roundId(),new Row(row.binding(),State.blocked,"exact credential/pin/head validation failed"));persist();return "blocked";}
+   // Pre-submit: nothing has been sent for this row, so a failure here is NOT uncertainty.
+  // It is blocked, which is the existing vocabulary for "a real opening failure needing
+  // remediation", and it terminates this row instead of being retried into the budget.
+  try{ledger.validate(row.binding());}catch(IOException invalid){rows.put(row.binding().roundId(),new Row(row.binding(),State.blocked,"exact credential/pin/head validation failed"));persist();return "blocked";}
    Instant deadline=deadlines.computeIfAbsent(row.binding().roundId(),ignored->clock.instant().truncatedTo(java.time.temporal.ChronoUnit.MICROS).plus(votingWindow));
     if(!clock.instant().isBefore(deadline)){rows.put(row.binding().roundId(),new Row(row.binding(),State.blocked,"persisted deadline expired; no extension"));persist();return "blocked";}
     try{ledger.validateWindow(row.binding(),deadline);}catch(IOException invalid){rows.put(row.binding().roundId(),new Row(row.binding(),State.blocked,"renewal_required: primary credentials must cover the persisted closing deadline"));persist();return "blocked";}

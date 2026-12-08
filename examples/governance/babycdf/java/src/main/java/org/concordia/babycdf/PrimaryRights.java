@@ -43,9 +43,12 @@ final class PrimaryRights {
             var issued = field(payload, "issuedAt");
             var expires = field(payload, "expiresAt");
             var registered = field(payload, "registeredAt");
-            var registrationExpires = field(payload, "registrationExpiresAt");
+            // `registrationExpiresAt` is the LAST declared field of RegisteredVotingRight, so an
+            // open-ended registration elides it. This check still REQUIRES a bounded expiry, so an
+            // elided None is rejected below; it just no longer throws a different error first.
+            var registrationExpires = IntakeLedger.optionalField(payload, "registrationExpiresAt");
             if (!issued.hasTimestamp() || !expires.hasTimestamp() || !registered.hasTimestamp()
-                    || !registrationExpires.hasOptional() || !registrationExpires.getOptional().hasValue()
+                    || !registrationExpires.getOptional().hasValue()
                     || !registrationExpires.getOptional().getValue().hasTimestamp()
                     || issued.getTimestamp() > current || registered.getTimestamp() > current
                     || expires.getTimestamp() <= deadline || expires.getTimestamp() <= current

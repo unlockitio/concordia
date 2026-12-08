@@ -477,6 +477,10 @@ public final class SourceCatalogueLedger implements JavaSourceIngestion.Ledger, 
                 var created=creates.stream().filter(e->e.getTemplateId().equals(id("SourceObservationCredential")))
                         .filter(e->{try{return observation(IntakeLedger.field(e.getCreateArguments(),"observation").getRecord()).number()==observation.number();}
                             catch(IOException failure){return false;}}).findFirst().orElseThrow();
+                // Reached only when old!=null, so this credential is a REVISION and its version is
+                // at least 2. The Daml ensure clause therefore REQUIRES Some here, elision cannot
+                // apply, and a missing label is a genuine malformed-evidence case: keep it
+                // fail-closed rather than downgrading it to a silent Optional.empty().
                 var previous=IntakeLedger.field(created.getCreateArguments(),"previousDigest");
                 String digest=old.fingerprint();
                 if(!previous.hasOptional() || !previous.getOptional().hasValue()

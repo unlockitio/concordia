@@ -304,7 +304,14 @@ public final class SourceOpenerLedger implements SourceOpenerQueue.Ledger,AutoCl
   if(receipts.size()!=1)throw new IOException("duplicate opener receipt");
   var proposals=rpc.active(RULE,"AgendaProposal").stream().filter(e->b.roundId().equals(safe(e,"roundId"))).toList();
   var credentials=rpc.active(CREDENTIAL,"SourceObservationCredential").stream().filter(e->e.getContractId().equals(b.credentialCid())).toList();
-  Optional<ValueOuterClass.Value> previous=credentials.size()==1?Optional.of(IntakeLedger.field(credentials.getFirst().getCreateArguments(),"previousDigest")):Optional.empty();
+  // previousDigest is the DECLARED TRAILING Optional of SourceObservationCredential, so the
+  // Ledger API elides it on every version-1 credential. Reading it raw rejected the valid None
+  // and failed this reconciliation AFTER the round had already been submitted. The template
+  // lineage rule is still enforced, so no malformed credential becomes acceptable here.
+  Optional<ValueOuterClass.Value> previous=Optional.empty();
+  if(credentials.size()==1){var credential=credentials.getFirst().getCreateArguments();
+   IntakeLedger.credentialPreviousDigest(credential,IntakeLedger.number(credential,"version"));
+   previous=Optional.of(IntakeLedger.optionalField(credential,"previousDigest"));}
   var result=SourceReceiptClassifier.classify(party,b,deadline,receipts.getFirst(),proposals,previous);
   return Optional.of(result);
  }
@@ -474,8 +481,9 @@ public final class SourceOpenerLedger implements SourceOpenerQueue.Ledger,AutoCl
  }
  public void validate(SourceOpenerQueue.Binding b)throws IOException {
   var rows=rpc.active(CREDENTIAL,"SourceObservationCredential").stream().filter(e->e.getContractId().equals(b.credentialCid())).toList();if(rows.size()!=1)throw new IOException("pinned credential archived/revised");
-  var r=rows.getFirst().getCreateArguments();var o=IntakeLedger.field(r,"observation");var observed=SourceCatalogueCodec.observation(o.getRecord());var previous=r.getFieldsList().stream().filter(f->f.getLabel().equals("previousDigest")).findFirst().map(f->f.getValue()).orElse(none());
-  String prior=previous.getOptional().hasValue()?previous.getOptional().getValue().getText():null;
+  var r=rows.getFirst().getCreateArguments();var o=IntakeLedger.field(r,"observation");var observed=SourceCatalogueCodec.observation(o.getRecord());  // Same trailing-Optional elision as classify(); the shared helper also enforces the
+  // template lineage rule, so a credential contradicting its own version is rejected here.
+  String prior=IntakeLedger.credentialPreviousDigest(r,IntakeLedger.number(r,"version"));
   if(!IntakeLedger.text(r,"repo").equals(b.repo())||!IntakeLedger.field(r,"opener").getParty().equals(party)||observed.number()!=b.number()||observed.kind()!=(b.kind().equals("proposal")?SourceObservation.Kind.PROPOSAL:SourceObservation.Kind.MILESTONE)
     ||IntakeLedger.number(r,"version")!=b.version()||!IntakeLedger.text(r,"fingerprint").equals(b.fingerprint())||!observed.bodySha256().equals(b.evidenceDigest())||!SourceCatalogueDigest.digest(o.getRecord(),b.version(),prior).equals(b.fingerprint()))throw new IOException("exact credential evidence mismatch");
   pin(b);if(b.kind().equals("proposal")&&!b.previousRound().isEmpty())throw new IOException("proposal predecessor requires verified amendment capability");

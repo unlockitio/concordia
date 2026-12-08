@@ -26,8 +26,11 @@ final class ExecutorLedger implements Executor.Transport {
             boolean rules = agenda.getVariant().getConstructor().equals("Architecture");
             if (rules) validateRules(args);
             else if (!ServiceSourceSnapshot.validate(opener, agenda, value(args, "sourceSnapshot"), null)) continue;
-            var outcome = value(args, "outcome");
-            if (!outcome.hasOptional() || !outcome.getOptional().hasValue()) continue;
+            // `outcome` is the LAST declared field of AgendaExecution, so the Ledger API elides it
+            // while the agenda is still undecided. An absent label is that None: skip this
+            // candidate, exactly as an explicit None does, instead of aborting the whole scan.
+            var outcome = optionalValue(args, "outcome");
+            if (!outcome.getOptional().hasValue()) continue;
             var affirmative = outcome.getOptional().getValue();
             if (!affirmative.hasVariant() || !affirmative.getVariant().getConstructor().equals("AV_Bool")
                     || !affirmative.getVariant().getValue().hasBool() || !affirmative.getVariant().getValue().getBool()) continue;
@@ -84,8 +87,12 @@ final class ExecutorLedger implements Executor.Transport {
                 || !parties(entry.getKey().getRecord(), "authorities").equals(Set.of(opener))
                 || !IntakeLedger.text(entry.getKey().getRecord(), "id").equals("babycdf-architecture-registry"))
             throw new IOException("BLOCKED: foreign rules registry key");
-        var state = value(entry.getValue().getRecord(), "state");
-        var cid = value(entry.getValue().getRecord(), "cid");
+        // Snapshot declares state (1/2) then cid (2/2), BOTH Optional. This check requires
+        // cid == None, so the Ledger API ALWAYS elides it here, and a strict read could never
+        // succeed on a real rules execution. When the last K fields are Optional and None, all K
+        // are elided; matching by label resolves each one independently.
+        var state = optionalValue(entry.getValue().getRecord(), "state");
+        var cid = optionalValue(entry.getValue().getRecord(), "cid");
         if (!state.hasOptional() || !state.getOptional().hasValue()
                 || !state.getOptional().getValue().hasVariant()
                 || !state.getOptional().getValue().getVariant().getConstructor().equals("AV_Int")

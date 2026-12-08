@@ -32,12 +32,15 @@ final class ResolverLedger implements Resolver.Transport {
             var action = matching.getFirst().getCreateArguments();
             var agenda = value(action, "agenda");
             if (!agenda.hasVariant() || !Set.of("Architecture", "Grant", "Milestone").contains(agenda.getVariant().getConstructor())) continue;
+            // `sourceSnapshot` is the LAST declared field of AgendaAction and is None for an
+            // Architecture agenda, so the Ledger API elides it there. An absent label is that
+            // None; reading it strictly aborted the Resolver on a valid rules round.
             if (agenda.getVariant().getConstructor().equals("Architecture")) {
-                var source = value(action, "sourceSnapshot");
-                if (!source.hasOptional() || source.getOptional().hasValue())
+                var source = optionalValue(action, "sourceSnapshot");
+                if (source.getOptional().hasValue())
                     throw new IOException("BLOCKED: unexpected rules source snapshot");
-            } else ServiceSourceSnapshot.validate(opener, agenda, value(action, "sourceSnapshot"), round);
-            if (!value(action, "sourceSnapshot").equals(value(proposal, "sourceSnapshot"))
+            } else ServiceSourceSnapshot.validate(opener, agenda, optionalValue(action, "sourceSnapshot"), round);
+            if (!optionalValue(action, "sourceSnapshot").equals(value(proposal, "sourceSnapshot"))
                     || !parties(proposal, "members").equals(members)
                     || !parties(action, "members").equals(members)
                     || !IntakeLedger.text(proposal, "consortiumId").equals(IntakeLedger.text(authority, "consortiumId")))

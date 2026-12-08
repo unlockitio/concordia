@@ -169,7 +169,9 @@ public final class DelegatedVoteLedger implements DelegatedVoteService.Ledger {
         var receipts = new ArrayList<DelegatedVoteService.Receipt>();
         for (var e : active(MODULE,"DelegatedVoteEvidence")) {
             var r = e.getCreateArguments(); var evidence = field(r,"evidence").getRecord();
-            var sha = field(evidence,"sha"); if (!sha.hasOptional()) throw new IOException("expected optional SHA");
+            // `sha` is the declared trailing Optional of the vote Evidence record, so the Ledger
+            // API elides it when the subject carries no SHA. An absent field is that None.
+            var sha = IntakeLedger.optionalField(evidence,"sha");
             if (!new HashSet<>(e.getSignatoriesList()).equals(new HashSet<>(List.of(party(r,"authorizedDelegate"),party(r,"voter"))))) throw new IOException("receipt signatories mismatch");
             receipts.add(new DelegatedVoteService.Receipt(e.getContractId(),party(r,"opener"),party(r,"voter"),party(r,"authorizedDelegate"),cid(r,"governorCid"),cid(r,"proposalCid"),text(r,"configDigest"),text(r,"roundId"),cid(r,"ballotCid"),choice(field(r,"option")),new AttributedVoteInputs.Evidence(text(evidence,"reference"),text(evidence,"voteId"),sha.getOptional().hasValue()?sha.getOptional().getValue().getText():"")));
         }
