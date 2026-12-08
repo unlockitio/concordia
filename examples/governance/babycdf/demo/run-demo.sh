@@ -676,11 +676,60 @@ batch_compose() {
   docker compose -p babycdf-live --profile batch -f "$COMPOSE" -f "$BATCH_OVERLAY" "$@"
 }
 
+# The ONE place the batch chunk environment is set, for every batch compose
+# command. Takes kind, index, size and then the compose command to run.
+#
+# A shared helper rather than a copy of the three exports per call site: the
+# overlay interpolates `${INTAKE_BATCH_KIND:?}` and `${INTAKE_BATCH_INDEX:?}` for
+# EVERY command, `build` as much as `run`, so a call site missing them is refused
+# at interpolation before Docker is reached. That is exactly what a duplicated
+# export list caused once already.
+#
+# Still exported inside a SUBSHELL at each call site, for the reason the run path
+# documents below: compose needs them in its environment, a variable assignment
+# prefixed onto a shell function is not portably exported, and a later compose
+# call in this process must not inherit a stale chunk.
+#
+# Credentials are deliberately NOT handled here. batch_compose already selects
+# intake-batch-auth.yaml from INTAKE_GITHUB_TOKEN_FILE, so both paths inherit the
+# same secret wiring from the one wrapper; nothing here reads a token.
+batch_in_chunk_environment() {
+  export INTAKE_BATCH_KIND="$1"
+  export INTAKE_BATCH_INDEX="$2"
+  export INTAKE_BATCH_SIZE="$3"
+  shift 3
+  batch_compose "$@"
+}
+
 # The per-chunk journal volume the overlay derives from kind and index. Written
 # here too so the duplicate-run pre-check and the scoped cleanup name the same
 # volume the overlay does, by construction.
 batch_journal_volume() {
   printf 'babycdf-live_intake-batch-%s-%s-journal\n' "$1" "$2"
+}
+
+# Builds the batch image from the CURRENT sources, before every batch run.
+#
+# intake-batch `extends` the intake service, which shares the build DEFINITION
+# but not the image: Compose names this service's image after the service, so
+# `up --build` rebuilding intake leaves the batch image untouched. Once it
+# exists, `run` reuses it, and a batch then runs whatever code was current when
+# that image was first built rather than the code on disk now.
+#
+# `build intake-batch` rather than `run --build`: nothing in this demo pins or
+# documents a Compose version, and `run --build` is a later Compose addition,
+# while `build` has been available throughout.
+#
+# Takes kind, index and size and exports them around the build exactly as the run
+# does: intake-batch.yaml interpolates `${INTAKE_BATCH_KIND:?}` and
+# `${INTAKE_BATCH_INDEX:?}` for EVERY compose command, `build` included, so a
+# build without them fails at interpolation before Docker is reached.
+batch_build_image() {
+  _bbkind=$1
+  _bbindex=$2
+  _bbsize=$3
+  # The SAME chunk-environment helper the run uses, so the two cannot drift.
+  ( batch_in_chunk_environment "$_bbkind" "$_bbindex" "$_bbsize" build intake-batch < /dev/null )
 }
 
 # Normalizes nothing and REFUSES a non-canonical index, deliberately.
@@ -772,6 +821,18 @@ run_batch() {
   BATCH_LAST_LOG=$_blog
   _bstat="$_blog.status"
   printf '[batch] %s chunk %s (size %s), journal %s\n' "$_bkind" "$_bindex" "$_bsize" "$_bvolume"
+  # Before the run, never after: `run` would otherwise reuse an image built from
+  # older sources, and the batch would report an outcome for code that is no
+  # longer on disk. Every batch caller reaches this one function, so `up`'s
+  # automatic batches and an ad hoc `./run-demo.sh batch ...` are both covered.
+  # Exit 2 deliberately, the same refusal code every other pre-launch check in
+  # this function uses: nothing was opened and no vote was cast, so it must not
+  # look like a batch outcome (3 failed) or a catalogue wait timing out (4).
+  if ! batch_build_image "$_bkind" "$_bindex" "$_bsize"; then
+    printf 'Refused batch %s %s: building the batch image failed (exit 2, before any batch ran).\n' \
+      "$_bkind" "$_bindex" >&2
+    return 2
+  fi
   # POSIX sh has no pipefail, so the container status is carried out through a
   # status file exactly as render_step does; the pipeline's own status would be
   # tee's and a failed batch would look successful.
@@ -786,10 +847,8 @@ run_batch() {
   # container must never consume the runner's stdin.
   { { _binner=0
       (
-        export INTAKE_BATCH_KIND="$_bkind"
-        export INTAKE_BATCH_INDEX="$_bindex"
-        export INTAKE_BATCH_SIZE="$_bsize"
-        batch_compose run --rm --no-deps -T intake-batch < /dev/null 2>&1
+        batch_in_chunk_environment "$_bkind" "$_bindex" "$_bsize" \
+          run --rm --no-deps -T intake-batch < /dev/null 2>&1
       ) || _binner=$?
       printf '%s\n' "$_binner" > "$_bstat"; } | tee "$_blog"; }
   _bstatus=$(cat "$_bstat" 2>/dev/null || echo 1)
@@ -801,7 +860,7 @@ run_batch() {
     echo '[batch] Another opener holds that chunk journal. Exit 1 is outside the' >&2
     echo '[batch] 0/2/3/4/5 contract; nothing was opened and no vote was cast.' >&2
   fi
-  printf '[batch] %s chunk %s finished: exit %s (0 complete, 2 uncertain, 3 failed, 4 incomplete/catalogue wait timed out (start up or INCREMENTAL), 5 receipt identity mismatch)\n' \
+  printf '[batch] %s chunk %s finished: exit %s (0 complete, 2 uncertain/pre-launch refusal (including build failure), 3 failed, 4 incomplete/catalogue wait timed out (start up or INCREMENTAL), 5 receipt identity mismatch)\n' \
     "$_bkind" "$_bindex" "$_bstatus"
   printf '[batch] Full batch log: %s\n' "$_blog"
   return "$_bstatus"

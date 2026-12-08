@@ -464,9 +464,12 @@ docker() { printf '%s\\n' "$*"; }
     def test_batch_variables_are_exported_not_prefixed_on_a_function(self):
         """N3/N4: POSIX leaves a function-prefixed assignment unspecified."""
         run = self.function('run_batch')
-        self.assertIn('export INTAKE_BATCH_KIND=', run)
-        self.assertIn('export INTAKE_BATCH_INDEX=', run)
-        self.assertIn('export INTAKE_BATCH_SIZE=', run)
+        environment = self.function('batch_in_chunk_environment')
+        self.assertIn('export INTAKE_BATCH_KIND=', environment)
+        self.assertIn('export INTAKE_BATCH_INDEX=', environment)
+        self.assertIn('export INTAKE_BATCH_SIZE=', environment)
+        self.assertIn('batch_in_chunk_environment', run)
+        self.assertIn('batch_in_chunk_environment', self.function('batch_build_image'))
         self.assertNotIn('INTAKE_BATCH_KIND="$_bkind" INTAKE_BATCH_INDEX=', run)
         self.assertIn('-T intake-batch < /dev/null', run)
 
@@ -532,8 +535,13 @@ BATCH_MAX_SIZE=1000
 RAW_DIR=''' + directory + '''/raw
 compose() { echo running-canton; }
 docker() { return 0; }
-batch_compose() { printf '%s\\n' "$EXTRA"; return "$RC"; }
+batch_compose() {
+  [ "$INTAKE_BATCH_KIND" = proposals ] && [ "$INTAKE_BATCH_INDEX" = 1 ] && [ "$INTAKE_BATCH_SIZE" = 50 ] || return 99
+  case "$1" in build) return 0 ;; run) printf '%s\\n' "$EXTRA"; return "$RC" ;; *) return 99 ;; esac
+}
+babycdf_build_root() { BABYCDF_BUILD_ROOT=$HERE; }
 ''' + self.function('batch_valid_index') + self.function('batch_journal_volume') \
+                + self.function('batch_in_chunk_environment') + self.function('batch_build_image') \
                 + self.function('run_batch') + '''
 rc=0
 run_batch proposals 1 || rc=$?

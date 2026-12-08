@@ -178,7 +178,12 @@ public final class SourceOpenerScheduler {
   // Membership is by ROUND, taken from the queue's own persisted bindings, never parsed out of a
   // round identifier. The number set used for the restriction comes from those same bindings.
   var knownRounds=withheld?queue.snapshot().stream().map(row->row.binding().roundId()).collect(java.util.stream.Collectors.toSet()):Set.<String>of();
+  // Withheld sources are kept BY KIND, because the summary line reports proposal and milestone
+  // skips in two separate buckets. One combined set reported every withheld milestone under
+  // skipped_proposals and left skipped_milestones at "none", so a withheld-milestone cycle named
+  // the wrong kind in its only operator-visible accounting.
   var withheldSources=new java.util.TreeSet<Long>();
+  var withheldMilestoneSources=new java.util.TreeSet<Long>();
   // The numbers a withheld cycle may own: exactly those already carrying a journal row. Empty for
   // every other mode, where it is unused. This doubles as the amendment restriction below, which is
   // why it is computed once here rather than re-derived.
@@ -338,7 +343,7 @@ public final class SourceOpenerScheduler {
     :Set.<Long>of();
   if(withheld) {
    for(long number:proposals)if(!knownAdmissible.contains(number))withheldSources.add(number);
-   for(long number:milestones)if(!knownAdmissible.contains(number))withheldSources.add(number);
+   for(long number:milestones)if(!knownAdmissible.contains(number))withheldMilestoneSources.add(number);
    proposals=proposals.stream().filter(knownAdmissible::contains).toList();
    milestones=milestones.stream().filter(knownAdmissible::contains).toList();
   }
@@ -420,6 +425,13 @@ public final class SourceOpenerScheduler {
   // opens nothing new is honest about what it declined rather than silently narrow.
   for(long number:withheldSources) {
    skipped(proposalSkips,"incremental_admit_disabled");
+   if(perSource!=null)perSource.put(number,IntakeBatchOutcome.SkipReason.INCREMENTAL_ADMIT_DISABLED);
+  }
+  // A withheld MILESTONE is a milestone skip. Counting it here is not a double count: the narrowing
+  // above removed exactly these numbers from `milestones`, so none of them can reach the
+  // approved-parent gate below, which is the only other site reporting this reason for a milestone.
+  for(long number:withheldMilestoneSources) {
+   skipped(milestoneSkips,"incremental_admit_disabled");
    if(perSource!=null)perSource.put(number,IntakeBatchOutcome.SkipReason.INCREMENTAL_ADMIT_DISABLED);
   }
   var unchanged=new HashSet<Long>();

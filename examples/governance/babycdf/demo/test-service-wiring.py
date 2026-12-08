@@ -106,4 +106,38 @@ STOPPED=0
         # Deterministic, so re-running the same chunk reuses its own journal.
         self.assertEqual(names[('proposals','2')],journal('proposals','2'))
 
+    def test_every_batch_run_builds_the_batch_image_from_current_sources(self):
+        """The batch image is its OWN image, so `up --build` does not refresh it.
+
+        intake-batch extends intake, which shares the build DEFINITION but not the
+        built image: Compose names the image after the service. A `run` with no
+        build therefore reuses whatever code was current when that image was first
+        built, and a batch silently reports an outcome for stale code. Asserted on
+        the script text rather than by running Docker, like the manual-step check
+        above.
+        """
+        source = (HERE/'run-demo.sh').read_text()
+        start = source.index('run_batch() {')
+        run_batch = source[start:source.index('\n}', start)+2]
+        self.assertIn('batch_build_image', run_batch,
+                      'run_batch must build the batch image before running it')
+        build_at = run_batch.index('batch_build_image')
+        run_at = run_batch.index('run --rm --no-deps -T intake-batch')
+        self.assertLess(build_at, run_at,
+                        'the build must happen BEFORE the batch run, not after it')
+        start = source.index('batch_build_image() {')
+        builder = source[start:source.index('\n}', start)+2]
+        self.assertIn('build intake-batch', builder,
+                      'batch_build_image must build the intake-batch service')
+        # Both paths must share ONE chunk-environment helper: the overlay requires
+        # those variables for `build` as much as for `run`, and a duplicated export
+        # list already caused a refused batch once.
+        self.assertIn('batch_in_chunk_environment', builder)
+        self.assertIn('batch_in_chunk_environment', run_batch)
+        self.assertNotIn('export INTAKE_BATCH', builder)
+        self.assertNotIn('export INTAKE_BATCH', run_batch)
+        for forbidden in ('mkdir', 'rmdir', 'trap ', 'kill -0', 'pid-', 'batch-image-build.lock'):
+            self.assertNotIn(forbidden, builder, 'the batch build must not acquire a shell lock')
+        self.assertNotIn('batch-image-build.lock', source)
+
 if __name__ == '__main__': unittest.main()

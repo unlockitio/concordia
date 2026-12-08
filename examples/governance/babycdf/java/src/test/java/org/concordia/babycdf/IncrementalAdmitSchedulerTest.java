@@ -216,12 +216,111 @@ class IncrementalAdmitSchedulerTest extends AllEligibleSourceRoundsTest {
         assertTrue(logs.contains("[Intake] catalogue inventory proposals=0 milestones=0"), logs.toString());
         // Every declined source is still reported, so the cycle is narrow but not silent.
         var summary = summaryOf(logs);
-        assertTrue(summary.contains("incremental_admit_disabled=30"), summary);
+        // Stricter than the previous total-only check: all 30 are still reported, but each
+        // is reported under its OWN KIND. One combined bucket put all 30 under
+        // skipped_proposals and left skipped_milestones at "none", so the only
+        // operator-visible accounting named the wrong kind for 10 of them.
+        assertTrue(summary.contains(" skipped_proposals={incremental_admit_disabled=20}"), summary);
+        assertTrue(summary.contains(" skipped_milestones={incremental_admit_disabled=10}"), summary);
+        assertFalse(summary.contains(" skipped_milestones=none"), summary);
+        assertFalse(summary.contains("incremental_admit_disabled=30"),
+                "the 20 proposals and 10 milestones must not land in one bucket: " + summary);
         // No watermark anywhere, so nothing is now hidden from a later cycle.
         var watermarks = new SourceCollectionJournal(journal, "source-collection-v1.json");
         for (long n = 2000; n < 2020; n++) assertFalse(watermarks.unchanged(n, NOW), "watermark for " + n);
         for (long n = 7000; n < 7010; n++) assertFalse(watermarks.unchanged(n, NOW), "watermark for " + n);
         lastQueue.close();
+    }
+
+    /**
+     * The same accounting under {@code new}, with every source at or below the boundary.
+     *
+     * <p>Only the 20 PROPOSALS are withheld here, and the assertion says so exactly. The 10
+     * milestones are at or below the boundary too, but this harness approves their parent
+     * (#184), so the additive late-approval clause admits them on purpose and they are
+     * collected rather than withheld. The claim under test is therefore that the withheld
+     * proposals land in the proposal bucket and that the milestone bucket carries NO
+     * admit-disabled count at all, which is what the combined set got wrong in the other
+     * direction. The withheld-milestone split itself is pinned by the {@code none} tests,
+     * which share this one narrowing site.
+     */
+    @Test void admitNewBelowTheBoundaryAttributesWithheldProposalsToTheProposalBucketOnly() throws Exception {
+        var rows = new ArrayList<com.daml.ledger.api.v2.EventOuterClass.CreatedEvent>();
+        for (long n = 2000; n < 2020; n++) rows.add(credential(n, true, SourceEvidenceCollector.REPO));
+        for (long n = 7000; n < 7010; n++) rows.add(credential(n, false, SourceEvidenceCollector.REPO));
+        Path journal = Files.createDirectory(root.resolve("admit-new-boundary")).toRealPath();
+        var logs = new ArrayList<String>();
+        var requests = new ArrayList<String>();
+        // Boundary above every catalogued number, so nothing qualifies as new BY NUMBER.
+        var scheduler = scheduler(rows, journal, logs, collector(requests::add))
+                .admit(IntakeIncrementalAdmit.NEW)
+                .admissionBoundary(7010L);
+        scheduler.automaticCycle(null);
+        // No proposal was collected: the 20 below the boundary cost nothing.
+        assertTrue(subjects(requests).stream().noneMatch(n -> n < 7000),
+                "a withheld proposal must cost no evidence request: " + requests);
+        var summary = summaryOf(logs);
+        assertTrue(summary.contains(" skipped_proposals={incremental_admit_disabled=20}"), summary);
+        // The withheld proposals must not leak into the milestone bucket either.
+        assertFalse(summary.contains(" skipped_milestones={incremental_admit_disabled=20}"), summary);
+        assertFalse(summary.contains("incremental_admit_disabled=30"),
+                "the two kinds must not share one bucket: " + summary);
+        // The admitted milestones were admitted, not withheld.
+        assertTrue(logs.stream().anyMatch(line -> line.contains("reason=parent_approved")), logs.toString());
+        lastQueue.close();
+    }
+
+    /**
+     * A milestone must be counted ONCE. The early narrowing and the approved-parent gate both
+     * report {@code incremental_admit_disabled} for a milestone, so a milestone withheld early
+     * must not also be counted at the gate, and the two sites must agree on one total.
+     */
+    @Test void aWithheldMilestoneIsCountedOnceNotAtBothTheNarrowingAndTheGate() throws Exception {
+        var rows = new ArrayList<com.daml.ledger.api.v2.EventOuterClass.CreatedEvent>();
+        for (long n = 7000; n < 7004; n++) rows.add(credential(n, false, SourceEvidenceCollector.REPO));
+        Path journal = Files.createDirectory(root.resolve("admit-none-milestones-once")).toRealPath();
+        var logs = new ArrayList<String>();
+        var scheduler = scheduler(rows, journal, logs, collector(p -> { }))
+                .admit(IntakeIncrementalAdmit.NONE);
+        scheduler.automaticCycle(null);
+        var summary = summaryOf(logs);
+        // Exactly four, once each: a double count would read 8, and the proposal bucket must
+        // stay absent entirely because no proposal was withheld in this cycle.
+        assertTrue(summary.contains(" skipped_milestones={incremental_admit_disabled=4}"), summary);
+        assertTrue(summary.contains(" skipped_proposals=none"), summary);
+        lastQueue.close();
+    }
+
+    @Test void admitNewWithUnapprovedParentsSplitsAllThirtyWithheldSourcesByKind() throws Exception {
+        var rows = new ArrayList<com.daml.ledger.api.v2.EventOuterClass.CreatedEvent>();
+        for (long n = 2000; n < 2020; n++) rows.add(credential(n, true, SourceEvidenceCollector.REPO));
+        for (long n = 7000; n < 7010; n++) rows.add(credential(n, false, SourceEvidenceCollector.REPO));
+        Path journal = Files.createDirectory(root.resolve("admit-new-withheld-kinds")).toRealPath();
+        var logs = new ArrayList<String>();
+        var requests = new ArrayList<String>();
+        var rpc = new SourceOpenerLedger.Rpc() {
+            public java.time.Instant now() { return NOW; }
+            public List<com.daml.ledger.api.v2.EventOuterClass.CreatedEvent> active(String module, String entity) {
+                return entity.equals("SourceObservationCredential") ? rows : List.of();
+            }
+            public void submit(com.daml.ledger.api.v2.CommandServiceOuterClass.SubmitAndWaitRequest request) { }
+        };
+        var proof = new IntakeLedger("opener", PKG, PKG, "gov", "user", journal,
+                request -> { }, (party, module, entity) -> List.of(), false);
+        var ledger = new SourceOpenerLedger("opener", PKG, "gov", "user", rpc, proof);
+        try (var queue = new SourceOpenerQueue(journal, ledger, java.time.Duration.ofDays(21),
+                java.time.Clock.fixed(NOW, java.time.ZoneOffset.UTC), logs::add)) {
+            var scheduler = new SourceOpenerScheduler(collector(requests::add), ledger, queue,
+                    java.time.Clock.fixed(NOW, java.time.ZoneOffset.UTC),
+                    SourceOpenerScheduler.callerScope("--integrated-demo"), logs::add)
+                    .admit(IntakeIncrementalAdmit.NEW).admissionBoundary(7010L);
+            assertEquals("idle", scheduler.automaticCycle(null));
+            assertTrue(requests.isEmpty(), requests.toString());
+            assertTrue(queue.snapshot().isEmpty());
+            var summary = summaryOf(logs);
+            assertTrue(summary.contains(" skipped_proposals={incremental_admit_disabled=20}"), summary);
+            assertTrue(summary.contains(" skipped_milestones={incremental_admit_disabled=10}"), summary);
+        }
     }
 
     // ----- BATCH is unaffected -----
@@ -476,7 +575,8 @@ class IncrementalAdmitSchedulerTest extends AllEligibleSourceRoundsTest {
         // Only the seeded round exists: the new one was declined, not opened.
         var roundIds = lastQueue.snapshot().stream().map(row -> row.binding().roundId()).toList();
         assertEquals(List.of(seededRound), roundIds, "the new round must be withheld: " + roundIds);
-        assertTrue(summaryOf(logs).contains("incremental_admit_disabled"), summaryOf(logs));
+        assertTrue(summaryOf(logs).contains(" skipped_milestones={incremental_admit_disabled=1}"), summaryOf(logs));
+        assertTrue(summaryOf(logs).contains(" skipped_proposals=none"), summaryOf(logs));
         lastQueue.close();
         // F2: because one of its rounds was withheld, the NUMBER recorded no completion watermark,
         // so a later admit=all cycle still re-collects it instead of treating it as unchanged.

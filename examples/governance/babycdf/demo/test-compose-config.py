@@ -267,6 +267,47 @@ assert batch_journal(batch_config(dict(batch_environment, INTAKE_BATCH_KIND='pro
 assert batch_journal(batch_config(dict(batch_environment, INTAKE_BATCH_KIND='proposals',
                                        INTAKE_BATCH_INDEX='2', INTAKE_BATCH_SIZE='7'))) == observed[('proposals', '2')]
 assert not batch_service.get('secrets')
+# The batch BUILD must resolve this overlay, not just the batch RUN.
+#
+# Compose interpolates `${VAR:?}` for EVERY command, `build` included, so a build
+# step that does not set kind and index is refused at interpolation before Docker
+# is reached and no batch runs at all. A static check on run-demo.sh missed that,
+# so the environment run-demo.sh actually sets is RENDERED here against the real
+# overlay instead of being described.
+import re
+demo_root = Path(__file__).resolve().parent
+run_demo = (demo_root / 'run-demo.sh').read_text()
+def shell_function(source, name):
+    start = source.index(name + '() {')
+    return source[start:source.index('\n}', start) + 2]
+builder = shell_function(run_demo, 'batch_build_image')
+assert 'build intake-batch' in builder, 'the batch path must build the batch image'
+# Both the build and the run must go through ONE chunk-environment helper, so the
+# two cannot drift apart again.
+chunk_environment = shell_function(run_demo, 'batch_in_chunk_environment')
+assert 'batch_in_chunk_environment' in builder, 'the build must use the shared chunk environment'
+runner = shell_function(run_demo, 'run_batch')
+assert 'batch_in_chunk_environment' in runner, 'the run must use the shared chunk environment'
+assert 'export INTAKE_BATCH' not in builder, 'the build must not keep its own copy of the exports'
+assert 'export INTAKE_BATCH' not in runner, 'the run must not keep its own copy of the exports'
+exported = set(re.findall(r'export (INTAKE_[A-Z_]+)=', chunk_environment))
+required = set(re.findall(r'\$\{(INTAKE_[A-Z_]+):\?', (demo_root / 'compose/intake-batch.yaml').read_text()))
+assert required, 'expected intake-batch.yaml to require batch variables'
+assert required <= exported, 'the shared chunk environment is missing: ' + str(sorted(required - exported))
+# Rendered under exactly the variables that helper sets: this must not raise.
+samples = {'INTAKE_BATCH_KIND': 'proposals', 'INTAKE_BATCH_INDEX': '1', 'INTAKE_BATCH_SIZE': '50'}
+build_environment = dict(batch_environment)
+for name in ('INTAKE_BATCH_KIND', 'INTAKE_BATCH_INDEX', 'INTAKE_BATCH_SIZE'):
+    build_environment.pop(name, None)
+for name in exported:
+    build_environment[name] = samples.get(name, '1')
+built = batch_config(build_environment)
+assert built['services']['intake-batch']['environment']['INTAKE_BATCH_KIND'] == 'proposals'
+assert built['services']['intake-batch']['environment']['INTAKE_BATCH_INDEX'] == '1'
+# And the build is reached through the same wrapper as the run, so both see one
+# project, profile and overlay set, including the credential overlay selection.
+assert 'batch_compose "$@"' in chunk_environment, 'the shared helper must delegate to batch_compose'
+print("Batch build resolves the batch overlay under the shared chunk environment")
 print("Compose lifecycle wiring, separate journals and secret isolation passed")
 
 # Integrated startup has exactly the existing two processes; source rounds add no voter.
