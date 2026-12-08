@@ -1,0 +1,1681 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "CAP Query API",
+    "version": "0.2.0"
+  },
+  "paths": {
+    "/v1/governance/external-actions": {
+      "get": {
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Active interface state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "PQS unavailable or snapshot pruned"
+          },
+          "400": {
+            "description": "Invalid pagination or context"
+          }
+        }
+      }
+    },
+    "/v1/governance/external-actions/{contractId}": {
+      "get": {
+        "parameters": [
+          {
+            "name": "contractId",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Active interface state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EXTERNAL_ACTIONContract"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "PQS unavailable or snapshot pruned"
+          },
+          "404": {
+            "description": "Contract or facet unavailable"
+          }
+        }
+      }
+    },
+    "/v1/governance/timelocks": {
+      "get": {
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Active interface state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "PQS unavailable or snapshot pruned"
+          },
+          "400": {
+            "description": "Invalid pagination or context"
+          }
+        }
+      }
+    },
+    "/v1/governance/timelocks/{contractId}": {
+      "get": {
+        "parameters": [
+          {
+            "name": "contractId",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Active interface state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TIMELOCKContract"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "PQS unavailable or snapshot pruned"
+          },
+          "404": {
+            "description": "Contract or facet unavailable"
+          }
+        }
+      }
+    },
+    "/v1/governance/pending-effects": {
+      "get": {
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Active interface state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "PQS unavailable or snapshot pruned"
+          },
+          "400": {
+            "description": "Invalid pagination or context"
+          }
+        }
+      }
+    },
+    "/v1/governance/pending-effects/{contractId}": {
+      "get": {
+        "parameters": [
+          {
+            "name": "contractId",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Active interface state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PENDING_EFFECTContract"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "PQS unavailable or snapshot pruned"
+          },
+          "404": {
+            "description": "Contract or facet unavailable"
+          }
+        }
+      }
+    },
+    "/v1/governance/targets": {
+      "get": {
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Active interface state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "PQS unavailable or snapshot pruned"
+          },
+          "400": {
+            "description": "Invalid pagination or context"
+          }
+        }
+      }
+    },
+    "/v1/governance/targets/{contractId}": {
+      "get": {
+        "parameters": [
+          {
+            "name": "contractId",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Active interface state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TARGETContract"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "PQS unavailable or snapshot pruned"
+          },
+          "404": {
+            "description": "Contract or facet unavailable"
+          }
+        }
+      }
+    },
+    "/v1/governance/voting": {
+      "get": {
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Active interface state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "PQS unavailable or snapshot pruned"
+          },
+          "400": {
+            "description": "Invalid pagination or context"
+          }
+        }
+      }
+    },
+    "/v1/governance/voting/{contractId}": {
+      "get": {
+        "parameters": [
+          {
+            "name": "contractId",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Active interface state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VOTINGContract"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "PQS unavailable or snapshot pruned"
+          },
+          "404": {
+            "description": "Contract or facet unavailable"
+          }
+        }
+      }
+    },
+    "/v1/governance/vote-records": {
+      "get": {
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Active interface state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "PQS unavailable or snapshot pruned"
+          },
+          "400": {
+            "description": "Invalid pagination or context"
+          }
+        }
+      }
+    },
+    "/v1/governance/vote-records/{contractId}": {
+      "get": {
+        "parameters": [
+          {
+            "name": "contractId",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Active interface state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VOTE_RECORDContract"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "PQS unavailable or snapshot pruned"
+          },
+          "404": {
+            "description": "Contract or facet unavailable"
+          }
+        }
+      }
+    },
+    "/v1/governance/voting-rights": {
+      "get": {
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Active interface state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "PQS unavailable or snapshot pruned"
+          },
+          "400": {
+            "description": "Invalid pagination or context"
+          }
+        }
+      }
+    },
+    "/v1/governance/voting-rights/{contractId}": {
+      "get": {
+        "parameters": [
+          {
+            "name": "contractId",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Active interface state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VOTING_RIGHTSContract"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "PQS unavailable or snapshot pruned"
+          },
+          "404": {
+            "description": "Contract or facet unavailable"
+          }
+        }
+      }
+    },
+    "/v1/governance/action-confirmations": {
+      "get": {
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Active interface state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "PQS unavailable or snapshot pruned"
+          },
+          "400": {
+            "description": "Invalid pagination or context"
+          }
+        }
+      }
+    },
+    "/v1/governance/action-confirmations/{contractId}": {
+      "get": {
+        "parameters": [
+          {
+            "name": "contractId",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Active interface state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ACTION_CONFIRMATIONContract"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "PQS unavailable or snapshot pruned"
+          },
+          "404": {
+            "description": "Contract or facet unavailable"
+          }
+        }
+      }
+    },
+    "/v1/governance/action-confirmation-rules": {
+      "get": {
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Active interface state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "PQS unavailable or snapshot pruned"
+          },
+          "400": {
+            "description": "Invalid pagination or context"
+          }
+        }
+      }
+    },
+    "/v1/governance/action-confirmation-rules/{contractId}": {
+      "get": {
+        "parameters": [
+          {
+            "name": "contractId",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Active interface state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ACTION_CONFIRMATION_RULESContract"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "PQS unavailable or snapshot pruned"
+          },
+          "404": {
+            "description": "Contract or facet unavailable"
+          }
+        }
+      }
+    },
+    "/v1/auctions/bid-proposals": {
+      "get": {
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Active interface state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "PQS unavailable or snapshot pruned"
+          },
+          "400": {
+            "description": "Invalid pagination or context"
+          }
+        }
+      }
+    },
+    "/v1/auctions/bid-proposals/{contractId}": {
+      "get": {
+        "parameters": [
+          {
+            "name": "contractId",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Active interface state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BID_PROPOSALContract"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "PQS unavailable or snapshot pruned"
+          },
+          "404": {
+            "description": "Contract or facet unavailable"
+          }
+        }
+      }
+    },
+    "/v1/auctions/bids": {
+      "get": {
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Active interface state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "PQS unavailable or snapshot pruned"
+          },
+          "400": {
+            "description": "Invalid pagination or context"
+          }
+        }
+      }
+    },
+    "/v1/auctions/bids/{contractId}": {
+      "get": {
+        "parameters": [
+          {
+            "name": "contractId",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Active interface state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BIDContract"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "PQS unavailable or snapshot pruned"
+          },
+          "404": {
+            "description": "Contract or facet unavailable"
+          }
+        }
+      }
+    },
+    "/v1/auctions/single-lot-quotes-bids": {
+      "get": {
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Active interface state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "PQS unavailable or snapshot pruned"
+          },
+          "400": {
+            "description": "Invalid pagination or context"
+          }
+        }
+      }
+    },
+    "/v1/auctions/single-lot-quotes-bids/{contractId}": {
+      "get": {
+        "parameters": [
+          {
+            "name": "contractId",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Active interface state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SINGLE_LOT_QUOTESContract"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "PQS unavailable or snapshot pruned"
+          },
+          "404": {
+            "description": "Contract or facet unavailable"
+          }
+        }
+      }
+    },
+    "/v1/auctions/settlements": {
+      "get": {
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Active interface state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "PQS unavailable or snapshot pruned"
+          },
+          "400": {
+            "description": "Invalid pagination or context"
+          }
+        }
+      }
+    },
+    "/v1/auctions/settlements/{contractId}": {
+      "get": {
+        "parameters": [
+          {
+            "name": "contractId",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Active interface state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SETTLEMENTContract"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "PQS unavailable or snapshot pruned"
+          },
+          "404": {
+            "description": "Contract or facet unavailable"
+          }
+        }
+      }
+    },
+    "/v1/auctions/trade-proposals": {
+      "get": {
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Active interface state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "PQS unavailable or snapshot pruned"
+          },
+          "400": {
+            "description": "Invalid pagination or context"
+          }
+        }
+      }
+    },
+    "/v1/auctions/trade-proposals/{contractId}": {
+      "get": {
+        "parameters": [
+          {
+            "name": "contractId",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Active interface state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TRADE_PROPOSALContract"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "PQS unavailable or snapshot pruned"
+          },
+          "404": {
+            "description": "Contract or facet unavailable"
+          }
+        }
+      }
+    },
+    "/v1/governance/vote-records/{contractId}/vote-records": {
+      "get": {
+        "parameters": [
+          {
+            "name": "contractId",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Active interface state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "PQS unavailable or snapshot pruned"
+          },
+          "400": {
+            "description": "Invalid pagination or context"
+          },
+          "404": {
+            "description": "Parent unavailable"
+          }
+        }
+      }
+    },
+    "/v1/auctions/bids/{contractId}/single-lot-quotes": {
+      "get": {
+        "parameters": [
+          {
+            "name": "contractId",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Active interface state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SINGLE_LOT_QUOTESContract"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "PQS unavailable or snapshot pruned"
+          },
+          "404": {
+            "description": "Contract or facet unavailable"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "EXTERNAL_ACTIONView": {
+        "type": "object",
+        "properties": {
+          "actionId": {
+            "type": "string"
+          },
+          "authorizers": {},
+          "snapshots": {},
+          "meta": {}
+        },
+        "required": [
+          "actionId",
+          "authorizers",
+          "snapshots",
+          "meta"
+        ]
+      },
+      "EXTERNAL_ACTIONContract": {
+        "type": "object",
+        "required": [
+          "contractId",
+          "view"
+        ],
+        "properties": {
+          "contractId": {
+            "type": "string"
+          },
+          "view": {
+            "$ref": "#/components/schemas/EXTERNAL_ACTIONView"
+          }
+        }
+      },
+      "TIMELOCKView": {
+        "type": "object",
+        "properties": {
+          "resolverId": {},
+          "actionId": {
+            "type": "string"
+          },
+          "executionTerms": {},
+          "snapshots": {},
+          "actionInput": {}
+        },
+        "required": [
+          "resolverId",
+          "actionId",
+          "executionTerms",
+          "snapshots",
+          "actionInput"
+        ]
+      },
+      "TIMELOCKContract": {
+        "type": "object",
+        "required": [
+          "contractId",
+          "view"
+        ],
+        "properties": {
+          "contractId": {
+            "type": "string"
+          },
+          "view": {
+            "$ref": "#/components/schemas/TIMELOCKView"
+          }
+        }
+      },
+      "PENDING_EFFECTView": {
+        "type": "object",
+        "properties": {
+          "resolverId": {},
+          "targets": {},
+          "expiresAt": {
+            "type": "string",
+            "nullable": true
+          },
+          "meta": {}
+        },
+        "required": [
+          "resolverId",
+          "targets",
+          "expiresAt",
+          "meta"
+        ]
+      },
+      "PENDING_EFFECTContract": {
+        "type": "object",
+        "required": [
+          "contractId",
+          "view"
+        ],
+        "properties": {
+          "contractId": {
+            "type": "string"
+          },
+          "view": {
+            "$ref": "#/components/schemas/PENDING_EFFECTView"
+          }
+        }
+      },
+      "TARGETView": {
+        "type": "object",
+        "properties": {
+          "id": {},
+          "meta": {}
+        },
+        "required": [
+          "id",
+          "meta"
+        ]
+      },
+      "TARGETContract": {
+        "type": "object",
+        "required": [
+          "contractId",
+          "view"
+        ],
+        "properties": {
+          "contractId": {
+            "type": "string"
+          },
+          "view": {
+            "$ref": "#/components/schemas/TARGETView"
+          }
+        }
+      },
+      "VOTINGView": {
+        "type": "object",
+        "properties": {
+          "resolverId": {},
+          "mechanisms": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "meta": {}
+        },
+        "required": [
+          "resolverId",
+          "mechanisms",
+          "meta"
+        ]
+      },
+      "VOTINGContract": {
+        "type": "object",
+        "required": [
+          "contractId",
+          "view"
+        ],
+        "properties": {
+          "contractId": {
+            "type": "string"
+          },
+          "view": {
+            "$ref": "#/components/schemas/VOTINGView"
+          }
+        }
+      },
+      "VOTE_RECORDView": {
+        "type": "object",
+        "properties": {
+          "decision": {},
+          "requester": {
+            "type": "string"
+          },
+          "reason": {},
+          "actionIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "schedule": {},
+          "timing": {},
+          "votes": {},
+          "targets": {},
+          "consumers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "meta": {}
+        },
+        "required": [
+          "decision",
+          "requester",
+          "reason",
+          "actionIds",
+          "schedule",
+          "timing",
+          "votes",
+          "targets",
+          "consumers",
+          "meta"
+        ]
+      },
+      "VOTE_RECORDContract": {
+        "type": "object",
+        "required": [
+          "contractId",
+          "view"
+        ],
+        "properties": {
+          "contractId": {
+            "type": "string"
+          },
+          "view": {
+            "$ref": "#/components/schemas/VOTE_RECORDView"
+          }
+        }
+      },
+      "VOTING_RIGHTSView": {
+        "type": "object",
+        "properties": {
+          "idName": {
+            "type": "string"
+          },
+          "weights": {},
+          "actingParties": {},
+          "validUntil": {
+            "type": "string",
+            "nullable": true
+          },
+          "meta": {}
+        },
+        "required": [
+          "idName",
+          "weights",
+          "actingParties",
+          "validUntil",
+          "meta"
+        ]
+      },
+      "VOTING_RIGHTSContract": {
+        "type": "object",
+        "required": [
+          "contractId",
+          "view"
+        ],
+        "properties": {
+          "contractId": {
+            "type": "string"
+          },
+          "view": {
+            "$ref": "#/components/schemas/VOTING_RIGHTSView"
+          }
+        }
+      },
+      "ACTION_CONFIRMATIONView": {
+        "type": "object",
+        "properties": {
+          "resolverId": {},
+          "confirmer": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": "string",
+            "nullable": true
+          },
+          "targets": {},
+          "meta": {}
+        },
+        "required": [
+          "resolverId",
+          "confirmer",
+          "action",
+          "expiresAt",
+          "targets",
+          "meta"
+        ]
+      },
+      "ACTION_CONFIRMATIONContract": {
+        "type": "object",
+        "required": [
+          "contractId",
+          "view"
+        ],
+        "properties": {
+          "contractId": {
+            "type": "string"
+          },
+          "view": {
+            "$ref": "#/components/schemas/ACTION_CONFIRMATIONView"
+          }
+        }
+      },
+      "ACTION_CONFIRMATION_RULESView": {
+        "type": "object",
+        "properties": {
+          "resolverId": {},
+          "threshold": {},
+          "confirmationTimeout": {},
+          "meta": {}
+        },
+        "required": [
+          "resolverId",
+          "threshold",
+          "confirmationTimeout",
+          "meta"
+        ]
+      },
+      "ACTION_CONFIRMATION_RULESContract": {
+        "type": "object",
+        "required": [
+          "contractId",
+          "view"
+        ],
+        "properties": {
+          "contractId": {
+            "type": "string"
+          },
+          "view": {
+            "$ref": "#/components/schemas/ACTION_CONFIRMATION_RULESView"
+          }
+        }
+      },
+      "BID_PROPOSALView": {
+        "type": "object",
+        "properties": {
+          "authorities": {},
+          "auctionInfo": {},
+          "terms": {},
+          "rights": {},
+          "meta": {}
+        },
+        "required": [
+          "authorities",
+          "auctionInfo",
+          "terms",
+          "rights",
+          "meta"
+        ]
+      },
+      "BID_PROPOSALContract": {
+        "type": "object",
+        "required": [
+          "contractId",
+          "view"
+        ],
+        "properties": {
+          "contractId": {
+            "type": "string"
+          },
+          "view": {
+            "$ref": "#/components/schemas/BID_PROPOSALView"
+          }
+        }
+      },
+      "BIDView": {
+        "type": "object",
+        "properties": {
+          "auctionInfo": {},
+          "terms": {},
+          "schedule": {},
+          "fundings": {},
+          "rights": {},
+          "meta": {}
+        },
+        "required": [
+          "auctionInfo",
+          "terms",
+          "schedule",
+          "fundings",
+          "rights",
+          "meta"
+        ]
+      },
+      "BIDContract": {
+        "type": "object",
+        "required": [
+          "contractId",
+          "view"
+        ],
+        "properties": {
+          "contractId": {
+            "type": "string"
+          },
+          "view": {
+            "$ref": "#/components/schemas/BIDView"
+          }
+        }
+      },
+      "SINGLE_LOT_QUOTESView": {
+        "type": "object",
+        "properties": {
+          "quotes": {}
+        },
+        "required": [
+          "quotes"
+        ]
+      },
+      "SINGLE_LOT_QUOTESContract": {
+        "type": "object",
+        "required": [
+          "contractId",
+          "view"
+        ],
+        "properties": {
+          "contractId": {
+            "type": "string"
+          },
+          "view": {
+            "$ref": "#/components/schemas/SINGLE_LOT_QUOTESView"
+          }
+        }
+      },
+      "SETTLEMENTView": {
+        "type": "object",
+        "properties": {
+          "authorities": {},
+          "auctionInfo": {},
+          "settlers": {},
+          "cancellers": {},
+          "opensAt": {
+            "type": "string"
+          },
+          "cancelAfter": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": "string",
+            "nullable": true
+          },
+          "batches": {},
+          "fundings": {},
+          "meta": {}
+        },
+        "required": [
+          "authorities",
+          "auctionInfo",
+          "settlers",
+          "cancellers",
+          "opensAt",
+          "cancelAfter",
+          "expiresAt",
+          "batches",
+          "fundings",
+          "meta"
+        ]
+      },
+      "SETTLEMENTContract": {
+        "type": "object",
+        "required": [
+          "contractId",
+          "view"
+        ],
+        "properties": {
+          "contractId": {
+            "type": "string"
+          },
+          "view": {
+            "$ref": "#/components/schemas/SETTLEMENTView"
+          }
+        }
+      },
+      "TRADE_PROPOSALView": {
+        "type": "object",
+        "properties": {
+          "auctionInfo": {},
+          "terms": {},
+          "schedule": {},
+          "acceptBefore": {
+            "type": "string"
+          },
+          "rights": {},
+          "meta": {}
+        },
+        "required": [
+          "auctionInfo",
+          "terms",
+          "schedule",
+          "acceptBefore",
+          "rights",
+          "meta"
+        ]
+      },
+      "TRADE_PROPOSALContract": {
+        "type": "object",
+        "required": [
+          "contractId",
+          "view"
+        ],
+        "properties": {
+          "contractId": {
+            "type": "string"
+          },
+          "view": {
+            "$ref": "#/components/schemas/TRADE_PROPOSALView"
+          }
+        }
+      },
+      "Page": {
+        "type": "object",
+        "required": [
+          "items",
+          "snapshot",
+          "nextCursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/EXTERNAL_ACTIONContract"
+                },
+                {
+                  "$ref": "#/components/schemas/TIMELOCKContract"
+                },
+                {
+                  "$ref": "#/components/schemas/PENDING_EFFECTContract"
+                },
+                {
+                  "$ref": "#/components/schemas/TARGETContract"
+                },
+                {
+                  "$ref": "#/components/schemas/VOTINGContract"
+                },
+                {
+                  "$ref": "#/components/schemas/VOTE_RECORDContract"
+                },
+                {
+                  "$ref": "#/components/schemas/VOTING_RIGHTSContract"
+                },
+                {
+                  "$ref": "#/components/schemas/ACTION_CONFIRMATIONContract"
+                },
+                {
+                  "$ref": "#/components/schemas/ACTION_CONFIRMATION_RULESContract"
+                },
+                {
+                  "$ref": "#/components/schemas/BID_PROPOSALContract"
+                },
+                {
+                  "$ref": "#/components/schemas/BIDContract"
+                },
+                {
+                  "$ref": "#/components/schemas/SINGLE_LOT_QUOTESContract"
+                },
+                {
+                  "$ref": "#/components/schemas/SETTLEMENTContract"
+                },
+                {
+                  "$ref": "#/components/schemas/TRADE_PROPOSALContract"
+                }
+              ]
+            }
+          },
+          "snapshot": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "nextCursor": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,145 @@
+# SPDX-License-Identifier: Apache-2.0
+name: babycdf-live
+services:
+  canton:
+    healthcheck:
+      start_period: ${BABYCDF_STARTUP_TIMEOUT:-600}s
+    extends:
+      file: .cips/8e36c20e5106014efb8348f749d9535afbc48921/cn-credentials-standard/demo/compose.yaml
+      service: credential-canton
+    # Replace the inherited upstream network; retain Compose project isolation.
+    networks: !override
+      - canton
+    build:
+      context: .cips/8e36c20e5106014efb8348f749d9535afbc48921/cn-credentials-standard
+      dockerfile: Dockerfile.canton
+    # Unauthenticated demo API: never inherit all-interface host bindings.
+    # Both unauthenticated APIs are host-loopback only.
+    ports: !override
+      - "127.0.0.1:${LEDGER_PORT:-41000}:6865"
+      - "127.0.0.1:${LEDGER_HTTP_PORT:-41001}:7575"
+    # One-host resource workaround; see DESIGN-NOTES.md for evidence/limits.
+    mem_limit: ${CREDENTIAL_CANTON_MEM_LIMIT:-4g}
+    environment:
+      JAVA_TOOL_OPTIONS: "-Xms512m -Xmx2g"
+  intake-full:
+    extends:
+      service: intake
+    environment:
+      INTAKE_LIFECYCLE: full
+  intake:
+    profiles: [agents]
+    build:
+      context: ../..
+      dockerfile: java/Dockerfile
+    command: [intake]
+    network_mode: "service:canton"
+    volumes:
+      - ./state:/state:ro
+      - intake-journal:/journal
+    environment:
+      # Real catalogue ingestion by default; fixture is explicit offline test data only.
+      INTAKE_DISCOVERY_MODE: live
+      INTAKE_LIFECYCLE: incremental
+      # Batches open the catalogue that already existed; INCREMENTAL maintains
+      # those rounds and opens only proposals created AFTER its admission
+      # boundary, so a PR raised after the batches ran (an amendment included)
+      # is not stranded while the old catalogue is never re-collected. Set
+      # EXPLICITLY rather than relying on the default, so the topology is
+      # readable here and a later default change cannot silently widen opening.
+      INTAKE_INCREMENTAL_ADMIT: new
+      INTAKE_DELEGATED_IDENTITY_FILE: /state/delegated-identities.json
+      INTAKE_GOVERNOR_CID_FILE: /state/delegated-governor
+      INTAKE_SOURCE_INTERVAL_MILLIS: ${INTAKE_SOURCE_INTERVAL_MILLIS:-30000}
+      INTAKE_VOTING_WINDOW: ${INTAKE_VOTING_WINDOW:-21d}
+      INTAKE_POLL_ATTEMPTS: ${INTAKE_POLL_ATTEMPTS:-86400}
+      INTAKE_POLL_MILLIS: ${INTAKE_POLL_MILLIS:-1000}
+      JAVA_TOOL_OPTIONS: "-Xmx256m"
+    mem_limit: 512m
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: [/tmp]
+    restart: "no"
+  resolver:
+    profiles: [agents]
+    build:
+      context: ../..
+      dockerfile: java/Dockerfile
+    command: [resolver]
+    network_mode: "service:canton"
+    volumes:
+      - ./state:/state:ro
+      - resolver-journal:/journal
+    environment:
+      SERVICE_POLL_ATTEMPTS: ${SERVICE_POLL_ATTEMPTS:-86400}
+      SERVICE_POLL_MILLIS: ${SERVICE_POLL_MILLIS:-1000}
+      JAVA_TOOL_OPTIONS: "-Xmx256m"
+    healthcheck:
+      test: [CMD, sh, /app/entrypoint.sh, resolver-health]
+      interval: 10s
+      timeout: 20s
+      retries: 3
+    mem_limit: 512m
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: [/tmp]
+    restart: "no"
+  executor:
+    profiles: [agents]
+    build:
+      context: ../..
+      dockerfile: java/Dockerfile
+    command: [executor]
+    network_mode: "service:canton"
+    volumes:
+      - ./state:/state:ro
+      - executor-journal:/journal
+    environment:
+      SERVICE_POLL_ATTEMPTS: ${SERVICE_POLL_ATTEMPTS:-86400}
+      SERVICE_POLL_MILLIS: ${SERVICE_POLL_MILLIS:-1000}
+      JAVA_TOOL_OPTIONS: "-Xmx256m"
+    healthcheck:
+      test: [CMD, sh, /app/entrypoint.sh, executor-health]
+      interval: 10s
+      timeout: 20s
+      retries: 3
+    mem_limit: 512m
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: [/tmp]
+    restart: "no"
+  reviewer:
+    profiles: [agents]
+    build:
+      context: ../..
+      dockerfile: java/Dockerfile
+    command: [reviewer]
+    network_mode: "service:canton"
+    volumes:
+      - ./state:/state:ro
+    environment:
+      AGENT_INTERVAL: ${AGENT_INTERVAL:-10}
+      # Presentation logs by default; set to 1 for the full JSON and detail.
+      DEMO_AGENT_VERBOSE: ${DEMO_AGENT_VERBOSE:-}
+      AGENT_EVIDENCE_MODE: ${AGENT_EVIDENCE_MODE:-}
+      BABYCDF_LLM_ENABLED: ${BABYCDF_LLM_ENABLED:-0}
+      BABYCDF_LLM_MAX_ASSESSMENTS: ${BABYCDF_LLM_MAX_ASSESSMENTS:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      JAVA_TOOL_OPTIONS: "-Xmx256m"
+    mem_limit: 512m
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: [/tmp]
+    restart: "no"
+volumes:
+  intake-journal:
+  resolver-journal:
+  executor-journal:
+networks:
+  canton:

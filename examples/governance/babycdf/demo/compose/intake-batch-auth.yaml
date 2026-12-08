@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+# Optional GitHub credential for a batch run: the SAME validated host file secret
+# Intake already uses, mounted the same way. Never an inlined token value.
+#
+# Kept separate from intake-auth.yaml deliberately. That file is loaded by every
+# authenticated demo command, including `up` and `down`, which do NOT load
+# intake-batch.yaml; naming intake-batch there would make Compose reject the
+# whole project with "has neither an image nor a build context specified".
+# Load this overlay only together with intake-batch.yaml.
+services:
+  intake-batch:
+    environment:
+      INTAKE_GITHUB_TOKEN_FILE: /run/secrets/intake_github_token
+    secrets:
+      - source: intake_github_token
+        target: /run/secrets/intake_github_token
+secrets:
+  intake_github_token:
+    file: ${INTAKE_GITHUB_TOKEN_FILE:?Set an absolute host credential file path}

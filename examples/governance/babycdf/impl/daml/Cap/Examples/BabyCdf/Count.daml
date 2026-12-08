@@ -1,0 +1,42 @@
+-- SPDX-License-Identifier: Apache-2.0
+module Cap.Examples.BabyCdf.Count
+  ( Vote (..), OwnerId, Cast (..), Casts, Verdict (..), decide
+  , atLeastPresent, shareOfVotes
+  ) where
+
+import DA.Map (Map)
+import qualified DA.Map as Map
+import Cap.Governance.VoteV1 (Vote (..))
+
+type OwnerId = Text
+
+data Cast a = Cast with weight : Decimal; vote : Vote a
+  deriving (Eq, Show)
+
+type Casts a = Map OwnerId (Cast a)
+
+data Verdict a = Decided a | Undecided | Lapsed
+  deriving (Eq, Show)
+
+decide : (Casts a -> Bool) -> (Casts a -> Optional b) -> Casts a -> Verdict b
+decide quorum tally casts
+  | not (quorum casts) = Lapsed
+  | otherwise = optional Undecided Decided (tally casts)
+
+atLeastPresent : Int -> Casts a -> Bool
+atLeastPresent n casts = length [() | cast <- Map.values casts, present cast.vote] >= n
+  where
+    present Absent = False
+    present _ = True
+
+shareOfVotes : Ord a => Int -> Int -> Casts a -> Optional a
+shareOfVotes numerator denominator casts
+  | denominator <= 0 = None
+  | otherwise = case [option | (option, weight) <- Map.toList weights,
+      weight * intToDecimal denominator >= intToDecimal numerator * total] of
+      [option] -> Some option
+      _ -> None
+  where
+    weighted = [(value, cast.weight) | cast <- Map.values casts, Voted value <- [cast.vote]]
+    weights = Map.fromListWithR (+) weighted
+    total = sum (map snd weighted)

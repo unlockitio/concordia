@@ -1,0 +1,247 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Idempotent delegation setup for the demo bootstrap. The host script acts as
+-- the synthetic stakeholders, exactly as it already does for synthetic votes:
+-- every individual credential is accepted by the stakeholder itself and signed
+-- by stakeholder and delegate. Intake never accepts on a stakeholder's behalf.
+--
+-- Parameterized entry points are deliberately excluded from dpm test discovery.
+module Cap.Examples.BabyCdf.DelegationSetup where
+
+import qualified DA.List
+import DA.List (sortOn)
+import DA.Optional (isSome)
+import qualified DA.Set as Set
+import qualified DA.Text as Text
+import DA.Time (addRelTime, seconds)
+import Daml.Script
+
+import Cap.Examples.BabyCdf.DelegatedVote
+import Cap.Examples.BabyCdf.Live (DemoAnchor(..))
+import Cap.Examples.BabyCdf.RuleVote
+
+data DelegationIdentity = DelegationIdentity with
+    party : Party
+    handle : Text
+  deriving (Eq, Show)
+
+data DelegationSetupInput = DelegationSetupInput with
+    demoRunId : Text
+    credentialValiditySeconds : Int
+  deriving (Eq, Show)
+
+data DelegationSetupOutput = DelegationSetupOutput with
+    opener : Party
+    authorizedDelegate : Party
+    governor : ContractId AgendaGovernor
+    authorization : ContractId ActiveIntakeAuthorization
+    configDigest : Text
+    identities : [DelegationIdentity]
+    consentCids : [ContractId DelegatedVoteConsent]
+    validFrom : Time
+    expiresAt : Time
+    credentialValiditySeconds : Int
+    createdConsents : Int
+    reusedConsents : Int
+    createdAuthorization : Bool
+  deriving (Eq, Show)
+
+-- The synthetic stakeholders are allocated with their GitHub login as party
+-- hint, so the published mapping is read from the actual party identifiers
+-- instead of being invented beside them. A collision or an empty local name is
+-- a configuration failure, reported rather than worked around.
+partyHandle : Party -> Text
+partyHandle party = Text.takeWhile (/= ":") (partyToText party)
+
+-- The configured lifetime bound is the one the bootstrap entry point and
+-- credential_validity.py already enforce: whole hours, 1h to 365d.
+validityIssues : Int -> [Text]
+validityIssues validitySeconds =
+  [ "configured credential validity must be whole hours between 1h and 365d"
+  | not (validitySeconds >= 3600 && validitySeconds <= 365 * 24 * 60 * 60
+      && validitySeconds % 3600 == 0) ]
+
+-- Fail-closed configuration checks, kept pure so they are directly testable and
+-- are evaluated before any submission. Daml re-checks the same properties inside
+-- every transaction; this never replaces that.
+identityIssues : Set.Set Party -> [DelegationIdentity] -> [Text]
+identityIssues electorate identities = concat
+  [ [ "exactly seven delegated identities required" | length identities /= 7 ]
+  , [ "delegated parties must be distinct" | Set.size parties /= length identities ]
+  , [ "delegated GitHub handles must be distinct" | Set.size handles /= length identities ]
+  , [ "delegated GitHub handles must be non-empty" | any (== "") (Set.toList handles) ]
+  , [ "delegated identities must match the governor electorate" | parties /= electorate ]
+  ]
+  where
+    parties = Set.fromList (map (\identity -> identity.party) identities)
+    handles = Set.fromList (map (\identity -> normalizeHandle identity.handle) identities)
+
+electorateIdentities : Set.Set Party -> [DelegationIdentity]
+electorateIdentities electorate =
+  map (\party -> DelegationIdentity party (partyHandle party))
+    (sortOn partyToText (Set.toList electorate))
+
+delegationConfig : ContractId AgendaGovernor -> [DelegationIdentity] -> DelegatedVoteConfig
+delegationConfig governorCid identities =
+  DelegatedVoteConfig governorCid (map (\identity -> (identity.party, identity.handle)) identities)
+
+-- Independent restatement of the digest preimage the implementation hashes, so
+-- the host publisher and the Java consumer can derive the same digest without
+-- reading Daml. DelegatedVote.delegatedConfigDigest stays authoritative.
+canonicalIdentityPayload : [DelegationIdentity] -> Text
+canonicalIdentityPayload identities =
+  mconcat (map encode (sortOn (\identity -> partyToText identity.party) identities))
+  where
+    encode identity = field (partyToText identity.party) <> field identity.handle
+    field value = show (Text.length value) <> ":" <> value
+
+-- Every referenced individual credential must still be active and inside its
+-- own validity window; a withdrawn or expired one means consent is incomplete.
+consentsCurrent : Party -> Time -> [ContractId DelegatedVoteConsent] -> Script Bool
+consentsCurrent opener now consentCids = do
+  rows <- forA consentCids (queryContractId opener)
+  pure (all isSome rows
+    && all (\consent -> consent.validFrom <= now && now < consent.expiresAt)
+         [consent | Some consent <- rows])
+
+-- Reuses every individual credential that still matches the configured scope,
+-- delegate and digest and is currently valid, and self-accepts only the missing
+-- ones. This is what lets a rerun after partial acceptance recover.
+ensureConsents : Party -> Party -> DelegatedVoteConfig -> Text -> [DelegationIdentity] -> Time -> Int
+  -> Script ([ContractId DelegatedVoteConsent], Int, Int)
+ensureConsents opener authorizedDelegate config configDigest identities now validitySeconds = do
+  existing <- query @DelegatedVoteConsent opener
+  let reusable =
+        [ (cid, consent)
+        | (cid, consent) <- existing
+        , consent.opener == opener
+        , consent.authorizedDelegate == authorizedDelegate
+        , consent.config == config
+        , consent.configDigest == configDigest
+        , consent.validFrom <= now
+        , addRelTime now (seconds validitySeconds) <= consent.expiresAt
+        ]
+  rows <- forA identities $ \identity -> do
+    let held = sortOn show [cid | (cid, consent) <- reusable, consent.voter == identity.party]
+    assertMsg "multiple reusable individual credentials for one stakeholder" (length held <= 1)
+    case held of
+      (cid :: _) -> pure (cid, True)
+      [] -> do
+        let validFrom = now
+            expiresAt = addRelTime now (seconds validitySeconds)
+        proposal <- submit opener $ createCmd DelegatedVoteProposal with
+          opener; voter = identity.party; authorizedDelegate; config; configDigest
+          validFrom; expiresAt
+        invitation <- submit (actAs authorizedDelegate <> readAs opener) $
+          exerciseCmd proposal OfferDelegation
+        -- The stakeholder itself accepts its own individual credential.
+        consent <- submit identity.party $ exerciseCmd invitation AcceptDelegatedVote
+        pure (consent, False)
+  pure (map fst rows, length (filter (not . snd) rows), length (filter snd rows))
+
+acceptCollective : [Party] -> ContractId CollectiveDelegationProposal
+  -> Script (ContractId ActiveIntakeAuthorization)
+acceptCollective [] _ = abort "collective delegation requires every outstanding stakeholder acceptance"
+acceptCollective (stakeholder :: remaining) pending = do
+  result <- submit stakeholder $ exerciseCmd pending AcceptCollectiveDelegation with stakeholder
+  case result of
+    Left next -> acceptCollective remaining next
+    Right active -> do
+      assertMsg "collective delegation completed before every stakeholder accepted" (null remaining)
+      pure active
+
+-- Setup is safe to repeat: a live matching grant is reused, a partially accepted
+-- collective is carried to completion on its own credentials, and a state that
+-- cannot be completed without a second grant is refused, never duplicated.
+setupDelegation : Party -> Party -> ContractId AgendaGovernor -> Int -> Script DelegationSetupOutput
+setupDelegation opener authorizedDelegate governorCid validitySeconds = do
+  known <- queryContractId opener governorCid
+  governor <- case known of
+    Some governor -> pure governor
+    None -> abort "configured governor is not active for the demo opener"
+  assertMsg "delegation setup requires the configured opener" (governor.opener == opener)
+  let electorate = Set.union governor.permanent governor.alternates
+      identities = electorateIdentities electorate
+      issues = validityIssues validitySeconds <> identityIssues electorate identities
+  assertMsg ("refused delegation configuration: " <> Text.intercalate "; " issues) (null issues)
+  let config = delegationConfig governorCid identities
+      configDigest = delegatedConfigDigest config
+      stakeholders = map (\identity -> identity.party) identities
+      output authorization consentCids validFrom expiresAt created reused fresh =
+        DelegationSetupOutput with
+          opener; authorizedDelegate; governor = governorCid; authorization; configDigest
+          identities; consentCids; validFrom; expiresAt
+          credentialValiditySeconds = validitySeconds
+          createdConsents = created; reusedConsents = reused; createdAuthorization = fresh
+  now <- getTime
+  grants <- query @ActiveIntakeAuthorization opener
+  let matchesConfig grant = grant.opener == opener && grant.authorizedDelegate == authorizedDelegate
+        && grant.config == config && grant.configDigest == configDigest
+      matching = [(cid, grant) | (cid, grant) <- grants, matchesConfig grant]
+      usable = [(cid, grant) | (cid, grant) <- matching, grant.validFrom <= now, now < grant.expiresAt]
+  assertMsg "multiple collective grants match the configuration" (length matching <= 1)
+  assertMsg "existing collective grant configuration mismatch"
+    (null [grant | (_, grant) <- grants, grant.opener == opener,
+      grant.config.governorCid == governorCid, not (matchesConfig grant)])
+  case usable of
+    ((cid, grant) :: _) -> do
+      -- A live grant is authoritative and is never duplicated.
+      current <- consentsCurrent opener now grant.consentCids
+      assertMsg "live collective grant references a withdrawn or expired individual credential" current
+      submit (actAs authorizedDelegate <> readAs opener) $ exerciseCmd cid CheckIntakeAuthorization
+      pure (output cid grant.consentCids grant.validFrom grant.expiresAt 0 (length grant.consentCids) False)
+    [] -> do
+      assertMsg "an expired collective grant for this configuration is still active; take the demo down first"
+        (null matching)
+      pendings <- query @CollectiveDelegationProposal opener
+      let matchesPending pending = pending.opener == opener
+            && pending.authorizedDelegate == authorizedDelegate
+            && pending.config == config && pending.configDigest == configDigest
+          outstanding = [(cid, pending) | (cid, pending) <- pendings, matchesPending pending]
+      assertMsg "existing collective proposal configuration mismatch"
+        (null [pending | (_, pending) <- pendings, pending.opener == opener,
+          pending.config.governorCid == governorCid, not (matchesPending pending)])
+      case outstanding of
+        [] -> do
+          (consentCids, created, reused) <-
+            ensureConsents opener authorizedDelegate config configDigest identities now validitySeconds
+          let validFrom = now
+              expiresAt = addRelTime now (seconds validitySeconds)
+          pending <- submit opener $ createCmd CollectiveDelegationProposal with
+            opener; config; authorizedDelegate; configDigest; consentCids
+            validFrom; expiresAt; accepted = []
+          active <- acceptCollective stakeholders pending
+          pure (output active consentCids validFrom expiresAt created reused True)
+        [(cid, pending)] -> do
+          -- Partial acceptance recovers on its own credentials; a second
+          -- proposal is never created beside it.
+          assertMsg "a partially accepted collective delegation is outside its configured validity; take the demo down first"
+            (pending.validFrom <= now && now < pending.expiresAt)
+          assertMsg "a partially accepted collective delegation does not carry seven individual credentials"
+            (length pending.consentCids == 7)
+          current <- consentsCurrent opener now pending.consentCids
+          assertMsg "a partially accepted collective delegation references a withdrawn or expired individual credential"
+            current
+          active <- acceptCollective
+            [party | party <- stakeholders, not (party `elem` pending.accepted)] cid
+          pure (output active pending.consentCids pending.validFrom pending.expiresAt
+            0 (length pending.consentCids) True)
+        _ -> abort "more than one collective delegation proposal matches this configuration; take the demo down first"
+
+resolveAnchor : Text -> Script (Party, ContractId AgendaGovernor)
+resolveAnchor demoRunId = do
+  parties <- listKnownParties
+  anchors <- concat <$> forA parties (\details -> query @DemoAnchor details.party)
+  -- The same anchor is visible to several parties; select by identity rather
+  -- than by how many witnesses happen to see it.
+  let matching = DA.List.dedup
+        [(anchor.opener, anchor.governor) | (_, anchor) <- anchors, anchor.demoRunId == demoRunId]
+  case matching of
+    [resolved] -> pure resolved
+    _ -> abort "exactly one demo anchor must match the configured demo run"
+
+provisionDelegation : DelegationSetupInput -> Script DelegationSetupOutput
+provisionDelegation input = do
+  (opener, governorCid) <- resolveAnchor input.demoRunId
+  -- BabyCDF submits as its own opener; a different delegate is configuration,
+  -- never an implicit default.
+  setupDelegation opener opener governorCid input.credentialValiditySeconds

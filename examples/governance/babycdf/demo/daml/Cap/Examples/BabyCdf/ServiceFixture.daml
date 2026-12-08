@@ -1,0 +1,40 @@
+-- SPDX-License-Identifier: Apache-2.0
+module Cap.Examples.BabyCdf.ServiceFixture where
+
+import Daml.Script
+import DA.Foldable (forA_)
+import DA.Assert
+import qualified DA.Map as Map
+import Cap.Examples.BabyCdf.Live
+import Cap.Examples.BabyCdf.RuleVote
+import Cap.Governance.ExecutionV1
+
+resolveAndExecuteFixture : LiveState -> Script ()
+resolveAndExecuteFixture state = do
+  proposals <- query @AgendaProposal state.opener
+  ballots <- query @AgendaBallot state.opener
+  forA_ proposals $ \(proposal,p) -> do
+    let selected = [ref | (ref,b) <- ballots, b.roundId == p.roundId]
+    Resolution _ executions <- submit state.opener $ exerciseCmd state.governor ResolveAgenda with
+      proposalCid = proposal; ballotCids = selected
+    forA_ executions $ \execution -> do
+      _ <- submit state.opener $ exerciseCmd execution Timelock_Execute with
+        actors = [state.opener]; targetCids = Map.empty; extraArgs = extra
+      pure ()
+
+activateRuleFixture : LiveState -> Time -> Script ()
+activateRuleFixture state _ = do
+  proposals <- query @AgendaProposal state.opener
+  ballots <- query @AgendaBallot state.opener
+  forA_ proposals $ \(proposal,p) -> do
+    actions <- query @AgendaAction state.opener
+    case [a | (ref,a) <- actions, toInterfaceContractId ref == p.actionCid] of
+      [a] -> case a.agenda of
+        Architecture _ -> do
+          Resolution _ [execution] <- submit state.opener $ exerciseCmd state.governor ResolveAgenda with
+            proposalCid = proposal; ballotCids = [ref | (ref,b) <- ballots, b.roundId == p.roundId]
+          _ <- submit state.opener $ exerciseCmd execution Timelock_Execute with
+            actors = [state.opener]; targetCids = Map.singleton (registryKey state.opener) (coerceContractId state.registry); extraArgs = extra
+          pure ()
+        _ -> pure ()
+      _ -> abort "fixture action missing"

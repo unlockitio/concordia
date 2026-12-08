@@ -1,0 +1,765 @@
+-- SPDX-License-Identifier: Apache-2.0
+module Cap.Examples.BabyCdf.RuleVote where
+
+import qualified DA.Text
+
+import Prelude hiding (Action)
+import qualified DA.Map as Map
+import DA.Map (Map)
+import DA.List (unique, sortOn)
+import DA.Foldable (forA_)
+import qualified DA.TextMap as TextMap
+import qualified DA.Set as Set
+import DA.Set (Set)
+import Splice.Api.Token.MetadataV1
+import Cap.Core.AuthenticIdV1 (AuthenticId (..))
+import Cap.Core.AnyValue (IsAnyValue (..))
+import Cap.Core.Fetch (HasCheckedFetch (..), fetchChecked, validateSignedByIdAuthorities)
+import Cap.Core.Checks (requireMet)
+import Cap.Governance.ExecutionV1
+import Cap.Governance.VoteV1
+import Cap.Governance.VotingV1
+import Cap.Governance.Utils
+import qualified Cap.Examples.BabyCdf.Count as Count
+import Cap.Examples.BabyCdf.Rights (RightRef, checkRight, partyAsOwnerId)
+import Cap.Examples.BabyCdf.SourceAgenda
+import qualified Cap.Examples.BabyCdf.SourceObservationCredential as Source
+
+signedKey : HasSignatory t => Text -> t -> AuthenticId
+signedKey name contract = AuthenticId with name; authorities = Set.fromList (signatory contract)
+
+fetchGroup : (HasFetch t, HasCheckedFetch t g) => g -> [ContractId t] -> Update [(ContractId t, t)]
+fetchGroup group cids = do
+  assertMsg "presented contracts are distinct" (unique cids)
+  forA cids $ \cid -> do
+    contract <- fetchChecked group cid
+    pure (cid, contract)
+
+-- Attendance and agenda ballots are independent. Alternates vote as themselves,
+-- not as proxies for permanent members. This is not Foundation governance.
+data AssemblyRole = PermanentMember | AlternateMember | AdviserMember
+  deriving (Eq, Show)
+
+template RuleAssembly
+  with
+    opener : Party
+    permanent : Set Party
+    alternates : Set Party
+    advisers : Set Party
+    opensAt : Time
+    closesAt : Time
+  where
+    signatory opener
+    observer Set.toList permanent ++ Set.toList alternates ++ Set.toList advisers
+    ensure Set.size permanent == 5 && Set.size alternates == 2
+      && Set.null (Set.intersection permanent alternates)
+      && Set.null (Set.intersection permanent advisers)
+      && Set.null (Set.intersection alternates advisers)
+      && opensAt < closesAt
+
+    nonconsuming choice RegisterAttendance : ContractId AssemblyAttendance
+      with attendee : Party
+      controller attendee
+      do
+        now <- getTime
+        assertMsg "attendance window closed" (opensAt <= now && now < closesAt)
+        let role = if attendee `Set.member` permanent then PermanentMember
+              else if attendee `Set.member` alternates then AlternateMember
+              else AdviserMember
+        assertMsg "not an assembly participant"
+          (attendee `Set.member` Set.union permanent (Set.union alternates advisers))
+        create AssemblyAttendance with
+          opener; assemblyCid = self; attendee; role; registeredAt = now; opensAt; closesAt
+
+    choice ResolveAttendance : ContractId ResolvedAssembly
+      with attendanceCids : [ContractId AssemblyAttendance]
+      controller opener
+      do
+        now <- getTime
+        assertMsg "attendance window still open" (now >= closesAt)
+        assertMsg "presented attendance contracts are distinct" (unique attendanceCids)
+        presented <- forA attendanceCids $ \cid -> do
+          r <- fetch cid
+          checked <- fetchGroup (AuthenticId with
+            authorities = Set.fromList [opener, r.attendee]; name = "babycdf-assembly-attendance") [cid]
+          case checked of
+            [(_, registration)] -> pure registration
+            _ -> abort "expected one attendance"
+        let registrations = presented
+            attendees = map (.attendee) (sortOn (\r -> (r.registeredAt, r.attendee)) registrations)
+        assertMsg "duplicate attendee registration" (unique attendees)
+        forA_ registrations $ \r -> do
+          assertMsg "attendance belongs to another assembly or window"
+            (r.assemblyCid == self && r.opensAt == opensAt && r.closesAt == closesAt)
+          assertMsg "attendance outside assembly window"
+            (opensAt <= r.registeredAt && r.registeredAt < closesAt)
+          assertMsg "invalid attendance role or participant"
+            (if r.attendee `Set.member` permanent then r.role == PermanentMember
+             else if r.attendee `Set.member` alternates then r.role == AlternateMember
+             else r.attendee `Set.member` advisers && r.role == AdviserMember)
+        let presentVoters = Set.intersection (Set.fromList attendees) (Set.union permanent alternates)
+            alternatePriority = filter (`Set.member` alternates) attendees
+        create ResolvedAssembly with
+          opener; permanent; alternates; advisers; attendees; alternatePriority
+          assemblyQuorumMet = Set.size presentVoters >= 3
+
+template AssemblyAttendance
+  with
+    opener : Party
+    assemblyCid : ContractId RuleAssembly
+    attendee : Party
+    role : AssemblyRole
+    registeredAt : Time
+    opensAt : Time
+    closesAt : Time
+  where
+    signatory opener, attendee
+    ensure opensAt <= registeredAt && registeredAt < closesAt
+
+instance HasCheckedFetch AssemblyAttendance AuthenticId where
+  contractGroupId attendance = signedKey "babycdf-assembly-attendance" attendance
+
+template ResolvedAssembly
+  with
+    opener : Party
+    permanent : Set Party
+    alternates : Set Party
+    advisers : Set Party
+    attendees : [Party]
+    alternatePriority : [Party]
+    assemblyQuorumMet : Bool
+  where
+    signatory opener
+    observer Set.toList permanent ++ Set.toList alternates ++ Set.toList advisers
+
+data RuleRef = RuleRef with
+    location : Text
+    commit : Optional Text
+    sha256 : Text
+  deriving (Eq, Show)
+
+validRuleRef : RuleRef -> Bool
+validRuleRef ref = ref.location /= "" && DA.Text.length ref.location <= 2048
+  && DA.Text.length ref.sha256 == 64
+  && all (\c -> c `elem` ["0","1","2","3","4","5","6","7","8","9","a","b","c","d","e","f"]) (DA.Text.explode ref.sha256)
+
+ruleRefV1 : RuleRef
+ruleRefV1 = RuleRef "synthetic/test-v1.json" None "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+ruleRefV2 : RuleRef
+ruleRefV2 = RuleRef "synthetic/test-v2.json" None "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
+data RuleDraft = RuleDraft with
+    ruleId : Text
+    version : Int
+    designText : Text
+    ruleRef : RuleRef
+  deriving (Eq, Show)
+
+data GithubSubject = GithubSubject with
+    kind : Text
+    url : Text
+    contentVersion : Text
+  deriving (Eq, Show)
+
+-- Immutable proposal blob; issue URL alone never supplies an immutable milestone revision.
+proposalBlob : Text
+proposalBlob = "f591787a772848e4537aba5d8ba02be1764647da"
+
+proposalSubject : GithubSubject
+proposalSubject = GithubSubject "proposal"
+  "https://github.com/canton-foundation/canton-dev-fund/blob/c6964dc9545f4046d6f4e4c1cb81cfd01fd6b521/proposals/concordia.md"
+  proposalBlob
+
+milestoneSubject : GithubSubject
+milestoneSubject = GithubSubject "milestone"
+  "https://github.com/canton-foundation/canton-dev-fund/issues/540"
+  ""
+
+data ClauseStatus = Pass | Fail | InsufficientEvidence deriving (Eq, Show)
+
+data ClauseFinding = ClauseFinding with
+    clauseId : Text
+    status : ClauseStatus
+    sourceAnchor : Text
+  deriving (Eq, Show)
+
+-- Clause content and interpretation live exclusively in the hash-verified document.
+
+data RuleVote = Yes | No deriving (Eq, Ord, Show)
+
+encodeRuleVote : Vote RuleVote -> Vote AnyValue
+encodeRuleVote = textVoteCodec.encode . fmap (\option -> case option of Yes -> "Yes"; No -> "No")
+
+decodeRuleVote : Vote AnyValue -> Optional (Vote RuleVote)
+decodeRuleVote raw = case textVoteCodec.decode raw of
+  Some Absent -> Some Absent
+  Some Abstained -> Some Abstained
+  Some (Voted "Yes") -> Some (Voted Yes)
+  Some (Voted "No") -> Some (Voted No)
+  _ -> None
+
+agendaResolution : Party -> Text -> DecisionInfo
+agendaResolution opener roundId = DecisionInfo with
+  resolverId = AuthenticId with authorities = Set.singleton opener; name = "babycdf-agenda"
+  trackingCid = None
+  mechanism = "babycdf-rule-vote-v1"
+  id = roundId
+
+data Agenda = Architecture RuleDraft | Grant GithubSubject | Milestone GithubSubject
+  deriving (Eq, Show)
+
+validAgenda : Agenda -> Bool
+validAgenda (Architecture draft) = draft.ruleId == "architecture-review"
+  && draft.version `elem` [1, 2] && draft.designText /= "" && validRuleRef draft.ruleRef
+validAgenda (Grant subject) = validGithubSubject "proposal" subject
+validAgenda (Milestone subject) = validGithubSubject "milestone" subject
+
+-- One canonical relation at every construction and execution boundary.
+agendaSnapshotConsistent : Party -> Agenda -> Optional SourceAgendaSnapshot -> Bool
+agendaSnapshotConsistent opener (Architecture _) snapshot = snapshot == None
+agendaSnapshotConsistent opener agenda snapshot = case snapshot of
+  None -> False
+  Some copied -> validSnapshot copied && copied.opener == opener && case agenda of
+    Grant subject -> subject.kind == "proposal" && copied.observation.kind == Source.SourceProposal
+      && subject.url == copied.observation.sourceUrl && subject.contentVersion == copied.fingerprint
+      && (case copied.pin of ProposalPin _ _ -> True; BlockedPin _ -> True; _ -> False)
+    Milestone subject -> subject.kind == "milestone" && copied.observation.kind == Source.SourceMilestone
+      && subject.url == copied.observation.sourceUrl && subject.contentVersion == copied.fingerprint
+      && (case copied.pin of DeliveryPin _ _ _ _ -> True; BlockedPin _ -> True; _ -> False)
+    _ -> False
+
+validGithubSubject : Text -> GithubSubject -> Bool
+validGithubSubject kind subject = subject.kind == kind && subject.url /= ""
+  && DA.Text.length subject.url <= 2048 && subject.contentVersion /= ""
+  && DA.Text.length subject.contentVersion <= 512
+
+illustrativeMilestone : GithubSubject
+illustrativeMilestone = GithubSubject "milestone"
+  "https://github.com/canton-foundation/canton-dev-fund/issues/540"
+  "illustrative-immutable-milestone-revision-v1"
+
+eligible : Set Party -> Set Party -> Set Party
+eligible permanent alternates = permanent
+
+registryKey : Party -> AuthenticId
+registryKey opener = AuthenticId with authorities = Set.singleton opener; name = "babycdf-architecture-registry"
+
+template RuleRegistry
+  with opener : Party; members : Set Party; version : Int
+  where
+    signatory opener
+    observer Set.toList members
+    choice ActivateRule : (ContractId RuleRegistry, ContractId EffectiveRule)
+      with draft : RuleDraft
+      controller opener
+      do
+        assertMsg "rule must advance the active version" (draft.version == version + 1)
+        next <- create this with version = draft.version
+        assertMsg "invalid rule reference" (validRuleRef draft.ruleRef)
+        rule <- create EffectiveRule with opener; members; draft
+        pure (next, rule)
+
+instance HasState RuleRegistry Int where
+  stateOf registry = registry.version
+
+instance HasCheckedFetch RuleRegistry AuthenticId where
+  contractGroupId = signedKey "babycdf-architecture-registry"
+
+template EffectiveRule
+  with opener : Party; members : Set Party; draft : RuleDraft
+  where
+    signatory opener
+    observer Set.toList members
+    ensure validRuleRef draft.ruleRef
+    nonconsuming choice ApplyRule : ContractId RuleApplication
+      with subject : GithubSubject; reviewer : Party
+      controller reviewer
+      do
+        assertMsg "reviewer is not a member" (reviewer `Set.member` members)
+        assertMsg "invalid review subject"
+          (subject.kind `elem` ["proposal", "milestone"] && subject.url /= "" && DA.Text.length subject.url <= 2048)
+        create RuleApplication with
+          opener; reviewer; draft; subject
+          findings = [] -- Rule interpretation is off-ledger; this records the approved reference only.
+
+template RuleApplication
+  with opener : Party; reviewer : Party; draft : RuleDraft
+       subject : GithubSubject; findings : [ClauseFinding]
+  where signatory opener, reviewer
+
+template ApprovedGrantProposal
+  with opener : Party; members : Set Party; proposal : GithubSubject
+       sourceSnapshot : SourceAgendaSnapshot
+  where
+    signatory opener
+    observer Set.toList members
+    ensure agendaSnapshotConsistent opener (Grant proposal) (Some sourceSnapshot) && executablePin sourceSnapshot.pin
+
+template ApprovedMilestone
+  with opener : Party; members : Set Party; milestone : GithubSubject
+       sourceSnapshot : SourceAgendaSnapshot
+  where
+    signatory opener
+    observer Set.toList members
+    ensure agendaSnapshotConsistent opener (Milestone milestone) (Some sourceSnapshot) && executablePin sourceSnapshot.pin
+
+agendaTargets : Party -> Agenda -> Int -> Map AuthenticId Snapshot
+agendaTargets opener agenda baseVersion = case agenda of
+  Architecture _ -> Map.fromList [(registryKey opener,
+    Snapshot with state = Some (toAnyValue baseVersion); cid = None)]
+  _ -> Map.empty
+
+-- A real Action contract is signed by the demo authority. The registry target
+-- is snapshotted by state; approval agendas have no execution target.
+-- Durable keyed identity survives proposal/action archival and local journal loss.
+-- Built-in Archive is an authorized opener reset: duplicate protection lasts
+-- only WHILE the receipt is active. S3 scheduler MUST NEVER archive receipts.
+-- Mutable head is separate from immutable receipts. Key serialization makes
+-- milestone continuation exactly latest-only; proposal amendments may branch.
+template SourceRoundHead
+  with opener : Party; number : Int; latest : Text
+  where
+    signatory opener
+    key (opener,number) : (Party,Int)
+    maintainer key._1
+
+template AgendaRoundReceipt
+  with opener : Party; proposer : Party; roundId : Text; baseVersion : Int
+       agenda : Agenda; actionCid : ContractId ExternalAction
+       sourceSnapshot : Optional SourceAgendaSnapshot
+  where
+    signatory opener
+    ensure roundId /= "" && baseVersion >= 0 && validAgenda agenda
+      && agendaSnapshotConsistent opener agenda sourceSnapshot
+      && (case sourceSnapshot of
+        None -> case agenda of Architecture _ -> True; _ -> False
+        Some copied -> validSnapshot copied && copied.roundId == roundId && copied.opener == opener)
+    key (opener,roundId) : (Party,Text)
+    maintainer key._1
+
+template AgendaAction
+  with opener : Party; members : Set Party; agenda : Agenda; baseVersion : Int
+       sourceSnapshot : Optional SourceAgendaSnapshot
+  where
+    signatory opener
+    observer Set.toList members
+    ensure validAgenda agenda && agendaSnapshotConsistent opener agenda sourceSnapshot
+    interface instance ExternalAction for AgendaAction where
+      view = ExternalActionView with
+        actionId = show (agenda, baseVersion, sourceSnapshot)
+        authorizers = [[opener]]
+        snapshots = agendaTargets opener agenda baseVersion
+        meta = emptyMetadata
+      externalAction_readStateImpl key cid
+        | key == registryKey opener = readState @RuleRegistry key cid
+        | otherwise = abort "not an action target"
+      externalAction_executeImpl _ arg = do
+        requireMet (validAuthorizers [[opener]] arg.actors)
+        snapshots <- mergeSnapshotsWithoutConflicts (agendaTargets opener agenda baseVersion) arg.snapshots
+        executeAgenda opener members agenda baseVersion sourceSnapshot snapshots arg.targetCids
+
+template AgendaExecution
+  with opener : Party; members : Set Party; agenda : Agenda; baseVersion : Int
+       sourceSnapshot : Optional SourceAgendaSnapshot
+       core : ExecutionTerms; snapshots : Map AuthenticId Snapshot
+       outcome : Optional AnyValue
+  where
+    signatory opener
+    observer Set.toList members
+    interface instance Timelock for AgendaExecution where
+      view = TimelockView with
+        resolverId = (agendaResolution opener "").resolverId
+        actionId = show (agenda, baseVersion, sourceSnapshot)
+        executionTerms = core
+        snapshots
+        actionInput = outcome
+      timelock_cancelImpl _ = abort "demo execution cannot be cancelled"
+      timelock_expireImpl arg = do
+        assertMsg "only the demo opener expires" (arg.actor == opener)
+        now <- getTime
+        requireMet (validExpiry core now)
+        pure Timelock_ExpireResult with meta = emptyMetadata
+      timelock_executeImpl arg = do
+        now <- getTime
+        requireMet (validExecution core arg.actors now)
+        assertMsg "execution requires an affirmative resolved vote" (outcome == Some (toAnyValue True))
+        result <- executeAgenda opener members agenda baseVersion sourceSnapshot snapshots arg.targetCids
+        pure Timelock_ExecuteResult with created = result.created; meta = emptyMetadata
+
+executeAgenda : Party -> Set Party -> Agenda -> Int -> Optional SourceAgendaSnapshot
+  -> Map AuthenticId Snapshot -> Map AuthenticId AnyContractId -> Update ExternalAction_ExecuteResult
+executeAgenda opener members agenda baseVersion sourceSnapshot snapshots targetCids = do
+        assertMsg "agenda snapshot mismatch" (agendaSnapshotConsistent opener agenda sourceSnapshot)
+        requireMet (validTargetsForSnapshots snapshots targetCids)
+        assertMsg "blocked_pin: no executable approval without immutable evidence" (case agenda of
+          Architecture _ -> True
+          _ -> case sourceSnapshot of Some copied -> executablePin copied.pin; None -> False)
+        created <- case agenda of
+          Architecture draft -> do
+            (registry, live) <- fetchTargetMatchingSnapshot @RuleRegistry unchanged
+              (registryKey opener) snapshots targetCids
+            assertMsg "version did not advance" (draft.version == live.version + 1 && live.version == baseVersion)
+            (next, rule) <- exercise registry ActivateRule with draft
+            pure [coerceContractId next, coerceContractId rule]
+          Grant proposal -> case sourceSnapshot of
+            Some copied -> do
+              cid <- create ApprovedGrantProposal with opener; members; proposal; sourceSnapshot = copied
+              pure [coerceContractId cid]
+            None -> abort "blocked_pin: approval requires a copied source snapshot"
+          Milestone milestone -> case sourceSnapshot of
+            Some copied -> do
+              cid <- create ApprovedMilestone with opener; members; milestone; sourceSnapshot = copied
+              pure [coerceContractId cid]
+            None -> abort "blocked_pin: approval requires a copied source snapshot"
+        pure ExternalAction_ExecuteResult with created; meta = emptyMetadata
+
+-- Casts validate the opening-bound right; resolution consumes durable votes.
+template AgendaBallot
+  with opener : Party; voter : Party; roundId : Text
+       actionCid : ContractId ExternalAction; closesAt : Time
+       consortiumId : Text; right : RightRef
+       vote : Count.Vote RuleVote
+       castAt : Time
+       storedActionId : ActionId
+       executionTerms : ExecutionTerms
+  where
+    signatory opener
+    observer voter
+    key (opener, roundId, voter) : (Party, Text, Party)
+    maintainer key._1
+    choice CastAgendaVote : ContractId AgendaBallot
+      with option : Count.Vote RuleVote
+      controller voter
+      do
+        now <- getTime
+        assertMsg "voting closed" (now < closesAt)
+        assertMsg "already cast" (vote == Count.Absent)
+        assertMsg "absence is not a cast" (option /= Count.Absent)
+        checkRight opener consortiumId voter now right
+        create this with vote = option; castAt = now
+    interface instance VoteRecord for AgendaBallot where
+      view = VoteRecordView with
+        decision = agendaResolution opener roundId
+        requester = partyAsOwnerId opener
+        reason = Reason "" ""
+        actionIds = [storedActionId]
+        schedule = DecisionSchedule (Some closesAt) None None
+        timing = ET_Timelocked executionTerms
+        votes = case vote of
+          Absent -> Map.empty
+          _ -> Map.singleton (partyAsOwnerId voter) (CastVote voter (encodeRuleVote vote) None castAt)
+        targets = Map.empty
+        consumers = [opener]
+        meta = emptyMetadata
+
+instance HasCheckedFetch AgendaBallot DecisionInfo where
+  contractGroupId ballot = agendaResolution ballot.opener ballot.roundId
+
+instance IsVoteRecord AgendaBallot where
+  votesOf ballot = case ballot.vote of
+    Absent -> Map.empty
+    _ -> Map.singleton (partyAsOwnerId ballot.voter) (encodeRuleVote ballot.vote)
+  scheduleOf ballot = DecisionSchedule (Some ballot.closesAt) None None
+  timingOf ballot = ET_Timelocked ballot.executionTerms
+  snapshotsOf _ = Map.empty
+  consume = archive
+
+instance HasVoteActions AgendaBallot (ContractId ExternalAction) where
+  actionsOf ballot = [(ballot.storedActionId, ballot.actionCid)]
+
+agendaExecutionTerms : Party -> Time -> ExecutionTerms
+agendaExecutionTerms opener closesAt = ExecutionTerms with
+  executors = [[opener]]
+  cancellers = []
+  opensAt = closesAt
+  cancelAfter = closesAt
+  expiresAt = None
+  meta = emptyMetadata
+
+data Resolution = Resolution with
+    verdict : Count.Verdict RuleVote
+    executions : [ContractId Timelock]
+  deriving (Eq, Show)
+
+template AgendaProposal
+  with opener : Party; members : Set Party; roundId : Text
+       actionCid : ContractId ExternalAction; closesAt : Time
+       proposer : Party; subject : Reason
+       sourceSnapshot : Optional SourceAgendaSnapshot
+       consortiumId : Text; primaryRights : Map Party RightRef
+  where
+    signatory opener
+    observer Set.toList members
+    interface instance Voting for AgendaProposal where
+      view = VotingView with
+        resolverId = (agendaResolution opener roundId).resolverId
+        mechanisms = ["babycdf-rule-vote-v1"]
+        meta = emptyMetadata
+      voting_closeImpl _ _ = abort "close through the configured AgendaGovernor"
+      voting_castVoteImpl _ arg = do
+        assertMsg "caster owns the vote" (arg.identity == partyAsOwnerId arg.actor)
+        assertMsg "not an eligible voter" (arg.actor `Set.member` members)
+        now <- getTime
+        assertMsg "voting closed" (now < closesAt)
+        option <- case decodeRuleVote arg.vote of
+          Some Absent -> abort "absence is not a cast"
+          Some option -> pure option
+          None -> abort "invalid BabyCDF vote"
+        let invitedCid = fromInterfaceContractId @AgendaBallot arg.voteRecordCid
+        invited <- fetch invitedCid
+        assertMsg "invitation matches this topic and caster"
+          (invited.opener == opener && invited.voter == arg.actor
+            && invited.roundId == roundId && invited.actionCid == actionCid
+            && invited.closesAt == closesAt && invited.consortiumId == consortiumId
+            && Map.lookup arg.actor primaryRights == Some invited.right)
+        -- Exercise the existing consuming single-shot choice, as BabyDso's
+        -- topic adapter does, rather than issuing a second independent record.
+        cid <- exercise invitedCid CastAgendaVote with option
+        pure Voting_CastVoteResult with voteRecordCid = toInterfaceContractId cid; meta = emptyMetadata
+
+    nonconsuming choice InviteBallots : [ContractId AgendaBallot]
+      controller opener
+      do
+        now <- getTime
+        assertMsg "voting closed" (now < closesAt)
+        forA (Set.toList members) $ \voter -> do
+          (cid, ballot) <- fetchByKey @AgendaBallot (opener, roundId, voter)
+          assertMsg "prepared ballot matches this topic"
+            (ballot.actionCid == actionCid && ballot.closesAt == closesAt
+              && ballot.consortiumId == consortiumId
+              && Map.lookup voter primaryRights == Some ballot.right)
+          pure cid
+
+-- Explicit adapter input, not an inventory of issued rights. The signed
+-- request transports typed CIDs through the generic interface's ExtraArgs.
+template AgendaResolverRequest
+  with
+    opener : Party
+    proposalCid : ContractId AgendaProposal
+  where
+    signatory opener
+
+requestCidFrom : ExtraArgs -> Update (ContractId AgendaResolverRequest)
+requestCidFrom extra = case TextMap.lookup "babycdf/request" extra.context.values of
+  Some (AV_ContractId cid) -> pure (coerceContractId cid)
+  _ -> abort "BabyCDF resolver requires a typed request CID"
+
+proposalCidFrom : ExtraArgs -> Update (ContractId AgendaProposal)
+proposalCidFrom extra = case TextMap.lookup "babycdf/proposal" extra.context.values of
+  Some (AV_ContractId cid) -> pure (coerceContractId cid)
+  _ -> abort "BabyCDF cast requires a proposal CID"
+
+template AgendaGovernor
+  with opener : Party; consortiumId : Text; permanent : Set Party; alternates : Set Party
+  where
+    signatory opener
+    observer Set.toList (Set.union permanent alternates)
+    ensure consortiumId /= "" && Set.size permanent == 5 && Set.size alternates == 2
+      && Set.null (Set.intersection permanent alternates)
+    interface instance Voting for AgendaGovernor where
+      view = VotingView with
+        resolverId = (agendaResolution opener "").resolverId
+        mechanisms = ["babycdf-rule-vote-v1"]
+        meta = emptyMetadata
+      voting_castVoteImpl _ arg = do
+        proposalCid <- proposalCidFrom arg.extraArgs
+        proposal <- fetch proposalCid
+        assertMsg "proposal belongs to this resolver"
+          (proposal.opener == opener && proposal.members == eligible permanent alternates
+            && proposal.consortiumId == consortiumId)
+        exercise (toInterfaceContractId @Voting proposalCid) arg
+      voting_closeImpl self arg = do
+        assertMsg "only the demo opener resolves" (arg.actors == [opener])
+        requestCid <- requestCidFrom arg.extraArgs
+        request <- fetch requestCid
+        proposal <- fetch request.proposalCid
+        assertMsg "request belongs to this resolver" (request.opener == opener)
+        now <- getTime
+        result <- exercise (fromInterfaceContractId @AgendaGovernor self) ResolveAgenda with
+          proposalCid = request.proposalCid
+          ballotCids = map (fromInterfaceContractId @AgendaBallot) arg.voteRecordCids
+        archive requestCid
+        action <- fetch proposal.actionCid
+        let accepted = AcceptedAction (view action).actionId None
+        pure Voting_CloseResult with
+          result = DecisionResult with
+            decision = agendaResolution opener proposal.roundId
+            closedAt = now
+            outcome = case result.verdict of
+              Count.Decided Yes -> DO_Accepted accepted
+              Count.Decided No -> DO_Rejected
+              Count.Lapsed -> DO_Expired
+              _ -> DO_Undecided
+            output = case result.executions of
+              [cid] -> Some (CO_Timelocked cid)
+              _ -> None
+            uncounted = Map.empty
+          meta = emptyMetadata
+
+    nonconsuming choice ProposeAgenda : ContractId AgendaProposal
+      with proposer : Party; roundId : Text; agenda : Agenda
+           baseVersion : Int; closesAt : Time
+           source : Optional SourceAgendaRequest
+           primaryRights : [(Party, RightRef)]
+      controller proposer
+      do
+        now <- getTime
+        assertMsg "not opener or eligible member"
+          (proposer == opener || proposer `Set.member` Set.union permanent alternates)
+        assertMsg "invalid agenda or window" (validAgenda agenda && now < closesAt)
+        let primaryMembers = map fst primaryRights
+        assertMsg "one credential per primary governor required"
+          (unique primaryMembers && Set.fromList primaryMembers == permanent
+            && length primaryRights == Set.size permanent)
+        forA_ primaryRights $ \(member, right) -> do
+          checkRight opener consortiumId member now right
+          checkRight opener consortiumId member closesAt right
+        existing <- lookupByKey @AgendaRoundReceipt (opener,roundId)
+        assertMsg "round already opened" (existing == None)
+        snapshot <- case (agenda,source) of
+          (Architecture _,None) -> pure None
+          (Architecture _,Some _) -> abort "architecture cannot carry a source credential"
+          (_,None) -> abort "source credential required"
+          (_,Some request) -> do
+            copied <- readSourceSnapshot opener request.credentialCid request.expectedFingerprint request.expectedVersion
+              request.pin roundId request.originalProposal request.previousRound
+            assertMsg "source kind or subject mismatch" (case agenda of
+              Grant subject -> copied.observation.kind == Source.SourceProposal && subject.kind == "proposal"
+              Milestone subject -> copied.observation.kind == Source.SourceMilestone && subject.kind == "milestone"
+              _ -> False)
+            assertMsg "source pin subject mismatch" (case agenda of
+              Grant subject -> subject.url == copied.observation.sourceUrl && subject.contentVersion == request.expectedFingerprint
+              Milestone subject -> subject.url == copied.observation.sourceUrl && subject.contentVersion == request.expectedFingerprint
+              _ -> False)
+            assertMsg "agenda snapshot mismatch" (agendaSnapshotConsistent opener agenda (Some copied))
+            case copied.observation.kind of
+              Source.SourceMilestone -> do
+                head <- lookupByKey @SourceRoundHead (opener,copied.observation.number)
+                case head of
+                  None -> assertMsg "first milestone round must omit previous" (request.previousRound == None)
+                  Some cid -> do
+                    current <- fetch cid
+                    assertMsg "milestone must link latest round" (request.previousRound == Some current.latest)
+                    archive cid
+                _ <- create SourceRoundHead with opener; number = copied.observation.number; latest = roundId
+                pure ()
+              Source.SourceProposal -> pure ()
+            case request.previousRound of
+              None -> pure ()
+              Some previous -> do
+                (_,receipt) <- fetchByKey @AgendaRoundReceipt (opener,previous)
+                assertMsg "previous round subject mismatch" (case receipt.sourceSnapshot of
+                  Some prior -> prior.originalProposal == copied.originalProposal
+                    && prior.observation.kind == copied.observation.kind
+                    && prior.observation.number == copied.observation.number
+                  None -> False)
+            pure (Some copied)
+        action <- create AgendaAction with
+          opener; members = eligible permanent alternates; agenda; baseVersion; sourceSnapshot = snapshot
+        _ <- create AgendaRoundReceipt with
+          opener; proposer; roundId; baseVersion; agenda
+          actionCid = toInterfaceContractId action; sourceSnapshot = snapshot
+        forA_ primaryRights $ \(voter, right) -> do
+          _ <- create AgendaBallot with
+            opener; voter; roundId; actionCid = toInterfaceContractId action
+            closesAt; consortiumId; right; vote = Count.Absent; castAt = now
+            storedActionId = show (agenda, baseVersion, snapshot)
+            executionTerms = agendaExecutionTerms opener now
+          pure ()
+        create AgendaProposal with
+          opener; members = eligible permanent alternates; roundId
+          consortiumId; primaryRights = Map.fromList primaryRights
+          actionCid = toInterfaceContractId action; closesAt; proposer; sourceSnapshot = snapshot
+          subject = case agenda of
+            Architecture draft -> Reason with url = proposalSubject.url; body = draft.designText <> " proposal-blob:" <> proposalBlob
+            Grant proposal -> Reason with url = proposal.url; body = proposal.contentVersion
+            Milestone milestone -> Reason with url = milestone.url; body = milestone.contentVersion
+    nonconsuming choice ProposeAmendment : ContractId AgendaProposal
+      with proposer : Party; roundId : Text; agenda : Agenda; baseVersion : Int; closesAt : Time
+           source : SourceAgendaRequest
+           relation : AmendmentRelation
+           primaryRights : [(Party, RightRef)]
+      controller proposer
+      do
+        now <- getTime
+        let primaryMembers = map fst primaryRights
+        assertMsg "one credential per primary governor required"
+          (unique primaryMembers && Set.fromList primaryMembers == permanent
+            && length primaryRights == Set.size permanent)
+        forA_ primaryRights $ \(member, right) -> do
+          checkRight opener consortiumId member now right
+          checkRight opener consortiumId member closesAt right
+        assertMsg "amendment manifest commitment missing" (Source.validDigest relation.manifestDigest && relation.evidenceId > 0)
+        assertMsg "amendment opener/repository/source mismatch" (relation.repo == Source.repository
+          && relation.amendingNumber /= relation.originalNumber && source.originalProposal == relation.amendingNumber
+          && source.previousRound == None && source.pin == relation.amendingPin)
+        credential <- fetch source.credentialCid
+        assertMsg "amendment source identity mismatch" (credential.opener == opener && credential.observation.kind == Source.SourceProposal
+          && credential.observation.number == relation.amendingNumber)
+        (_,original) <- fetchByKey @AgendaRoundReceipt (opener,relation.originalRound)
+        assertMsg "amendment original receipt mismatch" (original.opener == opener && case original.sourceSnapshot of
+          Some prior -> prior.observation.kind == Source.SourceProposal && prior.observation.number == relation.originalNumber
+            && prior.pin == relation.originalPin && prior.opener == opener
+          None -> False)
+        _ <- create SourceAmendmentRound with opener; roundId; relation
+        -- Ordinary creation still validates the AMENDING source, not relabelled original.
+        exercise self ProposeAgenda with proposer; roundId; agenda; baseVersion; closesAt; source = Some source; primaryRights
+
+    nonconsuming choice ResolveAgenda : Resolution
+      with proposalCid : ContractId AgendaProposal
+           ballotCids : [ContractId AgendaBallot]
+      controller opener
+      do
+        proposal <- fetch proposalCid
+        let members = eligible permanent alternates
+        assertMsg "proposal belongs to this governor"
+          (proposal.opener == opener && proposal.members == members
+            && proposal.consortiumId == consortiumId
+            && Set.fromList (Map.keys proposal.primaryRights) == members)
+        now <- getTime
+        presented <- fetchGroup (agendaResolution opener proposal.roundId) ballotCids
+        let (cids, ballots) = unzip presented
+        assertMsg "ballots do not cover exactly this electorate"
+          (Set.fromList (map (.voter) ballots) == members
+            && unique (map (.voter) ballots) && length ballots == Set.size members)
+        forA_ ballots $ \b ->
+          assertMsg "ballot from different round, window or authority"
+            (b.closesAt == proposal.closesAt && b.consortiumId == consortiumId
+              && Map.lookup b.voter proposal.primaryRights == Some b.right)
+        let (storedActionId, action) = expectSingleAction ballots
+            snapshots = expectSameSnapshots ballots
+            timing = expectSameExecutionTiming ballots
+        assertMsg "ballots reference another action" (action == proposal.actionCid)
+        forA_ ballots $ \ballot -> requireMet
+          (validateSignedByIdAuthorities (agendaResolution opener proposal.roundId).resolverId ballot)
+        actionContract <- fetch action
+        assertMsg "stored action identity matches" (storedActionId == (view actionContract).actionId)
+        let casts = Map.fromList [(partyAsOwnerId ballot.voter, Count.Cast 1.0 ballot.vote) | ballot <- ballots]
+        let yesCount = length [() | cast <- Map.values casts, cast.vote == Count.Voted Yes]
+        assertMsg "voting still open without three primary YES votes"
+          (now >= proposal.closesAt || yesCount >= 3)
+        let counted = Count.decide (Count.atLeastPresent 3) (Count.shareOfVotes 1 2) casts
+            verdict = if yesCount >= 3 then Count.Decided Yes else case counted of
+              Count.Decided Yes -> Count.Undecided
+              other -> other
+        consumeVoteRecords cids
+        let actionDataCid = fromInterfaceContractId @AgendaAction @ExternalAction proposal.actionCid
+        actionData <- fetch actionDataCid
+        let canExecute = case actionData.sourceSnapshot of
+              None -> case actionData.agenda of Architecture _ -> True; _ -> False
+              Some copied -> executablePin copied.pin
+        executions <- case verdict of
+          Count.Decided Yes | canExecute -> do
+            terms <- case timing of
+              ET_Timelocked terms -> pure terms
+              _ -> abort "agenda records must store delayed execution terms"
+            merged <- mergeSnapshotsWithoutConflicts (agendaTargets opener actionData.agenda actionData.baseVersion) snapshots
+            execution <- create AgendaExecution with
+              opener; members; agenda = actionData.agenda; baseVersion = actionData.baseVersion
+              sourceSnapshot = actionData.sourceSnapshot
+              core = terms; snapshots = merged; outcome = Some (toAnyValue True)
+            pure [toInterfaceContractId @Timelock execution]
+          _ -> pure []
+        archive proposalCid
+        pure Resolution with verdict; executions

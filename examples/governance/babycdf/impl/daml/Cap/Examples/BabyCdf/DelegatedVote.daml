@@ -1,0 +1,216 @@
+-- SPDX-License-Identifier: Apache-2.0
+module Cap.Examples.BabyCdf.DelegatedVote where
+
+import DA.List (sortOn)
+import DA.NonEmpty (NonEmpty(..))
+import DA.Foldable (forA_)
+import qualified DA.Set as Set
+import qualified DA.Text as Text
+import qualified DA.TextMap as TextMap
+import Canton.Network.Credentials.V1
+import Cap.Governance.VotingV1
+import Cap.Governance.VoteV1 (VoteRecord)
+import Cap.Core.Identity (Identity)
+import Splice.Api.Token.MetadataV1
+import qualified Cap.Examples.BabyCdf.Count as Count
+import Cap.Examples.BabyCdf.RuleVote
+
+data DelegatedVoteConfig = DelegatedVoteConfig with
+    governorCid : ContractId AgendaGovernor
+    handles : [(Party, Text)]
+  deriving (Eq, Show)
+
+delegatedConfigDigest : DelegatedVoteConfig -> Text
+delegatedConfigDigest config = Text.sha256 (mconcat (map encode (sortOn (partyToText . fst) config.handles)))
+  where
+    encode (party, handle) = field (partyToText party) <> field handle
+    field value = show (Text.length value) <> ":" <> value
+
+normalizeHandle handle = Text.implode (map lower (Text.explode handle))
+  where
+    lower c = optional c (\value -> value) (lookup c (zip (Text.explode "ABCDEFGHIJKLMNOPQRSTUVWXYZ") (Text.explode "abcdefghijklmnopqrstuvwxyz")))
+
+checkConfig opener config digest = do
+  governor <- fetch config.governorCid
+  let parties = map fst config.handles
+      handles = map (normalizeHandle . snd) config.handles
+  assertMsg "authorization configuration matches governor and exact seven voters"
+    (governor.opener == opener && length parties == 7
+      && Set.size (Set.fromList parties) == 7
+      && Set.union governor.permanent governor.alternates == Set.fromList parties
+      && Set.size (Set.fromList handles) == 7 && all (/= "") handles
+      && digest == delegatedConfigDigest config)
+
+checkValidity validFrom expiresAt = do
+  now <- getTime
+  assertMsg "delegation outside configured validity" (validFrom <= now && now < expiresAt)
+
+checkAuthorization authorization = do
+  checkConfig authorization.opener authorization.config authorization.configDigest
+  checkValidity authorization.validFrom authorization.expiresAt
+  assertMsg "seven individual credentials required" (length authorization.consentCids == 7)
+  consents <- forA authorization.consentCids fetch
+  forA_ consents $ \consent -> do
+    checkValidity consent.validFrom consent.expiresAt
+    assertMsg "individual credential matches collective scope and delegate"
+      (consent.opener == authorization.opener
+        && consent.authorizedDelegate == authorization.authorizedDelegate
+        && consent.config == authorization.config
+        && consent.configDigest == authorization.configDigest)
+  assertMsg "exact distinct credential electorate"
+    (Set.size (Set.fromList (map (\consent -> consent.voter) consents)) == 7
+      && Set.fromList (map (\consent -> consent.voter) consents)
+        == Set.fromList (map fst authorization.config.handles))
+
+delegationView opener voter authorizedDelegate config configDigest validFrom expiresAt = CredentialView with
+  id = None
+  credentialTypes = ["VerifiableCredential", "BabyCDFDelegatedVote"]
+  issuer = W3C_VC_Identifier_Party authorizedDelegate
+  validFrom = Some validFrom
+  validUntil = Some expiresAt
+  credentialSubject = NonEmpty (CredentialSubject (Some (W3C_VC_Identifier_Party voter))
+    (TextMap.fromList [("babycdf/configDigest", AV_Text configDigest),
+      ("babycdf/governor", AV_ContractId (coerceContractId config.governorCid)),
+      ("babycdf/opener", AV_Text (partyToText opener))])) []
+  credentialSchema = []
+  securing = None
+  holders = [voter]
+  anchorers = NonEmpty authorizedDelegate []
+
+template DelegatedVoteProposal
+  with opener : Party; voter : Party; authorizedDelegate : Party
+       config : DelegatedVoteConfig; configDigest : Text
+       validFrom : Time; expiresAt : Time
+  where
+    signatory opener
+    observer [voter, authorizedDelegate]
+    ensure validFrom < expiresAt
+    choice OfferDelegation : ContractId DelegatedVoteInvitation
+      controller authorizedDelegate
+      do
+        checkConfig opener config configDigest
+        create DelegatedVoteInvitation with ..
+
+template DelegatedVoteInvitation
+  with opener : Party; voter : Party; authorizedDelegate : Party
+       config : DelegatedVoteConfig; configDigest : Text
+       validFrom : Time; expiresAt : Time
+  where
+    signatory opener, authorizedDelegate
+    observer voter
+    ensure validFrom < expiresAt
+    choice AcceptDelegatedVote : ContractId DelegatedVoteConsent
+      controller voter
+      do
+        checkConfig opener config configDigest
+        checkValidity validFrom expiresAt
+        assertMsg "voter belongs to authorization electorate" (voter `elem` map fst config.handles)
+        create DelegatedVoteConsent with ..
+
+template DelegatedVoteConsent
+  with opener : Party; voter : Party; authorizedDelegate : Party
+       config : DelegatedVoteConfig; configDigest : Text
+       validFrom : Time; expiresAt : Time
+  where
+    signatory voter, authorizedDelegate
+    observer opener :: map fst config.handles
+    ensure validFrom < expiresAt && configDigest == delegatedConfigDigest config
+      && voter `elem` map fst config.handles
+    interface instance Credential for DelegatedVoteConsent where
+      view = delegationView opener voter authorizedDelegate config configDigest validFrom expiresAt
+      credential_publicFetchImpl _ _ = pure (view (toInterface @Credential this))
+      credential_removeSelfAsHolderImpl _ _ = abort "acceptance withdrawal is not supported"
+      credential_archiveAsAllHoldersImpl _ _ = abort "use joint signatory archival"
+    nonconsuming choice CastConsentedVote : (ContractId AgendaBallot, ContractId DelegatedVoteEvidence)
+      with authorizationCid : ContractId ActiveIntakeAuthorization
+           proposalCid : ContractId AgendaProposal; ballotCid : ContractId AgendaBallot
+           ownerId : Identity; option : Count.Vote RuleVote; evidence : GithubVoteEvidence
+      controller authorizedDelegate
+      do
+        authorization <- fetch authorizationCid
+        checkAuthorization authorization
+        assertMsg "credential bound to collective grant"
+          (authorization.opener == opener && authorization.authorizedDelegate == authorizedDelegate
+            && authorization.config == config && authorization.configDigest == configDigest
+            && self `elem` authorization.consentCids)
+        proposal <- fetch proposalCid
+        governor <- fetch config.governorCid
+        assertMsg "proposal matches configured opener and eligible electorate"
+          (proposal.opener == opener && proposal.members == eligible governor.permanent governor.alternates)
+        assertMsg "GitHub vote evidence required"
+          (evidence.reference /= "" && evidence.voteId /= ""
+            && optional True (\sha -> (Text.length sha == 64 || Text.length sha == 40)
+              && all (\c -> c `elem` Text.explode "0123456789abcdefABCDEF") (Text.explode sha)) evidence.sha)
+        result <- exercise (toInterfaceContractId @Voting proposalCid) Voting_CastVote with
+          actor = voter; identity = ownerId; voteRecordCid = toInterfaceContractId @VoteRecord ballotCid
+          vote = encodeRuleVote option; reason = None
+          extraArgs = ExtraArgs emptyChoiceContext emptyMetadata
+        let voted = fromInterfaceContractId @AgendaBallot result.voteRecordCid
+        receipt <- create DelegatedVoteEvidence with
+          opener; voter; authorizedDelegate; configDigest; evidence; proposalCid
+          governorCid = config.governorCid
+          roundId = proposal.roundId; ballotCid = voted; option
+        pure (voted, receipt)
+
+template CollectiveDelegationProposal
+  with opener : Party; config : DelegatedVoteConfig; authorizedDelegate : Party
+       configDigest : Text; consentCids : [ContractId DelegatedVoteConsent]
+       validFrom : Time; expiresAt : Time; accepted : [Party]
+  where
+    signatory opener :: accepted
+    observer authorizedDelegate :: map fst config.handles
+    ensure validFrom < expiresAt && length accepted < 7
+      && Set.size (Set.fromList accepted) == length accepted
+      && all (`elem` map fst config.handles) accepted
+    choice AcceptCollectiveDelegation : Either (ContractId CollectiveDelegationProposal) (ContractId ActiveIntakeAuthorization)
+      with stakeholder : Party
+      controller stakeholder
+      do
+        let authorization = ActiveIntakeAuthorization with
+              opener; config; authorizedDelegate; configDigest; consentCids; validFrom; expiresAt
+        checkAuthorization authorization
+        assertMsg "each stakeholder accepts collective once"
+          (stakeholder `elem` map fst config.handles && not (stakeholder `elem` accepted))
+        let next = stakeholder :: accepted
+        if length next == 7
+          then Right <$> create authorization
+          else Left <$> create this with accepted = next
+
+template ActiveIntakeAuthorization
+  with opener : Party; config : DelegatedVoteConfig; authorizedDelegate : Party
+       configDigest : Text; consentCids : [ContractId DelegatedVoteConsent]
+       validFrom : Time; expiresAt : Time
+  where
+    signatory opener :: map fst config.handles
+    observer authorizedDelegate
+    ensure validFrom < expiresAt && length config.handles == 7
+      && Set.size (Set.fromList (map fst config.handles)) == 7
+      && configDigest == delegatedConfigDigest config && length consentCids == 7
+    nonconsuming choice CheckIntakeAuthorization : ()
+      controller authorizedDelegate
+      do checkAuthorization this
+    nonconsuming choice RecordDelegatedVote : (ContractId AgendaBallot, ContractId DelegatedVoteEvidence)
+      with consentCid : ContractId DelegatedVoteConsent
+           proposalCid : ContractId AgendaProposal; ballotCid : ContractId AgendaBallot
+           ownerId : Identity; option : Count.Vote RuleVote; evidence : GithubVoteEvidence
+      controller authorizedDelegate
+      do
+        checkAuthorization this
+        assertMsg "credential required by collective" (consentCid `elem` consentCids)
+        exercise consentCid CastConsentedVote with authorizationCid = self; ..
+    choice CloseIntakeAuthorization : ()
+      controller opener
+      do pure ()
+
+data GithubVoteEvidence = GithubVoteEvidence with
+    reference : Text; voteId : Text; sha : Optional Text
+  deriving (Eq, Show)
+
+template DelegatedVoteEvidence
+  with opener : Party; voter : Party; authorizedDelegate : Party; configDigest : Text
+       governorCid : ContractId AgendaGovernor; proposalCid : ContractId AgendaProposal
+       roundId : Text; ballotCid : ContractId AgendaBallot
+       option : Count.Vote RuleVote; evidence : GithubVoteEvidence
+  where
+    signatory voter, authorizedDelegate
+    observer opener
