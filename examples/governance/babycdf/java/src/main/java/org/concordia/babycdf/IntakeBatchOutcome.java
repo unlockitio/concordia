@@ -117,7 +117,22 @@ public enum IntakeBatchOutcome {
         /** No parent round exists on the demo ledger; retried each cycle. */
         PARENT_ABSENT,
         /** The parent round resolved against approval; never retried. */
-        PARENT_REJECTED;
+        PARENT_REJECTED,
+        /**
+         * A GitHub EVIDENCE fetch failed for this source, so the cycle could not decide about it.
+         *
+         * <p>Recorded per source, which is the point: an escaping {@code IOException} from the
+         * collection loops used to abort the whole cycle, so one unreachable source reported an
+         * entire chunk blocked. The loop now continues with the next source.
+         *
+         * <p>Retryable, and it must never advance a collection watermark: the source was not read,
+         * so it stays exactly as retryable as an unreached one, like {@link #PARENT_PENDING}.
+         *
+         * <p>In a BATCH this maps to {@code BLOCKED}, not {@code SKIPPED}: a source whose evidence
+         * could not be read is a real failure needing remediation, and {@code SKIPPED} is not a
+         * failed outcome, so a chunk that read nothing would otherwise exit zero.
+         */
+        EVIDENCE_FETCH_FAILED;
 
         public String key() { return name().toLowerCase(Locale.ROOT); }
     }

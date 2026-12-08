@@ -77,14 +77,21 @@ final class IntakeGitHub {
             }
         };
     }
+    /** Injectable send step, mirroring {@link Sender}, so the failure wrapping is testable offline. */
+    @FunctionalInterface interface EvidenceSender {
+        HttpResponse<InputStream> send(HttpRequest request) throws IOException,InterruptedException;
+    }
     SourceEvidenceFetch.Transport evidenceTransport() {
         HttpClient client=client();
+        return evidenceTransport(request->client.send(request,HttpResponse.BodyHandlers.ofInputStream()));
+    }
+    SourceEvidenceFetch.Transport evidenceTransport(EvidenceSender sender) {
         return (uri,etag)->{
             if(!uri.getPath().startsWith("/repos/canton-foundation/canton-dev-fund/"))throw new IOException("unsafe evidence target");
             var request=HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(5)).header("Accept","application/vnd.github+json");
             authorizeRead(request,uri);if(!etag.isEmpty())request.header("If-None-Match",etag);
             try {
-                var response=client.send(request.GET().build(),HttpResponse.BodyHandlers.ofInputStream());
+                var response=sender.send(request.GET().build());
                 byte[] body;try(var input=response.body()){
                     var executor=java.util.concurrent.Executors.newSingleThreadExecutor();
                     try {var reading=executor.submit(()->input.readNBytes(2*1024*1024+1));
@@ -98,7 +105,12 @@ final class IntakeGitHub {
                     if(part.contains("rel=\"next\"")){int a=part.indexOf('<'),b=part.indexOf('>');if(a>=0&&b>a)next=part.substring(a+1,b);}
                 return new SourceEvidenceFetch.Response(response.statusCode(),body,response.headers().firstValue("ETag").orElse(""),next,response.headers().map());
             }catch(InterruptedException interrupted){Thread.currentThread().interrupt();throw new IOException("evidence transport interrupted");}
-            catch(IOException failure){throw new IOException("evidence transport failed");}
+            // The cause is deliberately NOT attached. An HTTP client exception message can quote the
+            // request headers, and the authorization credential is one of them, so retaining the
+            // throwable would expose it to every site that prints a chain: printStackTrace, an
+            // uncaught exception printed by the JVM, a logger, or String.valueOf on the chain.
+            // Only the TYPE chain crosses, carried as the carrier's own message, with no cause.
+            catch(IOException failure){throw EvidenceTransportFailure.of(failure);}
         };
     }
     private static boolean safeTarget(URI uri) {

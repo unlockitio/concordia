@@ -107,6 +107,7 @@ class IntakeBatchOutcomeTest {
             + " skipped_incremental_admit_disabled=0"
             + " skipped_no_champion=0"
             + " skipped_parent_pending=0 skipped_parent_absent=0 skipped_parent_rejected=0"
+            + " skipped_evidence_fetch_failed=0"
             + " votes_found_on_github=5 votes_registered_now=2 votes_already_recorded=1"
             + " votes_skipped_unmapped=2 votes_skipped_no_evidence=0 votes_skipped_already_voted=0 votes_skipped_blocked=0 votes_skipped_uncertain=0";
         assertEquals(expected, summary.summaryLine());

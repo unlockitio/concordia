@@ -116,6 +116,71 @@ stops and reports the remaining rows from their actual state, as `SUBMISSION_UNC
 the affected sources as `BLOCKED`, registers no votes and exits non-zero, rather than dying
 silently.
 
+A GitHub EVIDENCE fetch failure is isolated to its own source rather than ending the collection.
+The scheduler records `evidence_fetch_failed` against that source alone and continues with the next
+one, so one unreachable source no longer reports a whole chunk blocked. A failed source is never
+watermarked, so it stays retryable on the next run exactly like a source the cycle never reached,
+and the shared manifest watermark does not advance either. In a batch each such source is reported
+as `BLOCKED`, which keeps the documented exit code: a chunk where some sources opened and others
+failed exits 3, because `BLOCKED` is a failed outcome and failure outranks uncertainty. This
+isolation covers GitHub evidence only. Ledger, catalogue and journal failures keep their existing
+fatal behaviour in every lifecycle.
+
+The PROPOSAL, AMENDMENT and MILESTONE collection loops of a scheduler cycle stop early for the rest
+of that cycle after 3 CONSECUTIVE evidence failures (`SourceOpenerScheduler.EVIDENCE_FAILURE_BOUND`);
+one success resets the counter, so an intermittent failure never trips it. Those three loops stop
+IMMEDIATELY, without counting toward that bound, when further requests would be pointless: the fetch
+reports no requests available, meaning a suspension, an armed backoff or rate-limit pacing, or the
+failure is a classified 401, 403 or 429. A 401 is reported as `stopped=auth` and the rest as
+`stopped=suspended`. The remaining sources of those loops are then reported exactly as sources the
+cycle never reached.
+
+The bound is a CONSECUTIVE-failure stopping condition for a provider-wide outage, not a per-cycle
+cap on failed sources. Because one success resets the counter, an intermittent pattern such as fail,
+fail, success, repeated, never trips it and can fail many sources in a single cycle. That is
+intended: each of those failures is a per-source condition, isolated and reported individually, and
+one unreachable source among healthy ones must not end the cycle. What the bound prevents is paying
+one failed request per catalogued source when the provider is failing everything, in which case
+collection stops after the third consecutive failure. A uniformly rejected evidence-path 401 is the
+worked example: three consecutive failures at three requests each, so nine requests and then no
+more.
+
+The classification is taken from the fetch's own `requestsAvailable()` state rather than from the
+shape of the thrown exception, because `SourceEvidenceFetch` arms its `suspended` and `blockedUntil`
+state before throwing, and because the throw sites pass an empty body, so a fetch failure's message
+enum is always `none` and a rate-limited 403 cannot be recognised from it.
+
+A rejected provider request that reaches the scheduler only as the uncached re-read failure is
+reported as `status=uncached_reread_rejected` rather than the generic `status=transport`, so an
+operator can tell a rejected credential from a DNS, connect or TLS fault. A genuine transport fault
+still reports `status=transport`. An evidence-path 401 costs three requests per source (the pull,
+its files, then the uncached re-read). When the token is rejected UNIFORMLY, every source fails in a
+row, so the third consecutive failure stops collection after nine requests. That nine-request figure
+applies only to that uniform case; it is not a general per-cycle cap, for the reason given above.
+
+KNOWN LIMITATION, evidence-path 401. A 401 on the evidence path is NOT reported as `stopped=auth`.
+`SourceEvidenceFetch.pages` arms suspension only for 403 and 429; a 401 is returned as a `Partial`
+whose status string is never inspected, and the collection then fails in the uncached re-read with a
+generic `IOException`. No signal therefore reaches the scheduler that distinguishes an evidence-path
+401 from an ordinary transport fault, so such a credential rejection is limited by the
+consecutive-failure bound (3 sources) rather than stopped on the first failure. Making it an
+immediate auth stop requires the evidence fetch to classify 401 like it classifies 403 and 429,
+which is a transport change and deliberately out of scope here. The `auth` label is still produced
+for a classified `http_401` fetch failure, which other producers can raise.
+
+This stop governs the scheduler's own collection loops ONLY. The delegated VOTE cycle uses its own
+collector, fetch and backoff, including its own per-cycle refresh bound, and is unaffected: a stop
+decided here neither pauses nor resumes vote evidence, and vote registration keeps the behaviour it
+already had.
+
+Each failure logs one bounded single line naming the source, the cause type chain and the sanitized
+status, and the cycle adds one aggregate
+`[Intake] evidence_failures=N unreached=M stopped=bound|suspended|auth|none` line. No exception
+message from a transport failure is logged, and no transport exception is retained as a cause: such
+a message can quote the request headers, which carry the credential, and a retained cause would be
+rendered by any site that prints the chain. The transport therefore throws a cause-less carrier
+whose own message is the exception type chain.
+
 Because the driver's drain requires rows this process collected (`tick` demands collector
 revalidation for a `queued` row), a batch never watermark-skips a chunk source: every chunk source
 is re-collected on every run. FULL and INCREMENTAL keep their existing watermark behaviour.

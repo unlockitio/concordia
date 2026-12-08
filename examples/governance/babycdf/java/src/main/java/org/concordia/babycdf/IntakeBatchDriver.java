@@ -149,7 +149,13 @@ public final class IntakeBatchDriver {
         try { skips = chunkCycle.collect(chunk); }
         catch (IOException | RuntimeException failure) {
             collectionFailure = oneLine(String.valueOf(failure.getMessage()));
+            // The message alone cannot tell DNS from connect, TLS, timeout or an HTTP status: every
+            // one of them arrived here as the single fixed string "evidence transport failed". The
+            // cause TYPE chain and the sanitized GitHub status are added for exactly that, and no
+            // cause MESSAGE is logged: a transport exception quotes request headers, which carry
+            // the authorization credential.
             log.accept("[Intake] batch collection failed: " + collectionFailure
+                    + " " + diagnostic(failure)
                     + "; reporting persisted state for the chunk");
         }
         drain(chunk.size(), roundScope(chunk));
@@ -290,6 +296,13 @@ public final class IntakeBatchDriver {
             // C5: the parent gate reports through the skip map, so the dedicated PARENT_* outcomes
             // are produced HERE. They were previously unreachable in production.
             if (reason != null) {
+                // An evidence fetch failure is NOT a benign skip. SKIPPED is retryable but not
+                // failed, so reporting it that way would exit 0 and call a chunk that never read
+                // its sources a success. BLOCKED is the existing reason for "a real opening
+                // failure, needs remediation, retryable", which is exactly this case, and it keeps
+                // the documented exit 3 for a partially failed batch.
+                if (reason == IntakeBatchOutcome.SkipReason.EVIDENCE_FETCH_FAILED)
+                    return IntakeBatchOutcome.SourceOutcome.of(IntakeBatchOutcome.BLOCKED);
                 var parent = PARENT_OUTCOMES.get(reason);
                 return parent != null ? IntakeBatchOutcome.SourceOutcome.of(parent)
                         : IntakeBatchOutcome.SourceOutcome.skipped(reason);
@@ -344,5 +357,35 @@ public final class IntakeBatchDriver {
 
     private static String oneLine(String value) {
         return value.replace('\n', ' ').replace('\r', ' ');
+    }
+
+    /** Hard cap on the added diagnostic, so one failure cannot flood or wrap a log record. */
+    static final int DIAGNOSTIC_MAX = 200;
+
+    /**
+     * Bounded, single-line cause diagnostic for a collection failure.
+     *
+     * <p>Exception TYPE simple names only, outermost first, plus the sanitized status summary of a
+     * {@link GitHubFetchFailure}. No cause MESSAGE is included: an HTTP client exception message
+     * quotes the request headers, and the authorization credential is one of them. The type chain
+     * is what actually separates DNS from connect, TLS, timeout and an HTTP status, and a class
+     * name is code identity rather than request content.
+     */
+    static String diagnostic(Throwable failure) {
+        var types = new StringBuilder();
+        for (Throwable walk = failure; walk != null && types.length() < DIAGNOSTIC_MAX; walk = walk.getCause()) {
+            if (!types.isEmpty()) types.append("<-");
+            types.append(walk.getClass().getSimpleName());
+            if (walk.getCause() == walk) break;
+        }
+        String status = failure instanceof IOException io
+                ? GitHubFetchFailure.safeSummary(io)
+                : GitHubFetchFailure.Code.transport.name();
+        String line = "cause=" + types + " status=" + status;
+        if (line.length() > DIAGNOSTIC_MAX) line = line.substring(0, DIAGNOSTIC_MAX);
+        // The strong sanitizer, not this class's newline-only oneLine: a status summary is built
+        // from fixed enums and digit-validated headers, but the single-line guarantee is asserted
+        // by the payload guard and must hold against every control character.
+        return SourceOpenerQueue.oneLine(line);
     }
 }

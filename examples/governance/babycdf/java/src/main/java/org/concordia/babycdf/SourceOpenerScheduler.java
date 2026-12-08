@@ -21,6 +21,195 @@ public final class SourceOpenerScheduler {
  /** Hard safety bound aligned with the opener queue bound; larger inventories fail closed. */
  static final int INVENTORY_HARD_BOUND=1000;
  private static void skipped(Map<String,Integer> counts,String reason){counts.merge(reason,1,Integer::sum);}
+ /**
+  * One network evidence call, with the stop, the bound and the per-source reason handled centrally.
+  *
+  * <p>Every GitHub-backed collector call inside {@code automaticCycle} goes through this. Three
+  * rounds of review found the same class of defect in hand-placed guards: a stop checked once
+  * before a loop instead of before every call, a {@code success()} reset missing on one path, a
+  * failure reason later overwritten by a benign skip. Those are not three bugs, they are one bug
+  * repeated, so the guard, the reset and the reason now live in a single place that every caller
+  * must pass through.
+  *
+  * <p>Returns empty when the call was not made (already stopped) or failed. The caller sees only
+  * "I have a value" or "I do not", and keeps its own domain logic.
+  */
+ @FunctionalInterface interface EvidenceCall<T> { T fetch()throws IOException; }
+ private <T> Optional<T> fetchEvidence(long source,EvidenceFailures failures,
+   Map<Long,IntakeBatchOutcome.SkipReason> perSource,Map<String,Integer> skips,EvidenceCall<T> call) {
+  // CHECKED BEFORE EVERY CALL, not once per loop: a failure inside a loop arms the stop, and the
+  // next iteration must not spend a request.
+  if(failures.stopped()){failures.unreached(source);return Optional.empty();}
+  try {
+   T value=call.fetch();
+   // RESET ON EVERY SUCCESS, so an alternating fail/success pattern never reaches the bound.
+   failures.success();
+   return Optional.ofNullable(value);
+  }
+  catch(IOException failure) {
+   recordReason(perSource,source,IntakeBatchOutcome.SkipReason.EVIDENCE_FETCH_FAILED);
+   skipped(skips,"evidence_fetch_failed");
+   failures.failure(source,failure);
+   return Optional.empty();
+  }
+ }
+ /**
+  * Records a per-source skip reason, never downgrading a failure.
+  *
+  * <p>A reason that maps to a FAILED batch outcome, {@code EVIDENCE_FETCH_FAILED} today, must
+  * survive any later benign skip such as {@code AMENDMENT_OUTSIDE_CHUNK}. Without this a source
+  * whose evidence could not be read is reported as {@code SKIPPED}, which is not a failed outcome,
+  * so a batch that read nothing could exit 0 instead of 3. Precedence is enforced HERE, in the one
+  * place reasons are written, rather than at each of the call sites.
+  */
+ private static void recordReason(Map<Long,IntakeBatchOutcome.SkipReason> perSource,long source,
+   IntakeBatchOutcome.SkipReason reason) {
+  if(perSource==null)return;
+  var existing=perSource.get(source);
+  if(existing!=null&&failureReason(existing)&&!failureReason(reason))return;
+  perSource.put(source,reason);
+ }
+ /** Whether a skip reason denotes a real failure rather than a benign skip. */
+ private static boolean failureReason(IntakeBatchOutcome.SkipReason reason) {
+  return reason==IntakeBatchOutcome.SkipReason.EVIDENCE_FETCH_FAILED;
+ }
+ /**
+  * Consecutive GitHub EVIDENCE failures tolerated in one cycle before collection stops.
+  *
+  * <p>A single unreachable source must not abort the whole cycle, which is what an escaping
+  * {@code IOException} from the collection loops used to do: one fetch failure reported the entire
+  * chunk blocked. A source that fails is recorded against ITSELF and the loop continues. The bound
+  * exists so a provider-wide outage still costs a bounded number of requests instead of one failed
+  * request per catalogued source.
+  *
+  * <p>This is a CONSECUTIVE-failure stopping condition for a provider-wide outage, NOT a per-cycle
+  * cap on failed sources. A success resets the counter, so an intermittent fault pattern such as
+  * fail, fail, success, repeated, never trips it and can fail many sources in one cycle. That is
+  * deliberate: those failures are per-source conditions, each already isolated and reported, and
+  * one unreachable source among healthy ones must not stop the cycle. What the bound prevents is
+  * paying one failed request per catalogued source when the provider is down for everything.
+  */
+ static final int EVIDENCE_FAILURE_BOUND=3;
+ private int evidenceFailureBound=EVIDENCE_FAILURE_BOUND;
+ /** Test seam for the bound; production keeps {@link #EVIDENCE_FAILURE_BOUND}. */
+ SourceOpenerScheduler evidenceFailureBound(int bound) {
+  if(bound<1)throw new IllegalArgumentException("evidence failure bound must be positive");
+  this.evidenceFailureBound=bound;return this;
+ }
+ /** Hard cap on one evidence diagnostic, so a single failure cannot flood or wrap a log record. */
+ static final int EVIDENCE_DIAGNOSTIC_MAX=200;
+ /**
+  * Bounded one-line cause diagnostic for an evidence failure.
+  *
+  * <p>Only exception TYPE simple names are emitted, outermost first, plus the already-sanitized
+  * message of a {@link GitHubFetchFailure}. The cause MESSAGE of anything else is deliberately
+  * absent: a transport exception quotes request headers, a URL or a host, and the authorization
+  * header is among them. The type chain is what actually discriminates DNS from connect, TLS and
+  * timeout, and a class name is code identity rather than request content.
+  */
+ static String evidenceDiagnostic(IOException failure) {
+  var types=new StringBuilder();
+  // An EvidenceTransportFailure already carries the reduced type chain and has no cause by
+  // construction, so its own chain is read instead of walking (there is nothing to walk).
+  if(failure instanceof EvidenceTransportFailure carrier)types.append(carrier.chain());
+  else {
+   var seen=java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<Throwable,Boolean>());
+   for(Throwable walk=failure;walk!=null&&types.length()<EVIDENCE_DIAGNOSTIC_MAX;walk=walk.getCause()) {
+    if(!seen.add(walk))break;
+    if(!types.isEmpty())types.append("<-");
+    types.append(walk.getClass().getSimpleName());
+   }
+  }
+  // safeSummary yields the message ONLY for GitHubFetchFailure, whose text is a fixed Code/Message
+  // enum pair plus header values it accepted only as 1..18 digits, and "transport" for anything
+  // else. FetchDiagnosticsR2Test proves hostile header values never reach that text.
+  String line="cause="+types+" status="+evidenceStatus(failure);
+  if(line.length()>EVIDENCE_DIAGNOSTIC_MAX)line=line.substring(0,EVIDENCE_DIAGNOSTIC_MAX);
+  return SourceOpenerQueue.oneLine(line);
+ }
+ /**
+  * The sanitized status for a failure, naming a rejected credential where production can prove one.
+  *
+  * <p>{@link GitHubFetchFailure#safeSummary} covers every CLASSIFIED failure. It cannot cover an
+  * evidence-path 401: {@code SourceEvidenceFetch.pages} returns that status in a {@code Partial}
+  * and the collection then fails in the uncached re-read with a fixed-string {@code IOException},
+  * so the status is lost before the scheduler sees it. An operator reading only
+  * {@code status=transport} cannot tell a rejected token from a network fault, which is the whole
+  * point of this diagnostic. The fixed re-read string is therefore named explicitly.
+  *
+  * <p>This reads the exception only; it changes no transport, retry or suspension behaviour.
+  */
+ static String evidenceStatus(IOException failure) {
+  String summary=GitHubFetchFailure.safeSummary(failure);
+  if(!GitHubFetchFailure.Code.transport.name().equals(summary))return summary;
+  // The single fixed string SourceEvidenceFetch.fresh uses for any non-200 re-read, which is the
+  // only way an evidence-path 401, 404 or 5xx reaches a caller.
+  return "uncached evidence reread failed".equals(failure.getMessage())?"uncached_reread_rejected":summary;
+ }
+ /**
+  * Why further requests this cycle are pointless, or null when the failure only counts to the bound.
+  *
+  * <p>A suspension, a rate limit and a credential rejection are provider-wide: the next source
+  * would fail the same way, so burning requests or quota on it is waste. These stop collection at
+  * once and do NOT count toward the consecutive bound.
+  */
+ private String evidenceStop(IOException failure) {
+  // PRIMARY SIGNAL: the fetch's own state, not the exception shape.
+  //
+  // SourceEvidenceFetch arms `suspended`/`blockedUntil` from SourceHttpFailure BEFORE it throws
+  // (SourceEvidenceFetch.java:144-146 in fresh, :176-178 in pages), and exposes the combined state
+  // through requestsAvailable(). That is what production actually sets, so asking the fetch is
+  // truthful where inspecting the thrown object is not: a 401 is NOT thrown as a
+  // GitHubFetchFailure at all (fresh() classifies only 403/429 at :143; a 401 falls through to the
+  // generic "uncached evidence reread failed" IOException at :148), and every throw site passes an
+  // EMPTY body, so GitHubFetchFailure.Message is always `none` and a rate-limited 403 can never be
+  // recognised from the message enum.
+  if(!collector.requestsAvailable())
+   // SourceHttpFailure suspends unconditionally for 401 (:40) and for 403/429 without valid retry
+   // evidence (:44, :59); otherwise it arms a bounded delay. Both mean "stop now": the difference
+   // is reported, not acted on differently.
+   return failure instanceof GitHubFetchFailure fetch&&fetch.code==GitHubFetchFailure.Code.http_401
+     ?"auth":"suspended";
+  // SECONDARY SIGNAL, for the statuses that do arrive classified. A 403 or 429 that left requests
+  // available means a bounded Retry-After delay was armed rather than a suspension, but further
+  // sources would still queue behind the provider's limit, so stopping is correct and cheap.
+  if(failure instanceof GitHubFetchFailure fetch)return switch(fetch.code) {
+   case http_401->"auth";
+   case http_403,http_429->"suspended";
+   default->null;
+  };
+  // The fixed string awaitRate()/fresh()/pages() use once suspension or backoff is already armed.
+  return "evidence backoff".equals(failure.getMessage())?"suspended":null;
+ }
+ /** Per-cycle evidence-failure accounting: the bound, the stop reason and the uncollected sources. */
+ private static final class EvidenceFailures {
+  private final int bound;private final java.util.function.Consumer<String> log;
+  /** Classifier for "further requests are pointless"; reads the live fetch state, so not static. */
+  private final java.util.function.Function<IOException,String> classify;
+  private int total,consecutive,unreached;private String stop;
+  /** Sources this cycle did not collect, so none of them may record a collection watermark. */
+  private final Set<Long> notCollected=new LinkedHashSet<>();
+  EvidenceFailures(int bound,java.util.function.Consumer<String> log,
+    java.util.function.Function<IOException,String> classify){
+   this.bound=bound;this.log=log;this.classify=classify;
+  }
+  boolean stopped(){return stop!=null;}
+  boolean any(){return total>0||unreached>0;}
+  boolean excluded(long number){return notCollected.contains(number);}
+  void success(){consecutive=0;}
+  /** One source the cycle never reached because collection had already stopped. */
+  void unreached(long number){unreached++;notCollected.add(number);}
+  /** Records one per-source failure and decides whether collection may continue. */
+  void failure(long number,IOException cause) {
+   total++;notCollected.add(number);
+   String immediate=classify.apply(cause);
+   log.accept("[Intake] evidence failed subject="+number+" "+evidenceDiagnostic(cause)
+     +(immediate==null?"":" stop="+immediate));
+   if(immediate!=null){stop=immediate;return;}
+   if(++consecutive>=bound)stop="bound";
+  }
+  String stopToken(){return stop==null?"none":stop;}
+ }
  public SourceOpenerScheduler(SourceEvidenceCollector collector,SourceOpenerLedger ledger,SourceOpenerQueue queue,Clock clock){this(collector,ledger,queue,clock,Scope.GENERIC);}
  public SourceOpenerScheduler(SourceEvidenceCollector collector,SourceOpenerLedger ledger,SourceOpenerQueue queue,Clock clock,Scope scope){this.collector=collector;this.ledger=ledger;this.queue=queue;this.clock=clock;this.scope=Objects.requireNonNull(scope);}
  /** Explicit scope with an observable catalogue log, so progress and skip counts stay testable. */
@@ -425,14 +614,14 @@ public final class SourceOpenerScheduler {
   // opens nothing new is honest about what it declined rather than silently narrow.
   for(long number:withheldSources) {
    skipped(proposalSkips,"incremental_admit_disabled");
-   if(perSource!=null)perSource.put(number,IntakeBatchOutcome.SkipReason.INCREMENTAL_ADMIT_DISABLED);
+   recordReason(perSource,number,IntakeBatchOutcome.SkipReason.INCREMENTAL_ADMIT_DISABLED);
   }
   // A withheld MILESTONE is a milestone skip. Counting it here is not a double count: the narrowing
   // above removed exactly these numbers from `milestones`, so none of them can reach the
   // approved-parent gate below, which is the only other site reporting this reason for a milestone.
   for(long number:withheldMilestoneSources) {
    skipped(milestoneSkips,"incremental_admit_disabled");
-   if(perSource!=null)perSource.put(number,IntakeBatchOutcome.SkipReason.INCREMENTAL_ADMIT_DISABLED);
+   recordReason(perSource,number,IntakeBatchOutcome.SkipReason.INCREMENTAL_ADMIT_DISABLED);
   }
   var unchanged=new HashSet<Long>();
   // A batch never watermark-skips a chunk source. The driver's drain submits only rows that this
@@ -447,9 +636,22 @@ public final class SourceOpenerScheduler {
   int acceptedForOpening=0,alreadyKnown=(int)queue.snapshot().stream().filter(row->unchanged.contains(row.binding().number())).count();
   log.accept("[Intake] catalogue inventory proposals="+proposals.size()+" milestones="+milestones.size());
   var ready=new HashMap<Long,SourceEvidenceCollector.Ready>();
+  // Per-source evidence isolation for BOTH loops below. Only a GitHub EVIDENCE fetch failure is
+  // isolated here; a ledger, journal or catalogue failure still propagates and still ends the
+  // cycle, so the catalogue_single_writer and INCREMENTAL fatal/deferral semantics are untouched.
+  var evidenceFailures=new EvidenceFailures(evidenceFailureBound,log,this::evidenceStop);
   int seenProposals=0;
-  for(long number:proposals){if(unchanged.contains(number))continue;collected++;var result=collector.readyProposal(number,clock.instant());var batch=collector.lastProposalBatch(number);if(batch!=null)queue.retainEvidence(batch);if(result.isPresent()){var r=result.get();ready.put(number,r);var json=new com.fasterxml.jackson.databind.ObjectMapper().readTree(r.pinJson());var files=new ArrayList<SourceEvidence.FilePin>();for(var f:json.get(1))files.add(new SourceEvidence.FilePin(f.get(0).asText(),f.get(1).asText(),f.get(2).asText(),f.get(3).asText()));pins.put(number,new SourceEvidence.Proposal(number,json.get(0).asText(),files,true,"ready"));}
-   else {String reason=collector.proposalRejection(number);skipped(proposalSkips,reason);if(perSource!=null)perSource.put(number,skipReason(reason));if(reason.equals("pin_too_large")||reason.equals("unsafe_pin_path"))log.accept("[Intake] skipped round="+SourceEvidenceCollector.REPO+"/pull/"+number+" subject="+number+" reason="+reason+" rule="+(reason.equals("pin_too_large")?"pin.max_length_131072":"proposal.file_path"));}
+  for(long number:proposals){if(unchanged.contains(number))continue;
+   collected++;
+   // The stop, the bound, the reset and the failure reason all live in fetchEvidence. Only the
+   // GitHub fetch goes through it: retainEvidence below is a journal write and stays fatal,
+   // because a durability failure is not a per-source condition.
+   var fetched=fetchEvidence(number,evidenceFailures,perSource,proposalSkips,
+     ()->collector.readyProposal(number,clock.instant()));
+   if(fetched.isEmpty()){collected--;continue;}
+   Optional<SourceEvidenceCollector.Ready> result=fetched.get();
+   var batch=collector.lastProposalBatch(number);if(batch!=null)queue.retainEvidence(batch);if(result.isPresent()){var r=result.get();ready.put(number,r);var json=new com.fasterxml.jackson.databind.ObjectMapper().readTree(r.pinJson());var files=new ArrayList<SourceEvidence.FilePin>();for(var f:json.get(1))files.add(new SourceEvidence.FilePin(f.get(0).asText(),f.get(1).asText(),f.get(2).asText(),f.get(3).asText()));pins.put(number,new SourceEvidence.Proposal(number,json.get(0).asText(),files,true,"ready"));}
+   else {String reason=collector.proposalRejection(number);skipped(proposalSkips,reason);recordReason(perSource,number,skipReason(reason));if(reason.equals("pin_too_large")||reason.equals("unsafe_pin_path"))log.accept("[Intake] skipped round="+SourceEvidenceCollector.REPO+"/pull/"+number+" subject="+number+" reason="+reason+" rule="+(reason.equals("pin_too_large")?"pin.max_length_131072":"proposal.file_path"));}
    if(++seenProposals%INVENTORY_CHUNK==0||seenProposals==proposals.size())log.accept("[Intake] catalogue "+seenProposals+"/"+proposals.size()+" proposals");}
   List<VerifiedAmendment> amendments=List.of();
   // CHAMPION + AMENDMENTS: VerifiedAmendment.parse requires a ready pin for BOTH sides of every
@@ -476,8 +678,41 @@ public final class SourceOpenerScheduler {
    reservedAmending.addAll(manifestAmendingSides);
   }
   if(manifestBytes!=null&&(!ready.isEmpty()||manifestChanged)){byte[] bytes=manifestBytes;
+   // observedSourceIds fetches /issues/<n>/comments (SourceEvidenceCollector.java:63-64), so this
+   // authorization is NETWORK-backed and must obey the stop like every other evidence request.
+   // Once stopped it is DEFERRED, not failed: no amendment round opens this cycle and the manifest
+   // is simply reconsidered next cycle.
+   //
+   // The reservation is unaffected, which is what makes deferral safe. reservedAmending is
+   // populated before this block (from manifestAmendingSides when no manifest is parsed) and again
+   // if the manifest is dropped, and it is consumed by the ready loop below. Parsing only widens
+   // the `amended` set; it never populates the reservation. So an amending side still cannot open
+   // as a plain proposal in a cycle that defers or fails authorization.
    // Source IDs must be collector-observed comment IDs; arbitrary manifest IDs cannot self-authorize.
-   var sourceIds=new HashSet<Long>();for(long number:manifestSources)sourceIds.addAll(collector.observedSourceIds(number));amendments=VerifiedAmendment.parse(bytes,pins,sourceIds);}
+   // Each read goes through fetchEvidence, so the stop is re-checked BEFORE EVERY source: a failure
+   // on one side arms the stop and the remaining sides then cost no request at all.
+   var sourceIds=new HashSet<Long>();
+   boolean authorized=true;
+   for(long number:manifestSources) {
+    var ids=fetchEvidence(number,evidenceFailures,perSource,proposalSkips,
+      ()->collector.observedSourceIds(number));
+    if(ids.isEmpty()){authorized=false;continue;}
+    sourceIds.addAll(ids.get());
+   }
+   if(authorized)amendments=VerifiedAmendment.parse(bytes,pins,sourceIds);
+   else {
+    // Not authorized, whether because collection had already stopped, because a read failed, or
+    // because the stop was armed part way through. The manifest must NOT be parsed on partial
+    // evidence: a missing comment id would read as "this id cannot self-authorize" and throw,
+    // failing the whole cycle for what is really a per-source fetch failure.
+    //
+    // The amending sides stay reserved in every one of those cases, so none of them can open as a
+    // plain proposal and the amendment round stays openable on a later cycle.
+    reservedAmending.addAll(manifestAmendingSides);
+    log.accept("[Intake] amendment manifest authorization incomplete; no amendment round opens this"
+      +" cycle and the amending sides are not opened as plain proposals");
+   }
+  }
   var scopeJson=new com.fasterxml.jackson.databind.ObjectMapper();
   if(scope==Scope.STATIC_DEMO)ready.entrySet().removeIf(e->{try{boolean out=!ConcordiaDemoScope.proposal(e.getKey(),SourceEvidenceCollector.REPO,scopeJson.readTree(e.getValue().pinJson()));if(out)skipped(proposalSkips,"outside_curated_demo_scope");return out;}catch(IOException invalid){skipped(proposalSkips,"unreadable_pin");return true;}});
   // Both sides must be inside the chunk; an amendment straddling the boundary is skipped here.
@@ -489,13 +724,21 @@ public final class SourceOpenerScheduler {
   else if(withheld)amendments=amendments.stream()
     .filter(a->knownAdmissible.contains(a.original())&&knownAdmissible.contains(a.amending())).toList();
   var amended=amendments.stream().map(VerifiedAmendment::amending).collect(java.util.stream.Collectors.toSet());
-  for(var amendment:amendments){if(!ready.containsKey(amendment.amending()))continue;var capability=collector.readyAmendment(amendment,clock.instant());var batch=collector.lastProposalBatch(amendment.amending());if(batch!=null)queue.retainEvidence(batch);if(capability.isPresent()){var binding=ledger.bindAmendment(capability.get(),amendment);
+  for(var amendment:amendments){if(!ready.containsKey(amendment.amending()))continue;
+   // readyAmendment calls readyProposal internally (SourceEvidenceCollector.java:67), so it issues
+   // GitHub requests and goes through fetchEvidence like every other network surface. The stop is
+   // re-checked per amendment: an EARLIER amendment can arm it, and the later ones must not fetch.
+   var fetchedAmendment=fetchEvidence(amendment.amending(),evidenceFailures,perSource,proposalSkips,
+     ()->collector.readyAmendment(amendment,clock.instant()));
+   if(fetchedAmendment.isEmpty())continue;
+   java.util.Optional<SourceEvidenceCollector.Ready> capability=fetchedAmendment.get();
+   var batch=collector.lastProposalBatch(amendment.amending());if(batch!=null)queue.retainEvidence(batch);if(capability.isPresent()){var binding=ledger.bindAmendment(capability.get(),amendment);
    if(withheld&&!admissibleRound(amendment.amending(),binding.roundId(),knownRounds)){
     skipped(proposalSkips,"incremental_admit_disabled");
-    if(perSource!=null)perSource.put(amendment.amending(),IntakeBatchOutcome.SkipReason.INCREMENTAL_ADMIT_DISABLED);
+    recordReason(perSource,amendment.amending(),IntakeBatchOutcome.SkipReason.INCREMENTAL_ADMIT_DISABLED);
     continue;
    }
-   queue.commitAmendment(binding.roundId(),ledger.commitment(binding.roundId()));var admission=enqueueObserved(capability.get(),binding);if(admission==Admission.accepted)acceptedForOpening++;else if(admission==Admission.already_known)alreadyKnown++;else if(admission==Admission.invalid_pin_schema){skipped(proposalSkips,"invalid_pin_schema");if(perSource!=null)perSource.put(amendment.amending(),IntakeBatchOutcome.SkipReason.INVALID_PIN_SCHEMA);}else if(admission==Admission.conflict){skipped(proposalSkips,"round_evidence_conflict");if(perSource!=null)perSource.put(amendment.amending(),IntakeBatchOutcome.SkipReason.ROUND_EVIDENCE_CONFLICT);}}}
+   queue.commitAmendment(binding.roundId(),ledger.commitment(binding.roundId()));var admission=enqueueObserved(capability.get(),binding);if(admission==Admission.accepted)acceptedForOpening++;else if(admission==Admission.already_known)alreadyKnown++;else if(admission==Admission.invalid_pin_schema){skipped(proposalSkips,"invalid_pin_schema");recordReason(perSource,amendment.amending(),IntakeBatchOutcome.SkipReason.INVALID_PIN_SCHEMA);}else if(admission==Admission.conflict){skipped(proposalSkips,"round_evidence_conflict");recordReason(perSource,amendment.amending(),IntakeBatchOutcome.SkipReason.ROUND_EVIDENCE_CONFLICT);}}}
   // Informational lineage, computed ONCE per cycle from one bounded receipt read, and only when
   // this cycle actually enqueues a proposal. Lazy on purpose: a cycle with nothing to report
   // performs no read at all, so an idle cycle costs nothing extra. Zero GitHub requests either
@@ -519,7 +762,7 @@ public final class SourceOpenerScheduler {
     skipped(proposalSkips,restriction!=null?"amendment_outside_chunk":"amendment_side_not_ready");
     var reason=restriction!=null?IntakeBatchOutcome.SkipReason.AMENDMENT_OUTSIDE_CHUNK
       :IntakeBatchOutcome.SkipReason.AMENDMENT_SIDE_NOT_READY;
-    if(perSource!=null)perSource.put(r.number(),reason);
+    recordReason(perSource,r.number(),reason);
     continue;
    }
    var proposalBinding=ledger.bind(r);
@@ -527,10 +770,10 @@ public final class SourceOpenerScheduler {
    // evidence stays collected and the source is reported, never silently dropped.
    if(withheld&&!admissibleRound(r.number(),proposalBinding.roundId(),knownRounds)){
     skipped(proposalSkips,"incremental_admit_disabled");
-    if(perSource!=null)perSource.put(r.number(),IntakeBatchOutcome.SkipReason.INCREMENTAL_ADMIT_DISABLED);
+    recordReason(perSource,r.number(),IntakeBatchOutcome.SkipReason.INCREMENTAL_ADMIT_DISABLED);
     continue;
    }
-   var admission=enqueueObserved(r,proposalBinding);if(admission==Admission.accepted)acceptedForOpening++;else if(admission==Admission.already_known)alreadyKnown++;else if(admission==Admission.invalid_pin_schema){skipped(proposalSkips,"invalid_pin_schema");if(perSource!=null)perSource.put(r.number(),IntakeBatchOutcome.SkipReason.INVALID_PIN_SCHEMA);}else if(admission==Admission.conflict){skipped(proposalSkips,"round_evidence_conflict");if(perSource!=null)perSource.put(r.number(),IntakeBatchOutcome.SkipReason.ROUND_EVIDENCE_CONFLICT);}
+   var admission=enqueueObserved(r,proposalBinding);if(admission==Admission.accepted)acceptedForOpening++;else if(admission==Admission.already_known)alreadyKnown++;else if(admission==Admission.invalid_pin_schema){skipped(proposalSkips,"invalid_pin_schema");recordReason(perSource,r.number(),IntakeBatchOutcome.SkipReason.INVALID_PIN_SCHEMA);}else if(admission==Admission.conflict){skipped(proposalSkips,"round_evidence_conflict");recordReason(perSource,r.number(),IntakeBatchOutcome.SkipReason.ROUND_EVIDENCE_CONFLICT);}
    // Informational only, and only for a proposal this cycle actually took on. Reported for an
    // accepted OR already-known row, because the operator wants the relation stated for the round
    // that is open, not only on the single cycle that first enqueued it.
@@ -588,10 +831,16 @@ public final class SourceOpenerScheduler {
   });
    // Defence in depth: BATCH pre-filters to approved parents, but a parent can change state
    // between the partition read and this gate, so the gate still decides and still reports.
-   if(perSource!=null)perSource.put(entry.getKey(),entry.getValue().skipReason());}
-  for(long number:milestones){if(unchanged.contains(number)||gated.containsKey(number))continue;collected++;var collection=collector.collectMilestones(number,clock.instant());queue.retainEvidence(collection.batch());ledger.retainMilestoneEvidence(collection.batch());
+   recordReason(perSource,entry.getKey(),entry.getValue().skipReason());}
+  for(long number:milestones){if(unchanged.contains(number)||gated.containsKey(number))continue;
+   collected++;
+   var fetchedMilestone=fetchEvidence(number,evidenceFailures,perSource,milestoneSkips,
+     ()->collector.collectMilestones(number,clock.instant()));
+   if(fetchedMilestone.isEmpty()){collected--;continue;}
+   SourceEvidenceCollector.MilestoneCollection collection=fetchedMilestone.get();
+   queue.retainEvidence(collection.batch());ledger.retainMilestoneEvidence(collection.batch());
    if(collection.batch().gaps().isEmpty())completeMilestones.add(number);
-   if(collection.ready().isEmpty()){skipped(milestoneSkips,"no_recognized_milestone_vote_comment");if(perSource!=null)perSource.put(number,IntakeBatchOutcome.SkipReason.NO_RECOGNIZED_MILESTONE_VOTE_COMMENT);}
+   if(collection.ready().isEmpty()){skipped(milestoneSkips,"no_recognized_milestone_vote_comment");recordReason(perSource,number,IntakeBatchOutcome.SkipReason.NO_RECOGNIZED_MILESTONE_VOTE_COMMENT);}
    for(var capability:collection.ready()){var binding=ledger.bind(capability);
     // The approved-parent admission must reach the enqueue site too. This backstop is round-level
     // and a newly admitted milestone has no known round id and no number beyond the boundary, so
@@ -599,7 +848,7 @@ public final class SourceOpenerScheduler {
     // the clause would cost requests and open nothing, which is the opposite of the intent.
     if(withheld&&!approvedParentAdmitted.contains(number)&&!admissibleRound(number,binding.roundId(),knownRounds)){
      skipped(milestoneSkips,"incremental_admit_disabled");
-     if(perSource!=null)perSource.put(number,IntakeBatchOutcome.SkipReason.INCREMENTAL_ADMIT_DISABLED);
+     recordReason(perSource,number,IntakeBatchOutcome.SkipReason.INCREMENTAL_ADMIT_DISABLED);
      // F2: a KNOWN milestone number can still yield a NEW round id, when a newer vote command
      // appears on the same issue. That round is withheld here, but the number was collected
      // completely, so completeMilestones would advance its watermark and the new round would stay
@@ -609,7 +858,7 @@ public final class SourceOpenerScheduler {
      completeMilestones.remove(number);
      continue;
     }
-    if(scope==Scope.GENERIC||ConcordiaDemoScope.milestone(binding.repo(),Long.parseLong(binding.amendmentOriginal()))){eligibleMilestones++;var admission=enqueueObserved(capability,binding);if(admission==Admission.accepted)acceptedForOpening++;else if(admission==Admission.already_known)alreadyKnown++;else if(admission==Admission.invalid_pin_schema){skipped(milestoneSkips,"invalid_pin_schema");if(perSource!=null)perSource.put(number,IntakeBatchOutcome.SkipReason.INVALID_PIN_SCHEMA);}else if(admission==Admission.conflict){skipped(milestoneSkips,"round_evidence_conflict");if(perSource!=null)perSource.put(number,IntakeBatchOutcome.SkipReason.ROUND_EVIDENCE_CONFLICT);}}
+    if(scope==Scope.GENERIC||ConcordiaDemoScope.milestone(binding.repo(),Long.parseLong(binding.amendmentOriginal()))){eligibleMilestones++;var admission=enqueueObserved(capability,binding);if(admission==Admission.accepted)acceptedForOpening++;else if(admission==Admission.already_known)alreadyKnown++;else if(admission==Admission.invalid_pin_schema){skipped(milestoneSkips,"invalid_pin_schema");recordReason(perSource,number,IntakeBatchOutcome.SkipReason.INVALID_PIN_SCHEMA);}else if(admission==Admission.conflict){skipped(milestoneSkips,"round_evidence_conflict");recordReason(perSource,number,IntakeBatchOutcome.SkipReason.ROUND_EVIDENCE_CONFLICT);}}
     else skipped(milestoneSkips,"outside_curated_demo_scope");}
    if(++seenMilestones%INVENTORY_CHUNK==0||seenMilestones==milestones.size())log.accept("[Intake] catalogue "+seenMilestones+"/"+milestones.size()+" milestones");}
   // "Complete" here means ONLY "this cycle finished deciding about every proposal", which is what
@@ -628,7 +877,7 @@ public final class SourceOpenerScheduler {
   // the shared signal. It still gets no PER-SOURCE watermark; that is the loop further down, which
   // keeps the source visible so it opens as soon as it gains a champion.
   boolean completeProposals=true;
-  for(long number:proposals)if(!unchanged.contains(number)){
+  for(long number:proposals)if(!unchanged.contains(number)&&!evidenceFailures.excluded(number)){
    var batch=collector.lastProposalBatch(number);
    if(batch==null&&collector.proposalRejection(number).equals("no_champion"))continue;
    if(batch==null||!batch.gaps().isEmpty())completeProposals=false;
@@ -637,6 +886,10 @@ public final class SourceOpenerScheduler {
   // proposal". A batch only ever sees its own chunk, so recording it here would consume that
   // signal on INCREMENTAL's behalf and the proposals outside this chunk would never be
   // recollected. Only an unrestricted cycle may advance it.
+  // An evidence failure means this cycle did NOT finish deciding about every proposal, so the
+  // shared manifest watermark must not advance either: consuming it here would stop the proposals
+  // this cycle could not read from being recollected after the manifest changed.
+  if(evidenceFailures.any())completeProposals=false;
   if(completeProposals&&restriction==null)watermarks.manifest(manifestDigest);
   // A proposal skipped for no_champion must stay VISIBLE. Assignment happens on GitHub and nothing
   // here establishes that it moves the PR's updated_at, so advancing this watermark could mark the
@@ -654,11 +907,17 @@ public final class SourceOpenerScheduler {
   // every cycle would grow the journal until retainEvidence refused at 1000 files and then EVERY
   // cycle would fail, championed sources included.
   for(long number:proposals)if(!unchanged.contains(number)&&updates.containsKey(number)){
+   // A source whose evidence fetch failed, or that this cycle never reached, must stay retryable:
+   // it is excluded here exactly as a gated PENDING parent is. Without this exclusion a failure
+   // after an earlier successful cycle would watermark the source from the STALE batch that
+   // lastProposalBatch still holds, marking it unchanged and hiding it until its GitHub
+   // updated_at happened to move again.
+   if(evidenceFailures.excluded(number))continue;
    var batch=collector.lastProposalBatch(number);
    if(batch!=null&&batch.gaps().isEmpty()&&!collector.proposalRejection(number).equals("no_champion"))
     watermarks.collected(number,updates.get(number));
   }
-  for(long number:completeMilestones)if(updates.containsKey(number))watermarks.collected(number,updates.get(number));
+  for(long number:completeMilestones)if(updates.containsKey(number)&&!evidenceFailures.excluded(number))watermarks.collected(number,updates.get(number));
   // Approval happens on the ledger, so a gated milestone's GitHub updated_at never changes when its
   // parent is approved. Advancing the watermark for a PENDING or ABSENT parent would mark the source
   // unchanged forever and it would never be reconsidered, so those watermarks must stay put. A
@@ -695,6 +954,10 @@ public final class SourceOpenerScheduler {
     +" parent_rejected="+gated.values().stream().filter(s->s==SourceOpenerLedger.ParentState.REJECTED).count()
     +" skipped_proposals="+(proposalSkips.isEmpty()?"none":proposalSkips.toString())
     +" skipped_milestones="+(milestoneSkips.isEmpty()?"none":milestoneSkips.toString()));
+  // One aggregate per cycle, printed only when evidence actually failed, so an untouched healthy
+  // cycle keeps its existing output byte-identical.
+  if(evidenceFailures.any())log.accept("[Intake] evidence_failures="+evidenceFailures.total
+    +" unreached="+evidenceFailures.unreached+" stopped="+evidenceFailures.stopToken());
   return tick;
  }
  public String cycleAmendments(List<VerifiedAmendment> inventory)throws IOException {
