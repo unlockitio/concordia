@@ -16,7 +16,7 @@ data-dependencies:
 - ../../../cap-governance/execution/.daml/dist/cap-governance-execution-v1-0.1.0.dar
 - ../../../cap-governance/vote/.daml/dist/cap-governance-vote-v1-0.1.0.dar
 - ../../../cap-governance/voting/.daml/dist/cap-governance-voting-v1-0.1.0.dar
-- ../../../cap-governance/tests/service/.daml/dist/cap-governance-tests-service-0.1.0.dar
+- ../../../cap-governance/automation/.daml/dist/cap-governance-automation-0.1.0.dar
 - ../../rules/.daml/dist/dec-operator-rules-v1-0.1.0.dar
 build-options:
   - --target=2.3

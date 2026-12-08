@@ -1,13 +1,9 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- | One decision and the votes cast on it, readable without knowing the
--- template. A decision has one vote record, or several shards: records of the
--- same decision, each holding the votes of a set of voters fixed when the
--- decision is requested. The records of one decision share its DecisionInfo
--- and the actions they store. Votes are cast through the resolver
--- (Voting_CastVote, or a choice of the app's own), not through the record.
--- A resolver reads records through the IsVoteRecord instance in
--- cap-governance-utils.
+-- template. A decision has one vote record, or several shards that share its
+-- DecisionInfo and actions, each with a fixed set of voters. Votes are cast
+-- through the resolver, not through the record.
 module Cap.Governance.VoteV1 where
 
 import DA.Foldable (Foldable (..))
@@ -90,26 +86,23 @@ data CastVote = CastVote
 
 ------------------  SCHEDULE  ------------------
 
--- | The times of a decision.
+-- | The times of a decision. Every decision ends: from voteBefore, the
+-- votes cannot change, and the mechanism MUST return a final outcome.
 data DecisionSchedule = DecisionSchedule
   with
-    voteBefore : Optional Time
-    -- ^ Casts MUST be rejected from this time. None: casts are accepted until
-    -- the decision closes.
+    voteBefore : Time
+    -- ^ Casts MUST be rejected from this time, and the mechanism MUST return
+    -- Final from this time. A mechanism MAY close the decision earlier.
     quorumBefore : Optional Time
     -- ^ The decision expires unless enough voters have voted by this time.
-    -- None: voteBefore is that deadline.
-    effectiveAt : Optional Time
-    -- ^ The earliest time an accepted action takes effect. A mechanism MUST
-    -- NOT accept before it, and MAY reject, find no outcome or expire
-    -- earlier. None: as soon as the state is final.
+    -- MUST NOT be after voteBefore.
   deriving (Eq, Show)
 
 -- | The time by which enough voters must have voted: quorumBefore, or
--- voteBefore when quorumBefore is None. None: no deadline. It defines what
--- quorumBefore = None means.
-quorumDeadline : DecisionSchedule -> Optional Time
-quorumDeadline schedule = optional schedule.voteBefore Some schedule.quorumBefore
+-- voteBefore when quorumBefore is None. It defines what quorumBefore = None
+-- means.
+quorumDeadline : DecisionSchedule -> Time
+quorumDeadline schedule = optional schedule.voteBefore identity schedule.quorumBefore
 
 
 ------------------  VOTE RECORD  ------------------
@@ -120,7 +113,7 @@ data VoteRecordView = VoteRecordView
     -- ^ The resolver, the mechanism and the id of the decision. A record that
     -- a later transaction re-creates MUST keep it, trackingCid included.
     requester : Text
-    -- ^ The identity that requested the decision (Cap.Core.Identity).
+    -- ^ The identity that requested the decision.
     reason : Reason
     actionIds : [ActionId]
     -- ^ The id of each action the record stores, in the order a client shows

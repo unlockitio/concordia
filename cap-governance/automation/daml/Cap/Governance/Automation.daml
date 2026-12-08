@@ -1,0 +1,313 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | The closing and execution automation for the decisions of any resolver, in
+-- Daml Script. It acts only through the cap-governance interfaces and does
+-- not query an app's template. What the views do not give, the app supplies in
+-- its AppContext. How much an app overrides defaultContext shows how general
+-- the interfaces are.
+module Cap.Governance.Automation
+  ( -- * Context
+    AppContext (..)
+  , ExecutionContext (..)
+  , defaultContext
+  , defaultCloseContext
+  , noExtraArgs
+  , submitOptionsFor
+
+    -- * Submission failures
+  , SubmissionFailure (..)
+  , submissionFailureOf
+
+    -- * Lookups by AuthenticId
+  , AuthenticIdLookupError (..)
+  , lookupByAuthenticId
+  , findTargetCidsByInterface
+
+    -- * Pending effects
+  , PendingEffectsRun (..)
+  , findPendingEffectsByInterface
+  , executePendingEffectCmd
+  , runPendingEffects
+
+    -- * Closings
+  , ClosingsRun (..)
+  , findDecisionsByInterface
+  , findVotingByInterface
+  , closeDecisionCmd
+  , runClosings
+  ) where
+
+import DA.List (dedup)
+import DA.Map (Map)
+import qualified DA.Text as Text
+import qualified DA.Map as Map
+import Daml.Script hiding (AnyContractId)
+
+import Splice.Api.Token.MetadataV1 (AnyContractId, ExtraArgs (..), emptyChoiceContext, emptyMetadata)
+
+import Cap.Core.AuthenticIdV1 (AuthenticId (..))
+import Cap.Governance.ExecutionV1
+import Cap.Governance.VoteV1 (DecisionInfo, DecisionResult, VoteRecord, VoteRecordView (..))
+import Cap.Governance.VotingV1 (Voting, Voting_Close (..), Voting_CloseResult (..))
+
+
+------------------  CONTEXT  ------------------
+
+-- | Who the closing service is, and what the app supplies beyond the views.
+data AppContext = AppContext
+  with
+    actorP : Party
+    -- ^ The party the service submits as.
+    readParties : [Party]
+    -- ^ The parties whose contracts the service reads (e.g. a DecParty)
+    closeContext : AppContext -> DecisionInfo -> [VoteRecordView] -> Script ExecutionContext
+    -- ^ The context of a Voting_Close. The service submits with whatever
+    -- context it returns, and the ledger decides: a context the action
+    -- cannot use makes the closing fail. defaultCloseContext uses only the
+    -- vote records' views.
+
+-- | Everything a submission needs beyond the views.
+data ExecutionContext = ExecutionContext
+  with
+    actors : [Party]
+    -- ^ The choice's actors. The service submits as them.
+    targetCids : Map AuthenticId AnyContractId
+    -- ^ The current contract id of every target.
+    extraArgs : ExtraArgs
+    disclosures : [Disclosure]
+    -- ^ The contracts that extraArgs references, which the service's
+    -- parties cannot see.
+
+-- | A service that uses only the views.
+defaultContext : Party -> [Party] -> AppContext
+defaultContext actorP readParties = AppContext with
+  actorP
+  readParties
+  closeContext = defaultCloseContext
+
+-- | The service's party closes. The targets are the keys of the records'
+-- targets, found through the Target view. A target that matches no contract,
+-- or more than one, is left out. No extraArgs and no disclosures.
+defaultCloseContext : AppContext -> DecisionInfo -> [VoteRecordView] -> Script ExecutionContext
+defaultCloseContext ctx _ records = do
+  let targetIds = dedup (concatMap (Map.keys . (.targets)) records)
+  (targetCids, _) <- findTargetCidsByInterface (visibleTo ctx) targetIds
+  pure ExecutionContext with
+    actors = [ctx.actorP]
+    targetCids
+    extraArgs = noExtraArgs
+    disclosures = []
+
+noExtraArgs : ExtraArgs
+noExtraArgs = ExtraArgs with context = emptyChoiceContext; meta = emptyMetadata
+
+-- | Submits as the actors, reads as the service's parties, and discloses
+-- the context's contracts.
+submitOptionsFor : AppContext -> ExecutionContext -> SubmitOptions
+submitOptionsFor ctx execution =
+  actAs execution.actors <> readAs ctx.readParties <> discloseMany execution.disclosures
+
+-- | The parties whose contracts a submission as actorP, reading as
+-- readParties, can use. The service queries as them, so that it finds
+-- exactly the contracts it can submit with.
+visibleTo : AppContext -> [Party]
+visibleTo ctx = ctx.actorP :: ctx.readParties
+
+------------------  SUBMISSION FAILURES  ------------------
+
+-- | A failed submission, so that the off-ledger service can tell failures apart.
+-- Each constructor is a failure that the service reacts to in its own way.
+data SubmissionFailure
+  = SF_DecisionPending
+  -- ^ The mechanism returns Pending on closing: more votes can still change the outcome.
+  -- The service tries again when the vote records change, or at voteBefore.
+  | SF_TargetNotItsSnapshot
+  -- ^ A presented target is not the contract that its snapshot recorded.
+  -- The service reads the target again, and gives up on the action if the
+  -- target was consumed.
+  | SF_UnexpectedLedgerState Text
+  -- ^ Any other failure, with its message: for example, a mechanism that
+  -- returns Pending from voteBefore, or extraArgs the app did not supply.
+  -- Trying again does not help: the service raises an alert.
+  deriving (Eq, Show)
+
+-- | The only function that reads the failure of a submission. It matches
+-- the messages of cap-governance-utils. SHOULD be extended for more complete error msgs.
+submissionFailureOf : SubmitError -> SubmissionFailure
+submissionFailureOf = \case
+  FailureStatusError status
+    | "the state is pending" `Text.isInfixOf` status.message -> SF_DecisionPending
+    | "is not the one its snapshot recorded" `Text.isInfixOf` status.message -> SF_TargetNotItsSnapshot
+    | otherwise -> SF_UnexpectedLedgerState status.message
+  err -> SF_UnexpectedLedgerState (show err)
+
+
+------------------  LOOKUPS BY AUTHENTICID  ------------------
+
+-- | The ids that do not match exactly one active contract. An AuthenticId
+-- MUST be unique among the active contracts that carry it: a Target id, a
+-- resolverId, a decOperatorRulesId.
+data AuthenticIdLookupError = AuthenticIdLookupError
+  with
+    missing : [AuthenticId]
+    -- ^ The ids that match no contract.
+    ambiguous : [AuthenticId]
+    -- ^ The ids that match more than one contract.
+  deriving (Eq, Show)
+
+-- | The one match of the id, or the error that names the id as missing or
+-- ambiguous.
+lookupByAuthenticId : AuthenticId -> [a] -> Either AuthenticIdLookupError a
+lookupByAuthenticId id matches = case matches of
+  [one] -> Right one
+  [] -> Left AuthenticIdLookupError with missing = [id]; ambiguous = []
+  _ -> Left AuthenticIdLookupError with missing = []; ambiguous = [id]
+
+-- | The current contract id of each target that matches exactly one
+-- contract, found through the Target view, querying as the parties. The
+-- error names the other targets, and is None when there are none.
+findTargetCidsByInterface : [Party] -> [AuthenticId] -> Script (Map AuthenticId AnyContractId, Optional AuthenticIdLookupError)
+findTargetCidsByInterface _ [] = pure (Map.empty, None)
+findTargetCidsByInterface queryParties targetIds = do
+  targets <- queryInterface @Target queryParties
+  let matches = [(id, [coerceContractId cid | (cid, Some target) <- targets, target.id == id]) | id <- targetIds]
+      missing = [id | (id, []) <- matches]
+      ambiguous = [id | (id, _ :: _ :: _) <- matches]
+      found = Map.fromList [(id, cid) | (id, [cid]) <- matches]
+  pure if null missing && null ambiguous
+    then (found, None)
+    else (found, Some AuthenticIdLookupError with missing; ambiguous)
+
+
+------------------  PENDING EFFECTS  ------------------
+
+-- | What one run of runPendingEffects did.
+data PendingEffectsRun = PendingEffectsRun
+  with
+    executed : [(ContractId PendingEffect, PendingEffect_ExecuteResult)]
+    -- ^ The pending effects that this run executed, now archived, each with
+    -- the result of its execution.
+    refused : [(ContractId PendingEffect, SubmissionFailure)]
+    -- ^ The executions that the ledger refused, with the error. The next run
+    -- tries again.
+    lookupFailed : [(ContractId PendingEffect, AuthenticIdLookupError)]
+    -- ^ The pending effects whose target lookup failed. They break the
+    -- rules of PendingEffect, so the service raises an alert.
+  deriving (Eq, Show)
+
+-- | The pending effects that the resolver's executions left, querying as
+-- the parties.
+findPendingEffectsByInterface : [Party] -> AuthenticId -> Script [(ContractId PendingEffect, PendingEffectView)]
+findPendingEffectsByInterface queryParties resolverId = do
+  found <- queryInterface @PendingEffect queryParties
+  pure [(cid, effect) | (cid, Some effect) <- found, effect.resolverId == resolverId]
+
+executePendingEffectCmd : Party -> ContractId PendingEffect -> Map AuthenticId AnyContractId -> Commands PendingEffect_ExecuteResult
+executePendingEffectCmd actorP effectCid targetCids =
+  exerciseCmd effectCid PendingEffect_Execute with actor = actorP; targetCids
+
+-- | Executes each pending effect of the resolver with the current contract
+-- ids of its targets. The ledger refuses an execution whose
+-- target was re-created since the query. The service submits as actorP and
+-- reads as readParties.
+runPendingEffects : Party -> [Party] -> AuthenticId -> Script PendingEffectsRun
+runPendingEffects actorP readParties resolverId = do
+  let queryParties = actorP :: readParties
+  effects <- findPendingEffectsByInterface queryParties resolverId
+  outcomes <- forA effects \(effectCid, effect) -> do
+    targets <- findTargetCidsByInterface queryParties effect.targets
+    case targets of
+      (_, Some lookupError) -> pure (effectCid, Left (Left lookupError))
+      (targetCids, None) -> do
+        result <- trySubmit (actAs actorP <> readAs readParties)
+          (executePendingEffectCmd actorP effectCid targetCids)
+        pure (effectCid, either (Left . Right . submissionFailureOf) Right result)
+  pure PendingEffectsRun with
+    executed = [(cid, result) | (cid, Right result) <- outcomes]
+    refused = [(cid, err) | (cid, Left (Right err)) <- outcomes]
+    lookupFailed = [(cid, lookupError) | (cid, Left (Left lookupError)) <- outcomes]
+
+
+------------------  CLOSINGS  ------------------
+
+-- | What one run of runClosings did.
+data ClosingsRun = ClosingsRun
+  with
+    closed : [DecisionResult]
+    pending : [DecisionInfo]
+    -- ^ The decisions whose mechanism returns Pending (SF_DecisionPending).
+    -- A later run tries again.
+    refused : [(DecisionInfo, SubmissionFailure)]
+    -- ^ The closings that the ledger refused for any other reason, with the
+    -- failure. The service raises an alert.
+    noResolver : [(DecisionInfo, AuthenticIdLookupError)]
+    -- ^ The decisions whose Voting contract it could not identify.
+  deriving (Eq, Show)
+
+-- | The open decisions of the resolver, each with its vote records, in the
+-- order the records are found. Queries as the parties.
+findDecisionsByInterface : [Party] -> AuthenticId -> Script [(DecisionInfo, [(ContractId VoteRecord, VoteRecordView)])]
+findDecisionsByInterface queryParties resolverId = do
+  found <- queryInterface @VoteRecord queryParties
+  let records = [(cid, record) | (cid, Some record) <- found, record.decision.resolverId == resolverId]
+      decisions = dedupEq (map ((.decision) . snd) records)
+  pure [(decision, [r | r@(_, record) <- records, record.decision == decision]) | decision <- decisions]
+
+-- | The Voting contract of the resolver, matched on the full resolverId.
+-- More than one match is an error.
+findVotingByInterface : [Party] -> AuthenticId -> Script (Either AuthenticIdLookupError (ContractId Voting))
+findVotingByInterface queryParties resolverId = do
+  found <- queryInterface @Voting queryParties
+  pure (lookupByAuthenticId resolverId [cid | (cid, Some voting) <- found, voting.resolverId == resolverId])
+
+closeDecisionCmd : ContractId Voting -> [ContractId VoteRecord] -> ExecutionContext -> Commands Voting_CloseResult
+closeDecisionCmd votingCid recordCids execution =
+  exerciseCmd votingCid Voting_Close with
+    actors = execution.actors
+    voteRecordCids = recordCids
+    targetCids = execution.targetCids
+    extraArgs = execution.extraArgs
+
+-- | Tries to close each open decision of the resolver. The failure, not the
+-- time, decides what a refusal means: SF_DecisionPending is pending, and any
+-- other failure is refused. From voteBefore the mechanism MUST return Final,
+-- so there a pending decision cannot occur. An accepted
+-- action can re-create the resolver, so the service finds it again before
+-- each closing.
+--
+-- A client SHOULD try a decision before voteBefore only when its records
+-- have changed since the last refusal, and again at voteBefore. This model
+-- keeps no state between runs and tries every decision.
+runClosings : AppContext -> AuthenticId -> Script ClosingsRun
+runClosings ctx resolverId = do
+  decisions <- findDecisionsByInterface (visibleTo ctx) resolverId
+  outcomes <- forA decisions \(decision, records) -> do
+    voting <- findVotingByInterface (visibleTo ctx) resolverId
+    case voting of
+      Left err -> pure (decision, NoResolver err)
+      Right votingCid -> do
+        execution <- ctx.closeContext ctx decision (map snd records)
+        result <- trySubmit (submitOptionsFor ctx execution)
+          (closeDecisionCmd votingCid (map fst records) execution)
+        pure (decision, either (failureOutcome . submissionFailureOf) (Closed . (.result)) result)
+  pure ClosingsRun with
+    closed = [result | (_, Closed result) <- outcomes]
+    pending = [decision | (decision, ClosePending) <- outcomes]
+    refused = [(decision, err) | (decision, CloseRefused err) <- outcomes]
+    noResolver = [(decision, err) | (decision, NoResolver err) <- outcomes]
+
+  where
+    failureOutcome = \case
+      SF_DecisionPending -> ClosePending
+      failure -> CloseRefused failure
+
+data ClosingOutcome
+  = Closed DecisionResult
+  | ClosePending
+  | CloseRefused SubmissionFailure
+  | NoResolver AuthenticIdLookupError
+
+-- | The distinct elements in their first order. DecisionInfo has no Ord
+-- instance.
+dedupEq : Eq a => [a] -> [a]
+dedupEq = foldl (\seen x -> if x `elem` seen then seen else seen <> [x]) []

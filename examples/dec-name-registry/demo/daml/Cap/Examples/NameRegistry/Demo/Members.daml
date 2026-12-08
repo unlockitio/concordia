@@ -42,8 +42,8 @@ addMemberThenActivate = do
     participantNode = nodeOf "d"
     payoutWeight = 1.0
   expectAccepted result
-  status <- statusOf env "d"
-  status === Some Admitted
+  dStatus <- getMemberStatusByInterface env "d"
+  dStatus === Some Admitted
   states <- query @MemberState env.dro
   sort [state.member | (_, state) <- states] === ["a", "b", "c", "d"]
 
@@ -52,8 +52,8 @@ addMemberThenActivate = do
 
   activateMustFail env env.rD "d"
   activate env env.rA "d"
-  status <- statusOf env "d"
-  status === Some Active
+  dStatus <- getMemberStatusByInterface env "d"
+  dStatus === Some Active
 
   recordCid <- cast env env.rA "a" recordCid yes
   recordCid <- cast env env.rB "b" recordCid yes
@@ -70,8 +70,8 @@ removeMember = do
   env <- setupAndBootstrap
   result <- decide env (GA_DecOperator (DOA_RemoveMember "c"))
   expectAccepted result
-  status <- statusOf env "c"
-  status === None
+  cStatus <- getMemberStatusByInterface env "c"
+  cStatus === None
 
   recordCid <- request env env.rA "a" (GA_UpdateFees newFees)
   castMustFail env env.rC "c" recordCid yes
@@ -112,9 +112,9 @@ thresholdIsReadAtClose = do
 
 ------------------  ACTIVATION  ------------------
 
-activateCommand : Env -> Party -> Text -> Script (Commands DecOperatorRules_ActivateMemberResult)
-activateCommand env actor identity = do
-  rulesCid <- rulesCidOf env
+activateCmd : Env -> Party -> Text -> Script (Commands DecOperatorRules_ActivateMemberResult)
+activateCmd env actor identity = do
+  rulesCid <- findRulesCid env
   pure $ exerciseCmd (toInterfaceContractId @DecOperatorRules rulesCid) DecOperatorRules_ActivateMember with
     actor
     identity
@@ -122,11 +122,11 @@ activateCommand env actor identity = do
 -- | The actor activates the Admitted member.
 activate : Env -> Party -> Text -> Script ()
 activate env actor identity = do
-  commands <- activateCommand env actor identity
+  commands <- activateCmd env actor identity
   _ <- submit (asMember env actor) commands
   pure ()
 
 activateMustFail : Env -> Party -> Text -> Script ()
 activateMustFail env actor identity = do
-  commands <- activateCommand env actor identity
+  commands <- activateCmd env actor identity
   submitMustFail (asMember env actor) commands

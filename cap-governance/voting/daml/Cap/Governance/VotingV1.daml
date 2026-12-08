@@ -19,7 +19,9 @@ import Cap.Governance.VoteV1 (DecisionResult, Reason, Vote, VoteRecord)
 data VotingView = VotingView
   with
     resolverId : AuthenticId
-    -- ^ The resolver a contract that implements this interface
+    -- ^ The resolver: the resolverId of the decisions it closes. Its
+    -- authorities sign the contract. A client checks that they are among the
+    -- signatories, because a view states what the contract claims.
     mechanisms : [Text]
     -- ^ The names of the mechanisms that the resolver evaluates.
     meta : Metadata
@@ -49,13 +51,10 @@ interface Voting where
   voting_closeImpl : ContractId Voting -> Voting_Close -> Update Voting_CloseResult
 
   -- | Implementations MUST check that actor may act for identity, that
-  -- identity belongs to the record voteRecordCid, that the decision's
-  -- schedule.voteBefore has not passed (fetchVoteRecordForCast), and that a
-  -- Voted vote for an action names one of the record's actionIds
-  -- (validateIsOneOf). They re-create
-  -- the record with the vote, and MUST copy the rest of it unchanged,
-  -- including its actions and their ids. They MUST NOT create a record:
-  -- only the choice that requests the decision creates its records.
+  -- identity belongs to the vote record, that voting is still open, and that a
+  -- vote for an action names one of the record's actions. They re-create the
+  -- record with the vote, MUST NOT change anything else in it, and MUST NOT
+  -- create new records.
   nonconsuming choice Voting_CastVote : Voting_CastVoteResult
     with
       actor : Party
@@ -73,19 +72,14 @@ interface Voting where
     controller actor
     do voting_castVoteImpl this self (Voting_CastVote with ..)
 
-  -- | Implementations MUST require every vote record of the decision: its one
-  -- record, or every shard. They MUST validate every vote
-  -- that the mechanism evaluates, and SHOULD consume each record so that no
-  -- later closing reads it again. They MUST execute only an action that the
-  -- vote records store, read through their own template (HasVoteActions),
-  -- after requiring that the records store the same actions
-  -- (expectSameActions). The outcome selects it: the single action
-  -- (expectSingleAction) or the action with the accepted id. They
-  -- MUST compare any action passed in with the stored one by typed value or
-  -- contract id, never by ActionId. They MUST act on the records' timing
-  -- (expectSameExecutionTiming): with ET_Atomic, execute the action in the
-  -- closing transaction; with ET_Timelocked, create a Timelock under the stored
-  -- terms, and not execute the action.
+  -- | Implementations MUST require every vote record of the decision and
+  -- validate every vote that the mechanism evaluates. They SHOULD consume the
+  -- records so that the decision cannot be closed again.
+  --
+  -- They MUST execute only the accepted action as stored in the records, which
+  -- MUST all store the same actions and execution timing. With ET_Atomic, the
+  -- action executes in the closing transaction. With ET_Timelocked, the closing
+  -- creates a Timelock under the stored terms and does not execute the action.
   nonconsuming choice Voting_Close : Voting_CloseResult
     with
       actors : [Party]

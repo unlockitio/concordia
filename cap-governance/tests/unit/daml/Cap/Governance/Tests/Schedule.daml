@@ -1,0 +1,22 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | Cap.Governance.Utils.Schedule: the rule of a schedule.
+module Cap.Governance.Tests.Schedule where
+
+import DA.Assert ((===))
+import DA.Time (addRelTime, days)
+import Daml.Script
+
+import Cap.Governance.Utils
+
+import Cap.Governance.Tests.Fixtures (closes, scheduleWith)
+
+
+------------------  TESTS  ------------------
+
+validScheduleRefusesAQuorumDeadlineAfterVoteBefore : Script ()
+validScheduleRefusesAQuorumDeadlineAfterVoteBefore = do
+  validSchedule (scheduleWith None) === []
+  validSchedule (scheduleWith (Some closes)) === []
+  validSchedule (scheduleWith (Some (addRelTime closes (days 1))))
+    === ["the quorum deadline " <> show (addRelTime closes (days 1)) <> " is after voteBefore " <> show closes]

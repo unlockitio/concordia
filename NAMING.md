@@ -9,7 +9,8 @@ Naming conventions for the Daml packages in this repository.
 - End a package name with its kind: `-v1` for a frozen package of interfaces
   or their types, `-utils` for a utility package without templates, and
   `-templates` for an upgradable package with templates and their helpers
-  (decision 0028).
+  (decision 0028), and `-automation` for Daml Script models of off-ledger
+  automation (decision 0020).
 - Name a package's directory after the part of its name between the topic
   and the suffix: `rules/` holds `dec-operator-rules-v1`.
 
@@ -26,6 +27,16 @@ Naming conventions for the Daml packages in this repository.
   contract keys, so a name with "Key" could mean either. The fields
   `AuthenticId.name`, `VotingView.idName` and `VotingRightsView.idName`
   hold the name part of an id.
+
+## Parties
+
+- End the name of a variable, field or argument that holds parties in `P`:
+  one `Party` (`closerP`), or a collection such as `[Party]`, `Set Party` or
+  `Map Text Party` (`votersP`).
+- Name the decentralized party `decOperator`, without the suffix.
+- The library packages do not follow this rule yet. Their names, such as
+  `actor`, `actors` and `authorities`, including those below, stay until they
+  are renamed.
 
 ## Interfaces and choices
 
@@ -111,13 +122,25 @@ Naming conventions for the Daml packages in this repository.
 
 - Name a contract filter `ignore<What it ignores>`.
 - Name a function that fetches contracts `fetch<Thing>`.
+- Name a Daml Script helper that returns contracts from the ledger
+  `find<Thing>`, and one that returns values read from the ledger
+  `get<Thing>`. End the name in `ByInterface` when the helper queries by
+  interface (`findRulesByInterface`, `getMemberStatusByInterface`).
+  `<field>Of` reads a value without a query.
 - End the name of a Daml Script helper that models an off-ledger component
   and queries the ledger in `ByInterface` when it queries by interface
   (`queryInterface`, `queryInterfaceContractId`), and in `ByAppTemplate`
   when it queries an app's template (`query @T`). The suffix shows which
   component can run the query: only the app backend has the app's
   templates, and the DecOperator service depends on no app. Examples:
-  `findRulesByInterface`, `getPendingEffectsByInterface`.
+  `findRulesByInterface`, `findPendingEffectsByInterface`.
+
+## Ledger command helpers
+
+- End the name of a Daml Script helper that only wraps one ledger command in
+  `Cmd`, whether it returns the command (`closeDecisionCmd`) or submits it
+  (`createTargetCmd`). A helper that submits an `xxxCmd` helper keeps a plain
+  name.
 
 ## Optional results
 

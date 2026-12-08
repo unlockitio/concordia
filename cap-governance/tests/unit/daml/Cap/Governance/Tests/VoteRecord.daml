@@ -1,0 +1,190 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | Cap.Governance.Utils.VoteRecord: action ids, reasons and the snapshots a
+-- request takes.
+module Cap.Governance.Tests.VoteRecord where
+
+import DA.Assert ((===), (=/=))
+import DA.Map (Map)
+import qualified DA.Map as Map
+import Daml.Script hiding (AnyContractId)
+
+import Splice.Api.Token.MetadataV1 (AnyContractId, emptyMetadata)
+
+import Cap.Core.AnyValue (IsAnyValue (..))
+import Cap.Core.AuthenticIdV1 (AuthenticId)
+import Cap.Core.Fetch (fetchCheckedAny, validateSignedByIdAuthorities)
+import Cap.Governance.ExecutionV1
+import Cap.Governance.Utils
+import Cap.Governance.VoteV1 (Reason (..))
+
+import Cap.Governance.Tests.Fixtures
+
+
+------------------  FIXTURES  ------------------
+
+-- | An ExternalAction that only gives its view. Executing it aborts.
+template TestAction
+  with
+    signerP : Party
+    actionId : ActionId
+  where
+    signatory signerP
+
+    interface instance ExternalAction for TestAction where
+      view = ExternalActionView with
+        actionId
+        authorizers = [[signerP]]
+        snapshots = Map.empty
+        meta = emptyMetadata
+      externalAction_executeImpl _ _ = abort "TestAction does not execute"
+      externalAction_readStateImpl _ _ = pure None
+
+-- | Reads a target's state, and no state for a negative value, so that a test
+-- can leave a target open.
+readTarget : TargetReader
+readTarget id cid = do
+  (_, target) <- fetchCheckedAny @TestTarget id cid
+  pure (if target.value < 0 then None else Some (toAnyValue (stateOf target)))
+
+-- | Runs the VoteRecord helpers that need Update.
+template VoteRecordProbe
+  with
+    authorityP : Party
+  where
+    signatory authorityP
+
+    nonconsuming choice VoteRecordProbe_FetchActionIds : [(ActionId, ContractId ExternalAction)]
+      with
+        trustedAuthorityP : Party
+        cids : [ContractId ExternalAction]
+      controller authorityP
+      do fetchActionIds (validateSignedByIdAuthorities (authenticIdIn trustedAuthorityP "governance")) cids
+
+    nonconsuming choice VoteRecordProbe_SnapshotStatesWith : Map AuthenticId Snapshot
+      with
+        actionSnapshots : Map AuthenticId Snapshot
+        targetCids : Map AuthenticId AnyContractId
+      controller authorityP
+      do snapshotStatesWith readTarget actionSnapshots targetCids
+
+    nonconsuming choice VoteRecordProbe_SnapshotCidsWith : Map AuthenticId Snapshot
+      with
+        actionSnapshots : Map AuthenticId Snapshot
+        targetCids : Map AuthenticId AnyContractId
+      controller authorityP
+      do snapshotCidsWith readTarget actionSnapshots targetCids
+
+data Env = Env with
+    authorityP : Party
+    probe : ContractId VoteRecordProbe
+
+setup : Text -> Script Env
+setup ns = do
+  authorityP <- allocateParty (ns <> "-authority")
+  probe <- submit authorityP $ createCmd VoteRecordProbe with authorityP
+  pure Env with ..
+
+
+------------------  NATIVE ACTIONS  ------------------
+
+showActionIdTellsApartEveryField : Script ()
+showActionIdTellsApartEveryField = do
+  actionIdOf (SetFee 0.01) === actionIdOf (SetFee 0.01)
+  actionIdOf (SetFee 0.01) =/= actionIdOf (SetFee 0.05)
+  actionIdOf (SetFee 0.01) =/= actionIdOf (SetCooldown 1)
+
+withActionIdsPairsEachActionWithItsId : Script ()
+withActionIdsPairsEachActionWithItsId = do
+  withActionIds [SetFee 0.01, SetCooldown 1]
+    === [(show (SetFee 0.01), SetFee 0.01), (show (SetCooldown 1), SetCooldown 1)]
+
+validDistinctActionIdsReportsARepeatedId : Script ()
+validDistinctActionIdsReportsARepeatedId = do
+  validateAreDistinctActionIds ["remove alice", "remove bob"] === []
+  validateAreDistinctActionIds ["remove alice", "remove bob", "remove alice"]
+    === ["the action id \"remove alice\" appears more than once"]
+
+actionIdsOfKeepsTheStoredOrder : Script ()
+actionIdsOfKeepsTheStoredOrder = do
+  authorityP <- allocateParty "stored-order"
+  let record = actionsRecord authorityP (withActionIds [SetFee 0.05, SetFee 0.01])
+  actionIdsOf record === [show (SetFee 0.05), show (SetFee 0.01)]
+
+
+------------------  EXTERNAL ACTIONS  ------------------
+
+fetchActionIdsPairsEachViewIdWithItsContractId : Script ()
+fetchActionIdsPairsEachViewIdWithItsContractId = do
+  authorityP <- allocateParty "governance"
+  first <- toInterfaceContractId @ExternalAction <$> submit authorityP (createCmd TestAction with signerP = authorityP; actionId = "remove alice")
+  second <- toInterfaceContractId @ExternalAction <$> submit authorityP (createCmd TestAction with signerP = authorityP; actionId = "remove bob")
+  fetcher <- submit authorityP (createCmd VoteRecordProbe with authorityP)
+  pairs <- submit authorityP (exerciseCmd fetcher VoteRecordProbe_FetchActionIds with trustedAuthorityP = authorityP; cids = [first, second])
+  pairs === [("remove alice", first), ("remove bob", second)]
+
+fetchActionIdsRequiresTheTrustCheck : Script ()
+fetchActionIdsRequiresTheTrustCheck = do
+  signerP <- allocateParty "signer"
+  authorityP <- allocateParty "authority"
+  cid <- toInterfaceContractId @ExternalAction <$> submit signerP (createCmd TestAction with signerP; actionId = "remove alice")
+  fetcher <- submit signerP (createCmd VoteRecordProbe with authorityP = signerP)
+  submitMustFail signerP (exerciseCmd fetcher VoteRecordProbe_FetchActionIds with trustedAuthorityP = authorityP; cids = [cid])
+
+
+------------------  SNAPSHOTS  ------------------
+
+-- Only targets the action left fully open are read: a target whose reader
+-- returns no state stays open, and a target the action fixed is not read, so
+-- it need not be presented.
+snapshotStatesWithReadsOnlyTheOpenTargets : Script ()
+snapshotStatesWithReadsOnlyTheOpenTargets = do
+  env <- setup "snapshot-states"
+  read <- createTargetCmd env.authorityP "read" 5
+  unread <- createTargetCmd env.authorityP "unread" (-1)
+  taken <- submit env.authorityP $ exerciseCmd env.probe VoteRecordProbe_SnapshotStatesWith with
+    actionSnapshots = Map.fromList
+      [ (authenticIdIn env.authorityP "read", openSnapshot)
+      , (authenticIdIn env.authorityP "unread", openSnapshot)
+      , (authenticIdIn env.authorityP "fixed", stateSnapshot 7)
+      ]
+    targetCids = Map.fromList
+      [ (authenticIdIn env.authorityP "read", coerceContractId read)
+      , (authenticIdIn env.authorityP "unread", coerceContractId unread)
+      ]
+  taken === Map.fromList [(authenticIdIn env.authorityP "read", stateSnapshot 5)]
+
+-- A contract is recorded for every target whose contract the action left
+-- open, including one whose state it fixed; a target whose contract it fixed
+-- is not read, so it need not be presented.
+snapshotCidsWithRecordsOnlyTheOpenContracts : Script ()
+snapshotCidsWithRecordsOnlyTheOpenContracts = do
+  env <- setup "snapshot-cids"
+  openCid <- createTargetCmd env.authorityP "open" 1
+  stateFixed <- createTargetCmd env.authorityP "state-fixed" 2
+  cidFixed <- createTargetCmd env.authorityP "cid-fixed" 3
+  taken <- submit env.authorityP $ exerciseCmd env.probe VoteRecordProbe_SnapshotCidsWith with
+    actionSnapshots = Map.fromList
+      [ (authenticIdIn env.authorityP "open", openSnapshot)
+      , (authenticIdIn env.authorityP "state-fixed", stateSnapshot 2)
+      , (authenticIdIn env.authorityP "cid-fixed", openSnapshot with cid = Some (coerceContractId cidFixed))
+      ]
+    targetCids = Map.fromList
+      [ (authenticIdIn env.authorityP "open", coerceContractId openCid)
+      , (authenticIdIn env.authorityP "state-fixed", coerceContractId stateFixed)
+      ]
+  taken === Map.fromList
+    [ (authenticIdIn env.authorityP "open", openSnapshot with cid = Some (coerceContractId openCid))
+    , (authenticIdIn env.authorityP "state-fixed", openSnapshot with cid = Some (coerceContractId stateFixed))
+    ]
+
+
+------------------  REASONS  ------------------
+
+validateReasonWithinLengthLimitsTheUrlAndTheBody : Script ()
+validateReasonWithinLengthLimitsTheUrlAndTheBody = do
+  validateReasonWithinLength 3 (Reason with url = "abc"; body = "") === []
+  validateReasonWithinLength 3 (Reason with url = "abcd"; body = "abcd")
+    === [ "the url of the reason is longer than 3 characters"
+        , "the body of the reason is longer than 3 characters"
+        ]

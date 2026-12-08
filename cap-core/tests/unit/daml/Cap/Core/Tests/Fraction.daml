@@ -1,30 +1,13 @@
 -- SPDX-License-Identifier: Apache-2.0
 
-module Cap.Governance.Tests.Count where
+-- | Cap.Core.FractionV1: validity, the unit interval and the order.
+module Cap.Core.Tests.Fraction where
 
 import DA.Assert ((===))
 import DA.List (sort)
-import qualified DA.Map as Map
 import Daml.Script
 
 import Cap.Core.FractionV1 (Fraction (..), validFraction, validateIsInUnitInterval)
-import Cap.Governance.VoteV1 (Vote (..))
-import Cap.Governance.Utils
-
-
--- The Byzantine quorum is the Splice threshold, ceiling ((n + f + 1) / 2)
--- with f = floor ((n - 1) / 3).
-byzantineQuorumMatchesTheSpliceThreshold : Script ()
-byzantineQuorumMatchesTheSpliceThreshold = do
-  let voters = [1 .. 30]
-      splice n = ceiling (intToDecimal (n + floor (intToDecimal (n - 1) / 3.0) + 1) / 2.0)
-  map byzantineQuorum voters === map splice voters
-
-votersForShareRoundsUp : Script ()
-votersForShareRoundsUp = do
-  map (votersForShare (Fraction 1 2)) [1, 2, 3, 4] === [1, 1, 2, 2]
-  votersForShare (Fraction 0 1) 5 === 0
-  votersForShare (Fraction 1 1) 5 === 5
 
 validFractionNeedsAPositiveDenominator : Script ()
 validFractionNeedsAPositiveDenominator = do
@@ -75,23 +58,3 @@ ordPutsInvalidFractionsFirst = do
   compare (Fraction 1 0) (Fraction 2 0) === LT
   compare (Fraction 0 0) (Fraction 0 0) === EQ
   sort [Fraction 1 2, Fraction 2 4, Fraction 1 0] === [Fraction 1 0, Fraction 2 4, Fraction 1 2]
-
--- Every voter gets its weight and its vote, Absent when it has no vote. A
--- vote from an identity with no weight is left out. A voter with no vote and
--- an identity with no weight are not counted, each with its reason.
-finalVotesGivesEveryVoterItsWeightAndVote : Script ()
-finalVotesGivesEveryVoterItsWeightAndVote = do
-  let (yes, abstains, silent, outside) =
-        ("yes", "abstains", "silent", "outside")
-      weights = Map.fromList [(yes, 2.0), (abstains, 1.0), (silent, 3.0)]
-      noVote identity = ["the voter " <> show identity <> " has no vote"]
-  finalVotes weights (Map.fromList [(yes, Voted "yes"), (abstains, Abstained), (silent, Voted "no")])
-    === (Map.fromList [(yes, (2.0, Voted "yes")), (abstains, (1.0, Abstained)), (silent, (3.0, Voted "no"))], Map.empty)
-  finalVotes weights (Map.fromList [(yes, Voted "yes"), (outside, Voted "no")])
-    === ( Map.fromList [(yes, (2.0, Voted "yes")), (abstains, (1.0, Absent)), (silent, (3.0, Absent))]
-        , Map.fromList
-            [ (outside, ["the identity " <> show outside <> " has no voting weight"])
-            , (abstains, noVote abstains)
-            , (silent, noVote silent)
-            ]
-        )

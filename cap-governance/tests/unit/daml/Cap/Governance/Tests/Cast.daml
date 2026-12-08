@@ -1,0 +1,23 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | Cap.Governance.Utils.Cast: the checks on a cast vote.
+module Cap.Governance.Tests.Cast where
+
+import DA.Assert ((===))
+import Daml.Script
+
+import Splice.Api.Token.MetadataV1 (AnyValue (..))
+
+import Cap.Governance.Mechanisms.Splice (spliceByzantineQuorum, spliceMechanismName)
+import Cap.Governance.Utils
+import Cap.Governance.VoteV1 (Vote (..))
+
+
+------------------  TESTS  ------------------
+
+validCastChecksTheVoteKind : Script ()
+validCastChecksTheVoteKind = do
+  validCast spliceByzantineQuorum (Voted (AV_Bool True)) === []
+  validCast spliceByzantineQuorum Abstained === []
+  validCast spliceByzantineQuorum (Voted (AV_Text "yes"))
+    === ["the vote does not decode as a vote of " <> spliceMechanismName]

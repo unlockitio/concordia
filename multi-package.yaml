@@ -12,9 +12,8 @@ packages:
 - ./cap-governance/confirmation
 - ./cap-governance/voting-rights
 - ./cap-governance/utils
-- ./cap-governance/tests/service
+- ./cap-governance/automation
 - ./cap-governance/tests/unit
-- ./cap-governance/tests/ledger
 - ./dec-operator/rules
 - ./dec-operator/templates
 - ./dec-operator/tests/unit
@@ -29,6 +28,7 @@ packages:
 - ./cap-auctions/tests/ledger
 - ./examples/dec-name-registry/templates
 - ./examples/dec-name-registry/demo
+- ./examples/dec-name-registry/e2e
 # The other examples are left out until they are rewritten for the current library:
 # the governance examples (babydso, private-majority-vote), and the auction
 # examples (sealed-single-lot, dutch-single-lot, demo), which depend on

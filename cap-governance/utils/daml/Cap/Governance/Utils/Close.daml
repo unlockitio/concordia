@@ -41,11 +41,9 @@ import Cap.Core.AuthenticIdV1 (AuthenticId)
 import Cap.Core.Checks (Check, Unmet, duplicates, require, requireMet)
 import Cap.Core.Fetch (HasCheckedFetch (..), fetchChecked, validateContractHasId, validateSignedByIdAuthorities)
 import Cap.Core.Optional (sameOptional)
-import Cap.Core.Time (phaseAt, validateIsOpen)
 import Cap.Governance.ExecutionV1 (ActionId, ExecutionTiming, Snapshot)
 import Cap.Governance.VoteV1 (DecisionInfo (..), DecisionOutcome (..), DecisionSchedule (..), Vote (..))
 import Cap.Governance.Utils.Mechanism (DecisionState (..), VoteCodec (..), VoteMechanism (..))
-import Cap.Governance.Utils.Schedule (acceptanceWindow)
 import Cap.Governance.Utils.VoteRecord (HasVoteActions (..), IsVoteRecord (..))
 
 
@@ -176,10 +174,9 @@ finalVotes weights votes =
 
 -- | The final outcome that the mechanism evaluates at a time from the vote
 -- records and the weights, and every voter whose vote was not counted, with
--- the reasons for DecisionResult.uncounted. Fails while the state is pending, and on DO_Accepted
--- before the schedule's effectiveAt, so that no mechanism can accept an
--- action before it. A rejected, undecided or expired outcome can close
--- earlier.
+-- the reasons for DecisionResult.uncounted. Fails while the state is
+-- pending. From the schedule's voteBefore, a pending state breaks the rule of
+-- DecisionSchedule, and the failure says so.
 expectFinalOutcome
   : IsVoteRecord r
   => VoteMechanism a o -> Time -> DecisionSchedule -> Map Text Decimal -> [r]
@@ -190,15 +187,14 @@ expectFinalOutcome mechanism now schedule weights records =
     (decoded, decodeUnmet) = decodeVotes mechanism records
     (votes, weightUnmet) = finalVotes weights decoded
     outcome = case mechanism.evaluate now schedule votes of
-      Pending -> error "the state is pending: more votes can still change it"
-      Final accepted@(DO_Accepted _) ->
-        case validateIsOpen "the acceptance window" (phaseAt now (acceptanceWindow schedule)) of
-          [] -> accepted
-          errorMsg :: _ -> error ("the decision cannot be accepted: " <> errorMsg)
-      Final other -> other
+      Pending
+        | now >= schedule.voteBefore ->
+            error ("the mechanism " <> mechanism.name <> " returns Pending after voteBefore")
+        | otherwise -> error "the state is pending: more votes can still change it"
+      Final final -> final
 
 
--- | Get a single eaction from a list. Fails when the vote records store different
+-- | The single action of the vote records. Fails when the vote records store different
 -- actions, or when they store none or several.
 expectSingleAction : HasVoteActions r act => [r] -> (ActionId, act)
 expectSingleAction records = case expectSameActions records of

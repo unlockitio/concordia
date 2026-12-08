@@ -91,9 +91,8 @@ template NamingRules
               reason
               actions = withActionIds [action]
               schedule = DecisionSchedule with
-                voteBefore = Some (addRelTime now config.voting.voteTimeout)
+                voteBefore = addRelTime now config.voting.voteTimeout
                 quorumBefore = None
-                effectiveAt = None
               votes = Map.empty
         firstCid <- create record
         archive firstCid

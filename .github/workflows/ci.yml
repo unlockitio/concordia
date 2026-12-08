@@ -108,4 +108,5 @@ jobs:
           }
           run_group "Tests" "cap-[^/]*/tests/[^/]*" || exit 1
           run_group "Demo scripts" ".*/demo" optional || exit 1
+          run_group "End-to-end flows" ".*/e2e" optional || exit 1
           [ "${#failed[@]}" -eq 0 ]

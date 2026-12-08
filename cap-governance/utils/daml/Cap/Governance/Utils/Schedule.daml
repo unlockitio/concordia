@@ -1,27 +1,32 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- | The windows of a decision's schedule (Cap.Core.Time). A cast choice
--- checks votingWindow, and a closing choice and a mechanism check
--- quorumWindow and acceptanceWindow.
+-- | The windows of a decision's schedule (Cap.Core.Time). A resolver checks
+-- validSchedule when it creates a vote record, a cast choice checks
+-- votingWindow, and a mechanism checks quorumWindow.
 module Cap.Governance.Utils.Schedule
-  ( votingWindow
+  ( validSchedule
+  , votingWindow
   , quorumWindow
-  , acceptanceWindow
   ) where
 
+import Cap.Core.Checks (Check)
 import Cap.Core.Time (Window (..))
 import Cap.Governance.VoteV1 (DecisionSchedule (..), quorumDeadline)
 
 
+-- | The unmet rules of a schedule: quorumBefore MUST NOT be after
+-- voteBefore.
+validSchedule : Check DecisionSchedule
+validSchedule schedule = case schedule.quorumBefore of
+  Some quorumBefore | quorumBefore > schedule.voteBefore ->
+    ["the quorum deadline " <> show quorumBefore <> " is after voteBefore " <> show schedule.voteBefore]
+  _ -> []
+
 -- | The window in which casts are accepted: until voteBefore.
 votingWindow : DecisionSchedule -> Window
-votingWindow schedule = Window with opensAt = None; closesAt = schedule.voteBefore
+votingWindow schedule = Window with opensAt = None; closesAt = Some schedule.voteBefore
 
 -- | The window in which enough voters must vote: until quorumDeadline. Once
 -- it is closed, a mechanism can return DO_Expired.
 quorumWindow : DecisionSchedule -> Window
-quorumWindow schedule = Window with opensAt = None; closesAt = quorumDeadline schedule
-
--- | The window in which the decision can be accepted: from effectiveAt.
-acceptanceWindow : DecisionSchedule -> Window
-acceptanceWindow schedule = Window with opensAt = schedule.effectiveAt; closesAt = None
+quorumWindow schedule = Window with opensAt = None; closesAt = Some (quorumDeadline schedule)

@@ -51,9 +51,10 @@ data VoteMechanism a o = VoteMechanism
     -- ^ The checks on each decoded vote, including whether it accepts
     -- Abstained.
     evaluate : Time -> DecisionSchedule -> Map Text (Decimal, Vote a) -> DecisionState o
-    -- ^ The state of the decision at a time, by its schedule, 
-    -- from the weight and the vote of every voter got from (finalVotes).
-    -- It MUST NOT return DO_Accepted before the schedule's effectiveAt
+    -- ^ The state of the decision at a time, by its schedule, from the
+    -- weight and the vote of every voter (finalVotes). It MUST return Final
+    -- from the schedule's voteBefore, and decides whether the decision can
+    -- end earlier.
 
 -- | The state of a decision that a mechanism evaluates.
 data DecisionState o

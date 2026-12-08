@@ -1,0 +1,169 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | Cap.Governance.Utils.Execute: drift policies, snapshot checks and merging.
+module Cap.Governance.Tests.Execute where
+
+import DA.Assert ((===))
+import DA.Map (Map)
+import qualified DA.Map as Map
+import Daml.Script hiding (AnyContractId)
+
+import Splice.Api.Token.MetadataV1 (AnyContractId, AnyValue (..))
+
+import Cap.Core.AuthenticIdV1 (AuthenticId)
+import Cap.Governance.ExecutionV1 (Snapshot (..))
+import Cap.Governance.Utils
+
+import Cap.Governance.Tests.Fixtures
+
+
+------------------  FIXTURES  ------------------
+
+data Fees = Fees with
+    transferFee : Decimal
+    epoch : Int
+  deriving (Eq, Show)
+
+-- | Runs the Execute helpers that need Update.
+template ExecuteProbe
+  with
+    authorityP : Party
+  where
+    signatory authorityP
+
+    nonconsuming choice ExecuteProbe_FetchTargetMatchingSnapshot : ContractId TestTarget
+      with
+        id : AuthenticId
+        snapshots : Map AuthenticId Snapshot
+        targetCids : Map AuthenticId AnyContractId
+      controller authorityP
+      do fst <$> fetchTargetMatchingSnapshot @TestTarget unchanged id snapshots targetCids
+
+data Env = Env with
+    authorityP : Party
+    probe : ContractId ExecuteProbe
+
+setup : Text -> Script Env
+setup ns = do
+  authorityP <- allocateParty (ns <> "-authority")
+  probe <- submit authorityP $ createCmd ExecuteProbe with authorityP
+  pure Env with ..
+
+
+------------------  DRIFT POLICIES  ------------------
+
+unchangedNeedsTheSameState : Script ()
+unchangedNeedsTheSameState = do
+  unchanged (Fees 0.01 3) (Fees 0.01 3) === True
+  unchanged (Fees 0.01 3) (Fees 0.01 4) === False
+
+allowAnyDriftAcceptsEveryState : Script ()
+allowAnyDriftAcceptsEveryState = do
+  allowAnyDrift (Fees 0.01 3) (Fees 0.02 4) === True
+
+sameOnComparesOnlyTheProjection : Script ()
+sameOnComparesOnlyTheProjection = do
+  sameOn (.transferFee) (Fees 0.01 3) (Fees 0.01 4) === True
+  sameOn (.transferFee) (Fees 0.01 3) (Fees 0.02 3) === False
+
+bothOfNeedsBothPolicies : Script ()
+bothOfNeedsBothPolicies = do
+  let policy = bothOf (sameOn (.transferFee)) (sameOn (.epoch))
+  policy (Fees 0.01 3) (Fees 0.01 3) === True
+  policy (Fees 0.01 3) (Fees 0.01 4) === False
+  policy (Fees 0.01 3) (Fees 0.02 3) === False
+
+
+------------------  TARGET STATE  ------------------
+
+-- No recorded state passes; a recorded state that does not decode fails;
+-- otherwise the drift policy decides.
+targetStateMatchesDecodesAndAppliesThePolicy : Script ()
+targetStateMatchesDecodesAndAppliesThePolicy = do
+  authorityP <- allocateParty "state-matches"
+  let targetId = authenticIdIn authorityP "fees"
+      recorded state = Snapshot with state; cid = None
+  validStateForSnapshot (unchanged : DriftPolicy Int) targetId (recorded None) 6 === []
+  validStateForSnapshot (unchanged : DriftPolicy Int) targetId (recorded (Some (AV_Text "5"))) 5
+    === ["the snapshot state of " <> show targetId <> " does not decode"]
+  validStateForSnapshot (unchanged : DriftPolicy Int) targetId (recorded (Some (AV_Int 5))) 5 === []
+  validStateForSnapshot (unchanged : DriftPolicy Int) targetId (recorded (Some (AV_Int 5))) 6
+    === ["the target " <> show targetId <> " has drifted from its snapshot"]
+  validStateForSnapshot (allowAnyDrift : DriftPolicy Int) targetId (recorded (Some (AV_Int 5))) 6 === []
+
+-- The drift check runs on the contract that is fetched: a target still in its
+-- snapshotted state is returned, and one whose live state changed aborts.
+fetchTargetMatchingSnapshotChecksTheFetchedState : Script ()
+fetchTargetMatchingSnapshotChecksTheFetchedState = do
+  env <- setup "fetch-matching"
+  unchangedCid <- createTargetCmd env.authorityP "unchanged" 5
+  drifted <- createTargetCmd env.authorityP "drifted" 6
+  let snapshots = Map.fromList
+        [ (authenticIdIn env.authorityP "unchanged", stateSnapshot 5)
+        , (authenticIdIn env.authorityP "drifted", stateSnapshot 5)
+        ]
+      targetCids = Map.fromList
+        [ (authenticIdIn env.authorityP "unchanged", coerceContractId unchangedCid)
+        , (authenticIdIn env.authorityP "drifted", coerceContractId drifted)
+        ]
+  fetched <- submit env.authorityP $ exerciseCmd env.probe ExecuteProbe_FetchTargetMatchingSnapshot with
+    id = authenticIdIn env.authorityP "unchanged"; snapshots; targetCids
+  fetched === unchangedCid
+  submitMustFailContaining "has drifted from its snapshot" env.authorityP $
+    exerciseCmd env.probe ExecuteProbe_FetchTargetMatchingSnapshot with
+      id = authenticIdIn env.authorityP "drifted"; snapshots; targetCids
+
+
+------------------  MERGING SNAPSHOTS  ------------------
+
+-- Open parts may be filled; a state or contract the action fixed, a state of a
+-- target whose contract it fixed, and a target it does not name are reported,
+-- all of them.
+snapshotsMergeWithoutConflictsReportsEveryConflict : Script ()
+snapshotsMergeWithoutConflictsReportsEveryConflict = do
+  authorityP <- allocateParty "merge-conflicts"
+  [c1, c2] <- dummyCids authorityP 2
+  let [k1, k2, k3, k9] = map (authenticIdIn authorityP) ["k1", "k2", "k3", "k9"]
+      actionSnapshots = Map.fromList
+        [ (k1, openSnapshot)
+        , (k2, openSnapshot with state = Some (AV_Int 1))
+        , (k3, openSnapshot with cid = Some c1)
+        ]
+  validSnapshotsToMerge actionSnapshots
+    (Map.fromList [(k1, Snapshot with state = Some (AV_Int 2); cid = Some c2)]) === []
+  validSnapshotsToMerge actionSnapshots (Map.fromList
+      [ (k2, openSnapshot with state = Some (AV_Int 2))
+      , (k3, Snapshot with state = Some (AV_Int 3); cid = Some c2)
+      , (k9, openSnapshot with state = Some (AV_Int 9))
+      ])
+    === [ "the action names no snapshot target " <> show k9
+        , "the closing takes a state snapshot of " <> show k2 <> " that the action fixed"
+        , "the closing takes a contract snapshot of " <> show k3 <> " that the action fixed"
+        , "the closing takes a state snapshot of " <> show k3 <> ", whose contract the action fixed"
+        ]
+
+-- The merge fills the open parts, keeps what the action fixed, drops targets
+-- it does not name and leaves untaken targets open.
+mergeSnapshotsFillsOnlyTheOpenParts : Script ()
+mergeSnapshotsFillsOnlyTheOpenParts = do
+  authorityP <- allocateParty "merge-fills"
+  [c1, c2, c3] <- dummyCids authorityP 3
+  let [k1, k2, k3, k4, k9] = map (authenticIdIn authorityP) ["k1", "k2", "k3", "k4", "k9"]
+      actionSnapshots = Map.fromList
+        [ (k1, openSnapshot)
+        , (k2, openSnapshot with state = Some (AV_Int 2))
+        , (k3, openSnapshot with cid = Some c3)
+        , (k4, openSnapshot)
+        ]
+      closingSnapshots = Map.fromList
+        [ (k1, Snapshot with state = Some (AV_Int 1); cid = Some c1)
+        , (k2, openSnapshot with cid = Some c2)
+        , (k3, openSnapshot with cid = Some c1)
+        , (k9, openSnapshot with state = Some (AV_Int 9))
+        ]
+  mergeSnapshots actionSnapshots closingSnapshots === Map.fromList
+    [ (k1, Snapshot with state = Some (AV_Int 1); cid = Some c1)
+    , (k2, Snapshot with state = Some (AV_Int 2); cid = Some c2)
+    , (k3, openSnapshot with cid = Some c3)
+    , (k4, openSnapshot)
+    ]

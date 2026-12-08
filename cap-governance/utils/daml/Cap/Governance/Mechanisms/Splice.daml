@@ -5,10 +5,12 @@
 -- action with fixed parameters. Abstained and Absent do not count as votes.
 -- spliceByzantineQuorum has the threshold of 2/3.
 --
--- A Splice vote record accepts votes until it closes, so its voteBefore is
--- None. Its quorumBefore is the Splice voteBefore, and its effectiveAt the
--- Splice targetEffectiveAt. A Splice record executes its action with
--- ET_Atomic, in the transaction that closes the decision.
+-- A Splice VoteRequest maps to a schedule as follows. Without
+-- targetEffectiveAt, voteBefore is the Splice voteBefore and quorumBefore is
+-- None. With targetEffectiveAt, voteBefore is targetEffectiveAt and
+-- quorumBefore is the Splice voteBefore, which Splice requires to be no later.
+-- A Splice record executes its action with ET_Atomic, in the transaction that
+-- closes the decision.
 module Cap.Governance.Mechanisms.Splice
   ( spliceMechanismName
   , spliceMechanism
@@ -25,7 +27,7 @@ import DA.Map (Map)
 import Cap.Core.FractionV1 (Fraction)
 import Cap.Core.Time (isClosed, phaseAt)
 import Cap.Governance.VoteV1 (DecisionOutcome (..), DecisionSchedule (..), Vote (..))
-import Cap.Governance.Utils.Schedule (quorumWindow)
+import Cap.Governance.Utils.Schedule (quorumWindow, votingWindow)
 import Cap.Governance.Utils.Mechanism (DecisionState (..), VoteMechanism (..), boolVoteCodec, byzantineQuorum, votersForShare)
 
 
@@ -49,15 +51,16 @@ spliceByzantineQuorum = spliceWithThreshold byzantineQuorum
 -- the approvals a decision needs to be accepted. It needs as many rejections
 -- to be rejected.
 --
--- Without effectiveAt: DO_Rejected once the rejections reach the threshold,
--- DO_Accepted once the approvals do, DO_Expired at the quorum deadline, and
--- Pending before it.
+-- Without quorumBefore: DO_Rejected once the rejections reach the
+-- threshold, DO_Accepted once the approvals do, DO_Expired at voteBefore,
+-- and Pending before it.
 --
--- With effectiveAt: DO_Rejected once the rejections reach the threshold, and
--- DO_Expired at the quorum deadline unless as many voters have voted. At
--- effectiveAt, DO_Accepted if the approvals reach the threshold and
+-- With quorumBefore: DO_Rejected once the rejections reach the threshold,
+-- and DO_Expired at quorumBefore unless as many voters have voted. At
+-- voteBefore, DO_Accepted if the approvals reach the threshold and
 -- DO_Rejected otherwise. Pending before that, so voters can change their
--- votes until effectiveAt.
+-- votes until voteBefore. A decision with quorumBefore is never accepted
+-- early.
 spliceWithThreshold : (Int -> Int) -> VoteMechanism Bool ()
 spliceWithThreshold threshold = VoteMechanism with
   name = spliceMechanismName
@@ -67,12 +70,12 @@ spliceWithThreshold threshold = VoteMechanism with
 
 evaluateSplice : (Int -> Int) -> Time -> DecisionSchedule -> Map Text (Decimal, Vote Bool) -> DecisionState ()
 evaluateSplice threshold now schedule votes =
-  case schedule.effectiveAt of
-    Some effectiveAt
+  case schedule.quorumBefore of
+    Some _
       | rejections >= required -> Final DO_Rejected
       | quorumPassed && approvals + rejections < required -> Final DO_Expired
-      | now >= effectiveAt && approvals >= required -> Final (DO_Accepted ())
-      | now >= effectiveAt -> Final DO_Rejected
+      | votingClosed && approvals >= required -> Final (DO_Accepted ())
+      | votingClosed -> Final DO_Rejected
       | otherwise -> Pending
     None
       | rejections >= required -> Final DO_Rejected
@@ -84,3 +87,4 @@ evaluateSplice threshold now schedule votes =
     approvals = length [() | (_, Voted True) <- Map.values votes]
     rejections = length [() | (_, Voted False) <- Map.values votes]
     quorumPassed = isClosed (phaseAt now (quorumWindow schedule))
+    votingClosed = isClosed (phaseAt now (votingWindow schedule))

@@ -1,0 +1,273 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | Cap.Governance.Utils.Close: fetching and reading the vote records of a
+-- decision, and its final outcome.
+module Cap.Governance.Tests.Close where
+
+import DA.Assert ((===))
+import DA.Map (Map)
+import qualified DA.Map as Map
+import qualified DA.Traversable as Traversable
+import Daml.Script
+
+import Splice.Api.Token.MetadataV1 (AnyValue (..))
+
+import Cap.Core.AuthenticIdV1 (AuthenticId)
+import Cap.Core.Fetch (HasCheckedFetch (..))
+import Cap.Governance.Utils
+import Cap.Governance.VoteV1
+
+import Cap.Governance.Tests.Fixtures
+
+
+------------------  FIXTURES  ------------------
+
+-- | Returns Pending at any time, whatever the votes. From voteBefore it
+-- breaks the rule of DecisionSchedule.
+alwaysPendingMechanism : VoteMechanism Bool ()
+alwaysPendingMechanism = VoteMechanism with
+  name = "always-pending"
+  codec = boolVoteCodec
+  validVote = const []
+  evaluate = \_ _ _ -> Pending
+
+-- | Accepts at any time, whatever the votes.
+alwaysAcceptsMechanism : VoteMechanism Bool ()
+alwaysAcceptsMechanism = VoteMechanism with
+  name = "always-accepts"
+  codec = boolVoteCodec
+  validVote = const []
+  evaluate = \_ _ _ -> Final (DO_Accepted ())
+
+-- | A mechanism that returns what it receives, so that a test can read the
+-- weight and the vote of every voter that expectFinalOutcome gives it.
+echoVotesMechanism : VoteMechanism Bool (Map Text (Decimal, Vote Bool))
+echoVotesMechanism = VoteMechanism with
+  name = "echo-votes"
+  codec = boolVoteCodec
+  validVote = const []
+  evaluate = \_ _ votes -> Final (DO_Accepted votes)
+
+-- | A vote record with the votes, encoded with the boolean codec.
+boolVotesRecord : Party -> [(Text, Vote Bool)] -> TestVoteRecord
+boolVotesRecord party votes = votesRecord party (Map.fromList [(identity, boolVoteCodec.encode vote) | (identity, vote) <- votes])
+
+
+------------------  FETCHING THE RECORDS  ------------------
+
+-- | A resolver whose id is "resolver" under authorityP. It fetches the
+-- presented records with fetchVoteRecords.
+template RecordResolver
+  with
+    authorityP : Party
+  where
+    signatory authorityP
+
+    nonconsuming choice FetchRecords : (DecisionInfo, [ContractId TestVoteRecord])
+      with
+        cids : [ContractId TestVoteRecord]
+      controller authorityP
+      do
+        (decision, presented) <- fetchVoteRecords this cids
+        pure (decision, map fst presented)
+
+instance HasCheckedFetch RecordResolver AuthenticId where
+  contractGroupId resolver = authenticIdIn resolver.authorityP "resolver"
+
+setupRecordResolver : Text -> Script (Party, ContractId RecordResolver)
+setupRecordResolver ns = do
+  authorityP <- allocateParty (ns <> "-authority")
+  resolver <- submit authorityP (createCmd RecordResolver with authorityP)
+  pure (authorityP, resolver)
+
+-- The first record names the decision.
+fetchVoteRecordsReturnsTheDecisionAndTheRecords : Script ()
+fetchVoteRecordsReturnsTheDecisionAndTheRecords = do
+  (authorityP, resolver) <- setupRecordResolver "records-ok"
+  let decision = decisionOf authorityP "d"
+  a <- submit authorityP (createCmd (boolVotesRecord authorityP [("alice", Voted True)]))
+  b <- submit authorityP (createCmd (boolVotesRecord authorityP [("bob", Voted True)]))
+  result <- submit authorityP (exerciseCmd resolver FetchRecords with cids = [a, b])
+  result === (decision, [a, b])
+
+fetchVoteRecordsKeepsAVoterOnTwoRecords : Script ()
+fetchVoteRecordsKeepsAVoterOnTwoRecords = do
+  (authorityP, resolver) <- setupRecordResolver "records-twice"
+  let decision = decisionOf authorityP "d"
+  a <- submit authorityP (createCmd (boolVotesRecord authorityP [("alice", Voted True)]))
+  b <- submit authorityP (createCmd (boolVotesRecord authorityP [("alice", Voted True)]))
+  result <- submit authorityP (exerciseCmd resolver FetchRecords with cids = [a, b])
+  result === (decision, [a, b])
+
+fetchVoteRecordsRefusesADuplicate : Script ()
+fetchVoteRecordsRefusesADuplicate = do
+  (authorityP, resolver) <- setupRecordResolver "records-duplicate"
+  a <- submit authorityP (createCmd (boolVotesRecord authorityP [("alice", Voted True)]))
+  submitMustFailContaining "the presented vote records are distinct" authorityP $
+    exerciseCmd resolver FetchRecords with cids = [a, a]
+
+fetchVoteRecordsRefusesRecordsOfTwoDecisions : Script ()
+fetchVoteRecordsRefusesRecordsOfTwoDecisions = do
+  (authorityP, resolver) <- setupRecordResolver "records-other"
+  a <- submit authorityP (createCmd (boolVotesRecord authorityP [("alice", Voted True)]))
+  b <- submit authorityP (createCmd ((boolVotesRecord authorityP [("bob", Voted True)]) with decision = decisionOf authorityP "e"))
+  submitMustFailContaining "Contract group identifier mismatch" authorityP $
+    exerciseCmd resolver FetchRecords with cids = [a, b]
+
+fetchVoteRecordsRefusesADecisionOfAnotherResolver : Script ()
+fetchVoteRecordsRefusesADecisionOfAnotherResolver = do
+  (authorityP, resolver) <- setupRecordResolver "records-resolver"
+  let decision = (decisionOf authorityP "d") with resolverId = authenticIdIn authorityP "other"
+  a <- submit authorityP (createCmd ((boolVotesRecord authorityP [("alice", Voted True)]) with decision))
+  submitMustFailContaining "the decision's resolver is" authorityP $
+    exerciseCmd resolver FetchRecords with cids = [a]
+
+
+------------------  STORED ACTIONS  ------------------
+
+expectSingleActionNeedsExactlyOneAction : Script ()
+expectSingleActionNeedsExactlyOneAction = do
+  authorityP <- allocateParty "single-action"
+  let one = actionsRecord authorityP (withActionIds [SetFee 0.01])
+      notOne records = evaluationMustFailContaining "actions" \() -> expectSingleAction @TestVoteRecord @FeeAction records
+  expectSingleAction [one, one] === (show (SetFee 0.01), SetFee 0.01)
+  notOne []
+  notOne [actionsRecord authorityP []]
+  notOne [actionsRecord authorityP (withActionIds [SetFee 0.01, SetFee 0.05])]
+  notOne [one, actionsRecord authorityP (withActionIds [SetFee 0.05])]
+
+-- Two records that store different actions under the same id disagree.
+expectSameActionsComparesTheStoredActions : Script ()
+expectSameActionsComparesTheStoredActions = do
+  authorityP <- allocateParty "same-actions"
+  let stored = withActionIds [SetFee 0.01]
+      sameId = actionsRecord authorityP [(show (SetFee 0.01), SetFee 0.05)]
+      different records = evaluationMustFailContaining "store different actions, or there are none" \() -> expectSameActions @TestVoteRecord @FeeAction records
+  expectSameActions [actionsRecord authorityP stored, actionsRecord authorityP stored] === stored
+  different [actionsRecord authorityP stored, sameId]
+  different []
+  validVoteRecordActions stored (actionsRecord authorityP stored) === []
+  validVoteRecordActions stored sameId === ["the vote record stores other actions"]
+
+
+------------------  VOTES  ------------------
+
+-- A vote that does not decode fails as such, without the value check; a vote
+-- that decodes fails only the value check; an abstention passes. The votes
+-- that pass are returned with the problems.
+decodeVotesReportsEachFailureOnce : Script ()
+decodeVotesReportsEachFailureOnce = do
+  authorityP <- allocateParty "decode-failures"
+  let (yes, maybe, wrongKind, abstains) =
+        ("yes", "maybe", "kind", "abstains")
+      record = votesRecord authorityP $ Map.fromList
+        [ (yes, Voted (AV_Text "yes"))
+        , (maybe, Voted (AV_Text "maybe"))
+        , (wrongKind, Voted (AV_Int 1))
+        , (abstains, Abstained)
+        ]
+      expected = Map.fromList
+        [ (wrongKind, ["the vote of " <> show wrongKind <> " does not decode with the mechanism's codec"])
+        , (maybe, ["the vote of " <> show maybe <> ": the value \"maybe\" is not among [\"yes\",\"no\"]"])
+        ]
+  decodeVotesWith textVoteCodec (validateIsOneOf ["yes", "no"]) [record]
+    === (Map.fromList [(yes, Voted "yes"), (abstains, Abstained)], expected)
+
+-- The votes of every record, decoded once, one per voter. A voter on two
+-- records is left out.
+decodeVotesDecodesEveryRecordAndRefusesAVoterTwice : Script ()
+decodeVotesDecodesEveryRecordAndRefusesAVoterTwice = do
+  authorityP <- allocateParty "decode-twice"
+  let (alice, bob) = ("alice", "bob")
+      first = votesRecord authorityP $ Map.fromList [(alice, Voted (AV_Text "yes"))]
+      second = votesRecord authorityP $ Map.fromList [(bob, Abstained)]
+      again = votesRecord authorityP $ Map.fromList [(alice, Voted (AV_Text "no"))]
+  decodeVotesWith textVoteCodec (const []) [first, second]
+    === (Map.fromList [(alice, Voted "yes"), (bob, Abstained)], Map.empty)
+  decodeVotesWith textVoteCodec (const []) [first, second, again]
+    === (Map.fromList [(bob, Abstained)], Map.fromList [(alice, ["the voter " <> show alice <> " is on more than one vote record"])])
+  -- A voter on two records is left out even when one of the votes does not
+  -- decode.
+  let undecodable = votesRecord authorityP $ Map.fromList [(alice, Voted (AV_Int 1))]
+  decodeVotesWith textVoteCodec (const []) [first, second, undecodable]
+    === (Map.fromList [(bob, Abstained)], Map.fromList
+      [ ( alice
+        , [ "the vote of " <> show alice <> " does not decode with the mechanism's codec"
+          , "the voter " <> show alice <> " is on more than one vote record"
+          ]
+        )
+      ])
+
+-- Every voter gets its weight and its vote, Absent when it has no vote. A
+-- vote from an identity with no weight is left out. A voter with no vote and
+-- an identity with no weight are not counted, each with its reason.
+finalVotesGivesEveryVoterItsWeightAndVote : Script ()
+finalVotesGivesEveryVoterItsWeightAndVote = do
+  let (yes, abstains, silent, outside) =
+        ("yes", "abstains", "silent", "outside")
+      weights = Map.fromList [(yes, 2.0), (abstains, 1.0), (silent, 3.0)]
+      noVote identity = ["the voter " <> show identity <> " has no vote"]
+  finalVotes weights (Map.fromList [(yes, Voted "yes"), (abstains, Abstained), (silent, Voted "no")])
+    === (Map.fromList [(yes, (2.0, Voted "yes")), (abstains, (1.0, Abstained)), (silent, (3.0, Voted "no"))], Map.empty)
+  finalVotes weights (Map.fromList [(yes, Voted "yes"), (outside, Voted "no")])
+    === ( Map.fromList [(yes, (2.0, Voted "yes")), (abstains, (1.0, Absent)), (silent, (3.0, Absent))]
+        , Map.fromList
+            [ (outside, ["the identity " <> show outside <> " has no voting weight"])
+            , (abstains, noVote abstains)
+            , (silent, noVote silent)
+            ]
+        )
+
+
+------------------  FINAL OUTCOME  ------------------
+
+expectFinalOutcomeFailsWhilePending : Script ()
+expectFinalOutcomeFailsWhilePending = do
+  authorityP <- allocateParty "pending"
+  let weights = Map.fromList [("member", 1.0)]
+  evaluationMustFailContaining "the state is pending" \() ->
+    expectFinalOutcome alwaysPendingMechanism t0 (scheduleWith None) weights [recordIn authorityP "d"]
+
+-- A mechanism that returns Pending from voteBefore breaks the rule of
+-- DecisionSchedule, and the failure names it.
+expectFinalOutcomeNamesAMechanismPendingAfterVoteBefore : Script ()
+expectFinalOutcomeNamesAMechanismPendingAfterVoteBefore = do
+  authorityP <- allocateParty "overdue"
+  let weights = Map.fromList [("member", 1.0)]
+  evaluationMustFailContaining "the mechanism always-pending returns Pending after voteBefore" \() ->
+    expectFinalOutcome alwaysPendingMechanism closes (scheduleWith None) weights [recordIn authorityP "d"]
+  -- An outcome before voteBefore closes the decision.
+  fst (expectFinalOutcome alwaysAcceptsMechanism t0 (scheduleWith None) weights [recordIn authorityP "d"]) === DO_Accepted ()
+
+-- The mechanism receives the weight and the vote of every voter: a voter
+-- with no vote is Absent, and the vote of an identity with no weight is left
+-- out. The result reports both, each with its reason.
+expectFinalOutcomeGivesTheMechanismEveryVoterAndNoOtherIdentity : Script ()
+expectFinalOutcomeGivesTheMechanismEveryVoterAndNoOtherIdentity = do
+  authorityP <- allocateParty "outcome-voters"
+  let silent = "silent"
+      weights = Map.fromList [("member", 1.0), (silent, 2.0)]
+      record = boolVotesRecord authorityP [("member", Voted True), ("outsider", Voted False)]
+  expectFinalOutcome echoVotesMechanism t0 (scheduleWith None) weights [record]
+    === ( DO_Accepted (Map.fromList [("member", (1.0, Voted True)), (silent, (2.0, Absent))])
+        , Map.fromList
+            [ ("outsider", ["the identity " <> show "outsider" <> " has no voting weight"])
+            , (silent, ["the voter " <> show silent <> " has no vote"])
+            ]
+        )
+
+-- A voter whose vote does not decode is Absent, and keeps the reason of
+-- decodeVotes rather than the reason that it has no vote.
+expectFinalOutcomeKeepsTheDecodeReason : Script ()
+expectFinalOutcomeKeepsTheDecodeReason = do
+  authorityP <- allocateParty "outcome-decode"
+  let record = votesRecord authorityP (Map.fromList [("member", Voted (AV_Text "yes"))])
+  expectFinalOutcome echoVotesMechanism t0 (scheduleWith None) (Map.fromList [("member", 1.0)]) [record]
+    === ( DO_Accepted (Map.fromList [("member", (1.0, Absent))])
+        , Map.fromList [("member", ["the vote of " <> show "member" <> " does not decode with the mechanism's codec"])]
+        )
+
+mapARunsOnTheAcceptedOutcomeOnly : Script ()
+mapARunsOnTheAcceptedOutcomeOnly = do
+  Traversable.mapA (\() -> Some "executed") (DO_Accepted ()) === Some (DO_Accepted "executed")
+  Traversable.mapA (\() -> (None : Optional Text)) DO_Rejected === Some DO_Rejected

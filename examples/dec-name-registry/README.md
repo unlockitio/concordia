@@ -59,7 +59,7 @@ The POC builds the governance part only: a one-time bootstrap, then decisions fr
 
 ## Layout
 
-The POC has two packages: one with the templates and one with the Daml Script tests. The full registry adds modules to both packages and moves none of the POC's modules.
+The POC has three packages: one with the templates, one with the Daml Script tests, and one with the end-to-end flows. The full registry adds modules to both packages and moves none of the POC's modules.
 
 ```
 examples/dec-name-registry/
@@ -73,13 +73,18 @@ examples/dec-name-registry/
 │       ├── VoteRecord.daml
 │       ├── Rules.daml
 │       └── Bootstrap.daml
-└── demo/                          cap-example-name-registry-demo
+├── demo/                          cap-example-name-registry-demo
+│   ├── daml.yaml
+│   └── daml/Cap/Examples/NameRegistry/Demo/
+│       ├── Setup.daml
+│       ├── Governance.daml
+│       ├── Members.daml
+│       └── Registry.daml
+└── e2e/                           cap-example-name-registry-e2e
     ├── daml.yaml
-    └── daml/Cap/Examples/NameRegistry/Demo/
-        ├── Setup.daml
-        ├── Governance.daml
-        ├── Members.daml
-        └── Registry.daml
+    └── daml/Cap/Examples/NameRegistry/E2E/
+        ├── Network.daml
+        └── Flows.daml
 ```
 
 | Module | Holds |
@@ -93,10 +98,13 @@ examples/dec-name-registry/
 | `Demo.Governance` | Accepted, rejected, pending and expired decisions, and the checks on a cast |
 | `Demo.Members` | `DOA_AddMember` with a `MembershipRequest`, activation, `DOA_RemoveMember` and `DOA_SetConfig` |
 | `Demo.Registry` | `GA_UpdateFees` and `GA_Unpause` |
+| `E2E.Network` | Parties, the bootstrap, and the off-ledger components of decision 0038: the DecOperator service of each registrar (`Cap.DecOperator.Service`), the app backend with the close context of `NamingRules` (`Cap.Governance.Automation`), the registrars' clients, and the founders' topology at the bootstrap |
+| `E2E.Flows` | The same decisions, run through the services: the backend closes and executes, the reconcilers change the topology of the decentralized party (`Cap.DecOperator.Topology`), and member automation activates members and executes pending effects. No flow exercises these choices directly. |
 
 - **One templates package.** The app defines no interface, so it has no frozen package (decision 0002). The registry and the governance stay in one package. Their dependencies differ only in `cap-governance-utils`. A split would also not change what a holder's node vets, because `RegisterName` fetches `NamingRules`.
 - **Import order.** `Registry`, `Actions`, `VoteRecord`, `Rules`, then `Bootstrap`. A choice in a module below `Rules` that reads the rules contract takes `ContractId DecOperatorRules` and calls `fetchRulesView` (`Cap.DecOperator.Rules`). A `ContractId NamingRules` there would make the imports a cycle. For the same reason, `Rules` re-creates `NamingRules`, and `Actions` only returns the new view.
-- **Tests in `demo/`.** CI runs `dpm test` on every `multi-package.yaml` entry that ends in `/demo`.
+- **Tests in `demo/` and `e2e/`.** CI runs `dpm test` on every `multi-package.yaml` entry that ends in `/demo` or `/e2e`. `e2e/` imports nothing from `demo/`. The demo tests the choices, and the flows test the services that exercise them.
+- **The close context.** A `NamingVoteRecord` names no target, so the library's `defaultCloseContext` presents none, and the closing of `GA_UpdateFees` fails without `NameRegistry` (`defaultContextCannotUpdateFees`). The backend reads the registry id from `NamingRules` and presents the registry for every decision.
 - **Added by the full registry.** `templates/` gains `Names` (name format, the shard of a name and its fee), `NameRecord`, `Transfer` (`NameTransferInstruction`) and `Treasury`. They come before `Actions` in the import order. `Registry` gains `RegistrarShard` and the name choices, and `Bootstrap` also creates the 256 shards and `Treasury`. `demo/` gains `Registration`, `Transfers`, `Disputes` and `Treasury`.
 
 ## Order of work

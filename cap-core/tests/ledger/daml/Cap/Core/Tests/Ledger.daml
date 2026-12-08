@@ -17,7 +17,7 @@ import Cap.Core.Fetch
 import Cap.Core.Identity (identitiesOfActingParty)
 import Cap.Core.Time
 
-import Cap.Core.Tests.Support
+import Cap.Core.Tests.Fixtures
 
 
 template Grouped

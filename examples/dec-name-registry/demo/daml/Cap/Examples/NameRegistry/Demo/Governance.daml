@@ -31,7 +31,7 @@ updateFeesByVote = do
   recordCid <- cast env env.rB "b" recordCid yes
   result <- close env env.rC recordCid
   expectAccepted result
-  (_, registry) <- registryOf env
+  (_, registry) <- findRegistry env
   registry.fees === newFees
   record <- queryContractId env.dro recordCid
   assertMsg "the close archives the vote record" (isNone record)
@@ -44,7 +44,7 @@ rejectedDecisionChangesNothing = do
   recordCid <- cast env env.rB "b" recordCid no
   result <- close env env.rC recordCid
   result.outcome === DO_Rejected
-  (_, registry) <- registryOf env
+  (_, registry) <- findRegistry env
   registry.fees === initialFees
 
 closeFailsWhilePending : Script ()
@@ -65,7 +65,7 @@ decisionExpiresAtVoteBefore = do
   castMustFail env env.rB "b" recordCid yes
   result <- close env env.rC recordCid
   result.outcome === DO_Expired
-  (_, registry) <- registryOf env
+  (_, registry) <- findRegistry env
   registry.fees === initialFees
 
 -- | Only an acting party of an Active member requests a decision, for that
@@ -77,7 +77,7 @@ requestChecks = do
   requestMustFail env env.outsider "outsider" (GA_UpdateFees newFees)
   requestMustFail env env.rA "b" (GA_UpdateFees newFees)
   requestMustFail env env.rA "a" (GA_DecOperator (DOA_RemoveMember "nobody"))
-  rulesCid <- rulesCidOf env
+  rulesCid <- findRulesCid env
   let longReason = testReason with body = mconcat (replicate 281 "x")
   submitMustFail (asMember env env.rA) $ exerciseCmd rulesCid NamingRules_RequestDecision with
     actor = env.rA
@@ -118,18 +118,18 @@ decisionIsNamedByItsTrackingCid = do
   env <- setupAndBootstrap
   first <- request env env.rA "a" (GA_UpdateFees newFees)
   second <- request env env.rA "a" (GA_UpdateFees newFees)
-  firstDecision <- decisionOf env first
-  secondDecision <- decisionOf env second
+  firstDecision <- getDecisionByInterface env first
+  secondDecision <- getDecisionByInterface env second
   firstDecision.id === ""
   assertMsg "the request sets trackingCid" (isSome firstDecision.trackingCid)
   assertMsg "two requests are two decisions" (firstDecision /= secondDecision)
   first <- cast env env.rA "a" first yes
-  decisionAfterCast <- decisionOf env first
+  decisionAfterCast <- getDecisionByInterface env first
   decisionAfterCast === firstDecision
   -- The records of two decisions do not close together.
   second <- cast env env.rA "a" second yes
   second <- cast env env.rB "b" second yes
-  commands <- closeCommandWith env env.rC [second, first]
+  commands <- closeWithCmd env env.rC [second, first]
   submitMustFail (asMember env env.rC) commands
   result <- close env env.rC second
   expectAccepted result

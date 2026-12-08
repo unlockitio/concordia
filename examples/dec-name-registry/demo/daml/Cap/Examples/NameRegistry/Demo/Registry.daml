@@ -17,12 +17,12 @@ pauseThenUnpauseByVote = do
   env <- setupAndBootstrap
   pauseMustFail env env.outsider
   pause env env.rA
-  (_, registry) <- registryOf env
+  (_, registry) <- findRegistry env
   registry.paused === True
 
   result <- decide env GA_Unpause
   expectAccepted result
-  (_, registry) <- registryOf env
+  (_, registry) <- findRegistry env
   registry.paused === False
 
 -- | The rules reject fees with a negative minimum price, or a registrar share

@@ -139,7 +139,8 @@ concordia/
 │   ├── resolver/                      #   Resolver
 │   ├── voting-rights/                 #   VotingRights
 │   ├── utils/                         #   Utils.{Request,Mechanism,Close,VotingRights,Execute}, Mechanisms.Splice
-│   └── tests/{unit,ledger}
+│   ├── automation/                    #   Daml Script model of closing and pending-effect automation
+│   └── tests/unit
 ├── cap-auctions/                      # Tier 2: auctions (Token Standard V2)
 │   ├── types/                         #   AuctionTerms, LotTerms, Quote, Funding
 │   ├── interfaces/{bid,trade-proposal,single-lot-quotes,settlement}
@@ -204,7 +205,6 @@ The library tests run the same way:
 dpm test --package-root cap-core/tests/unit
 dpm test --package-root cap-core/tests/ledger
 dpm test --package-root cap-governance/tests/unit
-dpm test --package-root cap-governance/tests/ledger
 ```
 
 [`sealed-bid-first-price/DEMOS.md`](examples/auctions/sealed-bid-first-price/DEMOS.md)

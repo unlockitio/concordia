@@ -6,8 +6,8 @@
 -- * Cap.Governance.Utils.VoteRecord: the governance app's vote record
 --   template and the choice that creates its records.
 -- * Cap.Governance.Utils.Mechanism: a mechanism author.
--- * Cap.Governance.Utils.Schedule: the windows of a decision's schedule, for
---   the cast and closing choices and a mechanism author.
+-- * Cap.Governance.Utils.Schedule: the rule and the windows of a decision's
+--   schedule, for the request and cast choices and a mechanism author.
 -- * Cap.Governance.Utils.Cast: the governance app's cast choice.
 -- * Cap.Governance.Utils.Close: the governance app's closing choice.
 -- * Cap.Governance.Utils.VotingRights: a closing choice that reads the

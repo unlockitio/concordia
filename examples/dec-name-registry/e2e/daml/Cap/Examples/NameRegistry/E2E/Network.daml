@@ -1,0 +1,263 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | The network of the end-to-end flows, with the off-ledger components of
+-- decision 0038 as Daml Script models:
+--
+-- * each registrar's DecOperator service (Cap.DecOperator.Service): its
+--   reconciler makes the topology of the decentralized party follow the
+--   members, and its member automation activates Admitted members and executes
+--   the pending effects of the rules contract. It reads only DecOperatorRules,
+--   the library's templates and the topology;
+-- * the app backend of the name registry (Cap.Governance.Automation): it closes
+--   the decisions of NamingRules. It supplies the close context that the
+--   views do not give;
+-- * the registrars' clients: they apply for membership, request decisions and
+--   cast votes. They read the ledger for the current contract ids, and pass
+--   none from one step to the next.
+--
+-- Each component submits as a registrar's acting party and reads as the
+-- decentralized party, which the registrar's participant node hosts. The
+-- decentralized party submits only the bootstrap.
+module Cap.Examples.NameRegistry.E2E.Network where
+
+import qualified DA.Map as Map
+import qualified DA.Set as Set
+import DA.Time (days)
+import Daml.Script
+
+import Splice.Api.Token.MetadataV1 (emptyMetadata)
+
+import Cap.Core.AuthenticIdV1 (AuthenticId (..))
+import Cap.Core.FractionV1 (Fraction (..))
+import Cap.Core.Identity (Identity)
+import Cap.Governance.Automation (AppContext (..), ExecutionContext (..), defaultCloseContext, findTargetCidsByInterface, findVotingByInterface, findDecisionsByInterface, lookupByAuthenticId, noExtraArgs)
+import Cap.Governance.Utils (boolVoteCodec)
+import Cap.Governance.VoteV1 (DecisionInfo, Reason (..), Vote (..), VoteRecord, VoteRecordView (..))
+import Cap.Governance.VotingV1 (Voting_CastVote (..), Voting_CastVoteResult)
+
+import Cap.DecOperator.DecOperatorBootstrap (DecOperatorBootstrap (..), DecOperatorBootstrap_Sign (..))
+import Cap.DecOperator.DecOperatorRulesV1
+import Cap.DecOperator.MembershipRequest (MembershipRequest (..))
+import Cap.DecOperator.Service (DecOperatorService (..))
+import Cap.DecOperator.Topology (Topology, bootstrapTopology)
+
+import Cap.Examples.NameRegistry.Actions (GovernanceAction)
+import Cap.Examples.NameRegistry.Bootstrap (NamingBootstrap (..), NamingBootstrap_Complete (..))
+import Cap.Examples.NameRegistry.Registry (Fees (..), NameRegistry)
+import Cap.Examples.NameRegistry.Rules (NamingRules (..), NamingRules_RequestDecision (..))
+
+
+------------------  PARTIES  ------------------
+
+data Network = Network
+  with
+    decOperator : Party
+    -- ^ The decentralized party.
+    aP : Party
+    -- ^ The acting party of the founding registrar "a".
+    bP : Party
+    -- ^ The acting party of the founding registrar "b".
+    cP : Party
+    -- ^ The acting party of the founding registrar "c".
+    dP : Party
+    -- ^ The acting party of "d", which applies to join.
+    rulesId : AuthenticId
+    -- ^ The id of NamingRules: authorities = {decOperator}.
+
+setupNetwork : Script Network
+setupNetwork = do
+  decOperator <- allocateParty "dec-operator"
+  aP <- allocateParty "registrar-a"
+  bP <- allocateParty "registrar-b"
+  cP <- allocateParty "registrar-c"
+  dP <- allocateParty "applicant-d"
+  let rulesId = AuthenticId with authorities = Set.singleton decOperator; name = "canton-naming"
+  pure Network with ..
+
+
+------------------  BOOTSTRAP  ------------------
+
+-- | The participant node and namespace of a member.
+nodeOf : Identity -> ParticipantNode
+nodeOf identity = ParticipantNode with
+  participantId = identity <> "::participant"
+  namespace = identity <> "::namespace"
+
+syncId : Text
+syncId = "sync-1"
+
+-- | Every threshold at two thirds. A decision is open for seven days.
+namingConfig : DecOperatorConfig
+namingConfig = DecOperatorConfig with
+  thresholds = ThresholdConfig with
+    vote = Fraction 2 3
+    confirmation = Fraction 2 3
+    namespace = Fraction 2 3
+  voting = VotingConfig with voteTimeout = days 7; castCooldown = days 1; maxActions = 1
+  onboarding = OnboardingConfig with
+    freezeTimeout = days 1
+    retryDelay = days 3
+    enableReadmission = False
+  maxTextLength = 280
+  packages = Map.empty
+  meta = emptyMetadata
+
+initialFees : Fees
+initialFees = Fees with minPrice = 10.0; registrarShare = 0.2
+
+-- | Off the ledger, the founding registrars a, b and c set up the
+-- decentralized party: their nodes host it with Confirmation permission, and
+-- their namespaces own its namespace. On the ledger, they sign
+-- DecOperatorBootstrap, and the decentralized party completes it through
+-- NamingBootstrap, which creates NamingRules and NameRegistry. Returns the
+-- topology on the synchronizer of the bootstrap.
+bootstrap : Network -> Script Topology
+bootstrap network = do
+  let topology = Map.fromList [(syncId, bootstrapTopology namingConfig.thresholds (map nodeOf ["a", "b", "c"]))]
+  now <- getTime
+  let founders = Map.fromList
+        [ (identity, Member with
+            actingParties = Set.singleton actorP
+            participantNode = nodeOf identity
+            status = Active
+            admittedAt = now
+            admissionNumber = 0
+            payoutWeight = 1.0)
+        | (identity, actorP) <- [("a", network.aP), ("b", network.bP), ("c", network.cP)]
+        ]
+  bootstrapCid <- submit network.aP $ createCmd DecOperatorBootstrap with
+    decOperatorRulesId = network.rulesId
+    synchronizerId = syncId
+    members = founders
+    config = namingConfig
+    signers = Map.fromList [("a", network.aP)]
+  bootstrapCid <- submit network.bP $ exerciseCmd bootstrapCid DecOperatorBootstrap_Sign with member = "b"; signer = network.bP
+  bootstrapCid <- submit network.cP $ exerciseCmd bootstrapCid DecOperatorBootstrap_Sign with member = "c"; signer = network.cP
+  _ <- submit network.decOperator $ createAndExerciseCmd (NamingBootstrap with dro = network.decOperator) NamingBootstrap_Complete with
+    bootstrapCid
+    fees = initialFees
+  pure topology
+
+-- | setupNetwork, then bootstrap.
+startNetwork : Script (Network, Topology)
+startNetwork = do
+  network <- setupNetwork
+  topology <- bootstrap network
+  pure (network, topology)
+
+
+------------------  DECOPERATOR SERVICES  ------------------
+
+-- | The DecOperator service of a member, which submits as the acting party.
+decOperatorServiceOf : Network -> Party -> Identity -> DecOperatorService
+decOperatorServiceOf network actorP identity = DecOperatorService with
+  member = identity
+  actorP
+  decOperator = network.decOperator
+  rulesId = network.rulesId
+
+
+------------------  APP BACKEND  ------------------
+
+-- | The app backend that a registrar runs. It closes as the registrar's
+-- acting party and reads as the decentralized party.
+backendOf : Network -> Party -> AppContext
+backendOf network actorP = AppContext with
+  actorP
+  readParties = [network.decOperator]
+  closeContext = namingCloseContext
+
+-- | The close context of NamingRules. A NamingVoteRecord names no target,
+-- so defaultCloseContext presents none. GA_UpdateFees and GA_Unpause act on
+-- the NameRegistry that NamingRules names. The backend reads that id from
+-- NamingRules, an app template, finds the registry through the Target view,
+-- and presents it for every decision. An action that does not use it
+-- ignores it.
+namingCloseContext : AppContext -> DecisionInfo -> [VoteRecordView] -> Script ExecutionContext
+namingCloseContext ctx decision records = do
+  execution <- defaultCloseContext ctx decision records
+  let parties = ctx.actorP :: ctx.readParties
+  rules <- query @NamingRules parties
+  let registryIds = [rule.registryId | (_, rule) <- rules, rule.decOperatorRulesId == decision.resolverId]
+  (registryCids, _) <- findTargetCidsByInterface parties registryIds
+  pure execution with targetCids = Map.union execution.targetCids registryCids
+
+
+------------------  REGISTRAR CLIENTS  ------------------
+
+testReason : Reason
+testReason = Reason with url = "https://example.com/proposal"; body = "An end-to-end decision"
+
+yes, no : Vote Bool
+yes = Voted True
+no = Voted False
+
+-- | The applicant asks to join, with its acting party and participant node.
+requestForMembership : Network -> Party -> Identity -> Script (ContractId MembershipRequest)
+requestForMembership network actorP identity =
+  submit actorP $ createCmd MembershipRequest with
+    decOperatorRulesId = network.rulesId
+    requester = identity
+    actingParties = Set.singleton actorP
+    participantNode = nodeOf identity
+
+-- | The registrar requests a decision on the action, through the app's own
+-- choice (decision 0037), and gets the decision that the request opened.
+requestDecision : Network -> Party -> Identity -> GovernanceAction -> Script DecisionInfo
+requestDecision network actorP identity action = do
+  [(rulesCid, _)] <- query @NamingRules network.decOperator
+  recordCid <- submit (actAs actorP <> readAs network.decOperator) $ exerciseCmd rulesCid NamingRules_RequestDecision with
+    actor = actorP
+    requester = identity
+    action
+    reason = testReason
+  Some record <- queryInterfaceContractId network.decOperator (toInterfaceContractId @VoteRecord recordCid)
+  pure record.decision
+
+castVoteCmd : Network -> Party -> Identity -> DecisionInfo -> Vote Bool -> Script (Commands Voting_CastVoteResult)
+castVoteCmd network actorP identity decision vote = do
+  Right votingCid <- findVotingByInterface [actorP, network.decOperator] network.rulesId
+  decisions <- findDecisionsByInterface [actorP, network.decOperator] network.rulesId
+  recordCid <- case [cid | (open, (cid, _) :: _) <- decisions, open == decision] of
+    [cid] -> pure cid
+    _ -> abort ("the decision is not open: " <> show decision)
+  pure $ exerciseCmd votingCid Voting_CastVote with
+    actor = actorP
+    identity
+    voteRecordCid = recordCid
+    vote = boolVoteCodec.encode vote
+    reason = None
+    extraArgs = noExtraArgs
+
+-- | The registrar votes on the open decision, through the Voting interface.
+castVote : Network -> Party -> Identity -> DecisionInfo -> Vote Bool -> Script ()
+castVote network actorP identity decision vote = do
+  commands <- castVoteCmd network actorP identity decision vote
+  _ <- submit (actAs actorP <> readAs network.decOperator) commands
+  pure ()
+
+castVoteMustFail : Network -> Party -> Identity -> DecisionInfo -> Vote Bool -> Script ()
+castVoteMustFail network actorP identity decision vote = do
+  commands <- castVoteCmd network actorP identity decision vote
+  submitMustFail (actAs actorP <> readAs network.decOperator) commands
+
+
+------------------  READING THE LEDGER  ------------------
+
+getRulesViewByInterface : Network -> Script DecOperatorRulesView
+getRulesViewByInterface network = do
+  found <- queryInterface @DecOperatorRules network.decOperator
+  case lookupByAuthenticId network.rulesId [rules | (_, Some rules) <- found, rules.decOperatorRulesId == network.rulesId] of
+    Right rules -> pure rules
+    Left lookupError -> abort (show lookupError)
+
+-- | The status of a member, or None for an identity that is not a member.
+getMemberStatusByInterface : Network -> Identity -> Script (Optional MemberStatus)
+getMemberStatusByInterface network identity = do
+  rules <- getRulesViewByInterface network
+  pure ((.status) <$> Map.lookup identity rules.members)
+
+getFeesFromNameRegistry : Network -> Script Fees
+getFeesFromNameRegistry network = do
+  [(_, registry)] <- query @NameRegistry network.decOperator
+  pure registry.fees

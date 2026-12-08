@@ -34,8 +34,8 @@ admitFund ps harness rules = do
   pure (admitted, coerceContractId stateCid)
 
 -- | Removes fund. Returns the new view and the pending effect.
-removeFund : Parties -> ContractId ExecuteHarness -> DecOperatorRulesView -> Script (DecOperatorRulesView, ContractId PendingEffect)
-removeFund ps harness rules = do
+removeFundCmd : Parties -> ContractId ExecuteHarness -> DecOperatorRulesView -> Script (DecOperatorRulesView, ContractId PendingEffect)
+removeFundCmd ps harness rules = do
   (removed, [effectCid]) <- submit ps.operator $ exerciseCmd harness ExecuteHarness_Execute with
     rules; action = DOA_RemoveMember "fund"
   pure (removed, coerceContractId effectCid)
@@ -67,7 +67,7 @@ readmissionAtTheSameTimeKeepsAdmissionsApart = do
   ps <- allocate "unit-readmission"
   harness <- submit ps.operator $ createCmd ExecuteHarness with operator = ps.operator
   (admitted, firstCid) <- admitFund ps harness (rulesView ps True)
-  (removed, _) <- removeFund ps harness admitted
+  (removed, _) <- removeFundCmd ps harness admitted
   (readmitted, secondCid) <- admitFund ps harness removed
 
   fmap (.admissionNumber) (Map.lookup "fund" admitted.members) === Some 0
@@ -91,7 +91,7 @@ removalLeavesAPendingEffectThatArchivesTheMemberState = do
   ps <- allocate "unit-pending-effect"
   harness <- submit ps.operator $ createCmd ExecuteHarness with operator = ps.operator
   (admitted, stateCid) <- admitFund ps harness (rulesView ps True)
-  (removed, effectCid) <- removeFund ps harness admitted
+  (removed, effectCid) <- removeFundCmd ps harness admitted
   (_, newStateCid) <- admitFund ps harness removed
 
   -- The removed member re-creates its contract: the id stays, the contract
@@ -124,7 +124,7 @@ onlyADecisionExpiresArchiveMemberState = do
   ps <- allocate "unit-expire"
   harness <- submit ps.operator $ createCmd ExecuteHarness with operator = ps.operator
   (admitted, _) <- admitFund ps harness (rulesView ps True)
-  (_, effectCid) <- removeFund ps harness admitted
+  (_, effectCid) <- removeFundCmd ps harness admitted
 
   Some effect <- queryInterfaceContractId ps.operator effectCid
   effect.expiresAt === None

@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 
-module Cap.Governance.Tests.Weights where
+-- | Cap.Governance.Utils.VotingRights: weights read from voting rights contracts.
+module Cap.Governance.Tests.VotingRights where
 
 import DA.Assert ((===))
 import DA.Map (Map)
@@ -13,14 +14,16 @@ import Cap.Core.Fetch (HasCheckedFetch (..))
 import Cap.Governance.Utils
 
 
+------------------  FIXTURES  ------------------
+
 -- | Weights a test sets directly.
 template WeightsSource
   with
-    owner : Party
+    authorityP : Party
     tag : Text
     weights : Map Text Decimal
   where
-    signatory owner
+    signatory authorityP
 
 instance HasCheckedFetch WeightsSource Text where
   contractGroupId source = source.tag
@@ -28,32 +31,34 @@ instance HasCheckedFetch WeightsSource Text where
 instance HasWeights WeightsSource where
   weightsOf source = source.weights
 
-template WeightsProbe
+template VotingRightsProbe
   with
-    owner : Party
+    authorityP : Party
   where
-    signatory owner
+    signatory authorityP
 
-    nonconsuming choice WeightsProbe_FetchSummedWeights : Map Text Decimal
+    nonconsuming choice VotingRightsProbe_FetchSummedWeights : Map Text Decimal
       with
         rightIds : Set Text
         rightCids : Map Text (ContractId WeightsSource)
-      controller owner
+      controller authorityP
       do fetchSummedWeights rightIds rightCids
 
+
+------------------  TESTS  ------------------
 
 -- An identity named by several contracts gets the sum of their weights; a
 -- contract that names it with no weight adds nothing.
 fetchSummedWeightsSumsTheWeights : Script ()
 fetchSummedWeightsSumsTheWeights = do
-  owner <- allocateParty "weights-sum-owner"
-  probe <- submit owner $ createCmd WeightsProbe with owner
-  let source tag weights = submit owner $ createCmd WeightsSource with owner; tag; weights = Map.fromList weights
+  authorityP <- allocateParty "weights-sum-authority"
+  probe <- submit authorityP $ createCmd VotingRightsProbe with authorityP
+  let sourceCmd tag weights = submit authorityP $ createCmd WeightsSource with authorityP; tag; weights = Map.fromList weights
       (sv1, sv2) = ("sv-1", "sv-2")
-  r1 <- source "r1" [(sv1, 2.0), (sv2, 1.0)]
-  r2 <- source "r2" [(sv1, 1.5)]
-  r3 <- source "r3" [(sv1, 0.0)]
-  weights <- submit owner $ exerciseCmd probe WeightsProbe_FetchSummedWeights with
+  r1 <- sourceCmd "r1" [(sv1, 2.0), (sv2, 1.0)]
+  r2 <- sourceCmd "r2" [(sv1, 1.5)]
+  r3 <- sourceCmd "r3" [(sv1, 0.0)]
+  weights <- submit authorityP $ exerciseCmd probe VotingRightsProbe_FetchSummedWeights with
     rightIds = Set.fromList ["r1", "r2", "r3"]
     rightCids = Map.fromList [("r1", r1), ("r2", r2), ("r3", r3)]
   weights === Map.fromList [(sv1, 3.5), (sv2, 1.0)]

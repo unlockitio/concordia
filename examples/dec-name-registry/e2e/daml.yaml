@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 sdk-version: 3.5.11
-name: cap-governance-tests-ledger
+name: cap-example-name-registry-e2e
 version: 0.1.0
 source: daml
 dependencies:
@@ -14,9 +14,14 @@ data-dependencies:
 - ../../../cap-core/fraction/types/.daml/dist/cap-core-fraction-v1-0.1.0.dar
 - ../../../cap-core/utils/.daml/dist/cap-core-utils-0.1.0.dar
 - ../../../cap-governance/execution/.daml/dist/cap-governance-execution-v1-0.1.0.dar
-- ../../../cap-governance/confirmation/.daml/dist/cap-governance-confirmation-v1-0.1.0.dar
 - ../../../cap-governance/vote/.daml/dist/cap-governance-vote-v1-0.1.0.dar
+- ../../../cap-governance/voting/.daml/dist/cap-governance-voting-v1-0.1.0.dar
 - ../../../cap-governance/voting-rights/.daml/dist/cap-governance-voting-rights-v1-0.1.0.dar
 - ../../../cap-governance/utils/.daml/dist/cap-governance-utils-0.1.0.dar
+- ../../../dec-operator/rules/.daml/dist/dec-operator-rules-v1-0.1.0.dar
+- ../../../dec-operator/templates/.daml/dist/dec-operator-templates-0.1.0.dar
+- ../../../cap-governance/automation/.daml/dist/cap-governance-automation-0.1.0.dar
+- ../../../dec-operator/tests/service/.daml/dist/dec-operator-tests-service-0.1.0.dar
+- ../templates/.daml/dist/cap-example-name-registry-templates-0.1.0.dar
 build-options:
   - --target=2.3

@@ -1,0 +1,240 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | End-to-end flows of the name registry. Registrars request and vote
+-- through their clients, the app backend closes and executes the decisions
+-- (Cap.Governance.Automation.runClosings), and the DecOperator services activate
+-- members and execute pending effects (Cap.DecOperator.Service). No flow
+-- exercises a closing, an activation or a pending effect directly.
+module Cap.Examples.NameRegistry.E2E.Flows where
+
+import DA.Assert ((===))
+import DA.List (sort)
+import qualified DA.Map as Map
+import DA.Optional (fromSomeNote)
+import DA.Time (days)
+import qualified DA.Set as Set
+import Daml.Script
+
+import Cap.Governance.ExecutionV1 (PendingEffect)
+import Cap.Governance.Automation (ClosingsRun (..), SubmissionFailure (..), defaultContext, runClosings)
+import Cap.Governance.VoteV1 (DecisionInfo, DecisionOutcome (..), DecisionResult (..))
+
+import Cap.DecOperator.DecOperatorRulesV1
+import Cap.DecOperator.MemberState (MemberState (..))
+import Cap.DecOperator.Service (DecOperatorService, MemberAutomationRunResult (..), reconcile, reconcileUntilStable, runMemberAutomationIfActive)
+import Cap.DecOperator.Topology
+
+import Cap.Examples.NameRegistry.Actions (GovernanceAction (..))
+import Cap.Examples.NameRegistry.Registry (Fees (..))
+
+import Cap.Examples.NameRegistry.E2E.Network
+
+
+newFees : Fees
+newFees = Fees with minPrice = 20.0; registrarShare = 0.25
+
+-- | The run closed only the decision, and accepted its action.
+expectAccepted : ClosingsRun -> DecisionInfo -> Script ()
+expectAccepted run decision = case run.closed of
+  [DecisionResult with decision = closed; outcome = DO_Accepted _] | closed == decision -> pure ()
+  _ -> abort ("expected only the decision to close as accepted, got " <> show run)
+
+-- | The run closed only the decision, as expired.
+expectExpired : ClosingsRun -> DecisionInfo -> Script ()
+expectExpired run decision = case run.closed of
+  [DecisionResult with decision = closed; outcome = DO_Expired] | closed == decision -> pure ()
+  _ -> abort ("expected only the decision to close as expired, got " <> show run)
+
+-- | One run of member automation of each DecOperator service, in order, on the
+-- topology.
+runAllMemberAutomations : [DecOperatorService] -> Topology -> Script [MemberAutomationRunResult]
+runAllMemberAutomations services topology =
+  forA services (`runMemberAutomationIfActive` topology)
+
+-- | The topology on the synchronizer of the bootstrap.
+syncTopologyOf : Topology -> SynchronizerTopology
+syncTopologyOf topology = fromSomeNote "no topology on the synchronizer" (Map.lookup syncId topology)
+
+getMemberStates : Network -> Script [Text]
+getMemberStates network = do
+  states <- query @MemberState network.decOperator
+  pure (sort [state.member | (_, state) <- states])
+
+
+-- | The backend tries the decision after each vote. With one yes vote of
+-- three, the mechanism returns Pending and the backend leaves the decision
+-- open. With two, the closing accepts it and executes GA_UpdateFees on
+-- NameRegistry in the same transaction. The next run finds no open decision.
+updateFees : Script ()
+updateFees = do
+  (network, _) <- startNetwork
+  decision <- requestDecision network network.aP "a" (GA_UpdateFees newFees)
+
+  castVote network network.aP "a" decision yes
+  run <- runClosings (backendOf network network.aP) network.rulesId
+  run.pending === [decision]
+  run.closed === []
+
+  castVote network network.bP "b" decision yes
+  run <- runClosings (backendOf network network.aP) network.rulesId
+  expectAccepted run decision
+  fees <- getFeesFromNameRegistry network
+  fees === newFees
+
+  run <- runClosings (backendOf network network.bP) network.rulesId
+  run.closed === []
+  run.pending === []
+
+-- | Without votes enough, the decision stays pending until voteBefore. From
+-- then on the mechanism is final, and the next run closes the decision as
+-- expired. The fees do not change.
+expireAtVoteBefore : Script ()
+expireAtVoteBefore = do
+  (network, _) <- startNetwork
+  decision <- requestDecision network network.aP "a" (GA_UpdateFees newFees)
+  castVote network network.aP "a" decision yes
+  run <- runClosings (backendOf network network.aP) network.rulesId
+  run.pending === [decision]
+
+  passTime (days 7)
+  castVoteMustFail network network.bP "b" decision yes
+  run <- runClosings (backendOf network network.aP) network.rulesId
+  expectExpired run decision
+  fees <- getFeesFromNameRegistry network
+  fees === initialFees
+
+-- | The library's default context presents only the targets that the vote
+-- records name, and NamingVoteRecord names none. The closing of GA_UpdateFees
+-- then has no NameRegistry, and the ledger refuses it. The failure is not
+-- a pending decision, so the service raises an alert rather than retrying.
+-- With the app's close context, the same decision closes.
+defaultContextCannotUpdateFees : Script ()
+defaultContextCannotUpdateFees = do
+  (network, _) <- startNetwork
+  decision <- requestDecision network network.aP "a" (GA_UpdateFees newFees)
+  castVote network network.aP "a" decision yes
+  castVote network network.bP "b" decision yes
+
+  run <- runClosings (defaultContext network.aP [network.decOperator]) network.rulesId
+  run.closed === []
+  case run.refused of
+    [(refused, SF_UnexpectedLedgerState _)] -> refused === decision
+    other -> abort ("expected one refused closing, got " <> show other)
+
+  run <- runClosings (backendOf network network.aP) network.rulesId
+  expectAccepted run decision
+
+-- | d applies, and the registrars admit it by vote. d is Admitted and does
+-- not vote. The reconcilers of a, b and c nominate d's node, and stop there:
+-- d's own service moves its node to Hosting, and signs its promotion and the
+-- addition of its namespace (decision 0032). Member automation activates d
+-- only once its node confirms and its namespace is an owner. The first
+-- service that runs activates it, and the others find nothing to do. Then
+-- four members vote, so two yes votes no longer accept a decision.
+admitAndActivate : Script ()
+admitAndActivate = do
+  (network, topology) <- startNetwork
+  requestCid <- requestForMembership network network.dP "d"
+  admission <- requestDecision network network.aP "a" $ GA_DecOperator $ DOA_AddMember AddMember with
+    requestCid = coerceContractId requestCid
+    applicant = "d"
+    actingParties = Set.singleton network.dP
+    participantNode = nodeOf "d"
+    payoutWeight = 1.0
+  castVote network network.aP "a" admission yes
+  castVote network network.bP "b" admission yes
+  run <- runClosings (backendOf network network.aP) network.rulesId
+  expectAccepted run admission
+  dStatus <- getMemberStatusByInterface network "d"
+  dStatus === Some Admitted
+  states <- getMemberStates network
+  states === ["a", "b", "c", "d"]
+
+  decision <- requestDecision network network.aP "a" (GA_UpdateFees newFees)
+  castVoteMustFail network network.dP "d" decision yes
+
+  let services =
+        [ decOperatorServiceOf network network.aP "a"
+        , decOperatorServiceOf network network.bP "b"
+        , decOperatorServiceOf network network.cP "c"
+        , decOperatorServiceOf network network.dP "d"
+        ]
+  let [aService, bService, cService, _] = services
+      dNode = nodeOf "d"
+  topology <- reconcileUntilStable [aService, bService, cService] topology
+  let topologyAfterNomination = syncTopologyOf topology
+  Map.lookup dNode.participantId topologyAfterNomination.hosts === Some HostInfo with permission = Observation; hostingState = HS_Nominated
+  runs <- runAllMemberAutomations services topology
+  concatMap (.activated) runs === []
+  dStatus <- getMemberStatusByInterface network "d"
+  dStatus === Some Admitted
+
+  topology <- reconcileUntilStable services topology
+  let topologyAfterOnboarding = syncTopologyOf topology
+  Map.lookup dNode.participantId topologyAfterOnboarding.hosts === Some HostInfo with permission = Confirmation; hostingState = HS_Hosting
+  assertMsg "d's namespace is an owner" (Set.member dNode.namespace topologyAfterOnboarding.owners)
+  (topologyAfterOnboarding.confirmationThreshold, topologyAfterOnboarding.namespaceThreshold) === (3, 3)
+  runs <- runAllMemberAutomations services topology
+  map (.activated) runs === [["d"], [], [], []]
+  concatMap (.refusedActivations) runs === []
+  dStatus <- getMemberStatusByInterface network "d"
+  dStatus === Some Active
+
+  castVote network network.aP "a" decision yes
+  castVote network network.bP "b" decision yes
+  run <- runClosings (backendOf network network.aP) network.rulesId
+  run.pending === [decision]
+  castVote network network.dP "d" decision yes
+  run <- runClosings (backendOf network network.aP) network.rulesId
+  expectAccepted run decision
+  fees <- getFeesFromNameRegistry network
+  fees === newFees
+
+-- | The registrars remove c. The reconcilers remove c's node and namespace
+-- from the topology. c's service no longer acts, and one signature is below
+-- the namespace threshold of two, so a's signature alone leaves a proposal.
+-- The closing leaves a pending effect that archives c's MemberState (decision
+-- 0047). a's member automation executes it, and b's finds none.
+removeMember : Script ()
+removeMember = do
+  (network, topology) <- startNetwork
+  removal <- requestDecision network network.aP "a" (GA_DecOperator (DOA_RemoveMember "c"))
+  castVote network network.aP "a" removal yes
+  castVote network network.bP "b" removal yes
+  run <- runClosings (backendOf network network.aP) network.rulesId
+  expectAccepted run removal
+  cStatus <- getMemberStatusByInterface network "c"
+  cStatus === None
+  effects <- queryInterface @PendingEffect network.decOperator
+  length effects === 1
+
+  let aService = decOperatorServiceOf network network.aP "a"
+      bService = decOperatorServiceOf network network.bP "b"
+      cService = decOperatorServiceOf network network.cP "c"
+  [cRun] <- runAllMemberAutomations [cService] topology
+  cRun.pendingEffects.executed === []
+
+  let cNode = nodeOf "c"
+  topology <- reconcile cService topology
+  topology <- reconcile aService topology
+  let topologyAfterOneSignature = syncTopologyOf topology
+  assertMsg "c's node still hosts the party" (Map.member cNode.participantId topologyAfterOneSignature.hosts)
+  Map.size topologyAfterOneSignature.proposals === 1
+
+  topology <- reconcileUntilStable [aService, bService, cService] topology
+  let topologyAfterRemoval = syncTopologyOf topology
+  Map.keys topologyAfterRemoval.hosts === [(nodeOf "a").participantId, (nodeOf "b").participantId]
+  topologyAfterRemoval.owners === Set.fromList [(nodeOf "a").namespace, (nodeOf "b").namespace]
+  (topologyAfterRemoval.confirmationThreshold, topologyAfterRemoval.namespaceThreshold) === (2, 2)
+
+  [aRun, bRun] <- runAllMemberAutomations [aService, bService] topology
+  length aRun.pendingEffects.executed === 1
+  aRun.pendingEffects.refused === []
+  bRun.pendingEffects.executed === []
+  effects <- queryInterface @PendingEffect network.decOperator
+  effects === []
+  states <- getMemberStates network
+  states === ["a", "b"]
+
+  decision <- requestDecision network network.aP "a" (GA_UpdateFees newFees)
+  castVoteMustFail network network.cP "c" decision yes

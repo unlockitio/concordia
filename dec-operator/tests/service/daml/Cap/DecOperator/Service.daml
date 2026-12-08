@@ -1,43 +1,45 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- | One member's DecOperator service, for the tasks that act on the ledger:
--- reading the rules contract, member automation and pending effects.
--- It uses only what the service knows:
+-- | One member's DecOperator service: the reconciler, member automation and
+-- pending effects. It uses only what the service knows:
 -- DecOperatorRules and the library's templates, never the app's. The pending
--- effects run through Cap.Governance.Service.
+-- effects run through Cap.Governance.Automation.
 --
--- Topology is read through the Admin API, which Daml Script cannot reach.
--- The caller passes a Topology for each synchronizer.
+-- Topology is read and signed through the Admin API, which Daml Script cannot
+-- reach. The caller passes the Topology model (Cap.DecOperator.Topology) from
+-- one run to the next.
 module Cap.DecOperator.Service
-  ( Service (..)
-  , Topology (..)
+  ( DecOperatorService (..)
   , MemberAutomationRunResult (..)
   , submitOptionsFor
   , findRulesByInterface
   , isActiveService
   , getDueActivations
-  , activate
+  , activateCmd
   , runMemberAutomationIfActive
   , runMemberAutomation
   , runPendingEffects
+  , reconcile
+  , changeToSign
+  , reconcileUntilStable
   ) where
 
-import DA.Map (Map)
 import qualified DA.Map as Map
-import DA.Set (Set)
+import DA.Action (foldlA)
 import qualified DA.Set as Set
 import Daml.Script
 
 import Cap.Core.AuthenticIdV1 (AuthenticId)
 import Cap.Core.Identity (Identity)
-import Cap.Governance.Service (PendingEffectsRun (..))
-import qualified Cap.Governance.Service as Governance
+import Cap.Governance.Automation (PendingEffectsRun (..), SubmissionFailure, lookupByAuthenticId, submissionFailureOf)
+import qualified Cap.Governance.Automation as Governance
 
 import Cap.DecOperator.DecOperatorRulesV1
+import Cap.DecOperator.Topology
 
 
 -- | One member's service.
-data Service = Service
+data DecOperatorService = DecOperatorService
   with
     member : Identity
     -- ^ The member it acts for.
@@ -49,53 +51,42 @@ data Service = Service
     -- ^ The rules contract it serves.
   deriving (Eq, Show)
 
--- | Dummy decentralized party's topology on one synchronizer
-data Topology = Topology
-  with
-    confirming : Set Text
-    -- ^ The participant IDs with Confirmation permission in
-    -- PartyToParticipant.
-    owners : Set Text
-    -- ^ The namespaces in DecentralizedNamespaceDefinition.
-  deriving (Eq, Show)
-
 -- | What one run of member automation did.
 data MemberAutomationRunResult = MemberAutomationRunResult
   with
     activated : [Identity]
     -- ^ The members it activated.
-    refusedActivations : [(Identity, SubmitError)]
+    refusedActivations : [(Identity, SubmissionFailure)]
     -- ^ The activations that the ledger refused, with the error. The next
     -- run tries again.
     pendingEffects : PendingEffectsRun
     -- ^ What it did with the pending effects of the rules contract.
-  deriving (Show)
-  -- No Eq: SubmitError has none. Tests compare the fields.
+  deriving (Eq, Show)
 
 -- | The service submits as its member's acting party and reads as the
 -- decentralized party, whose contracts its participant node stores. The
 -- decentralized party never submits.
-submitOptionsFor : Service -> SubmitOptions
-submitOptionsFor service = actAs service.actorP <> readAs service.decOperator
+submitOptionsFor : DecOperatorService -> SubmitOptions
+submitOptionsFor ownService = actAs ownService.actorP <> readAs ownService.decOperator
 
 -- | The rules contract with the service's rules id.
-findRulesByInterface : Service -> Script (ContractId DecOperatorRules, DecOperatorRulesView)
-findRulesByInterface service = do
-  found <- queryInterface @DecOperatorRules [service.actorP, service.decOperator]
-  case [(cid, rules) | (cid, Some rules) <- found, rules.decOperatorRulesId == service.rulesId] of
-    [one] -> pure one
-    matching -> fail ("expected one rules contract, found " <> show (length matching))
+findRulesByInterface : DecOperatorService -> Script (ContractId DecOperatorRules, DecOperatorRulesView)
+findRulesByInterface ownService = do
+  found <- queryInterface @DecOperatorRules [ownService.actorP, ownService.decOperator]
+  case lookupByAuthenticId ownService.rulesId [(cid, rules) | (cid, Some rules) <- found, rules.decOperatorRulesId == ownService.rulesId] of
+    Right one -> pure one
+    Left lookupError -> fail (show lookupError)
 
 -- | Whether the service's member is Active and its acting party acts for it.
 -- to simulate the off-ledger check
-isActiveService : Service -> DecOperatorRulesView -> Bool
-isActiveService service rules =
-  optional False (\m -> m.status == Active && Set.member service.actorP m.actingParties)
-    (Map.lookup service.member rules.members)
+isActiveService : DecOperatorService -> DecOperatorRulesView -> Bool
+isActiveService ownService rules =
+  optional False (\m -> m.status == Active && Set.member ownService.actorP m.actingParties)
+    (Map.lookup ownService.member rules.members)
 
 -- | Get the Admitted members whose participant node has Confirmation permission
 -- and is a namespace owner on every synchronizer in the rules contract.
-getDueActivations : Map Text Topology -> DecOperatorRulesView -> [Identity]
+getDueActivations : Topology -> DecOperatorRulesView -> [Identity]
 getDueActivations topologies rules =
   [ identity
   | (identity, m) <- Map.toList rules.members
@@ -106,24 +97,24 @@ getDueActivations topologies rules =
     confirmsAndOwnsNamespaceOn node synchronizerId = case Map.lookup synchronizerId topologies of
       None -> False
       Some topology ->
-        Set.member node.participantId topology.confirming
+        Set.member node.participantId (confirmingHosts topology)
           && Set.member node.namespace topology.owners
 
-activate : Service -> ContractId DecOperatorRules -> Identity -> Commands DecOperatorRules_ActivateMemberResult
-activate service rulesCid identity =
-  exerciseCmd rulesCid DecOperatorRules_ActivateMember with actor = service.actorP; identity
+activateCmd : DecOperatorService -> ContractId DecOperatorRules -> Identity -> Commands DecOperatorRules_ActivateMemberResult
+activateCmd ownService rulesCid identity =
+  exerciseCmd rulesCid DecOperatorRules_ActivateMember with actor = ownService.actorP; identity
 
 -- | runMemberAutomation, for a service that checks that its own member is
 -- Active.
-runMemberAutomationIfActive : Service -> Map Text Topology -> Script MemberAutomationRunResult
-runMemberAutomationIfActive service topologies = do
-  (_, rules) <- findRulesByInterface service
-  if not (isActiveService service rules)
+runMemberAutomationIfActive : DecOperatorService -> Topology -> Script MemberAutomationRunResult
+runMemberAutomationIfActive ownService topologies = do
+  (_, rules) <- findRulesByInterface ownService
+  if not (isActiveService ownService rules)
     then pure MemberAutomationRunResult with
       activated = []
       refusedActivations = []
       pendingEffects = PendingEffectsRun with executed = []; refused = []; lookupFailed = []
-    else runMemberAutomation service topologies rules
+    else runMemberAutomation ownService topologies rules
 
 -- | One run of member automation:
 -- - activates each due member,
@@ -133,19 +124,65 @@ runMemberAutomationIfActive service topologies = do
 -- before the next.
 --
 -- Refusals are collected and ignored.
-runMemberAutomation : Service -> Map Text Topology -> DecOperatorRulesView -> Script MemberAutomationRunResult
-runMemberAutomation service topologies rules = do
+runMemberAutomation : DecOperatorService -> Topology -> DecOperatorRulesView -> Script MemberAutomationRunResult
+runMemberAutomation ownService topologies rules = do
   activations <- forA (getDueActivations topologies rules) \identity -> do
-    (rulesCid, _) <- findRulesByInterface service
-    result <- trySubmit (submitOptionsFor service) (activate service rulesCid identity)
+    (rulesCid, _) <- findRulesByInterface ownService
+    result <- trySubmit (submitOptionsFor ownService) (activateCmd ownService rulesCid identity)
     pure (identity, result)
-  pendingEffects <- runPendingEffects service
+  pendingEffects <- runPendingEffects ownService
   pure MemberAutomationRunResult with
     activated = [identity | (identity, Right _) <- activations]
-    refusedActivations = [(identity, err) | (identity, Left err) <- activations]
+    refusedActivations = [(identity, submissionFailureOf err) | (identity, Left err) <- activations]
     pendingEffects
 
 -- | Executes the pending effects of the service's rules contract, such as
 -- the ArchiveMemberState of a removal.
-runPendingEffects : Service -> Script PendingEffectsRun
-runPendingEffects service = Governance.runPendingEffects service.actorP [service.decOperator] service.rulesId
+runPendingEffects : DecOperatorService -> Script PendingEffectsRun
+runPendingEffects ownService = Governance.runPendingEffects ownService.actorP [ownService.decOperator] ownService.rulesId
+
+
+------------------  RECONCILER  ------------------
+
+-- | One run of the member's reconciler. On each synchronizer of the rules
+-- contract, the member's node:
+-- 1. chooses the change in topology to sign from reading the rules contract (changeToSign);
+-- 2. signs it with the member's namespace and submits it to the synchronizer (signChange);
+-- 3. the synchronizer applies the proposal if the signatures make it fully
+--    authorized (applyIfFullyAuthorized).
+--
+-- The service of an identity that is no longer a member does nothing.
+reconcile : DecOperatorService -> Topology -> Script Topology
+reconcile ownService topology = do
+  (_, rules) <- findRulesByInterface ownService
+  case Map.lookup ownService.member rules.members of
+    None -> pure topology
+    Some member -> do
+      let signer = member.participantNode.namespace
+          reconcileOn synchronizerId currentTopology =
+            case changeToSign ownService rules synchronizerId currentTopology of
+              None -> currentTopology
+              Some change ->
+                let signed = signChange signer change currentTopology
+                in applyIfFullyAuthorized signed
+      pure (Map.fromList [(synchronizerId, reconcileOn synchronizerId currentTopology) | (synchronizerId, currentTopology) <- Map.toList topology])
+
+-- | The change that the member's node signs on the synchronizer, returns None if
+-- there is nothing to sign. 
+changeToSign : DecOperatorService -> DecOperatorRulesView -> Text -> SynchronizerTopology -> Optional TopologyChange
+changeToSign ownService rules synchronizerId topology
+  | not (Map.member synchronizerId rules.synchronizers) = None
+  | otherwise = case nextOwnHostingChange ownService.member rules topology of
+      Some ownHostingChange -> Some ownHostingChange
+      None -> nextSharedChange rules topology
+
+-- | Runs the reconciler of each service, in order, until a round changes
+-- nothing: the reconcilers run on every rules contract and topology change.
+reconcileUntilStable : [DecOperatorService] -> Topology -> Script Topology
+reconcileUntilStable = reconcileRounds 50
+
+reconcileRounds : Int -> [DecOperatorService] -> Topology -> Script Topology
+reconcileRounds 0 _ _ = fail "the topology did not settle"
+reconcileRounds rounds services topology = do
+  next <- foldlA (\currentTopology service -> reconcile service currentTopology) topology services
+  if next == topology then pure next else reconcileRounds (rounds - 1) services next

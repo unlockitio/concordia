@@ -1,0 +1,107 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | Cap.Governance.Mechanisms.Splice: how splice-vote evaluates a decision.
+module Cap.Governance.Tests.Splice where
+
+import DA.Assert ((===))
+import DA.Foldable (forA_)
+import DA.Map (Map)
+import qualified DA.Map as Map
+import DA.Time (addRelTime, days)
+import Daml.Script
+
+import Cap.Core.FractionV1 (Fraction (..))
+import Cap.Governance.Mechanisms.Splice
+import Cap.Governance.Utils
+import Cap.Governance.VoteV1 (DecisionOutcome (..), Vote (..))
+
+import Cap.Governance.Tests.Fixtures (closes, scheduleWith, t0)
+
+
+------------------  SETUP  ------------------
+
+-- | The quorum deadline. scheduleWith (Some deadline) is a Splice request
+-- with targetEffectiveAt: the Splice voteBefore is the deadline, and
+-- targetEffectiveAt is closes, the end of casts.
+deadline : Time
+deadline = addRelTime t0 (days 7)
+
+-- | n voters, each with weight 1. The first voters vote True (approve),
+-- False (reject) or Abstained. The other voters are Absent.
+voters : Int -> [Vote Bool] -> Map Text (Decimal, Vote Bool)
+voters n votes = Map.fromList
+  [ (("voter-" <> show i), (1.0, vote))
+  | (i, vote) <- zip [1 .. n] (votes <> replicate n Absent)
+  ]
+
+-- | Four voters, so three votes decide with spliceByzantineQuorum
+-- (n = 4, f = 1).
+fourVoters : [Vote Bool] -> Map Text (Decimal, Vote Bool)
+fourVoters = voters 4
+
+evaluateFour : Time -> Optional Time -> [Vote Bool] -> DecisionState ()
+evaluateFour now quorumBefore votes = spliceByzantineQuorum.evaluate now (scheduleWith quorumBefore) (fourVoters votes)
+
+-- | The state at t0, with no quorum deadline.
+evaluateNow : VoteMechanism Bool () -> Map Text (Decimal, Vote Bool) -> DecisionState ()
+evaluateNow mechanism = mechanism.evaluate t0 (scheduleWith None)
+
+
+------------------  TESTS  ------------------
+
+withoutQuorumBeforeTheThresholdClosesEarly : Script ()
+withoutQuorumBeforeTheThresholdClosesEarly = do
+  evaluateFour t0 None [Voted True, Voted True, Voted True] === Final (DO_Accepted ())
+  evaluateFour t0 None [Voted False, Voted False, Voted False] === Final DO_Rejected
+  evaluateFour t0 None [Voted True, Voted True, Voted False] === Pending
+
+withoutQuorumBeforeTheDecisionExpiresAtVoteBefore : Script ()
+withoutQuorumBeforeTheDecisionExpiresAtVoteBefore = do
+  evaluateFour deadline None [Voted True, Voted True, Voted False, Voted False] === Pending
+  evaluateFour closes None [Voted True, Voted True, Voted False, Voted False] === Final DO_Expired
+  evaluateFour closes None [Voted True, Voted True, Voted True] === Final (DO_Accepted ())
+
+withQuorumBeforeApprovalWaitsForVoteBefore : Script ()
+withQuorumBeforeApprovalWaitsForVoteBefore = do
+  let votes = [Voted True, Voted True, Voted True]
+  evaluateFour t0 (Some deadline) votes === Pending
+  evaluateFour deadline (Some deadline) votes === Pending
+  evaluateFour closes (Some deadline) votes === Final (DO_Accepted ())
+
+withQuorumBeforeRejectionClosesEarly : Script ()
+withQuorumBeforeRejectionClosesEarly =
+  evaluateFour t0 (Some deadline) [Voted False, Voted False, Voted False] === Final DO_Rejected
+
+withQuorumBeforeTooFewVotersExpireAtTheDeadline : Script ()
+withQuorumBeforeTooFewVotersExpireAtTheDeadline = do
+  let votes = [Voted True, Voted True, Abstained]
+  evaluateFour t0 (Some deadline) votes === Pending
+  evaluateFour deadline (Some deadline) votes === Final DO_Expired
+
+withQuorumBeforeTooFewApprovalsAreRejectedAtVoteBefore : Script ()
+withQuorumBeforeTooFewApprovalsAreRejectedAtVoteBefore = do
+  let votes = [Voted True, Voted True, Voted False]
+  evaluateFour deadline (Some deadline) votes === Pending
+  evaluateFour closes (Some deadline) votes === Final DO_Rejected
+
+-- From voteBefore, every evaluation is Final, whatever the votes.
+theDecisionIsFinalFromVoteBefore : Script ()
+theDecisionIsFinalFromVoteBefore = do
+  let votesCases = [[], [Voted True], [Voted True, Voted False], [Abstained, Abstained, Abstained, Abstained]]
+  forA_ [None, Some deadline, Some closes] \quorumBefore ->
+    forA_ votesCases \votes ->
+      case evaluateFour closes quorumBefore votes of
+        Pending -> fail ("Pending at voteBefore with " <> show quorumBefore <> " and " <> show votes)
+        Final _ -> pure ()
+
+-- | With three voters, two thirds need two approvals and three quarters need
+-- three. Four voters also need three at three quarters.
+theShareSetsTheThreshold : Script ()
+theShareSetsTheThreshold = do
+  let twoOfThree = voters 3 [Voted True, Voted True]
+  evaluateNow spliceByzantineQuorum twoOfThree === Final (DO_Accepted ())
+  evaluateNow (spliceMechanism (Fraction 2 3)) twoOfThree === Final (DO_Accepted ())
+  evaluateNow (spliceMechanism (Fraction 3 4)) twoOfThree === Pending
+  evaluateNow (spliceMechanism (Fraction 3 4)) (voters 3 [Voted True, Voted True, Voted True]) === Final (DO_Accepted ())
+  evaluateNow (spliceMechanism (Fraction 3 4)) (voters 4 [Voted False, Voted False]) === Pending
+  evaluateNow (spliceMechanism (Fraction 3 4)) (voters 4 [Voted False, Voted False, Voted False]) === Final DO_Rejected

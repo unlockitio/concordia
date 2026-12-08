@@ -150,36 +150,36 @@ bootstrap env = do
 ------------------  READING THE LEDGER  ------------------
 
 -- | The one active NamingRules contract.
-rulesCidOf : Env -> Script (ContractId NamingRules)
-rulesCidOf env = do
+findRulesCid : Env -> Script (ContractId NamingRules)
+findRulesCid env = do
   rules <- query @NamingRules env.dro
   case rules of
     [(cid, _)] -> pure cid
     _ -> abort ("expected one NamingRules contract, found " <> show (length rules))
 
-rulesViewOf : Env -> Script DecOperatorRulesView
-rulesViewOf env = do
-  rulesCid <- rulesCidOf env
+getRulesViewByInterface : Env -> Script DecOperatorRulesView
+getRulesViewByInterface env = do
+  rulesCid <- findRulesCid env
   rules <- queryInterfaceContractId env.dro (toInterfaceContractId @DecOperatorRules rulesCid)
   pure (fromSomeNote "the rules contract is not active" rules)
 
 -- | The status of a member, or None for a party that is not a member.
-statusOf : Env -> Text -> Script (Optional MemberStatus)
-statusOf env identity = do
-  rules <- rulesViewOf env
+getMemberStatusByInterface : Env -> Text -> Script (Optional MemberStatus)
+getMemberStatusByInterface env identity = do
+  rules <- getRulesViewByInterface env
   pure ((.status) <$> Map.lookup identity rules.members)
 
 -- | The one active NameRegistry contract.
-registryOf : Env -> Script (ContractId NameRegistry, NameRegistry)
-registryOf env = do
+findRegistry : Env -> Script (ContractId NameRegistry, NameRegistry)
+findRegistry env = do
   registries <- query @NameRegistry env.dro
   case registries of
     [registry] -> pure registry
     _ -> abort ("expected one NameRegistry contract, found " <> show (length registries))
 
 -- | The decision that an active vote record belongs to.
-decisionOf : Env -> ContractId NamingVoteRecord -> Script DecisionInfo
-decisionOf env recordCid = do
+getDecisionByInterface : Env -> ContractId NamingVoteRecord -> Script DecisionInfo
+getDecisionByInterface env recordCid = do
   record <- queryInterfaceContractId env.dro (toInterfaceContractId @VoteRecord recordCid)
   let recordView = fromSomeNote "the vote record is not active" record
   pure recordView.decision
@@ -194,28 +194,28 @@ expectAccepted result = case result.outcome of
 
 ------------------  REQUEST  ------------------
 
-requestCommand : Env -> Party -> Text -> GovernanceAction -> Reason -> Script (Commands (ContractId NamingVoteRecord))
-requestCommand env actor requester action reason = do
-  rulesCid <- rulesCidOf env
+requestCmd : Env -> Party -> Text -> GovernanceAction -> Reason -> Script (Commands (ContractId NamingVoteRecord))
+requestCmd env actor requester action reason = do
+  rulesCid <- findRulesCid env
   pure $ exerciseCmd rulesCid NamingRules_RequestDecision with actor; requester; action; reason
 
 -- | The actor requests a decision on the action for the requester.
 request : Env -> Party -> Text -> GovernanceAction -> Script (ContractId NamingVoteRecord)
 request env actor requester action = do
-  commands <- requestCommand env actor requester action testReason
+  commands <- requestCmd env actor requester action testReason
   submit (asMember env actor) commands
 
 requestMustFail : Env -> Party -> Text -> GovernanceAction -> Script ()
 requestMustFail env actor requester action = do
-  commands <- requestCommand env actor requester action testReason
+  commands <- requestCmd env actor requester action testReason
   submitMustFail (asMember env actor) commands
 
 
 ------------------  CAST  ------------------
 
-castCommand : Env -> Party -> Text -> ContractId NamingVoteRecord -> Vote Bool -> Script (Commands Voting_CastVoteResult)
-castCommand env actor identity recordCid vote = do
-  rulesCid <- rulesCidOf env
+castCmd : Env -> Party -> Text -> ContractId NamingVoteRecord -> Vote Bool -> Script (Commands Voting_CastVoteResult)
+castCmd env actor identity recordCid vote = do
+  rulesCid <- findRulesCid env
   pure $ exerciseCmd (toInterfaceContractId @Voting rulesCid) Voting_CastVote with
     actor
     identity
@@ -228,13 +228,13 @@ castCommand env actor identity recordCid vote = do
 -- vote record.
 cast : Env -> Party -> Text -> ContractId NamingVoteRecord -> Vote Bool -> Script (ContractId NamingVoteRecord)
 cast env actor identity recordCid vote = do
-  commands <- castCommand env actor identity recordCid vote
+  commands <- castCmd env actor identity recordCid vote
   result <- submit (asMember env actor) commands
   pure (fromInterfaceContractId result.voteRecordCid)
 
 castMustFail : Env -> Party -> Text -> ContractId NamingVoteRecord -> Vote Bool -> Script ()
 castMustFail env actor identity recordCid vote = do
-  commands <- castCommand env actor identity recordCid vote
+  commands <- castCmd env actor identity recordCid vote
   submitMustFail (asMember env actor) commands
 
 
@@ -242,10 +242,10 @@ castMustFail env actor identity recordCid vote = do
 
 -- | Closes the decision that the records name, presenting NameRegistry as
 -- the target.
-closeCommandWith : Env -> Party -> [ContractId NamingVoteRecord] -> Script (Commands Voting_CloseResult)
-closeCommandWith env actor recordCids = do
-  rulesCid <- rulesCidOf env
-  (registryCid, registry) <- registryOf env
+closeWithCmd : Env -> Party -> [ContractId NamingVoteRecord] -> Script (Commands Voting_CloseResult)
+closeWithCmd env actor recordCids = do
+  rulesCid <- findRulesCid env
+  (registryCid, registry) <- findRegistry env
   pure $ exerciseCmd (toInterfaceContractId @Voting rulesCid) Voting_Close with
     actors = [actor]
     voteRecordCids = map toInterfaceContractId recordCids
@@ -255,12 +255,12 @@ closeCommandWith env actor recordCids = do
 -- | The actor closes the decision of the vote record.
 close : Env -> Party -> ContractId NamingVoteRecord -> Script DecisionResult
 close env actor recordCid = do
-  commands <- closeCommandWith env actor [recordCid]
+  commands <- closeWithCmd env actor [recordCid]
   (.result) <$> submit (asMember env actor) commands
 
 closeMustFail : Env -> Party -> ContractId NamingVoteRecord -> Script ()
 closeMustFail env actor recordCid = do
-  commands <- closeCommandWith env actor [recordCid]
+  commands <- closeWithCmd env actor [recordCid]
   submitMustFail (asMember env actor) commands
 
 -- | A decision that a requests, a and b accept, and a closes. With three
@@ -275,10 +275,10 @@ decide env action = do
 
 ------------------  REGISTRY  ------------------
 
-pauseCommand : Env -> Party -> Script (Commands (ContractId NameRegistry))
-pauseCommand env actor = do
-  rulesCid <- rulesCidOf env
-  (registryCid, _) <- registryOf env
+pauseCmd : Env -> Party -> Script (Commands (ContractId NameRegistry))
+pauseCmd env actor = do
+  rulesCid <- findRulesCid env
+  (registryCid, _) <- findRegistry env
   pure $ exerciseCmd registryCid NameRegistry_Pause with
     actor
     rulesCid = toInterfaceContractId rulesCid
@@ -286,11 +286,11 @@ pauseCommand env actor = do
 -- | The actor pauses the registry.
 pause : Env -> Party -> Script ()
 pause env actor = do
-  commands <- pauseCommand env actor
+  commands <- pauseCmd env actor
   _ <- submit (asMember env actor) commands
   pure ()
 
 pauseMustFail : Env -> Party -> Script ()
 pauseMustFail env actor = do
-  commands <- pauseCommand env actor
+  commands <- pauseCmd env actor
   submitMustFail (asMember env actor) commands

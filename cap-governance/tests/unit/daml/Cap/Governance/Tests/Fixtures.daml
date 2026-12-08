@@ -1,0 +1,201 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | The fixtures that more than one test module uses. A fixture that one
+-- module uses stays in that module.
+module Cap.Governance.Tests.Fixtures
+  ( -- * Ids and snapshots
+    authenticIdIn
+  , openSnapshot
+  , stateSnapshot
+
+    -- * Times
+  , t0
+  , closes
+  , scheduleWith
+
+    -- * Stored actions and vote records
+  , FeeAction (..)
+  , TestVoteRecord (..)
+  , decisionOf
+  , recordIn
+  , votesRecord
+  , actionsRecord
+
+    -- * Contracts
+  , TestTarget (..)
+  , createTargetCmd
+  , Dummy (..)
+  , dummyCids
+
+    -- * Failures
+  , submitMustFailContaining
+  , evaluationMustFailContaining
+  ) where
+
+import DA.Action (unless)
+import DA.Date (Month (..), date)
+import DA.Map (Map)
+import qualified DA.Map as Map
+import qualified DA.Set as Set
+import qualified DA.Text as Text
+import DA.Time (addRelTime, days, time)
+import Daml.Script hiding (AnyContractId)
+
+import Splice.Api.Token.MetadataV1 (AnyContractId, AnyValue)
+
+import Cap.Core.AnyValue (IsAnyValue (..))
+import Cap.Core.AuthenticIdV1 (AuthenticId (..), signatoriesId)
+import Cap.Core.Fetch (HasCheckedFetch (..))
+import Cap.Governance.ExecutionV1 (ActionId, ExecutionTiming (..), Snapshot (..))
+import Cap.Governance.Utils (HasActionId (..), HasState (..), HasVoteActions (..), IsVoteRecord (..), showActionId)
+import Cap.Governance.VoteV1 (DecisionInfo (..), DecisionSchedule (..), Vote)
+
+
+------------------  IDS AND SNAPSHOTS  ------------------
+
+-- | The AuthenticId with one authority and a name.
+authenticIdIn : Party -> Text -> AuthenticId
+authenticIdIn party name = AuthenticId with authorities = Set.fromList [party]; name
+
+-- | A snapshot that fixes neither the state nor the contract.
+openSnapshot : Snapshot
+openSnapshot = Snapshot with state = None; cid = None
+
+-- | A snapshot of the state value, with the contract left open.
+stateSnapshot : Int -> Snapshot
+stateSnapshot value = openSnapshot with state = Some (toAnyValue value)
+
+
+------------------  TIMES  ------------------
+
+-- | The start of the tests that set times, and the end of casts.
+t0, closes : Time
+t0 = time (date 2026 Jan 1) 0 0 0
+closes = addRelTime t0 (days 14)
+
+-- | Casts until closes, with the quorum deadline.
+scheduleWith : Optional Time -> DecisionSchedule
+scheduleWith quorumBefore = DecisionSchedule with voteBefore = closes; quorumBefore
+
+
+------------------  STORED ACTIONS AND VOTE RECORDS  ------------------
+
+-- | A native action that an app could store in its vote records.
+data FeeAction
+  = SetFee with rate : Decimal
+  | SetCooldown with seconds : Int
+  deriving (Eq, Show)
+
+instance HasActionId FeeAction where
+  actionIdOf = showActionId
+
+-- | The decision decisionId of the resolver authenticIdIn party "resolver".
+decisionOf : Party -> Text -> DecisionInfo
+decisionOf party decisionId = DecisionInfo with
+  resolverId = authenticIdIn party "resolver"
+  mechanism = "majority"
+  id = decisionId
+  trackingCid = None
+
+-- | The vote record of the unit tests. Pure tests build it without creating
+-- it. signer signs it, and decision names its resolver. The schedule, the
+-- timing and the snapshots are fixed.
+template TestVoteRecord
+  with
+    signer : Party
+    decision : DecisionInfo
+    votes : Map Text (Vote AnyValue)
+    actions : [(ActionId, FeeAction)]
+  where
+    signatory signer
+
+-- | A record of the decision decisionOf party decisionId, with no votes and
+-- no actions.
+recordIn : Party -> Text -> TestVoteRecord
+recordIn party decisionId = TestVoteRecord with
+  signer = party
+  decision = decisionOf party decisionId
+  votes = Map.empty
+  actions = []
+
+-- | A record of decision "d" with the votes.
+votesRecord : Party -> Map Text (Vote AnyValue) -> TestVoteRecord
+votesRecord party votes = (recordIn party "d") with votes
+
+-- | A record of decision "d" with the actions.
+actionsRecord : Party -> [(ActionId, FeeAction)] -> TestVoteRecord
+actionsRecord party actions = (recordIn party "d") with actions
+
+instance HasCheckedFetch TestVoteRecord DecisionInfo where
+  contractGroupId record = record.decision
+
+instance IsVoteRecord TestVoteRecord where
+  votesOf record = record.votes
+  scheduleOf _ = scheduleWith None
+  timingOf _ = ET_Atomic
+  snapshotsOf _ = Map.empty
+  consume _ = pure ()
+
+instance HasVoteActions TestVoteRecord FeeAction where
+  actionsOf = (.actions)
+
+
+------------------  CONTRACTS  ------------------
+
+-- | A target whose state is its value, named authenticIdIn authorityP tag.
+template TestTarget
+  with
+    authorityP : Party
+    tag : Text
+    value : Int
+  where
+    signatory authorityP
+
+instance HasCheckedFetch TestTarget AuthenticId where
+  contractGroupId target = signatoriesId target.tag target
+
+instance HasState TestTarget Int where
+  stateOf target = target.value
+
+createTargetCmd : Party -> Text -> Int -> Script (ContractId TestTarget)
+createTargetCmd authorityP tag value = submit authorityP $ createCmd TestTarget with authorityP; tag; value
+
+-- | A contract created only to get contract ids for snapshots.
+template Dummy
+  with
+    authorityP : Party
+    tag : Int
+  where
+    signatory authorityP
+
+dummyCids : Party -> Int -> Script [AnyContractId]
+dummyCids authorityP n = forA [1 .. n] $ \tag ->
+  coerceContractId <$> submit authorityP (createCmd Dummy with authorityP; tag)
+
+
+------------------  FAILURES  ------------------
+
+-- | Submits the commands and fails unless they fail with a message that
+-- contains `expected`.
+submitMustFailContaining : Show a => Text -> Party -> Commands a -> Script ()
+submitMustFailContaining expected actor cmds = do
+  result <- trySubmit (actAs actor) cmds
+  case result of
+    Left err -> requireContains (show err)
+    Right value -> fail ("the command succeeded with " <> show value)
+  where
+    requireContains actual =
+      unless (expected `Text.isInfixOf` actual) $
+        fail ("expected a failure containing " <> expected <> ", got " <> actual)
+
+-- | Evaluates the value and fails unless the evaluation fails with a message
+-- that contains `expected`. The value is a function of (), so that it is
+-- evaluated inside the script, not when the argument is passed.
+evaluationMustFailContaining : Show a => Text -> (() -> a) -> Script ()
+evaluationMustFailContaining expected value = do
+  result <- tryFailureStatus (pure (value ()))
+  case result of
+    Left status ->
+      unless (expected `Text.isInfixOf` status.message) $
+        fail ("expected a failure containing " <> expected <> ", got " <> status.message)
+    Right evaluated -> fail ("the evaluation succeeded with " <> show evaluated)

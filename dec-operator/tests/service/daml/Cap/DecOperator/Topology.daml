@@ -1,0 +1,280 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | A model of the decentralized party's topology, which participant nodes
+-- read and sign through the Admin API, and of the change that each member's
+-- reconciler computes from the rules contract. Simulates tbe changes in topology.
+-- 
+-- The model keeps what the reconcilers and member automation depend on:
+-- - one change at a time, as a proposal that the namespace owners sign. Identical
+--   proposals merge their signatures, and a proposal takes effect once the
+--   namespace threshold of owners has signed it;
+-- - the signature of the joining member for a promotion and for a new owner;
+-- - the hosting states of hybrid party replication, which the joining node moves
+--   forward itself;
+-- - thresholds as fractions of the confirming hosts and of the owners.
+--
+-- It leaves out the serial of each mapping, the topology change delay,
+-- freezeTimeout and retryDelay, Submission permission, and the copy of the
+-- party's contracts while a node is Freezing.
+module Cap.DecOperator.Topology
+  ( Topology
+  , ParticipantId
+  , Namespace
+  , SynchronizerTopology (..)
+  , HostInfo (..)
+  , Permission (..)
+  , HostingState (..)
+  , TopologyChange (..)
+  , bootstrapTopology
+  , thresholdOf
+  , confirmingHosts
+  , nextSharedChange
+  , nextOwnHostingChange
+  , signChange
+  , applyIfFullyAuthorized
+  ) where
+
+import DA.Map (Map)
+import qualified DA.Map as Map
+import DA.Optional (fromOptional, listToOptional)
+import DA.Set (Set)
+import qualified DA.Set as Set
+
+import Cap.Core.FractionV1 (Fraction (..))
+import Cap.Core.Identity (Identity)
+
+import Cap.DecOperator.DecOperatorRulesV1
+
+
+-- | The decentralized party's topology on each synchronizer, by synchronizer id.
+type Topology = Map Text SynchronizerTopology
+
+-- | The id of a participant node: ParticipantNode.participantId.
+type ParticipantId = Text
+
+-- | The fingerprint of a member's namespace key: ParticipantNode.namespace.
+-- An owner of the party's namespace signs topology changes with it.
+type Namespace = Text
+
+-- | The decentralized party's topology on one synchronizer.
+data SynchronizerTopology = SynchronizerTopology
+  with
+    hosts : Map ParticipantId HostInfo
+    -- ^ PartyToParticipant: each host, by participant id.
+    confirmationThreshold : Int
+    -- ^ The number of confirming hosts that must confirm a transaction.
+    owners : Set Namespace
+    -- ^ DecentralizedNamespaceDefinition: the namespaces that own the
+    -- party's namespace.
+    namespaceThreshold : Int
+    -- ^ The number of owners that must sign a topology change.
+    proposals : Map TopologyChange (Set Namespace)
+    -- ^ The changes signed by fewer than the namespace threshold, each with
+    -- the namespaces that signed it.
+  deriving (Eq, Show)
+
+data HostInfo = HostInfo
+  with
+    permission : Permission
+    hostingState : HostingState
+  deriving (Eq, Show)
+
+data Permission
+  = Observation
+  -- ^ Receives the party's transactions and does not confirm them.
+  | Confirmation
+  -- ^ Confirms the party's transactions.
+  deriving (Eq, Ord, Show)
+
+-- | The hosting state of hybrid party replication. The node moves it forward
+-- itself, without the namespace owners.
+data HostingState
+  = HS_Nominated
+  -- ^ The owners nominated the node. It does not host the party yet.
+  | HS_Freezing
+  -- ^ The party's transactions are rejected while the node copies its
+  -- contracts.
+  | HS_Onboarding
+  -- ^ The node imported the contracts and catches up.
+  | HS_Hosting
+  -- ^ The node hosts the party.
+  deriving (Eq, Ord, Show)
+
+-- | One topology change that the reconcilers propose. Each change also sets
+-- the threshold that it affects, because Canton rejects a confirmation
+-- threshold above the confirming hosts.
+data TopologyChange
+  = TC_Nominate with participantId : ParticipantId
+  -- ^ Adds the node with Observation permission, Nominated.
+  | TC_Promote with participantId : ParticipantId; namespace : Namespace; confirmationThreshold : Int
+  -- ^ Raises the node to Confirmation permission. The joining member signs it.
+  | TC_AddOwner with namespace : Namespace; namespaceThreshold : Int
+  -- ^ Adds the namespace as an owner. The joining member signs it.
+  | TC_RemoveHost with participantId : ParticipantId; confirmationThreshold : Int
+  -- ^ Removes the node from PartyToParticipant.
+  | TC_RemoveOwner with namespace : Namespace; namespaceThreshold : Int
+  -- ^ Removes the namespace from the owners.
+  | TC_SetThresholds with confirmationThreshold : Int; namespaceThreshold : Int
+  -- ^ Applies new threshold fractions to the current hosts and owners.
+  | TC_MoveHostingState with participantId : ParticipantId; namespace : Namespace; hostingState : HostingState
+  -- ^ Moves the node to the next hosting state. Only the node signs it: the
+  -- namespace of its member stands for the node's signature.
+  deriving (Eq, Ord, Show)
+
+
+------------------  THRESHOLDS  ------------------
+
+-- | The fraction of the count, rounded up, and at least 1.
+thresholdOf : Fraction -> Int -> Int
+thresholdOf fraction count =
+  max 1 ((fraction.numerator * count + fraction.denominator - 1) / fraction.denominator)
+
+-- | The participant ids with Confirmation permission.
+confirmingHosts : SynchronizerTopology -> Set ParticipantId
+confirmingHosts topology =
+  Set.fromList [participantId | (participantId, host) <- Map.toList topology.hosts, host.permission == Confirmation]
+
+
+------------------  BOOTSTRAP  ------------------
+
+-- | The topology that the founders set up before they sign
+-- DecOperatorBootstrap: each founder's node hosts the party with Confirmation
+-- permission, and each founder's namespace owns the party's namespace.
+bootstrapTopology : ThresholdConfig -> [ParticipantNode] -> SynchronizerTopology
+bootstrapTopology thresholds nodes = SynchronizerTopology with
+  hosts = Map.fromList [(node.participantId, HostInfo with permission = Confirmation; hostingState = HS_Hosting) | node <- nodes]
+  confirmationThreshold = thresholdOf thresholds.confirmation (length nodes)
+  owners = Set.fromList [node.namespace | node <- nodes]
+  namespaceThreshold = thresholdOf thresholds.namespace (length nodes)
+  proposals = Map.empty
+
+
+------------------  RECONCILER  ------------------
+
+-- | The next change that makes the topology follow the members of the rules
+-- contract, or None when it follows them. Every reconciler reads the same
+-- rules contract and topology, so every reconciler computes the same change.
+-- The order: remove the hosts, then the owners, of the nodes of no member;
+-- nominate the node of each Admitted member; promote it once it hosts the
+-- party; add its namespace as an owner; and then the thresholds.
+nextSharedChange : DecOperatorRulesView -> SynchronizerTopology -> Optional TopologyChange
+nextSharedChange rules topology = listToOptional (removals <> admissions <> thresholds)
+  where
+    nodes = [member.participantNode | member <- Map.values rules.members]
+    memberIds = Set.fromList [node.participantId | node <- nodes]
+    memberNamespaces = Set.fromList [node.namespace | node <- nodes]
+    confirming = Set.fromList [participantId | (participantId, host) <- Map.toList topology.hosts, host.permission == Confirmation]
+    fractions = rules.config.thresholds
+
+    removals =
+      [ TC_RemoveHost with
+          participantId
+          confirmationThreshold = thresholdOf fractions.confirmation (Set.size (Set.delete participantId confirming))
+      | participantId <- Map.keys topology.hosts
+      , not (Set.member participantId memberIds)
+      ]
+        <> [ TC_RemoveOwner with
+               namespace
+               namespaceThreshold = thresholdOf fractions.namespace (Set.size topology.owners - 1)
+           | namespace <- Set.toList topology.owners
+           , not (Set.member namespace memberNamespaces)
+           ]
+
+    admitted = [member.participantNode | member <- Map.values rules.members, member.status == Admitted]
+
+    admissions =
+      [ TC_Nominate with participantId = node.participantId
+      | node <- admitted
+      , not (Map.member node.participantId topology.hosts)
+      ]
+        <> [ TC_Promote with
+               participantId = node.participantId
+               namespace = node.namespace
+               confirmationThreshold = thresholdOf fractions.confirmation (Set.size confirming + 1)
+           | node <- admitted
+           , Some host <- [Map.lookup node.participantId topology.hosts]
+           , host.permission == Observation
+           , host.hostingState == HS_Hosting
+           ]
+        <> [ TC_AddOwner with
+               namespace = node.namespace
+               namespaceThreshold = thresholdOf fractions.namespace (Set.size topology.owners + 1)
+           | node <- admitted
+           , Set.member node.participantId confirming
+           , not (Set.member node.namespace topology.owners)
+           ]
+
+    targetConfirmation = thresholdOf fractions.confirmation (Set.size confirming)
+    targetNamespace = thresholdOf fractions.namespace (Set.size topology.owners)
+    thresholds =
+      [ TC_SetThresholds with confirmationThreshold = targetConfirmation; namespaceThreshold = targetNamespace
+      | targetConfirmation /= topology.confirmationThreshold || targetNamespace /= topology.namespaceThreshold
+      ]
+
+-- | Returns its own move of the member HostingState and None if its not possible (e.g is hosting already).
+nextOwnHostingChange : Identity -> DecOperatorRulesView -> SynchronizerTopology -> Optional TopologyChange
+nextOwnHostingChange identity rules topology = do
+  member <- Map.lookup identity rules.members
+  let node = member.participantNode
+  host <- Map.lookup node.participantId topology.hosts
+  hostingState <- case host.hostingState of
+    HS_Nominated -> Some HS_Freezing
+    HS_Freezing -> Some HS_Onboarding
+    HS_Onboarding -> Some HS_Hosting
+    HS_Hosting -> None
+  pure TC_MoveHostingState with participantId = node.participantId; namespace = node.namespace; hostingState
+
+------------------  SIGNING  ------------------
+
+-- | The member signs the change with its namespace key: the namespace joins
+-- the signatures on the identical proposal. Signing changes nothing else.
+signChange : Namespace -> TopologyChange -> SynchronizerTopology -> SynchronizerTopology
+signChange signer change topology =
+  topology with proposals = Map.insert change (Set.insert signer signatures) topology.proposals
+  where
+    signatures = fromOptional Set.empty (Map.lookup change topology.proposals)
+
+-- | What the synchronizer does with the proposals: it applies a proposal
+-- whose signatures make it fully authorized (isFullyAuthorized). The others
+-- stay proposals.
+applyIfFullyAuthorized : SynchronizerTopology -> SynchronizerTopology
+applyIfFullyAuthorized topology =
+  case [change | (change, signatures) <- Map.toList topology.proposals, isFullyAuthorized topology change signatures] of
+    change :: _ -> applyChange change topology
+    [] -> topology
+
+-- | Whether the signatures make the change fully authorized, as Canton calls
+-- a topology transaction that takes effect: at least the namespace threshold
+-- of owners signed it, and, for a promotion or a new owner, the joining member
+-- signed it too. A move of the hosting state needs only the node.
+isFullyAuthorized : SynchronizerTopology -> TopologyChange -> Set Namespace -> Bool
+isFullyAuthorized topology change signatures = case change of
+  TC_MoveHostingState with namespace -> Set.member namespace signatures
+  TC_Promote with namespace -> ownersSigned && Set.member namespace signatures
+  TC_AddOwner with namespace -> ownersSigned && Set.member namespace signatures
+  _ -> ownersSigned
+  where
+    ownersSigned = Set.size (Set.intersection signatures topology.owners) >= topology.namespaceThreshold
+
+-- | The topology once the change takes effect. The other proposals can no
+-- longer take effect, so they are dropped.
+applyChange : TopologyChange -> SynchronizerTopology -> SynchronizerTopology
+applyChange change topology = applied with proposals = Map.empty
+  where
+    applied = case change of
+      TC_Nominate with participantId ->
+        topology with hosts = Map.insert participantId (HostInfo with permission = Observation; hostingState = HS_Nominated) topology.hosts
+      TC_Promote with participantId; confirmationThreshold ->
+        topology with
+          hosts = Map.alter (fmap (\host -> host with permission = Confirmation)) participantId topology.hosts
+          confirmationThreshold
+      TC_AddOwner with namespace; namespaceThreshold ->
+        topology with owners = Set.insert namespace topology.owners; namespaceThreshold
+      TC_RemoveHost with participantId; confirmationThreshold ->
+        topology with hosts = Map.delete participantId topology.hosts; confirmationThreshold
+      TC_RemoveOwner with namespace; namespaceThreshold ->
+        topology with owners = Set.delete namespace topology.owners; namespaceThreshold
+      TC_SetThresholds with confirmationThreshold; namespaceThreshold ->
+        topology with confirmationThreshold; namespaceThreshold
+      TC_MoveHostingState with participantId; hostingState ->
+        topology with hosts = Map.alter (fmap (\host -> host with hostingState)) participantId topology.hosts
