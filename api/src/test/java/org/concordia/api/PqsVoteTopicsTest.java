@@ -26,9 +26,9 @@ class PqsVoteTopicsTest {
             case ACTION_CONFIRMATION -> "{\"resolverId\":{},\"confirmer\":\"owner\",\"action\":\"action\",\"expiresAt\":\"2026-12-01T00:00:00Z\",\"targets\":[],\"meta\":{}}";
             case ACTION_CONFIRMATION_RULES -> "{\"resolverId\":{},\"threshold\":{\"numerator\":\"2\",\"denominator\":\"3\"},\"confirmationTimeout\":\"1000000\",\"meta\":{}}";
             case BID_PROPOSAL -> "{\"authorities\":[],\"auctionInfo\":null,\"terms\":{},\"rights\":[],\"meta\":{}}";
-            case BID -> "{\"auctionInfo\":{},\"terms\":{},\"schedule\":{},\"fundings\":[],\"rights\":[],\"meta\":{}}";
+            case BID -> "{\"auctionInfo\":{},\"terms\":{},\"schedule\":{},\"allocations\":[],\"rights\":[],\"meta\":{}}";
             case SINGLE_LOT_QUOTES -> "{\"quotes\":[]}";
-            case SETTLEMENT -> "{\"authorities\":[],\"auctionInfo\":{},\"settlers\":[],\"cancellers\":[],\"opensAt\":\"2026-12-01T00:00:00Z\",\"cancelAfter\":\"2026-12-01T00:00:00Z\",\"expiresAt\":null,\"batches\":[],\"fundings\":[],\"meta\":{}}";
+            case SETTLEMENT -> "{\"authorities\":[],\"auctionInfo\":{},\"settlers\":[],\"cancellers\":[],\"opensAt\":\"2026-12-01T00:00:00Z\",\"cancelAfter\":\"2026-12-01T00:00:00Z\",\"expiresAt\":null,\"batches\":[],\"allocations\":[],\"meta\":{}}";
             case TRADE_PROPOSAL -> "{\"auctionInfo\":{},\"terms\":{},\"schedule\":{},\"acceptBefore\":\"2026-12-01T00:00:00Z\",\"rights\":[],\"meta\":{}}";
         };
     }
@@ -39,7 +39,7 @@ class PqsVoteTopicsTest {
         when(connection.prepareStatement(anyString())).thenReturn(statement); when(statement.executeQuery()).thenReturn(rows);
     }
     @Test void allSelectorsAndEveryViewField() throws Exception {
-        String[] expected = {"cap-governance-execution-v1:Cap.Governance.ExecutionV1:ExternalAction","cap-governance-execution-v1:Cap.Governance.ExecutionV1:Timelock","cap-governance-execution-v1:Cap.Governance.ExecutionV1:PendingEffect","cap-governance-execution-v1:Cap.Governance.ExecutionV1:Target","cap-governance-voting-v1:Cap.Governance.VotingV1:Voting","cap-governance-vote-v1:Cap.Governance.VoteV1:VoteRecord","cap-governance-voting-rights-v1:Cap.Governance.VotingRightsV1:VotingRights","cap-governance-confirmation-v1:Cap.Governance.ConfirmationV1:ActionConfirmation","cap-governance-confirmation-v1:Cap.Governance.ConfirmationV1:ActionConfirmationRules","cap-auctions-bid:Cap.Auctions.Bid:BidProposal","cap-auctions-bid:Cap.Auctions.Bid:Bid","cap-auctions-single-lot-quotes:Cap.Auctions.SingleLotQuotesBid:SingleLotQuotesBid","cap-auctions-settlement:Cap.Auctions.Settlement:Settlement","cap-auctions-trade-proposal:Cap.Auctions.TradeProposal:TradeProposal"};
+        String[] expected = {"cap-governance-execution-v1:Cap.Governance.ExecutionV1:ExternalAction","cap-governance-execution-v1:Cap.Governance.ExecutionV1:Timelock","cap-governance-execution-v1:Cap.Governance.ExecutionV1:PendingEffect","cap-governance-execution-v1:Cap.Governance.ExecutionV1:Target","cap-governance-voting-v1:Cap.Governance.VotingV1:Voting","cap-governance-vote-v1:Cap.Governance.VoteV1:VoteRecord","cap-governance-voting-rights-v1:Cap.Governance.VotingRightsV1:VotingRights","cap-governance-confirmation-v1:Cap.Governance.ConfirmationV1:ActionConfirmation","cap-governance-confirmation-v1:Cap.Governance.ConfirmationV1:ActionConfirmationRules","cap-auctions-bid-v1:Cap.Auctions.BidV1:BidProposal","cap-auctions-bid-v1:Cap.Auctions.BidV1:Bid","cap-auctions-single-lot-quotes-v1:Cap.Auctions.SingleLotQuotesV1:SingleLotQuotesBid","cap-auctions-settlement-v1:Cap.Auctions.SettlementV1:Settlement","cap-auctions-trade-proposal-v1:Cap.Auctions.TradeProposalV1:TradeProposal"};
         for (Kind k : Kind.values()) {
             clearInvocations(statement);
             when(rows.next()).thenReturn(true,false); when(rows.getString("contract_id")).thenReturn("id"); when(rows.getString("payload")).thenReturn(fixture(k));

@@ -1,0 +1,103 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | For the BidProposal and Bid templates: the checks that their choices
+-- require, the checks on a bid that its template runs at submission, and the
+-- instance that names the auction a Bid belongs to. An implementation passes
+-- the current time and calls requireMet on the check for its choice first.
+module Cap.Auctions.Utils.Bid
+  ( -- * Checks of the BidProposal choices
+    validBidProposalAccept
+  , validBidProposalWithdraw
+
+    -- * Checks of the Bid choices
+  , validBidSetAllocations
+  , validBidQuote
+  , validBidWithdraw
+  , validBidClose
+  , validBidExpiry
+
+    -- * Checks on a bid
+  , validBidAuction
+  , validBidSignatory
+  ) where
+
+import Cap.Core.Authorization (validateActorsForRights)
+import Cap.Core.Checks (Check, Unmet)
+import Cap.Core.Fetch (HasCheckedFetch (..))
+import Cap.Core.Time (phaseAt, validateIsClosed, validateIsOpen)
+import Cap.Auctions.AuctionV1 (AuctionInfo)
+import Cap.Auctions.BidV1
+import Cap.Auctions.Utils.Allocations (validateAccountsSignedBy)
+import Cap.Auctions.Utils.Terms (biddingWindow, windowBefore)
+
+
+-- Checks of the BidProposal choices
+------------------------------------
+
+-- | For BidProposal_Accept.
+validBidProposalAccept : BidProposalView -> [Party] -> Unmet
+validBidProposalAccept proposal = validateActorsForRights proposal.rights BPR_Accept
+
+-- | For BidProposal_Withdraw.
+validBidProposalWithdraw : BidProposalView -> [Party] -> Unmet
+validBidProposalWithdraw proposal = validateActorsForRights proposal.rights BPR_Withdraw
+
+
+-- Checks of the Bid choices
+----------------------------
+
+-- | For Bid_SetAllocations: the actors are entitled to set the allocations,
+-- and the bidding window is open.
+validBidSetAllocations : BidView -> [Party] -> Time -> Unmet
+validBidSetAllocations bid actors now =
+  validateActorsForRights bid.rights BR_SetAllocations actors
+    <> validateIsOpen "the bidding window" (phaseAt now (biddingWindow bid.schedule))
+
+-- | For SingleLotQuotesBid_Quote: the actors are entitled to quote, and the
+-- bidding window is open.
+validBidQuote : BidView -> [Party] -> Time -> Unmet
+validBidQuote bid actors now =
+  validateActorsForRights bid.rights BR_Quote actors
+    <> validateIsOpen "the bidding window" (phaseAt now (biddingWindow bid.schedule))
+
+-- | For Bid_Withdraw: the actors are entitled to withdraw, and bidding has
+-- not closed.
+validBidWithdraw : BidView -> [Party] -> Time -> Unmet
+validBidWithdraw bid actors now =
+  validateActorsForRights bid.rights BR_Withdraw actors
+    <> validateIsOpen "the withdrawal window" (phaseAt now (windowBefore bid.schedule.biddingClosesAt))
+
+-- | For Bid_Close.
+validBidClose : BidView -> [Party] -> Unmet
+validBidClose bid = validateActorsForRights bid.rights BR_Close
+
+-- | For Bid_Expire: the bid has expired.
+validBidExpiry : BidView -> Time -> Unmet
+validBidExpiry bid now = validateIsClosed "the bid" (phaseAt now (windowBefore bid.schedule.expiresAt))
+
+
+-- Checks on a bid
+------------------
+-- The bid's template runs them at submission, and the closing runs them on
+-- bids whose template may not have.
+
+-- | Requires the bid to be for this auction. Use it at submission. At
+-- closing, fetchBids (Cap.Auctions.Utils.Close) already aborts on a bid of
+-- another auction: the resolver chose the bids, so it is its error.
+validBidAuction : HasToInterface t Bid => AuctionInfo -> Check t
+validBidAuction auctionInfo bid =
+  ["the bid is for another auction" | (view (toInterface @Bid bid)).auctionInfo /= auctionInfo]
+
+-- | Requires the owner of every allocation's account, or its provider if it
+-- has no owner, to be a signatory of the bid. This prevents a bidder from
+-- putting another bidder's allocation in their own bid. The bid's
+-- signatories tie the bid to the allocations.
+validBidSignatory : (HasSignatory t, HasToInterface t Bid) => t -> Unmet
+validBidSignatory bid =
+  validateAccountsSignedBy "the bid" (signatory bid) (view (toInterface @Bid bid)).allocations
+
+
+-- | A bid belongs to the auction its view names, so that fetchBids aborts on
+-- a bid of another auction.
+instance HasCheckedFetch Bid AuctionInfo where
+  contractGroupId bid = (view bid).auctionInfo

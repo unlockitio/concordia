@@ -1472,7 +1472,7 @@
           "auctionInfo": {},
           "terms": {},
           "schedule": {},
-          "fundings": {},
+          "allocations": {},
           "rights": {},
           "meta": {}
         },
@@ -1480,7 +1480,7 @@
           "auctionInfo",
           "terms",
           "schedule",
-          "fundings",
+          "allocations",
           "rights",
           "meta"
         ]
@@ -1542,7 +1542,7 @@
             "nullable": true
           },
           "batches": {},
-          "fundings": {},
+          "allocations": {},
           "meta": {}
         },
         "required": [
@@ -1554,7 +1554,7 @@
           "cancelAfter",
           "expiresAt",
           "batches",
-          "fundings",
+          "allocations",
           "meta"
         ]
       },

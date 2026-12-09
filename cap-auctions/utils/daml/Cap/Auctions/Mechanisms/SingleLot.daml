@@ -1,0 +1,87 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | The pricing rules of the single-lot format that the library provides,
+-- and their names. A resolver passes the mechanisms it supports to
+-- clearAndSettleSingleLotFromEmptyLegsAllocations, which selects the one the
+-- AuctionInfo names.
+module Cap.Auctions.Mechanisms.SingleLot
+  ( -- * Pricing rules
+    payAsBid
+  , uniformPrice
+  , vickrey
+
+    -- * Mechanisms
+  , payAsBidMechanism
+  , uniformPriceMechanism
+  , vickreyMechanism
+  , capPricingMechanisms
+  ) where
+
+import DA.Foldable (maximum, minimum)
+import DA.List (dedup)
+import qualified DA.Map as Map
+
+import Cap.Auctions.AuctionV1 (Direction (..))
+import Cap.Auctions.Utils.SingleLot
+  ( PricingMechanism (..), PricingRule, awardAmountPerQuote )
+
+
+-- Pricing rules
+----------------
+
+-- | Each awarded quote pays its own price.
+payAsBid : Ord bidId => PricingRule bidId
+payAsBid _ _ awards =
+  Map.fromListWithR (+) [(award.bidId, award.price * award.amount) | award <- awards]
+
+-- | Every winner pays the price of the worst awarded quote: the lowest in a
+-- forward auction, the highest in a reverse auction.
+uniformPrice : Ord bidId => PricingRule bidId
+uniformPrice terms _ awards =
+  case map (.price) awards of
+    [] -> Map.empty
+    prices ->
+      let clearingPrice = case terms.direction of
+            Forward -> minimum prices
+            Reverse -> maximum prices
+      in Map.fromListWithR (+) [(award.bidId, clearingPrice * award.amount) | award <- awards]
+
+-- | Each winner pays the welfare the other bids lose because of it: what the
+-- other bids would be awarded without it, minus what they are awarded with
+-- it, where unawarded supply counts at the reserve price.
+vickrey : Ord bidId => PricingRule bidId
+vickrey terms quotesPerBid awards =
+  let welfare as =
+        sum [award.price * award.amount | award <- as]
+          + terms.lotTerms.reservePrice * (terms.lotTerms.supply - sum (map (.amount) as))
+      valueOf bidId = sum [award.price * award.amount | award <- awards, award.bidId == bidId]
+      awardsWithout bidId =
+        awardAmountPerQuote terms.direction terms.lotTerms (filter (\(otherId, _) -> otherId /= bidId) quotesPerBid)
+  in Map.fromList
+      [ (bidId, welfare (awardsWithout bidId) - (welfare awards - valueOf bidId))
+      | bidId <- dedup (map (.bidId) awards)
+      ]
+
+
+-- Mechanisms
+-------------
+
+payAsBidMechanism : PricingMechanism
+payAsBidMechanism = PricingMechanism with
+  name = "cap-auctions/single-lot/pay-as-bid"
+  pricingRule = payAsBid
+
+uniformPriceMechanism : PricingMechanism
+uniformPriceMechanism = PricingMechanism with
+  name = "cap-auctions/single-lot/uniform-price"
+  pricingRule = uniformPrice
+
+vickreyMechanism : PricingMechanism
+vickreyMechanism = PricingMechanism with
+  name = "cap-auctions/single-lot/vickrey"
+  pricingRule = vickrey
+
+-- | The pricing mechanisms that CAP provides.
+capPricingMechanisms : [PricingMechanism]
+capPricingMechanisms = [payAsBidMechanism, uniformPriceMechanism, vickreyMechanism]
+

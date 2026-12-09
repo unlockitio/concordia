@@ -1,0 +1,61 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | MajorityTimelock: the Timelock that the closing creates for an accepted
+-- decision with ET_Timelocked. The resolver's authorities sign it, and its
+-- executors and cancellers observe it. It executes the external action with
+-- the same choice as an atomic closing: ExternalAction_Execute, with the
+-- resolver's authorities as the actors.
+module Cap.Examples.PrivateMajorityVote.Timelock where
+
+import DA.List (dedup)
+import qualified DA.Set as Set
+import DA.Map (Map)
+
+import Splice.Api.Token.MetadataV1 (emptyMetadata)
+
+import Cap.Core.AuthenticIdV1 (AuthenticId)
+import Cap.Core.Checks (requireMet)
+import Cap.Governance.ExecutionV1
+import Cap.Governance.Utils (validCancellation, validExecution, validExpiry)
+
+
+template MajorityTimelock
+  with
+    resolverId : AuthenticId
+    actionId : ActionId
+    actionCid : ContractId ExternalAction
+    executionTerms : ExecutionTerms
+    snapshots : Map AuthenticId Snapshot
+    -- ^ The snapshots that the vote records stored.
+  where
+    signatory resolverId.authorities
+    observer dedup (concat executionTerms.executors <> concat executionTerms.cancellers)
+
+    interface instance Timelock for MajorityTimelock where
+      view = TimelockView with
+        resolverId
+        actionId
+        executionTerms
+        snapshots
+        actionInput = None
+
+      timelock_executeImpl arg = do
+        now <- getTime
+        requireMet (validExecution executionTerms arg.actors now)
+        result <- exercise actionCid ExternalAction_Execute with
+          actors = Set.toList resolverId.authorities
+          targetCids = arg.targetCids
+          actionInput = None
+          snapshots
+          extraArgs = arg.extraArgs
+        pure Timelock_ExecuteResult with created = result.created; meta = emptyMetadata
+
+      timelock_cancelImpl arg = do
+        now <- getTime
+        requireMet (validCancellation executionTerms arg.actors now)
+        pure Timelock_CancelResult with meta = emptyMetadata
+
+      timelock_expireImpl _ = do
+        now <- getTime
+        requireMet (validExpiry executionTerms now)
+        pure Timelock_ExpireResult with meta = emptyMetadata

@@ -1,0 +1,119 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | For the resolver's closing choice: fetching the presented bids, and
+-- ignoring the bids that fail a check. The closing aborts on the checks
+-- that are its own error, with requireMetFrom, and ignores the bids that
+-- fail the others, with ignoreFailing, ignoreFailingAllocations and
+-- applyFilters (Cap.Core.Checks). It settles with Cap.Auctions.Utils.Settle.
+module Cap.Auctions.Utils.Close
+  ( -- * Fetching bids
+    fetchBids
+  , validateAuctionInfoNamesThisResolver
+
+    -- * Checks among bids
+  , validBidAccounts
+  , distinctAccountsAmongBids
+
+    -- * Ignoring invalid bids
+  , ignoreFailingAllocations
+  , ignoreConflictingBids
+  ) where
+
+import DA.List (unique)
+import DA.Map (Map)
+import qualified DA.Map as Map
+import DA.Optional (fromOptional)
+
+import Cap.Core.AuthenticIdV1 (AuthenticId)
+import Cap.Core.Checks (Check, ContractFilter, Unmet, ignoreFailing, ignoreUnlessM, require, requireMet)
+import Cap.Core.Fetch (HasCheckedFetch, fetchChecked, validateContractHasId)
+import Cap.Auctions.AuctionV1 (AccountAllocation (..), AuctionInfo (..))
+import Cap.Auctions.BidV1 (Bid)
+import Cap.Auctions.Utils.Allocations (AllocationsCheck, fetchAllocations)
+
+
+-- Fetching bids
+----------------
+
+-- | Requires that the auction names this resolver and is bound to no other
+-- resolver contract (validateAuctionInfoNamesThisResolver). Then fetches the
+-- presented bids, and aborts if a bid is presented twice or is for another
+-- auction.
+-- To abort on the app's own checks, run requireMetFrom on the returned bids.
+fetchBids
+  : (HasCheckedFetch res AuthenticId, HasFetch t, HasCheckedFetch t AuctionInfo)
+  => res -> ContractId res -> AuctionInfo -> [ContractId t]
+  -> Update [(ContractId t, t)]
+fetchBids resolver self auctionInfo cids = do
+  requireMet (validateAuctionInfoNamesThisResolver self auctionInfo resolver)
+  require "the presented bids are distinct" (unique cids)
+  forA cids $ \cid -> do
+    bid <- fetchChecked auctionInfo cid
+    pure (cid, bid)
+
+-- | Validates that the auction names this resolver: its resolverId is the
+-- resolver's own id, and its settlement's cid, if given, is this contract. A
+-- resolver runs it on itself, with its own contract id, before it fetches
+-- the bids.
+validateAuctionInfoNamesThisResolver
+  : HasCheckedFetch res AuthenticId => ContractId res -> AuctionInfo -> Check res
+validateAuctionInfoNamesThisResolver self auctionInfo resolver =
+  validateContractHasId "the auction's resolver" auctionInfo.resolverId resolver
+    <> [ "the auction's resolver is bound to another contract, " <> show cid
+       | Some cid <- [auctionInfo.settlement.cid]
+       , cid /= coerceContractId self
+       ]
+
+
+-- Checks among bids
+--------------------
+
+-- | Requires the bid to use none of the principal's accounts under the same admin.
+validBidAccounts : HasToInterface t Bid => Map Party AccountAllocation -> t -> Unmet
+validBidAccounts principalAllocations bid =
+  [ "account " <> show allocation.account <> " is used under admin " <> show admin <> " by the principal"
+  | (admin, allocation) <- Map.toList (view (toInterface @Bid bid)).allocations
+  , Some principalAllocation <- [Map.lookup admin principalAllocations]
+  , principalAllocation.account == allocation.account
+  ]
+
+-- | Requires no other bid to use one of the bid's accounts under the same admin.
+-- Pass the bids still kept, with ignoreFailing, and check consent with
+-- validBidSignatory (Cap.Auctions.Utils.Bid) before, so that only the owner
+-- of an account can make their own bids clash.
+distinctAccountsAmongBids : HasToInterface t Bid => [t] -> t -> Unmet
+distinctAccountsAmongBids bids bid =
+  [ "account " <> show allocation.account <> " is used under admin " <> show admin <> " by another bid"
+  | (admin, allocation) <- Map.toList (view (toInterface @Bid bid)).allocations
+  , fromOptional 0 (Map.lookup (allocation.account, admin) uses) > 1
+  ]
+  where
+    uses = Map.fromListWithR (+)
+      [ ((otherAllocation.account, otherAdmin), 1)
+      | other <- bids
+      , (otherAdmin, otherAllocation) <- Map.toList (view (toInterface @Bid other)).allocations
+      ]
+
+
+-- Ignoring invalid bids
+------------------------
+
+-- | Fetches the allocations of every bid, once per bid, and ignores the bids
+-- that fail a check on them. Put it after the checks on the bid alone in
+-- applyFilters, so that no allocations are fetched for a bid already ignored.
+-- With no checks it fetches nothing.
+ignoreFailingAllocations : HasToInterface t Bid => [AllocationsCheck t] -> ContractFilter t
+ignoreFailingAllocations [] bids = pure (bids, [])
+ignoreFailingAllocations checks bids =
+  ignoreUnlessM (\bid -> do
+      fetchedAllocations <- fetchAllocations (view (toInterface @Bid bid)).allocations
+      pure (concat [check bid fetchedAllocations | check <- checks]))
+    bids
+
+-- | Ignores the bids that use one of the principal's accounts or share an
+-- account with another bid. Use it for bids that passed their checks at
+-- submission. It fetches no allocations.
+ignoreConflictingBids : HasToInterface t Bid => Map Party AccountAllocation -> ContractFilter t
+ignoreConflictingBids principalAllocations =
+  ignoreFailing [validBidAccounts principalAllocations] [distinctAccountsAmongBids]
+

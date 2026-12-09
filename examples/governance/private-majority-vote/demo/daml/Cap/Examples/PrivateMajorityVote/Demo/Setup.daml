@@ -1,0 +1,230 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | The parties, contracts and client steps of the demos. The owner signs
+-- Config ("sync-a") and SetSettingAction ("sync-b"), which the operator may
+-- execute. The operator signs MajorityRules, with the voters alice (weight
+-- 2), bob (1) and carol (1). A decision is accepted when the approvals weigh
+-- more than 2.
+--
+-- The voters cast and the operator closes through the Voting interface
+-- only. Each voter finds its vote record by querying it: a voter sees only
+-- its own.
+module Cap.Examples.PrivateMajorityVote.Demo.Setup where
+
+import DA.Assert ((===))
+import qualified DA.Map as Map
+import qualified DA.Set as Set
+import qualified DA.Text as Text
+import DA.Time (days, hours)
+import Daml.Script hiding (AnyContractId)
+
+import Splice.Api.Token.MetadataV1 (AnyValue, ExtraArgs (..), emptyChoiceContext, emptyMetadata)
+
+import Cap.Core.AuthenticIdV1 (AuthenticId (..))
+import Cap.Governance.ExecutionV1 (ExternalAction)
+import Cap.Governance.VoteV1
+import Cap.Governance.VotingV1
+
+import Cap.Examples.PrivateMajorityVote.Config
+import Cap.Examples.PrivateMajorityVote.Majority (majorityMechanism)
+import Cap.Examples.PrivateMajorityVote.Rules
+import Cap.Examples.PrivateMajorityVote.VoteRecord (PrivateVoteRecord (..))
+
+
+data Env = Env
+  with
+    owner : Party
+    -- ^ Signs the Config and the action.
+    operator : Party
+    -- ^ The resolver's authority. Sees every vote.
+    alice : Party
+    bob : Party
+    carol : Party
+    outsider : Party
+    configId : AuthenticId
+    rulesCid : ContractId MajorityRules
+    actionCid : ContractId ExternalAction
+    -- ^ Sets the Config to "sync-b".
+
+
+------------------  SETUP  ------------------
+
+setup : Script Env
+setup = do
+  [owner, operator, alice, bob, carol, outsider] <-
+    forA ["owner", "operator", "alice", "bob", "carol", "outsider"] allocateParty
+  let configId = AuthenticId with authorities = Set.singleton owner; name = "sync-config"
+      resolverId = AuthenticId with authorities = Set.singleton operator; name = "majority"
+      voterP = [alice, bob, carol]
+  _ <- submit owner $ createCmd Config with
+    configId
+    setting = "sync-a"
+    readers = operator :: voterP
+  actionCid <- submit owner $ createCmd SetSettingAction with
+    configId
+    newSetting = "sync-b"
+    authorizers = [[operator]]
+    readers = voterP
+  rulesCid <- submit operator $ createCmd MajorityRules with
+    resolverId
+    voters = Map.fromList
+      [ ("alice", Voter with weight = 2.0; parties = Set.singleton alice)
+      , ("bob", Voter with weight = 1.0; parties = Set.singleton bob)
+      , ("carol", Voter with weight = 1.0; parties = Set.singleton carol)
+      ]
+    votingPeriod = days 7
+    timelockDelay = days 1
+    timelockPeriod = days 2
+    maxTextLength = 280
+    meta = emptyMetadata
+  pure Env with
+    owner; operator; alice; bob; carol; outsider; configId; rulesCid
+    actionCid = toInterfaceContractId actionCid
+
+
+------------------  VOTES  ------------------
+
+-- | The votes as a wallet encodes them, with the codec of the mechanism.
+yes, no, abstain, withdraw : Vote AnyValue
+yes = majorityMechanism.codec.encode (Voted True)
+no = majorityMechanism.codec.encode (Voted False)
+abstain = majorityMechanism.codec.encode Abstained
+withdraw = Absent
+
+testReason : Reason
+testReason = Reason with url = "https://example.com/sync-b"; body = "Move to sync-b"
+
+noExtraArgs : ExtraArgs
+noExtraArgs = ExtraArgs with context = emptyChoiceContext; meta = emptyMetadata
+
+
+------------------  STEPS  ------------------
+
+requestCmd : Env -> Party -> Text -> ContractId ExternalAction -> Bool -> Script (Commands MajorityRules_RequestDecisionResult)
+requestCmd env actor requester actionCid timelocked = do
+  configCid <- findConfigCid env
+  pure $ exerciseCmd env.rulesCid MajorityRules_RequestDecision with
+    actor
+    requester
+    actionCid
+    targetCids = Map.singleton env.configId (coerceContractId configCid)
+    timelocked
+    reason = testReason
+
+-- | Requests a decision on the action, with the current Config.
+request : Env -> Party -> Text -> Bool -> Script DecisionInfo
+request env actor requester timelocked = do
+  commands <- requestCmd env actor requester env.actionCid timelocked
+  result <- submit actor commands
+  length result.voteRecordCids === 3
+  pure result.decision
+
+requestMustFail : Text -> Env -> Party -> Text -> ContractId ExternalAction -> Script ()
+requestMustFail expected env actor requester actionCid = do
+  commands <- requestCmd env actor requester actionCid False
+  submitMustFailContaining expected actor commands
+
+-- | The vote records of the decision that the party sees.
+visibleRecords : Party -> DecisionInfo -> Script [(ContractId PrivateVoteRecord, PrivateVoteRecord)]
+visibleRecords party decision = do
+  records <- query @PrivateVoteRecord party
+  pure [(cid, record) | (cid, record) <- records, record.decision == decision]
+
+-- | The one vote record of the decision that the voter sees: its own.
+recordOf : Party -> DecisionInfo -> Script (ContractId VoteRecord)
+recordOf voterP decision = do
+  records <- visibleRecords voterP decision
+  case records of
+    [(cid, _)] -> pure (toInterfaceContractId cid)
+    _ -> fail ("the voter sees " <> show (length records) <> " vote records of the decision, not one")
+
+castCmd : Env -> Party -> Text -> ContractId VoteRecord -> Vote AnyValue -> Commands Voting_CastVoteResult
+castCmd env actor identity voteRecordCid vote =
+  exerciseCmd (toInterfaceContractId @Voting env.rulesCid) Voting_CastVote with
+    actor
+    identity
+    voteRecordCid
+    vote
+    reason = None
+    extraArgs = noExtraArgs
+
+-- | The voter casts on its own vote record, as a wallet does: it finds the
+-- record, and casts through Voting.
+cast : Env -> Party -> Text -> DecisionInfo -> Vote AnyValue -> Script ()
+cast env voterP identity decision vote = do
+  recordCid <- recordOf voterP decision
+  _ <- submit voterP $ castCmd env voterP identity recordCid vote
+  pure ()
+
+castMustFail : Text -> Env -> Party -> Text -> ContractId VoteRecord -> Vote AnyValue -> Script ()
+castMustFail expected env actor identity recordCid vote =
+  submitMustFailContaining expected actor $ castCmd env actor identity recordCid vote
+
+closeCmd : Env -> [ContractId VoteRecord] -> Script (Commands Voting_CloseResult)
+closeCmd env recordCids = do
+  configCid <- findConfigCid env
+  pure $ exerciseCmd (toInterfaceContractId @Voting env.rulesCid) Voting_Close with
+    actors = [env.operator]
+    voteRecordCids = recordCids
+    targetCids = Map.singleton env.configId (coerceContractId configCid)
+    extraArgs = noExtraArgs
+
+-- | The operator closes the decision with every vote record, which only it
+-- sees.
+close : Env -> DecisionInfo -> Script DecisionResult
+close env decision = do
+  records <- visibleRecords env.operator decision
+  commands <- closeCmd env (map (toInterfaceContractId . fst) records)
+  result <- submit env.operator commands
+  pure result.result
+
+closeMustFail : Text -> Env -> DecisionInfo -> Script ()
+closeMustFail expected env decision = do
+  records <- visibleRecords env.operator decision
+  commands <- closeCmd env (map (toInterfaceContractId . fst) records)
+  submitMustFailContaining expected env.operator commands
+
+-- | Submits the commands and fails unless they fail with a message that
+-- contains expected.
+submitMustFailContaining : Show a => Text -> Party -> Commands a -> Script ()
+submitMustFailContaining expected actor commands = do
+  result <- trySubmit (actAs actor) commands
+  case result of
+    Left err
+      | matches (show err) -> pure ()
+      | otherwise -> fail ("expected a failure containing " <> show expected <> ", got " <> show err)
+    Right value -> fail ("the command succeeded with " <> show value)
+  where
+    matches err
+      | expected == notVisible = any (`Text.isInfixOf` err) ["NotVisible", "CONTRACT_NOT_FOUND"]
+      | otherwise = expected `Text.isInfixOf` err
+
+-- | The failure of a command that uses a contract the submitter does not
+-- see. The IDE ledger and Canton word it differently.
+notVisible : Text
+notVisible = "a contract that the submitter does not see"
+
+
+------------------  READING  ------------------
+
+findConfigCid : Env -> Script (ContractId Config)
+findConfigCid env = do
+  configs <- query @Config env.owner
+  case configs of
+    [(cid, _)] -> pure cid
+    _ -> fail "expected one Config"
+
+currentSetting : Env -> Script Text
+currentSetting env = do
+  cid <- findConfigCid env
+  Some config <- queryContractId env.owner cid
+  pure config.setting
+
+expectAccepted : DecisionResult -> Script ()
+expectAccepted result = case result.outcome of
+  DO_Accepted _ -> pure ()
+  other -> fail ("expected DO_Accepted, got " <> show other)
+
+-- | Past voteBefore: the request time plus the voting period of 7 days.
+passVoteBefore : Script ()
+passVoteBefore = passTime (days 7 + hours 1)

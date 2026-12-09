@@ -63,9 +63,7 @@ The mechanisms of the examples:
 
 | Mechanism | Vote | Abstained | Options or bounds |
 |---|---|---|---|
-| `private-majority-vote.majority` | `Text`, `textVoteCodec`: `"yay"` or `"nay"` | no | fixed by the mechanism |
-| `babydso.weighted-vote` | named numbers, `AV_Map` of `AV_Decimal`, `parametersVoteCodec` | no | none |
-| `babydso.confirmation` | the outcome itself, as an `AnyValue` | no | none |
+| `private-majority-vote.majority` | `Bool`, `boolVoteCodec`: approve (`True`) or reject (`False`) | yes, counts towards the quorum only | none |
 
 The documentation must still cover the structured vote kinds that more than one
 app needs, such as rankings, and give them codecs in

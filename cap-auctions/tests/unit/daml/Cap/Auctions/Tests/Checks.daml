@@ -7,28 +7,20 @@ import DA.Assert ((===))
 import DA.Foldable (forA_)
 import qualified DA.Map as Map
 import qualified DA.Set as Set
+import qualified DA.Text as T
 import qualified DA.TextMap as TextMap
 import DA.Time (addRelTime, days, microseconds)
 import Daml.Script
 
-import Splice.Api.Token.MetadataV1 (emptyMetadata)
+import Splice.Api.Token.MetadataV1 (Metadata (..), emptyMetadata)
 import Splice.Api.Token.HoldingV2 (Account (..), InstrumentId (..))
 import qualified Splice.Api.Token.AllocationV2 as Alloc
 import Splice.TokenStandard.Utils (basicAccount)
 
-import Cap.Auctions.Types (Direction (..), Funding (..), LotTerms (..), Quote (..))
-import Cap.Auctions.Funding
-  ( validBidSignatory, validBidAuction, distinctAccountsAmongBids, validEmptyTransferLegs
-  , validBidAccounts, settlementOf, validFundingTerms, validPrincipalFunding
-  )
-import Cap.Auctions.Terms (validAuctionInfo, validAuctionSchedule, validAuctionTerms, validLotTerms)
-import Cap.Auctions.SingleLot (validQuoteReserve, validSingleLotBid, validSingleLotQuotes)
-import Cap.Auctions.Checks
-  ( validSettlementCancel, validSettlementExpiry, validSettlementSettle
-  , validTradeProposalAccept, validTradeProposalExpiry, validTradeProposalReject, validTradeProposalWithdraw
-  )
-import Cap.Auctions.Settlement (SettlementView (..))
-import Cap.Auctions.TradeProposal (TradeProposalRight (..), TradeProposalView (..))
+import Cap.Auctions.AuctionV1
+import Cap.Auctions.SettlementV1
+import Cap.Auctions.TradeProposalV1
+import Cap.Auctions.Utils
 
 import Cap.Auctions.Tests.Fixtures
 
@@ -90,12 +82,14 @@ test_validAuctionTerms_nonPositiveWindow = do
   validAuctionTerms (withWindow (days 0)) === ["the settlement window is not positive"]
   validAuctionTerms (withWindow (days (-1))) === ["the settlement window is not positive"]
 
--- An empty executor list is reported, and a non-empty one or none is accepted.
-test_validAuctionInfo_emptyExecutors : Script ()
-test_validAuctionInfo_emptyExecutors = do
-  validAuctionInfo (auction with executors = Some []) === ["the executors are empty"]
-  validAuctionInfo (auction with executors = Some [agentParty]) === []
+-- An empty executor list and a settlement id longer than 255 characters are reported.
+test_validAuctionInfo : Script ()
+test_validAuctionInfo = do
   validAuctionInfo auction === []
+  validAuctionInfo (auction with settlement = auction.settlement with executors = []) === ["the executors are empty"]
+  validAuctionInfo (auction with settlement = auction.settlement with id = T.implode (replicate 255 "a")) === []
+  validAuctionInfo (auction with settlement = auction.settlement with id = T.implode (replicate 256 "a"))
+    === ["the settlement id is longer than 255 characters"]
 
 
 -- Testing validAuctionSchedule
@@ -110,115 +104,115 @@ test_validAuctionSchedule_eachCondition = do
     === ["the bids expire no later than bidding closes"]
 
 
--- Testing validFundingTerms
+-- Testing validAllocationTerms
 ----------------------------
 
--- Valid allocations report nothing: each is for the auction's settlement, keyed under its own admin, authorized by the funding account, settleable until exactly the auction deadline, and committed.
-test_validFundingTerms_validAllocations : Script ()
-test_validFundingTerms_validAllocations = do
+-- Valid allocations report nothing: each is for the auction's settlement, keyed under its own admin, authorized by the allocation account, settleable until exactly the auction deadline, and committed.
+test_validAllocationTerms_validAllocations : Script ()
+test_validAllocationTerms_validAllocations = do
   owner <- allocateParty "owner"
   [usdCid, lotCid] <- replicateA 2 (submit owner (createCmd AllocationStandIn with owner))
-  let usd = Funding with account = basicAccount aliceParty; allocation = coerceContractId usdCid
-      lot = Funding with account = basicAccount aliceParty; allocation = coerceContractId lotCid
-  validFundingTerms (settlementOf auction) auctionTerms auctionSchedule unfundedBid (Map.fromList
+  let usd = AccountAllocation with account = basicAccount aliceParty; allocationCid = coerceContractId usdCid
+      lot = AccountAllocation with account = basicAccount aliceParty; allocationCid = coerceContractId lotCid
+  validAllocationTerms auction auctionTerms auctionSchedule bidWithoutAllocations (Map.fromList
     [ (paymentAdminParty, (usd, validAllocationView aliceParty paymentAdminParty [("USD", 24.0)]))
     , (lotAdminParty, (lot, validAllocationView aliceParty lotAdminParty []))
     ])
     === []
 
 -- An allocation for a settlement with another id is reported.
-test_validFundingTerms_anotherSettlement : Script ()
-test_validFundingTerms_anotherSettlement = do
+test_validAllocationTerms_anotherSettlement : Script ()
+test_validAllocationTerms_anotherSettlement = do
   owner <- allocateParty "owner"
   usdCid <- submit owner (createCmd AllocationStandIn with owner)
-  let usd = Funding with account = basicAccount aliceParty; allocation = coerceContractId usdCid
-  validFundingTerms (settlementOf auction) auctionTerms auctionSchedule unfundedBid (Map.fromList
-    [(paymentAdminParty, (usd, (validAllocationView aliceParty paymentAdminParty [("USD", 24.0)]) with settlement = (settlementOf auction) with id = "other"))])
-    === ["allocation " <> show usd.allocation <> " is for another settlement"]
+  let usd = AccountAllocation with account = basicAccount aliceParty; allocationCid = coerceContractId usdCid
+  validAllocationTerms auction auctionTerms auctionSchedule bidWithoutAllocations (Map.fromList
+    [(paymentAdminParty, (usd, (validAllocationView aliceParty paymentAdminParty [("USD", 24.0)]) with settlement = auction.settlement with id = "other"))])
+    === ["allocation " <> show usd.allocationCid <> " is for another settlement"]
 
 -- An allocation keyed under an admin other than its own is reported.
-test_validFundingTerms_anotherAdmin : Script ()
-test_validFundingTerms_anotherAdmin = do
+test_validAllocationTerms_anotherAdmin : Script ()
+test_validAllocationTerms_anotherAdmin = do
   owner <- allocateParty "owner"
   usdCid <- submit owner (createCmd AllocationStandIn with owner)
-  let usd = Funding with account = basicAccount aliceParty; allocation = coerceContractId usdCid
-  validFundingTerms (settlementOf auction) auctionTerms auctionSchedule unfundedBid (Map.fromList
+  let usd = AccountAllocation with account = basicAccount aliceParty; allocationCid = coerceContractId usdCid
+  validAllocationTerms auction auctionTerms auctionSchedule bidWithoutAllocations (Map.fromList
     [(lotAdminParty, (usd, validAllocationView aliceParty paymentAdminParty [("USD", 24.0)]))])
-    === ["allocation " <> show usd.allocation <> " has another admin"]
+    === ["allocation " <> show usd.allocationCid <> " has another admin"]
 
--- An allocation authorized by an account other than the funding account is reported.
-test_validFundingTerms_anotherAccount : Script ()
-test_validFundingTerms_anotherAccount = do
+-- An allocation authorized by an account other than the allocation account is reported.
+test_validAllocationTerms_anotherAccount : Script ()
+test_validAllocationTerms_anotherAccount = do
   owner <- allocateParty "owner"
   usdCid <- submit owner (createCmd AllocationStandIn with owner)
-  let usd = Funding with account = basicAccount aliceParty; allocation = coerceContractId usdCid
-  validFundingTerms (settlementOf auction) auctionTerms auctionSchedule unfundedBid (Map.fromList
+  let usd = AccountAllocation with account = basicAccount aliceParty; allocationCid = coerceContractId usdCid
+  validAllocationTerms auction auctionTerms auctionSchedule bidWithoutAllocations (Map.fromList
     [(paymentAdminParty, (usd, validAllocationView bobParty paymentAdminParty [("USD", 24.0)]))])
-    === ["allocation " <> show usd.allocation <> " is authorized by another account"]
+    === ["allocation " <> show usd.allocationCid <> " is authorized by another account"]
 
 -- An allocation whose settlement deadline is 1µs before the auction deadline is reported, and one without a deadline is not.
-test_validFundingTerms_settlementDeadline : Script ()
-test_validFundingTerms_settlementDeadline = do
+test_validAllocationTerms_settlementDeadline : Script ()
+test_validAllocationTerms_settlementDeadline = do
   owner <- allocateParty "owner"
   usdCid <- submit owner (createCmd AllocationStandIn with owner)
-  let usd = Funding with account = basicAccount aliceParty; allocation = coerceContractId usdCid
+  let usd = AccountAllocation with account = basicAccount aliceParty; allocationCid = coerceContractId usdCid
       validUsdAllocation = validAllocationView aliceParty paymentAdminParty [("USD", 24.0)]
       withDeadline deadline = validUsdAllocation with allocation = validUsdAllocation.allocation with settlementDeadline = deadline
-  validFundingTerms (settlementOf auction) auctionTerms auctionSchedule unfundedBid
+  validAllocationTerms auction auctionTerms auctionSchedule bidWithoutAllocations
     (Map.fromList [(paymentAdminParty, (usd, withDeadline (Some (addRelTime auctionDeadline (microseconds (-1))))))])
-    === ["allocation " <> show usd.allocation <> " expires before the settlement deadline"]
-  validFundingTerms (settlementOf auction) auctionTerms auctionSchedule unfundedBid
+    === ["allocation " <> show usd.allocationCid <> " expires before the settlement deadline"]
+  validAllocationTerms auction auctionTerms auctionSchedule bidWithoutAllocations
     (Map.fromList [(paymentAdminParty, (usd, withDeadline None))])
     === []
 
 -- An allocation the registry can expire 1µs before the auction deadline is reported, and one it expires at the deadline is not.
-test_validFundingTerms_registryExpiry : Script ()
-test_validFundingTerms_registryExpiry = do
+test_validAllocationTerms_registryExpiry : Script ()
+test_validAllocationTerms_registryExpiry = do
   owner <- allocateParty "owner"
   usdCid <- submit owner (createCmd AllocationStandIn with owner)
-  let usd = Funding with account = basicAccount aliceParty; allocation = coerceContractId usdCid
+  let usd = AccountAllocation with account = basicAccount aliceParty; allocationCid = coerceContractId usdCid
       validUsdAllocation = validAllocationView aliceParty paymentAdminParty [("USD", 24.0)]
-  validFundingTerms (settlementOf auction) auctionTerms auctionSchedule unfundedBid
+  validAllocationTerms auction auctionTerms auctionSchedule bidWithoutAllocations
     (Map.fromList [(paymentAdminParty, (usd, validUsdAllocation with expiresAt = Some (addRelTime auctionDeadline (microseconds (-1)))))])
-    === ["allocation " <> show usd.allocation <> " can be expired by the registry before the settlement deadline"]
-  validFundingTerms (settlementOf auction) auctionTerms auctionSchedule unfundedBid
+    === ["allocation " <> show usd.allocationCid <> " can be expired by the registry before the settlement deadline"]
+  validAllocationTerms auction auctionTerms auctionSchedule bidWithoutAllocations
     (Map.fromList [(paymentAdminParty, (usd, validUsdAllocation with expiresAt = Some auctionDeadline))])
     === []
 
 -- An uncommitted allocation is reported when the terms require commitment, and accepted when they do not.
-test_validFundingTerms_uncommitted : Script ()
-test_validFundingTerms_uncommitted = do
+test_validAllocationTerms_uncommitted : Script ()
+test_validAllocationTerms_uncommitted = do
   owner <- allocateParty "owner"
   usdCid <- submit owner (createCmd AllocationStandIn with owner)
-  let usd = Funding with account = basicAccount aliceParty; allocation = coerceContractId usdCid
+  let usd = AccountAllocation with account = basicAccount aliceParty; allocationCid = coerceContractId usdCid
       validUsdAllocation = validAllocationView aliceParty paymentAdminParty [("USD", 24.0)]
       uncommitted = Map.fromList [(paymentAdminParty, (usd, validUsdAllocation with allocation = validUsdAllocation.allocation with committed = False))]
-  validFundingTerms (settlementOf auction) auctionTerms auctionSchedule unfundedBid uncommitted
-    === ["allocation " <> show usd.allocation <> " is not committed"]
-  validFundingTerms (settlementOf auction) (auctionTerms with allocationTerms = auctionTerms.allocationTerms with committed = False)
-    auctionSchedule unfundedBid uncommitted
+  validAllocationTerms auction auctionTerms auctionSchedule bidWithoutAllocations uncommitted
+    === ["allocation " <> show usd.allocationCid <> " is not committed"]
+  validAllocationTerms auction (auctionTerms with allocationTerms = auctionTerms.allocationTerms with committed = False)
+    auctionSchedule bidWithoutAllocations uncommitted
     === []
 
 -- Every unmet condition of every allocation is reported, one allocation after the other in admin order.
-test_validFundingTerms_reportsEachAllocation : Script ()
-test_validFundingTerms_reportsEachAllocation = do
+test_validAllocationTerms_reportsEachAllocation : Script ()
+test_validAllocationTerms_reportsEachAllocation = do
   owner <- allocateParty "owner"
   [usdCid, lotCid] <- replicateA 2 (submit owner (createCmd AllocationStandIn with owner))
-  let usd = Funding with account = basicAccount aliceParty; allocation = coerceContractId usdCid
-      lot = Funding with account = basicAccount aliceParty; allocation = coerceContractId lotCid
+  let usd = AccountAllocation with account = basicAccount aliceParty; allocationCid = coerceContractId usdCid
+      lot = AccountAllocation with account = basicAccount aliceParty; allocationCid = coerceContractId lotCid
       usdView = validAllocationView aliceParty paymentAdminParty [("USD", 24.0)]
       lotView = validAllocationView aliceParty lotAdminParty []
-  validFundingTerms (settlementOf auction) auctionTerms auctionSchedule unfundedBid (Map.fromList
-    [ (paymentAdminParty, (usd, usdView with settlement = ((settlementOf auction) with id = "other"); allocation = usdView.allocation with committed = False))
+  validAllocationTerms auction auctionTerms auctionSchedule bidWithoutAllocations (Map.fromList
+    [ (paymentAdminParty, (usd, usdView with settlement = (auction.settlement with id = "other"); allocation = usdView.allocation with committed = False))
     , (lotAdminParty, (lot, lotView with allocation = lotView.allocation with committed = False))
     ])
-    === [ "allocation " <> show lot.allocation <> " is not committed"
-        , "allocation " <> show usd.allocation <> " is for another settlement"
-        , "allocation " <> show usd.allocation <> " is not committed"
+    === [ "allocation " <> show lot.allocationCid <> " is not committed"
+        , "allocation " <> show usd.allocationCid <> " is for another settlement"
+        , "allocation " <> show usd.allocationCid <> " is not committed"
         ]
 
 
--- Testing validEmptyTransferLegs
+-- Testing validateTransferLegsAreEmpty
 --------------------------------------
 
 -- An allocation with transfer leg sides is reported.
@@ -226,7 +220,7 @@ test_emptyTransferLegAllocations_legSides : Script ()
 test_emptyTransferLegAllocations_legSides = do
   owner <- allocateParty "owner"
   usdCid <- submit owner (createCmd AllocationStandIn with owner)
-  let usd = Funding with account = basicAccount aliceParty; allocation = coerceContractId usdCid
+  let usd = AccountAllocation with account = basicAccount aliceParty; allocationCid = coerceContractId usdCid
       validUsdAllocation = validAllocationView aliceParty paymentAdminParty [("USD", 24.0)]
       side = Alloc.TransferLegSide with
         transferLegId = "0/payment"
@@ -235,98 +229,98 @@ test_emptyTransferLegAllocations_legSides = do
         amount = 24.0
         instrumentId = "USD"
         meta = emptyMetadata
-  validEmptyTransferLegs unfundedBid
+  validateTransferLegsAreEmpty bidWithoutAllocations
     (Map.fromList [(paymentAdminParty, (usd, validUsdAllocation with allocation = validUsdAllocation.allocation with transferLegSides = [side]))])
-    === ["allocation " <> show usd.allocation <> " has transfer leg sides"]
+    === ["allocation " <> show usd.allocationCid <> " has transfer leg sides"]
 
--- An allocation without next iteration funding cannot be settled iteratively and is reported, and an empty reservation is accepted.
+-- An allocation without next iteration allocation cannot be settled iteratively and is reported, and an empty reservation is accepted.
 test_emptyTransferLegAllocations_nextIterationFunding : Script ()
 test_emptyTransferLegAllocations_nextIterationFunding = do
   owner <- allocateParty "owner"
   usdCid <- submit owner (createCmd AllocationStandIn with owner)
-  let usd = Funding with account = basicAccount aliceParty; allocation = coerceContractId usdCid
+  let usd = AccountAllocation with account = basicAccount aliceParty; allocationCid = coerceContractId usdCid
       validUsdAllocation = validAllocationView aliceParty paymentAdminParty []
-  validEmptyTransferLegs unfundedBid
+  validateTransferLegsAreEmpty bidWithoutAllocations
     (Map.fromList [(paymentAdminParty, (usd, validUsdAllocation with allocation = validUsdAllocation.allocation with nextIterationFunding = None))])
-    === ["allocation " <> show usd.allocation <> " does not enable iterated settlement"]
-  validEmptyTransferLegs unfundedBid (Map.fromList [(paymentAdminParty, (usd, validUsdAllocation))])
+    === ["allocation " <> show usd.allocationCid <> " does not enable iterated settlement"]
+  validateTransferLegsAreEmpty bidWithoutAllocations (Map.fromList [(paymentAdminParty, (usd, validUsdAllocation))])
     === []
 
 
--- Testing validPrincipalFunding
+-- Testing validPrincipalAllocations
 --------------------------------
 
 -- In a forward auction the principal's LOT allocation reserves the supply and its USD allocation reserves nothing.
-test_validPrincipalFunding_forward : Script ()
-test_validPrincipalFunding_forward = do
+test_validPrincipalAllocations_forward : Script ()
+test_validPrincipalAllocations_forward = do
   owner <- allocateParty "owner"
   [usdCid, lotCid] <- replicateA 2 (submit owner (createCmd AllocationStandIn with owner))
-  let usd = Funding with account = basicAccount principalParty; allocation = coerceContractId usdCid
-      lot = Funding with account = basicAccount principalParty; allocation = coerceContractId lotCid
-      fundings reservedLot = Map.fromList
+  let usd = AccountAllocation with account = basicAccount principalParty; allocationCid = coerceContractId usdCid
+      lot = AccountAllocation with account = basicAccount principalParty; allocationCid = coerceContractId lotCid
+      allocations reservedLot = Map.fromList
         [ (paymentAdminParty, (usd, validAllocationView principalParty paymentAdminParty []))
         , (lotAdminParty, (lot, validAllocationView principalParty lotAdminParty reservedLot))
         ]
-  validPrincipalFunding (settlementOf auction) auctionTerms auctionSchedule (fundings [("LOT", 10.0)]) === []
-  validPrincipalFunding (settlementOf auction) auctionTerms auctionSchedule (fundings [("LOT", 9.0)])
-    === ["allocation " <> show lot.allocation <> " reserves less than the 10.0 of LOT the principal can send"]
-  validPrincipalFunding (settlementOf auction) auctionTerms auctionSchedule (fundings [("OTHER", 10.0)])
-    === ["allocation " <> show lot.allocation <> " reserves less than the 10.0 of LOT the principal can send"]
+  validPrincipalAllocations auction auctionTerms auctionSchedule (allocations [("LOT", 10.0)]) === []
+  validPrincipalAllocations auction auctionTerms auctionSchedule (allocations [("LOT", 9.0)])
+    === ["allocation " <> show lot.allocationCid <> " reserves 9.0 of LOT, less than the 10.0 needed"]
+  validPrincipalAllocations auction auctionTerms auctionSchedule (allocations [("OTHER", 10.0)])
+    === ["allocation " <> show lot.allocationCid <> " reserves 0.0 of LOT, less than the 10.0 needed"]
 
 -- The principal needs an allocation under the admin of each instrument it sends or receives.
-test_validPrincipalFunding_missingAllocation : Script ()
-test_validPrincipalFunding_missingAllocation = do
+test_validPrincipalAllocations_missingAllocation : Script ()
+test_validPrincipalAllocations_missingAllocation = do
   owner <- allocateParty "owner"
   [usdCid, lotCid] <- replicateA 2 (submit owner (createCmd AllocationStandIn with owner))
-  let usd = Funding with account = basicAccount principalParty; allocation = coerceContractId usdCid
-      lot = Funding with account = basicAccount principalParty; allocation = coerceContractId lotCid
+  let usd = AccountAllocation with account = basicAccount principalParty; allocationCid = coerceContractId usdCid
+      lot = AccountAllocation with account = basicAccount principalParty; allocationCid = coerceContractId lotCid
       reverseTerms = auctionTerms with direction = Reverse
-  validPrincipalFunding (settlementOf auction) auctionTerms auctionSchedule
+  validPrincipalAllocations auction auctionTerms auctionSchedule
     (Map.fromList [(paymentAdminParty, (usd, validAllocationView principalParty paymentAdminParty []))])
     === ["no allocation under admin " <> show lotAdminParty]
-  validPrincipalFunding (settlementOf auction) auctionTerms auctionSchedule
+  validPrincipalAllocations auction auctionTerms auctionSchedule
     (Map.fromList [(lotAdminParty, (lot, validAllocationView principalParty lotAdminParty [("LOT", 10.0)]))])
     === ["no allocation under admin " <> show paymentAdminParty]
-  validPrincipalFunding (settlementOf auction) reverseTerms auctionSchedule
+  validPrincipalAllocations auction reverseTerms auctionSchedule
     (Map.fromList [(paymentAdminParty, (usd, validAllocationView principalParty paymentAdminParty [("USD", 50.0)]))])
     === ["no allocation under admin " <> show lotAdminParty]
 
 -- In a reverse auction the principal's USD allocation reserves the supply times the reserve price of every lot.
-test_validPrincipalFunding_reverse : Script ()
-test_validPrincipalFunding_reverse = do
+test_validPrincipalAllocations_reverse : Script ()
+test_validPrincipalAllocations_reverse = do
   owner <- allocateParty "owner"
   [usdCid, lotCid] <- replicateA 2 (submit owner (createCmd AllocationStandIn with owner))
-  let usd = Funding with account = basicAccount principalParty; allocation = coerceContractId usdCid
-      lot = Funding with account = basicAccount principalParty; allocation = coerceContractId lotCid
+  let usd = AccountAllocation with account = basicAccount principalParty; allocationCid = coerceContractId usdCid
+      lot = AccountAllocation with account = basicAccount principalParty; allocationCid = coerceContractId lotCid
       oneLot = auctionTerms with direction = Reverse
       lot2 = InstrumentId with admin = lotAdminParty; id = "LOT2"
       twoLots = oneLot with lots = Map.insert lot2 (LotTerms with supply = 2.0; amountStep = 1.0; reservePrice = 5.0) oneLot.lots
-      fundings reservedUsd = Map.fromList
+      allocations reservedUsd = Map.fromList
         [ (paymentAdminParty, (usd, validAllocationView principalParty paymentAdminParty [("USD", reservedUsd)]))
         , (lotAdminParty, (lot, validAllocationView principalParty lotAdminParty []))
         ]
-  validPrincipalFunding (settlementOf auction) oneLot auctionSchedule (fundings 50.0) === []
-  validPrincipalFunding (settlementOf auction) oneLot auctionSchedule (fundings 49.99)
-    === ["allocation " <> show usd.allocation <> " reserves less than the 50.0 of USD the principal can send"]
-  validPrincipalFunding (settlementOf auction) twoLots auctionSchedule (fundings 60.0) === []
-  validPrincipalFunding (settlementOf auction) twoLots auctionSchedule (fundings 59.99)
-    === ["allocation " <> show usd.allocation <> " reserves less than the 60.0 of USD the principal can send"]
+  validPrincipalAllocations auction oneLot auctionSchedule (allocations 50.0) === []
+  validPrincipalAllocations auction oneLot auctionSchedule (allocations 49.99)
+    === ["allocation " <> show usd.allocationCid <> " reserves 49.99 of USD, less than the 50.0 needed"]
+  validPrincipalAllocations auction twoLots auctionSchedule (allocations 60.0) === []
+  validPrincipalAllocations auction twoLots auctionSchedule (allocations 59.99)
+    === ["allocation " <> show usd.allocationCid <> " reserves 59.99 of USD, less than the 60.0 needed"]
 
 -- When the lot and the payment share an admin, a missing allocation is reported once.
-test_validPrincipalFunding_sharedAdminMissing : Script ()
-test_validPrincipalFunding_sharedAdminMissing = do
+test_validPrincipalAllocations_sharedAdminMissing : Script ()
+test_validPrincipalAllocations_sharedAdminMissing = do
   let sharedAdmin = auctionTerms with
         lots = Map.fromList [((InstrumentId with admin = paymentAdminParty; id = "LOT"), (LotTerms with supply = 10.0; amountStep = 1.0; reservePrice = 5.0))]
-  validPrincipalFunding (settlementOf auction) sharedAdmin auctionSchedule Map.empty
+  validPrincipalAllocations auction sharedAdmin auctionSchedule Map.empty
     === ["no allocation under admin " <> show paymentAdminParty]
 
--- The principal's allocations are held to the same funding terms as a bid's, with the same messages.
-test_validPrincipalFunding_sameTermsAsBids : Script ()
-test_validPrincipalFunding_sameTermsAsBids = do
+-- The principal's allocations are held to the same allocation terms as a bid's, with the same messages.
+test_validPrincipalAllocations_sameTermsAsBids : Script ()
+test_validPrincipalAllocations_sameTermsAsBids = do
   owner <- allocateParty "owner"
   [usdCid, lotCid] <- replicateA 2 (submit owner (createCmd AllocationStandIn with owner))
-  let usd = Funding with account = basicAccount principalParty; allocation = coerceContractId usdCid
-      lot = Funding with account = basicAccount principalParty; allocation = coerceContractId lotCid
+  let usd = AccountAllocation with account = basicAccount principalParty; allocationCid = coerceContractId usdCid
+      lot = AccountAllocation with account = basicAccount principalParty; allocationCid = coerceContractId lotCid
       validUsdAllocation = validAllocationView principalParty paymentAdminParty []
       lotEntry = (lotAdminParty, (lot, validAllocationView principalParty lotAdminParty [("LOT", 10.0)]))
       side = Alloc.TransferLegSide with
@@ -340,7 +334,7 @@ test_validPrincipalFunding_sameTermsAsBids = do
   forA_
     [ validUsdAllocation with allocation = validUsdAllocation.allocation with transferLegSides = [side]
     , validUsdAllocation with allocation = validUsdAllocation.allocation with nextIterationFunding = None
-    , validUsdAllocation with settlement = (settlementOf auction) with id = "other"
+    , validUsdAllocation with settlement = auction.settlement with id = "other"
     , validUsdAllocation with allocation = validUsdAllocation.allocation with admin = lotAdminParty
     , validUsdAllocation with allocation = validUsdAllocation.allocation with authorizer = basicAccount bobParty
     , validUsdAllocation with allocation = validUsdAllocation.allocation with settlementDeadline = beforeDeadline
@@ -348,8 +342,8 @@ test_validPrincipalFunding_sameTermsAsBids = do
     , validUsdAllocation with allocation = validUsdAllocation.allocation with committed = False
     ] $ \changed -> do
       let usdOnly = Map.fromList [(paymentAdminParty, (usd, changed))]
-      validPrincipalFunding (settlementOf auction) auctionTerms auctionSchedule (Map.fromList [(paymentAdminParty, (usd, changed)), lotEntry])
-        === validEmptyTransferLegs unfundedBid usdOnly <> validFundingTerms (settlementOf auction) auctionTerms auctionSchedule unfundedBid usdOnly
+      validPrincipalAllocations auction auctionTerms auctionSchedule (Map.fromList [(paymentAdminParty, (usd, changed)), lotEntry])
+        === validateTransferLegsAreEmpty bidWithoutAllocations usdOnly <> validAllocationTerms auction auctionTerms auctionSchedule bidWithoutAllocations usdOnly
 
 
 -- Testing validBidAuction
@@ -360,36 +354,37 @@ test_bidForAuction_anyFieldDiffers : Script ()
 test_bidForAuction_anyFieldDiffers = do
   owner <- allocateParty "owner"
   resolverCid <- submit owner (createCmd AllocationStandIn with owner)
-  validBidAuction auction unfundedBid === []
+  validBidAuction auction bidWithoutAllocations === []
   forA_
-    [ auction with id = "other"
+    [ auction with settlement = auction.settlement with id = "other"
     , auction with mechanism = "cap-auctions/single-lot/vickrey"
-    , auction with resolverCid = Some (coerceContractId resolverCid)
+    , auction with settlement = auction.settlement with cid = Some (coerceContractId resolverCid)
     , auction with resolverId = auction.resolverId with name = "other"
     , auction with resolverId = auction.resolverId with authorities = Set.fromList [authorityParty, bobParty]
-    , auction with executors = Some [bobParty]
+    , auction with settlement = auction.settlement with executors = [bobParty]
+    , auction with settlement = auction.settlement with meta = Metadata with values = TextMap.fromList [("k", "v")]
     ] $ \other ->
-      validBidAuction auction (unfundedBid with auctionInfo = other) === ["the bid is for another auction"]
+      validBidAuction auction (bidWithoutAllocations with auctionInfo = other) === ["the bid is for another auction"]
 
 
 -- Testing validBidSignatory
 ---------------------------
 
--- A bid signed by the owner of its funding account reports nothing.
+-- A bid signed by the owner of its allocation account reports nothing.
 test_accountSignedBid_ownerSigned : Script ()
 test_accountSignedBid_ownerSigned = do
   owner <- allocateParty "owner"
   usdCid <- submit owner (createCmd AllocationStandIn with owner)
-  let usd = Funding with account = basicAccount aliceParty; allocation = coerceContractId usdCid
-  validBidSignatory (unfundedBid with fundings = Map.fromList [(paymentAdminParty, usd)]) === []
+  let usd = AccountAllocation with account = basicAccount aliceParty; allocationCid = coerceContractId usdCid
+  validBidSignatory (bidWithoutAllocations with allocations = Map.fromList [(paymentAdminParty, usd)]) === []
 
--- A bid not signed by the owner of its funding account is reported.
+-- A bid not signed by the owner of its allocation account is reported.
 test_accountSignedBid_ownerDidNotSign : Script ()
 test_accountSignedBid_ownerDidNotSign = do
   owner <- allocateParty "owner"
   usdCid <- submit owner (createCmd AllocationStandIn with owner)
-  let usd = Funding with account = basicAccount aliceParty; allocation = coerceContractId usdCid
-  validBidSignatory (unfundedBid with signatories = [authorityParty, bobParty]; fundings = Map.fromList [(paymentAdminParty, usd)])
+  let usd = AccountAllocation with account = basicAccount aliceParty; allocationCid = coerceContractId usdCid
+  validBidSignatory (bidWithoutAllocations with signatories = [authorityParty, bobParty]; allocations = Map.fromList [(paymentAdminParty, usd)])
     === ["account " <> show usd.account <> " under admin " <> show paymentAdminParty <> " did not sign the bid"]
 
 -- For an account without an owner the provider must sign; with an owner only the owner counts; with neither the account is reported.
@@ -397,24 +392,24 @@ test_accountSignedBid_ownerThenProvider : Script ()
 test_accountSignedBid_ownerThenProvider = do
   owner <- allocateParty "owner"
   usdCid <- submit owner (createCmd AllocationStandIn with owner)
-  let funding account = Map.fromList [(paymentAdminParty, Funding with account; allocation = coerceContractId usdCid)]
+  let allocation account = Map.fromList [(paymentAdminParty, AccountAllocation with account; allocationCid = coerceContractId usdCid)]
       providerOnly = Account with owner = None; provider = Some bobParty; id = ""
       ownerAndProvider = Account with owner = Some aliceParty; provider = Some bobParty; id = ""
       neither = Account with owner = None; provider = None; id = ""
-  validBidSignatory (unfundedBid with signatories = [bobParty]; fundings = funding providerOnly) === []
-  validBidSignatory (unfundedBid with signatories = [bobParty]; fundings = funding ownerAndProvider)
+  validBidSignatory (bidWithoutAllocations with signatories = [bobParty]; allocations = allocation providerOnly) === []
+  validBidSignatory (bidWithoutAllocations with signatories = [bobParty]; allocations = allocation ownerAndProvider)
     === ["account " <> show ownerAndProvider <> " under admin " <> show paymentAdminParty <> " did not sign the bid"]
-  validBidSignatory (unfundedBid with signatories = [aliceParty]; fundings = funding neither)
+  validBidSignatory (bidWithoutAllocations with signatories = [aliceParty]; allocations = allocation neither)
     === ["account " <> show neither <> " under admin " <> show paymentAdminParty <> " did not sign the bid"]
 
--- Each funding is checked on its own: a signed USD account and another party's LOT account report only the LOT one.
-test_accountSignedBid_eachFunding : Script ()
-test_accountSignedBid_eachFunding = do
+-- Each allocation is checked on its own: a signed USD account and another party's LOT account report only the LOT one.
+test_accountSignedBid_eachAllocation : Script ()
+test_accountSignedBid_eachAllocation = do
   owner <- allocateParty "owner"
   [usdCid, lotCid] <- replicateA 2 (submit owner (createCmd AllocationStandIn with owner))
-  let usd = Funding with account = basicAccount aliceParty; allocation = coerceContractId usdCid
-      lot = Funding with account = basicAccount carolParty; allocation = coerceContractId lotCid
-  validBidSignatory (unfundedBid with fundings = Map.fromList [(paymentAdminParty, usd), (lotAdminParty, lot)])
+  let usd = AccountAllocation with account = basicAccount aliceParty; allocationCid = coerceContractId usdCid
+      lot = AccountAllocation with account = basicAccount carolParty; allocationCid = coerceContractId lotCid
+  validBidSignatory (bidWithoutAllocations with allocations = Map.fromList [(paymentAdminParty, usd), (lotAdminParty, lot)])
     === ["account " <> show lot.account <> " under admin " <> show lotAdminParty <> " did not sign the bid"]
 
 
@@ -426,11 +421,11 @@ test_noPrincipalAccountsInBid_sameAdminOnly : Script ()
 test_noPrincipalAccountsInBid_sameAdminOnly = do
   owner <- allocateParty "owner"
   [principalCid, bidCid] <- replicateA 2 (submit owner (createCmd AllocationStandIn with owner))
-  let principalFundings = Map.fromList [(paymentAdminParty, Funding with account = basicAccount principalParty; allocation = coerceContractId principalCid)]
-      funding = Funding with account = basicAccount principalParty; allocation = coerceContractId bidCid
-  validBidAccounts principalFundings (unfundedBid with fundings = Map.fromList [(paymentAdminParty, funding)])
-    === ["account " <> show funding.account <> " is used under admin " <> show paymentAdminParty <> " by the principal"]
-  validBidAccounts principalFundings (unfundedBid with fundings = Map.fromList [(lotAdminParty, funding)])
+  let principalAllocations = Map.fromList [(paymentAdminParty, AccountAllocation with account = basicAccount principalParty; allocationCid = coerceContractId principalCid)]
+      allocation = AccountAllocation with account = basicAccount principalParty; allocationCid = coerceContractId bidCid
+  validBidAccounts principalAllocations (bidWithoutAllocations with allocations = Map.fromList [(paymentAdminParty, allocation)])
+    === ["account " <> show allocation.account <> " is used under admin " <> show paymentAdminParty <> " by the principal"]
+  validBidAccounts principalAllocations (bidWithoutAllocations with allocations = Map.fromList [(lotAdminParty, allocation)])
     === []
 
 
@@ -442,11 +437,11 @@ test_distinctAccountsAmongBids_sameAccountAndAdmin : Script ()
 test_distinctAccountsAmongBids_sameAccountAndAdmin = do
   owner <- allocateParty "owner"
   [firstCid, secondCid] <- replicateA 2 (submit owner (createCmd AllocationStandIn with owner))
-  let first = Funding with account = basicAccount aliceParty; allocation = coerceContractId firstCid
-      second = Funding with account = basicAccount aliceParty; allocation = coerceContractId secondCid
-      bidA = unfundedBid with fundings = Map.fromList [(paymentAdminParty, first)]
-      bidB = unfundedBid with fundings = Map.fromList [(paymentAdminParty, second)]
-      bidC = unfundedBid with fundings = Map.fromList [(lotAdminParty, second)]
+  let first = AccountAllocation with account = basicAccount aliceParty; allocationCid = coerceContractId firstCid
+      second = AccountAllocation with account = basicAccount aliceParty; allocationCid = coerceContractId secondCid
+      bidA = bidWithoutAllocations with allocations = Map.fromList [(paymentAdminParty, first)]
+      bidB = bidWithoutAllocations with allocations = Map.fromList [(paymentAdminParty, second)]
+      bidC = bidWithoutAllocations with allocations = Map.fromList [(lotAdminParty, second)]
       shared = "account " <> show (basicAccount aliceParty) <> " is used under admin " <> show paymentAdminParty <> " by another bid"
   distinctAccountsAmongBids [bidA] bidA === []
   distinctAccountsAmongBids [bidA, bidB] bidA === [shared]
@@ -458,42 +453,42 @@ test_distinctAccountsAmongBids_sameAccountAndAdmin = do
 -- Testing validSingleLotQuotes
 -------------------------------
 
--- Positive quotes on the step, with fundings under the payment and lot admins, report nothing.
+-- Positive quotes on the step, with allocations under the payment and lot admins, report nothing.
 test_validSingleLotQuotes_validQuotes : Script ()
 test_validSingleLotQuotes_validQuotes = do
   owner <- allocateParty "owner"
   [usdCid, lotCid] <- replicateA 2 (submit owner (createCmd AllocationStandIn with owner))
-  let fundings = Map.fromList
-        [ (paymentAdminParty, Funding with account = basicAccount aliceParty; allocation = coerceContractId usdCid)
-        , (lotAdminParty, Funding with account = basicAccount aliceParty; allocation = coerceContractId lotCid)
+  let allocations = Map.fromList
+        [ (paymentAdminParty, AccountAllocation with account = basicAccount aliceParty; allocationCid = coerceContractId usdCid)
+        , (lotAdminParty, AccountAllocation with account = basicAccount aliceParty; allocationCid = coerceContractId lotCid)
         ]
-  validSingleLotQuotes singleLotTerms (unfundedBid with fundings) === []
+  validSingleLotQuotes singleLotTerms (bidWithoutAllocations with allocations) === []
 
 -- Each invalid quote amount or price is reported: zero amount, non-positive prices, an amount off the step, and an amount above the supply.
 test_validSingleLotQuotes_eachQuoteCondition : Script ()
 test_validSingleLotQuotes_eachQuoteCondition = do
   owner <- allocateParty "owner"
   [usdCid, lotCid] <- replicateA 2 (submit owner (createCmd AllocationStandIn with owner))
-  let funded = unfundedBid with
-        fundings = Map.fromList
-          [ (paymentAdminParty, Funding with account = basicAccount aliceParty; allocation = coerceContractId usdCid)
-          , (lotAdminParty, Funding with account = basicAccount aliceParty; allocation = coerceContractId lotCid)
+  let withAllocations = bidWithoutAllocations with
+        allocations = Map.fromList
+          [ (paymentAdminParty, AccountAllocation with account = basicAccount aliceParty; allocationCid = coerceContractId usdCid)
+          , (lotAdminParty, AccountAllocation with account = basicAccount aliceParty; allocationCid = coerceContractId lotCid)
           ]
       halfStep = singleLotTerms with lotTerms = singleLotTerms.lotTerms with amountStep = 0.5
-  validSingleLotQuotes singleLotTerms (funded with quotes = [Quote with price = 6.0; amount = 0.0])
+  validSingleLotQuotes singleLotTerms (withAllocations with quotes = [Quote with price = 6.0; amount = 0.0])
     === ["the quote amount 0.0 is not positive"]
   validSingleLotQuotes singleLotTerms
-    (funded with
+    (withAllocations with
       quotes =
         [ (Quote with price = 0.0; amount = 1.0)
         , (Quote with price = -1.0; amount = 1.0)
         ])
     === ["the quote price 0.0 is not positive", "the quote price -1.0 is not positive"]
-  validSingleLotQuotes halfStep (funded with quotes = [Quote with price = 6.0; amount = 1.25])
+  validSingleLotQuotes halfStep (withAllocations with quotes = [Quote with price = 6.0; amount = 1.25])
     === ["the quote amount 1.25 is not a multiple of the amount step"]
-  validSingleLotQuotes singleLotTerms (funded with quotes = [Quote with price = 6.0; amount = 11.0])
+  validSingleLotQuotes singleLotTerms (withAllocations with quotes = [Quote with price = 6.0; amount = 11.0])
     === ["the quote amount 11.0 is more than the supply 10.0"]
-  validSingleLotQuotes singleLotTerms (funded with quotes = [Quote with price = 6.0; amount = 10.0])
+  validSingleLotQuotes singleLotTerms (withAllocations with quotes = [Quote with price = 6.0; amount = 10.0])
     === []
 
 -- Amounts that are exact multiples of small or uneven steps report nothing.
@@ -501,99 +496,115 @@ test_validSingleLotQuotes_decimalSteps : Script ()
 test_validSingleLotQuotes_decimalSteps = do
   owner <- allocateParty "owner"
   [usdCid, lotCid] <- replicateA 2 (submit owner (createCmd AllocationStandIn with owner))
-  let funded = unfundedBid with
-        fundings = Map.fromList
-          [ (paymentAdminParty, Funding with account = basicAccount aliceParty; allocation = coerceContractId usdCid)
-          , (lotAdminParty, Funding with account = basicAccount aliceParty; allocation = coerceContractId lotCid)
+  let withAllocations = bidWithoutAllocations with
+        allocations = Map.fromList
+          [ (paymentAdminParty, AccountAllocation with account = basicAccount aliceParty; allocationCid = coerceContractId usdCid)
+          , (lotAdminParty, AccountAllocation with account = basicAccount aliceParty; allocationCid = coerceContractId lotCid)
           ]
   forA_ [(0.1, 0.3), (0.3, 0.9), (0.0000000001, 1.0)] $ \(step, amount) ->
     validSingleLotQuotes (singleLotTerms with lotTerms = singleLotTerms.lotTerms with amountStep = step)
-      (funded with quotes = [Quote with price = 6.0; amount])
+      (withAllocations with quotes = [Quote with price = 6.0; amount])
       === []
 
--- In a forward auction the bid needs a payment funding from the start and a lot funding once it quotes.
-test_validSingleLotQuotes_forwardFundings : Script ()
-test_validSingleLotQuotes_forwardFundings = do
-  owner <- allocateParty "owner"
-  [usdCid, lotCid] <- replicateA 2 (submit owner (createCmd AllocationStandIn with owner))
-  let usd = (paymentAdminParty, Funding with account = basicAccount aliceParty; allocation = coerceContractId usdCid)
-      lot = (lotAdminParty, Funding with account = basicAccount aliceParty; allocation = coerceContractId lotCid)
-  validSingleLotQuotes singleLotTerms (unfundedBid with fundings = Map.fromList [lot])
-    === ["no allocation under admin " <> show paymentAdminParty]
-  validSingleLotQuotes singleLotTerms (unfundedBid with fundings = Map.fromList [usd])
-    === ["no allocation under admin " <> show lotAdminParty]
-  validSingleLotQuotes singleLotTerms (unfundedBid with fundings = Map.fromList [usd]; quotes = [])
-    === []
+-- A quote outside the reserve price is reported: below it in a forward auction, above it in a reverse auction. A quote at the reserve price is valid.
+test_validSingleLotQuotes_reservePrice : Script ()
+test_validSingleLotQuotes_reservePrice = do
+  let reverseTerms = singleLotTerms with direction = Reverse
+      quoting price = bidWithoutAllocations with quotes = [Quote with price; amount = 1.0]
+  validSingleLotQuotes singleLotTerms (quoting 5.0) === []
+  validSingleLotQuotes singleLotTerms (quoting 4.99) === ["the quote price 4.99 is below the reserve price 5.0"]
+  validSingleLotQuotes reverseTerms (quoting 5.0) === []
+  validSingleLotQuotes reverseTerms (quoting 5.01) === ["the quote price 5.01 is above the reserve price 5.0"]
+  validSingleLotQuotes singleLotTerms (quoting 0.0) === ["the quote price 0.0 is not positive"]
 
--- In a reverse auction the bid needs a lot funding from the start and a payment funding once it quotes.
-test_validSingleLotQuotes_reverseFundings : Script ()
-test_validSingleLotQuotes_reverseFundings = do
+
+-- Testing validateSentAllocation and validateReceivedAllocation
+----------------------------------------------------------------
+
+-- In a forward auction the bid needs a payment allocation from the start and a lot allocation once it quotes.
+test_sentAndReceivedAllocation_forward : Script ()
+test_sentAndReceivedAllocation_forward = do
   owner <- allocateParty "owner"
   [usdCid, lotCid] <- replicateA 2 (submit owner (createCmd AllocationStandIn with owner))
-  let usd = (paymentAdminParty, Funding with account = basicAccount aliceParty; allocation = coerceContractId usdCid)
-      lot = (lotAdminParty, Funding with account = basicAccount aliceParty; allocation = coerceContractId lotCid)
+  let usd = (paymentAdminParty, AccountAllocation with account = basicAccount aliceParty; allocationCid = coerceContractId usdCid)
+      lot = (lotAdminParty, AccountAllocation with account = basicAccount aliceParty; allocationCid = coerceContractId lotCid)
+      onlyLot = bidWithoutAllocations with allocations = Map.fromList [lot]
+      onlyUsd = bidWithoutAllocations with allocations = Map.fromList [usd]
+  validateSentAllocation singleLotTerms onlyLot === ["no allocation under admin " <> show paymentAdminParty]
+  validateReceivedAllocation singleLotTerms onlyLot === []
+  validateSentAllocation singleLotTerms onlyUsd === []
+  validateReceivedAllocation singleLotTerms onlyUsd === ["no allocation under admin " <> show lotAdminParty]
+  validateReceivedAllocation singleLotTerms (onlyUsd with quotes = []) === []
+
+-- In a reverse auction the bid needs a lot allocation from the start and a payment allocation once it quotes.
+test_sentAndReceivedAllocation_reverse : Script ()
+test_sentAndReceivedAllocation_reverse = do
+  owner <- allocateParty "owner"
+  [usdCid, lotCid] <- replicateA 2 (submit owner (createCmd AllocationStandIn with owner))
+  let usd = (paymentAdminParty, AccountAllocation with account = basicAccount aliceParty; allocationCid = coerceContractId usdCid)
+      lot = (lotAdminParty, AccountAllocation with account = basicAccount aliceParty; allocationCid = coerceContractId lotCid)
       reverseTerms = singleLotTerms with direction = Reverse
-  validSingleLotQuotes reverseTerms (unfundedBid with fundings = Map.fromList [lot]; quotes = []) === []
-  validSingleLotQuotes reverseTerms (unfundedBid with fundings = Map.fromList [usd]; quotes = [])
-    === ["no allocation under admin " <> show lotAdminParty]
-  validSingleLotQuotes reverseTerms (unfundedBid with fundings = Map.fromList [lot])
-    === ["no allocation under admin " <> show paymentAdminParty]
+      onlyLot = bidWithoutAllocations with allocations = Map.fromList [lot]
+      onlyUsd = bidWithoutAllocations with allocations = Map.fromList [usd]
+  validateSentAllocation reverseTerms onlyLot === []
+  validateReceivedAllocation reverseTerms (onlyLot with quotes = []) === []
+  validateReceivedAllocation reverseTerms onlyLot === ["no allocation under admin " <> show paymentAdminParty]
+  validateSentAllocation reverseTerms onlyUsd === ["no allocation under admin " <> show lotAdminParty]
 
--- When the lot and the payment share an admin, a missing funding is reported once.
-test_validSingleLotQuotes_sharedAdminReportedOnce : Script ()
-test_validSingleLotQuotes_sharedAdminReportedOnce = do
+-- When the lot and the payment share an admin, a missing allocation is reported once, by validateSentAllocation.
+test_sentAndReceivedAllocation_sharedAdminReportedOnce : Script ()
+test_sentAndReceivedAllocation_sharedAdminReportedOnce = do
   let sharedAdmin = singleLotTerms with lotInstrumentId = InstrumentId with admin = paymentAdminParty; id = "LOT"
-  validSingleLotQuotes sharedAdmin unfundedBid === ["no allocation under admin " <> show paymentAdminParty]
+  validateSentAllocation sharedAdmin bidWithoutAllocations === ["no allocation under admin " <> show paymentAdminParty]
+  validateReceivedAllocation sharedAdmin bidWithoutAllocations === []
 
 
--- Testing validQuoteReserve
--------------------------
+-- Testing validateAllocationCoversQuotes
+-----------------------------------------
 
--- In a forward auction the payment allocation must reserve price times amount of every quote at or above the reserve price.
+-- In a forward auction the payment allocation must reserve price times amount of every quote.
 test_quotesReserved_forward : Script ()
 test_quotesReserved_forward = do
   owner <- allocateParty "owner"
   usdCid <- submit owner (createCmd AllocationStandIn with owner)
-  let usd = Funding with account = basicAccount aliceParty; allocation = coerceContractId usdCid
-      bid = unfundedBid with
+  let usd = AccountAllocation with account = basicAccount aliceParty; allocationCid = coerceContractId usdCid
+      bid = bidWithoutAllocations with
         quotes =
           [ (Quote with price = 6.0; amount = 4.0)
           , (Quote with price = 7.0; amount = 2.0)
           , (Quote with price = 5.0; amount = 2.0)
-          , (Quote with price = 4.0; amount = 10.0)
           ]
       reserving amount = Map.fromList [(paymentAdminParty, (usd, validAllocationView aliceParty paymentAdminParty [("USD", amount)]))]
-  validQuoteReserve singleLotTerms bid (reserving 48.0) === []
-  validQuoteReserve singleLotTerms bid (reserving 47.99)
-    === ["allocation " <> show usd.allocation <> " reserves 47.99 of USD, less than the 48.0 the quotes can need"]
+  validateAllocationCoversQuotes singleLotTerms bid (reserving 48.0) === []
+  validateAllocationCoversQuotes singleLotTerms bid (reserving 47.99)
+    === ["allocation " <> show usd.allocationCid <> " reserves 47.99 of USD, less than the 48.0 needed"]
 
--- In a reverse auction the lot allocation must reserve the amount of every ask at or below the reserve price.
+-- In a reverse auction the lot allocation must reserve the amount of every ask.
 test_quotesReserved_reverse : Script ()
 test_quotesReserved_reverse = do
   owner <- allocateParty "owner"
   lotCid <- submit owner (createCmd AllocationStandIn with owner)
-  let lot = Funding with account = basicAccount aliceParty; allocation = coerceContractId lotCid
-      bid = unfundedBid with
+  let lot = AccountAllocation with account = basicAccount aliceParty; allocationCid = coerceContractId lotCid
+      bid = bidWithoutAllocations with
         quotes =
           [ (Quote with price = 3.0; amount = 4.0)
           , (Quote with price = 5.0; amount = 2.0)
-          , (Quote with price = 6.0; amount = 3.0)
           ]
       reserving amount = Map.fromList [(lotAdminParty, (lot, validAllocationView aliceParty lotAdminParty [("LOT", amount)]))]
       reverseTerms = singleLotTerms with direction = Reverse
-  validQuoteReserve reverseTerms bid (reserving 6.0) === []
-  validQuoteReserve reverseTerms bid (reserving 5.99)
-    === ["allocation " <> show lot.allocation <> " reserves 5.99 of LOT, less than the 6.0 the quotes can need"]
+  validateAllocationCoversQuotes reverseTerms bid (reserving 6.0) === []
+  validateAllocationCoversQuotes reverseTerms bid (reserving 5.99)
+    === ["allocation " <> show lot.allocationCid <> " reserves 5.99 of LOT, less than the 6.0 needed"]
 
 -- An amount reserved under another instrument id does not count.
 test_quotesReserved_otherInstrumentReserved : Script ()
 test_quotesReserved_otherInstrumentReserved = do
   owner <- allocateParty "owner"
   usdCid <- submit owner (createCmd AllocationStandIn with owner)
-  let usd = Funding with account = basicAccount aliceParty; allocation = coerceContractId usdCid
-  validQuoteReserve singleLotTerms unfundedBid
+  let usd = AccountAllocation with account = basicAccount aliceParty; allocationCid = coerceContractId usdCid
+  validateAllocationCoversQuotes singleLotTerms bidWithoutAllocations
     (Map.fromList [(paymentAdminParty, (usd, validAllocationView aliceParty paymentAdminParty [("EUR", 100.0)]))])
-    === ["allocation " <> show usd.allocation <> " reserves 0.0 of USD, less than the 24.0 the quotes can need"]
+    === ["allocation " <> show usd.allocationCid <> " reserves 0.0 of USD, less than the 24.0 needed"]
 
 
 -- Testing validSingleLotBid
@@ -604,9 +615,9 @@ test_validSingleLotBid_reportsEachCheck : Script ()
 test_validSingleLotBid_reportsEachCheck = do
   owner <- allocateParty "owner"
   [usdCid, lotCid] <- replicateA 2 (submit owner (createCmd AllocationStandIn with owner))
-  let usd = Funding with account = basicAccount aliceParty; allocation = coerceContractId usdCid
-      lot = Funding with account = basicAccount aliceParty; allocation = coerceContractId lotCid
-      valid = unfundedBid with fundings = Map.fromList [(paymentAdminParty, usd), (lotAdminParty, lot)]
+  let usd = AccountAllocation with account = basicAccount aliceParty; allocationCid = coerceContractId usdCid
+      lot = AccountAllocation with account = basicAccount aliceParty; allocationCid = coerceContractId lotCid
+      valid = bidWithoutAllocations with allocations = Map.fromList [(paymentAdminParty, usd), (lotAdminParty, lot)]
       usdView = validAllocationView aliceParty paymentAdminParty [("USD", 24.0)]
       lotView = validAllocationView aliceParty lotAdminParty []
       side = Alloc.TransferLegSide with
@@ -616,12 +627,12 @@ test_validSingleLotBid_reportsEachCheck = do
         amount = 24.0
         instrumentId = "USD"
         meta = emptyMetadata
-  validSingleLotBid auction (settlementOf auction) auctionTerms auctionSchedule singleLotTerms valid
+  validSingleLotBid auction auctionTerms auctionSchedule singleLotTerms valid
     (Map.fromList [(paymentAdminParty, (usd, usdView)), (lotAdminParty, (lot, lotView))])
     === []
-  validSingleLotBid auction (settlementOf auction) auctionTerms auctionSchedule singleLotTerms
+  validSingleLotBid auction auctionTerms auctionSchedule singleLotTerms
     (valid with
-      auctionInfo = auction with id = "other"
+      auctionInfo = auction with settlement = auction.settlement with id = "other"
       signatories = [bobParty]
       quotes =
         [ (Quote with price = 0.0; amount = 4.0)
@@ -629,7 +640,7 @@ test_validSingleLotBid_reportsEachCheck = do
         ])
     (Map.fromList
       [ (paymentAdminParty, (usd, usdView with
-          settlement = (settlementOf auction) with id = "other"
+          settlement = auction.settlement with id = "other"
           allocation = usdView.allocation with
             transferLegSides = [side]
             nextIterationFunding = Some (TextMap.fromList [("USD", 10.0)])))
@@ -639,9 +650,9 @@ test_validSingleLotBid_reportsEachCheck = do
         , "account " <> show lot.account <> " under admin " <> show lotAdminParty <> " did not sign the bid"
         , "account " <> show usd.account <> " under admin " <> show paymentAdminParty <> " did not sign the bid"
         , "the quote price 0.0 is not positive"
-        , "allocation " <> show usd.allocation <> " is for another settlement"
-        , "allocation " <> show usd.allocation <> " has transfer leg sides"
-        , "allocation " <> show usd.allocation <> " reserves 10.0 of USD, less than the 24.0 the quotes can need"
+        , "allocation " <> show usd.allocationCid <> " is for another settlement"
+        , "allocation " <> show usd.allocationCid <> " has transfer leg sides"
+        , "allocation " <> show usd.allocationCid <> " reserves 10.0 of USD, less than the 24.0 needed"
         ]
 
 
@@ -673,7 +684,7 @@ test_validTradeProposalAccept = do
     === ["the actors " <> show [bobParty] <> " are not entitled to TPR_Accept"]
   validTradeProposalAccept tradeProposal [aliceParty] deadline
     === ["the acceptance window closed at " <> show deadline]
-  validTradeProposalAccept (tradeProposal with auctionInfo = auction with executors = Some []) [aliceParty] now
+  validTradeProposalAccept (tradeProposal with auctionInfo = auction with settlement = auction.settlement with executors = []) [aliceParty] now
     === ["the executors are empty"]
   validTradeProposalAccept (tradeProposal with terms = auctionTerms with lots = Map.empty) [aliceParty] now
     === ["the auction has no lots"]
@@ -720,7 +731,7 @@ settlementView = SettlementView with
   cancelAfter = auctionDeadline
   expiresAt = Some settlementExpiresAt
   batches = []
-  fundings = []
+  allocations = []
   meta = emptyMetadata
 
 -- Settling needs an open settlement window and a settler.

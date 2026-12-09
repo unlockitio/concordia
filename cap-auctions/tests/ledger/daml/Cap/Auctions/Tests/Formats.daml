@@ -20,7 +20,7 @@ import qualified Splice.Testing.Registries.AmuletRegistryV2 as AmuletRegistry
 import qualified Splice.Testing.Registries.TestTokenV2_RegistryV2 as TestTokenV2Registry
 import Splice.Testing.TokenStandard.WalletClientV2 (allocateV2, checkAccountBalance, checkBalance, listAllocationsV2)
 
-import Cap.Auctions.Types (Funding (..))
+import Cap.Auctions.AuctionV1
 
 import Cap.Auctions.Tests.Env
 import Cap.Auctions.Tests.Harness
@@ -43,7 +43,7 @@ test_providerAccount_settles = do
   principalLot <- allocateForThisLot env env.principal env.lot 10.0
   principalUsd <- allocateForThisLot env env.principal env.payment 0.0
   aliceLot <- allocateForThisLot env env.alice env.lot 0.0
-  result <- allocateV2 env.registries env.alice env.settlement Alloc.AllocationSpecification with
+  result <- allocateV2 env.registries env.alice env.auctionInfo.settlement Alloc.AllocationSpecification with
     admin = env.paymentAdmin
     authorizer = providerAccount
     transferLegSides = []
@@ -52,25 +52,23 @@ test_providerAccount_settles = do
     committed = True
     meta = emptyMetadata
   aliceUsd <- case result.output of
-    AllocationInstructionResult_Completed allocation -> pure Funding with account = providerAccount; allocation
+    AllocationInstructionResult_Completed allocation -> pure AccountAllocation with account = providerAccount; allocationCid = allocation
     output -> fail ("the allocation was not created: " <> show output)
-  let principalFundings = Map.fromList [(env.lotAdmin, principalLot), (env.paymentAdmin, principalUsd)]
-      aliceFundings = Map.fromList [(env.lotAdmin, aliceLot), (env.paymentAdmin, aliceUsd)]
-  aliceCid <- submit env.alice $ createCmd env.unfundedBid with
-    fundings = aliceFundings
+  let principalAllocations = Map.fromList [(env.lotAdmin, principalLot), (env.paymentAdmin, principalUsd)]
+      aliceAllocations = Map.fromList [(env.lotAdmin, aliceLot), (env.paymentAdmin, aliceUsd)]
+  aliceCid <- submit env.alice $ createCmd env.bidWithoutAllocations with
+    allocations = aliceAllocations
   unmet <- submit env.authority $ exerciseCmd env.probe Probe_ValidSingleLotBid with
     auctionInfo = env.auctionInfo
-    settlement = env.settlement
     terms = env.terms
     schedule = env.schedule
     bidCid = aliceCid
   unmet === []
-  (settleBatchContexts, disclosures) <- getSettleBatchContexts env [principalFundings, aliceFundings]
+  (settleBatchContexts, disclosures) <- getSettleBatchContexts env [principalAllocations, aliceAllocations]
   cleared <- submit (actAs env.authority <> discloseMany' disclosures) $ exerciseCmd env.probe Probe_ClearAndSettle with
     auctionInfo = env.auctionInfo
-    settlement = env.settlement
     terms = env.terms
-    principalFundings
+    principalAllocations
     bidCids = [aliceCid]
     settleBatchContexts
   length cleared.settled === 2
@@ -96,25 +94,23 @@ test_amuletPayment_settles = do
   principalAmulet <- allocateForThisLot env env.principal env.amulet.instrumentId 0.0
   aliceAmulet <- allocateForThisLot env env.alice env.amulet.instrumentId 32.0
   aliceLot <- allocateForThisLot env env.alice env.lot 0.0
-  let principalFundings = Map.fromList [(env.lotAdmin, principalLot), (env.amulet.dso, principalAmulet)]
-      aliceFundings = Map.fromList [(env.lotAdmin, aliceLot), (env.amulet.dso, aliceAmulet)]
-  aliceCid <- submit env.alice $ createCmd env.unfundedBid with
+  let principalAllocations = Map.fromList [(env.lotAdmin, principalLot), (env.amulet.dso, principalAmulet)]
+      aliceAllocations = Map.fromList [(env.lotAdmin, aliceLot), (env.amulet.dso, aliceAmulet)]
+  aliceCid <- submit env.alice $ createCmd env.bidWithoutAllocations with
     auctionInfo = env.auctionInfo
     terms = env.terms
-    fundings = aliceFundings
+    allocations = aliceAllocations
   unmet <- submit env.authority $ exerciseCmd env.probe Probe_ValidSingleLotBid with
     auctionInfo = env.auctionInfo
-    settlement = env.settlement
     terms = env.terms
     schedule = env.schedule
     bidCid = aliceCid
   unmet === []
-  (settleBatchContexts, disclosures) <- getSettleBatchContexts env [principalFundings, aliceFundings]
+  (settleBatchContexts, disclosures) <- getSettleBatchContexts env [principalAllocations, aliceAllocations]
   cleared <- submit (actAs env.authority <> discloseMany' disclosures) $ exerciseCmd env.probe Probe_ClearAndSettle with
     auctionInfo = env.auctionInfo
-    settlement = env.settlement
     terms = env.terms
-    principalFundings
+    principalAllocations
     bidCids = [aliceCid]
     settleBatchContexts
   length cleared.settled === 2

@@ -1,0 +1,103 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | The target owner's side: Config, the contract that a decision changes,
+-- and SetSettingAction, the external action that changes it. The owner
+-- signs both. The resolver does not sign them, and does not know their
+-- templates: it executes the action through ExternalAction_Execute.
+module Cap.Examples.PrivateMajorityVote.Config where
+
+import DA.Map (Map)
+import qualified DA.Map as Map
+
+import Splice.Api.Token.MetadataV1 (emptyMetadata)
+
+import Cap.Core.AuthenticIdV1 (AuthenticId)
+import Cap.Core.Checks (requireMet)
+import Cap.Core.Fetch (HasCheckedFetch (..))
+import Cap.Governance.ExecutionV1
+import Cap.Governance.Utils
+  ( HasState (..)
+  , fetchTargetMatchingSnapshot
+  , mergeSnapshotsWithoutConflicts
+  , readState
+  , unchanged
+  , validAuthorizers
+  , validTargetsForSnapshots
+  )
+
+
+------------------  CONFIG  ------------------
+
+-- | One setting of the owner, named by configId.
+template Config
+  with
+    configId : AuthenticId
+    -- ^ authorities = {owner}. The id is built from the signatories, so a
+    -- Config with this id is signed by the id's authorities.
+    setting : Text
+    readers : [Party]
+    -- ^ The parties that read the setting and present the Config to an
+    -- execution: the resolver's authorities and the voters.
+  where
+    signatory configId.authorities
+    observer readers
+
+    choice Config_Set : ContractId Config
+      with
+        newSetting : Text
+      controller configId.authorities
+      do create this with setting = newSetting
+
+    interface instance Target for Config where
+      view = TargetView with id = configId; meta = emptyMetadata
+
+instance HasCheckedFetch Config AuthenticId where
+  contractGroupId config = config.configId
+
+-- | What a decision snapshots of a Config: its setting.
+instance HasState Config Text where
+  stateOf config = config.setting
+
+
+------------------  SET SETTING ACTION  ------------------
+
+-- | Sets the setting of one Config. The owner creates it, and names in
+-- authorizers the parties that may execute it: the authorities of the
+-- resolver whose decisions it trusts. The action leaves the state of the
+-- Config open, so the decision that stores it snapshots the setting when it
+-- is requested, and the execution requires that the setting has not changed
+-- since.
+template SetSettingAction
+  with
+    configId : AuthenticId
+    -- ^ The Config of the target that the action changes.
+    newSetting : Text
+    authorizers : [[Party]]
+    readers : [Party]
+    -- ^ The parties that read the action: the voters.
+  where
+    signatory configId.authorities
+    observer readers, concat authorizers
+
+    interface instance ExternalAction for SetSettingAction where
+      view = ExternalActionView with
+        actionId = "set " <> configId.name <> " to " <> show newSetting
+        authorizers
+        snapshots = actionSnapshots this
+        meta = emptyMetadata
+
+      externalAction_readStateImpl = readState @Config
+
+      externalAction_executeImpl _ arg = do
+        requireMet (validAuthorizers authorizers arg.actors)
+        snapshots <- mergeSnapshotsWithoutConflicts (actionSnapshots this) arg.snapshots
+        requireMet (validTargetsForSnapshots snapshots arg.targetCids)
+        (configCid, _) <- fetchTargetMatchingSnapshot @Config unchanged configId snapshots arg.targetCids
+        newCid <- exercise configCid Config_Set with newSetting
+        pure ExternalAction_ExecuteResult with
+          created = [coerceContractId newCid]
+          meta = emptyMetadata
+
+-- | The one target of the action, with its state and contract left open.
+actionSnapshots : SetSettingAction -> Map AuthenticId Snapshot
+actionSnapshots action = Map.singleton action.configId Snapshot with state = None; cid = None

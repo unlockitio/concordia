@@ -1,0 +1,110 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | PrivateVoteRecord: one shard of a decision, which holds the vote of one
+-- voter. The resolver's authorities sign it and the voter's acting parties
+-- observe it, so no other voter and no target owner sees the vote.
+--
+-- Every shard of a decision has the same DecisionInfo, action, schedule,
+-- timing and snapshots. The request lists the voters and creates one shard
+-- for each, so a voter is on exactly one shard. A voter finds its shard by
+-- querying VoteRecord: it sees no other shard.
+module Cap.Examples.PrivateMajorityVote.VoteRecord
+  ( PrivateVoteRecord (..)
+  , validateIsVoterOfShard
+  , validateAreAllShards
+  ) where
+
+import DA.List (sort)
+import DA.Map (Map)
+import qualified DA.Map as Map
+
+import Splice.Api.Token.MetadataV1 (emptyMetadata)
+
+import Cap.Core.AuthenticIdV1 (AuthenticId)
+import Cap.Core.Checks (Check, Unmet, validateAreDistinct)
+import Cap.Core.Fetch (HasCheckedFetch (..))
+import Cap.Core.Identity (Identity)
+import Cap.Governance.ExecutionV1 (ActionId, ExecutionTiming, ExternalAction, Snapshot)
+import Cap.Governance.Utils (HasVoteActions (..), IsVoteRecord (..), validateAreDistinctActionIds)
+import Cap.Governance.VoteV1
+
+
+template PrivateVoteRecord
+  with
+    decision : DecisionInfo
+    -- ^ Named by trackingCid, with an empty id.
+    requester : Identity
+    reason : Reason
+    actions : [(ActionId, ContractId ExternalAction)]
+    -- ^ The one action of the decision, with the id from its view.
+    schedule : DecisionSchedule
+    timing : ExecutionTiming
+    targets : Map AuthenticId Snapshot
+    -- ^ The setting of the Config when the decision was requested.
+    allVoters : [Identity]
+    -- ^ Every voter of the decision, one per shard, sorted. The closing
+    -- requires a shard for each.
+    voter : Identity
+    -- ^ The one voter of this shard.
+    voterParties : [Party]
+    -- ^ The acting parties of the voter when the decision was requested.
+    castVote : Optional CastVote
+    -- ^ The voter's vote. None: the voter has not voted.
+  where
+    signatory decision.resolverId.authorities
+    observer voterParties
+    ensure null (validateAreDistinctActionIds (map fst actions))
+
+    interface instance VoteRecord for PrivateVoteRecord where
+      view = VoteRecordView with
+        decision
+        requester
+        reason
+        actionIds = map fst actions
+        schedule
+        timing
+        votes = Map.fromList [(voter, cast) | Some cast <- [castVote]]
+        targets
+        consumers = signatory this
+        meta = emptyMetadata
+
+instance HasCheckedFetch PrivateVoteRecord DecisionInfo where
+  contractGroupId record = record.decision
+
+-- | The closing archives each shard with the authority of the resolver.
+instance IsVoteRecord PrivateVoteRecord where
+  votesOf record = Map.fromList [(record.voter, cast.vote) | Some cast <- [record.castVote]]
+  scheduleOf record = record.schedule
+  timingOf record = record.timing
+  snapshotsOf record = record.targets
+  consume = archive
+
+instance HasVoteActions PrivateVoteRecord (ContractId ExternalAction) where
+  actionsOf record = record.actions
+
+
+------------------  SHARDS  ------------------
+
+-- | Validates that the identity is the voter of the shard.
+validateIsVoterOfShard : Identity -> Check PrivateVoteRecord
+validateIsVoterOfShard identity record =
+  [ "the identity " <> show identity <> " is not the voter of this vote record, which is " <> show record.voter
+  | identity /= record.voter
+  ]
+
+-- | Validates that the presented shards of one decision are all its shards:
+-- each voter of allVoters on exactly one. fetchVoteRecords has already
+-- required that the shards name the same decision.
+validateAreAllShards : [PrivateVoteRecord] -> Unmet
+validateAreAllShards [] = ["no vote records are presented"]
+validateAreAllShards records@(first :: _) =
+  validateAreDistinct "the voter" presented
+    <> [ "the vote record of the voter " <> show missing <> " is not presented"
+       | missing <- first.allVoters
+       , missing `notElem` presented
+       ]
+    <> [ "the presented vote records list different voters"
+       | any (\record -> sort record.allVoters /= sort first.allVoters) records
+       ]
+  where
+    presented = map (.voter) records

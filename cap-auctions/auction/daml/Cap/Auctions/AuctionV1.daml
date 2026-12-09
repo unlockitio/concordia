@@ -1,0 +1,113 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | The types that the auction interfaces share: the auction a contract
+-- belongs to, its terms and schedule, and the allocations that back it. No
+-- auction interface sits below the others, so these types have a package of
+-- their own (decision 0050).
+module Cap.Auctions.AuctionV1
+  ( AuctionInfo (..)
+  , Direction (..)
+  , Quote (..)
+  , AllocationTerms (..)
+  , LotTerms (..)
+  , AuctionTerms (..)
+  , AuctionSchedule (..)
+  , AccountAllocation (..)
+  , PriceClock (..)
+  ) where
+
+import DA.Map (Map)
+import DA.Time (RelTime)
+
+import Splice.Api.Token.AllocationV2 (Allocation, SettlementInfo)
+import Splice.Api.Token.HoldingV2 (Account, InstrumentId)
+
+import Cap.Core.AuthenticIdV1 (AuthenticId)
+
+
+-- | The auction a bid, a trade proposal or a settlement belongs to: the
+-- resolver that runs it, the mechanism that prices it, and the Token Standard
+-- settlement that every allocation of the auction is made for.
+data AuctionInfo = AuctionInfo
+  with
+    resolverId : AuthenticId
+    mechanism : Text
+    -- ^ The pricing mechanism, by its name.
+    settlement : SettlementInfo
+    -- ^ Its executors execute the auction's settlement. The resolver keeps its
+    -- id unique among the auctions whose settlements can share executors.
+  deriving (Eq, Show)
+
+data Direction
+  = Forward
+  | Reverse
+  deriving (Eq, Show)
+
+-- | A bid's offer to trade an amount of one lot at a price.
+data Quote = Quote
+  with
+    price : Decimal
+    -- ^ Units of the payment instrument per unit of the lot.
+    amount : Decimal
+    -- ^ Amount of the lot.
+  deriving (Eq, Show, Ord)
+
+data AccountAllocation = AccountAllocation
+  with
+    account : Account
+    allocationCid : ContractId Allocation
+  deriving (Eq, Show)
+
+
+data LotTerms = LotTerms
+  with
+    supply : Decimal
+    amountStep : Decimal
+    -- ^ Smallest amount of the lot that can be filled. Supply and quote amounts are multiples of it.
+    reservePrice : Decimal
+    -- ^ Units of the payment instrument per unit of the lot.
+  deriving (Eq, Show)
+
+
+data AllocationTerms = AllocationTerms
+  with
+    settlementWindow : RelTime
+    -- ^ The settlement deadline of every allocation of an auction is the
+    -- biddingClosesAt of the auction's schedule plus settlementWindow.
+    committed : Bool
+    -- ^ If True, the allocations of an auction cannot be withdrawn by owners
+  deriving (Eq, Show)
+
+
+data AuctionTerms = AuctionTerms
+  with
+    direction : Direction
+    lots : Map InstrumentId LotTerms
+    payment : InstrumentId
+    allocationTerms : AllocationTerms
+  deriving (Eq, Show)
+
+data AuctionSchedule = AuctionSchedule
+  with
+    biddingOpensAt : Time
+    biddingClosesAt : Time
+    expiresAt : Time
+  deriving (Eq, Show)
+
+-- | The price clock of a clock auction (Cap.Auctions.Utils.Clock). The clock
+-- formats store it in their templates.
+data PriceClock = PriceClock
+  with
+    startPrice : Decimal
+    priceStep : Decimal
+    -- ^ How much the price moves at each tick, in units of the payment
+    -- instrument per unit of the lot. It is positive in every format and
+    -- direction; the clock functions decide whether it is added or subtracted.
+    tickInterval : RelTime
+    -- ^ The price is computed from the ledger time of the submission, which the
+    -- submitter chooses within the synchronizer's allowed skew. tickInterval should be
+    -- much longer than that skew, so a submitter cannot pick a better price by
+    -- shifting the ledger time, and much longer than the time a bidder needs to
+    -- submit, so network latency does not move a quote into the next tick.
+    -- The longer the tickInterval the longer the auction will be depending on the priceStep
+  deriving (Eq, Show)

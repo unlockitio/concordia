@@ -1,0 +1,98 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+module Cap.Auctions.TradeProposalV1 where
+
+import DA.Map (Map)
+
+import Splice.Api.Token.MetadataV1
+import Cap.Auctions.AuctionV1 (AuctionInfo, AuctionSchedule, AuctionTerms, AccountAllocation)
+
+data TradeProposalRight
+  = TPR_Accept
+  | TPR_Reject
+  | TPR_Withdraw
+  | TPR_Custom with
+      id : Text
+  deriving (Eq, Ord, Show)
+
+data TradeProposalView = TradeProposalView
+  with
+    auctionInfo : AuctionInfo
+    terms : AuctionTerms
+    schedule : AuctionSchedule
+    acceptBefore : Time
+    rights : Map TradeProposalRight [[Party]]
+    meta : Metadata
+  deriving (Eq, Show)
+
+data TradeProposal_AcceptResult = TradeProposal_AcceptResult
+  with
+    trade : AnyContractId -- should be auction and optional ?
+    meta : Metadata
+  deriving (Eq, Show)
+
+data TradeProposal_RejectResult = TradeProposal_RejectResult
+  with
+    meta : Metadata
+  deriving (Eq, Show)
+
+data TradeProposal_WithdrawResult = TradeProposal_WithdrawResult
+  with
+    meta : Metadata
+  deriving (Eq, Show)
+
+data TradeProposal_ExpireResult = TradeProposal_ExpireResult
+  with
+    meta : Metadata
+  deriving (Eq, Show)
+
+interface TradeProposal where
+  viewtype TradeProposalView
+
+  tradeProposal_acceptImpl
+    : ContractId TradeProposal -> TradeProposal_Accept -> Update TradeProposal_AcceptResult
+
+  tradeProposal_rejectImpl
+    : ContractId TradeProposal -> TradeProposal_Reject -> Update TradeProposal_RejectResult
+
+  tradeProposal_withdrawImpl
+    : ContractId TradeProposal -> TradeProposal_Withdraw -> Update TradeProposal_WithdrawResult
+  tradeProposal_expireImpl
+    : ContractId TradeProposal -> TradeProposal_Expire -> Update TradeProposal_ExpireResult
+
+  -- | Implementations MUST require that the actors are entitled to TPR_Accept,
+  -- that now is before acceptBefore, and that the auction info, the terms and
+  -- the schedule are valid (validTradeProposalAccept).
+  choice TradeProposal_Accept : TradeProposal_AcceptResult
+    with
+      actors : [Party]
+      allocations : Map Party AccountAllocation -- if bid changes this changes as well
+      extraArgs : ExtraArgs
+    controller actors
+    do tradeProposal_acceptImpl this self arg
+
+  -- | Implementations MUST require that the actors are entitled to TPR_Reject
+  -- (validTradeProposalReject).
+  choice TradeProposal_Reject : TradeProposal_RejectResult
+    with
+      actors : [Party]
+      extraArgs : ExtraArgs
+    controller actors
+    do tradeProposal_rejectImpl this self arg
+
+  -- | Implementations MUST require that the actors are entitled to
+  -- TPR_Withdraw (validTradeProposalWithdraw).
+  choice TradeProposal_Withdraw : TradeProposal_WithdrawResult
+    with
+      actors : [Party]
+      extraArgs : ExtraArgs
+    controller actors
+    do tradeProposal_withdrawImpl this self arg
+
+  -- | Implementations MUST require that acceptBefore has passed
+  -- (validTradeProposalExpiry).
+  choice TradeProposal_Expire : TradeProposal_ExpireResult
+    with
+      actor : Party
+    controller actor
+    do tradeProposal_expireImpl this self arg

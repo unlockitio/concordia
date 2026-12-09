@@ -1,0 +1,389 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | For the single-lot format: auctions with exactly one lot whose bids have
+-- an instance of HasSingleLotQuotes. The checks on a bid and its quotes at
+-- submission and at closing, the type of a pricing rule, and the clearing
+-- and settlement of the lot. Each pricing rule is a module under
+-- Cap.Auctions.Mechanisms, which imports only this module.
+module Cap.Auctions.Utils.SingleLot
+  ( -- * Single-lot quotes
+    HasSingleLotQuotes (..)
+
+    -- * Single lot
+  , SingleLotAuctionTerms (..)
+  , expectSingleLot
+
+    -- * Quotes
+  , validSingleLotQuotes
+  , validateSentAllocation
+  , validateReceivedAllocation
+  , validateAllocationCoversQuotes
+
+    -- * Submission
+  , validSingleLotBid
+  , ignoreInvalidSingleLotBids
+
+    -- * Pricing
+  , PricingRule
+  , PricingMechanism (..)
+  , pricingMechanismOf
+
+    -- * Clearing
+  , SingleLotAward (..)
+  , awardSingleLot
+  , clearSingleLot
+
+    -- * Clearing and settling
+  , clearAndSettleSingleLotFromEmptyLegsAllocations
+
+    -- * Steps, from Cap.Auctions.Utils.Clearing, for the pricing rules
+  , Award (..)
+  , awardAmountPerQuote
+  ) where
+
+import DA.Map (Map)
+import qualified DA.Map as Map
+import DA.Optional (fromOptional, fromSomeNote)
+
+import Splice.Api.Token.MetadataV1 (emptyMetadata)
+import Splice.Api.Token.HoldingV2 (InstrumentId)
+import qualified Splice.Api.Token.AllocationV2 as Alloc
+
+import Cap.Core.Checks (ContractFilter, Contracts, Unmet, applyFilters, ignoreFailing)
+import Cap.Core.Fetch (HasCheckedFetch (..))
+import Cap.Core.Optional (singleOptional)
+import Cap.Auctions.AuctionV1
+  ( AccountAllocation (..), AuctionInfo (..), AuctionSchedule, AuctionTerms (..), Direction (..), LotTerms (..), Quote (..) )
+import Cap.Auctions.BidV1 (Bid)
+import Cap.Auctions.SettlementV1 (SettleBatchContext)
+import Cap.Auctions.SingleLotQuotesV1 (SingleLotQuotesBid)
+import Cap.Auctions.Utils.Allocations (AllocationsCheck, validAllocationTerms, validateReservedAmounts, validateTransferLegsAreEmpty)
+import Cap.Auctions.Utils.Bid (validBidAuction, validBidSignatory)
+import Cap.Auctions.Utils.Clearing (Award (..), awardAmountPerQuote)
+import Cap.Auctions.Utils.Close (distinctAccountsAmongBids, ignoreFailingAllocations, validBidAccounts)
+import Cap.Auctions.Utils.Settle (SettleOutcomeResult, lastIterationFinalizer, settleOutcome)
+
+
+-- Single-lot quotes
+--------------------
+
+-- | The quotes of a bid for an auction with one lot.
+class HasSingleLotQuotes t where
+  singleLotQuotes : t -> [Quote]
+
+instance HasSingleLotQuotes SingleLotQuotesBid where
+  singleLotQuotes bid = (view bid).quotes
+
+-- | A bid belongs to the auction its Bid view names, so that fetchBids aborts
+-- on a bid of another auction.
+instance HasCheckedFetch SingleLotQuotesBid AuctionInfo where
+  contractGroupId bid = (view (toInterface @Bid bid)).auctionInfo
+
+
+-- Single lot
+--------------
+
+data SingleLotAuctionTerms = SingleLotAuctionTerms
+  with
+    direction : Direction
+    payment : InstrumentId
+    lotInstrumentId : InstrumentId
+    lotTerms : LotTerms
+  deriving (Eq, Show)
+
+-- | Returns the auction's lot, and aborts unless the auction has exactly one.
+expectSingleLot : AuctionTerms -> Update SingleLotAuctionTerms
+expectSingleLot terms = do
+  let (lotInstrumentId, lotTerms) = fromSomeNote "the auction has exactly one lot" (singleOptional (Map.toList terms.lots))
+  pure SingleLotAuctionTerms with
+    direction = terms.direction
+    payment = terms.payment
+    ..
+
+
+-- Quotes
+---------
+
+-- | Checks the quotes of a bid:
+--
+-- - every quote amount and price is positive;
+-- - every quote amount is a multiple of the amount step;
+-- - no quote amount is more than the supply, so clearing cannot overflow;
+-- - every quote price is within the reserve price: at or above it in a
+--   forward auction, at or below it in a reverse auction.
+validSingleLotQuotes : HasSingleLotQuotes t => SingleLotAuctionTerms -> t -> Unmet
+validSingleLotQuotes terms bid =
+  [ "the quote amount " <> show quote.amount <> " is not positive" | quote <- quotes, quote.amount <= 0.0 ]
+    <> [ "the quote price " <> show quote.price <> " is not positive" | quote <- quotes, quote.price <= 0.0 ]
+    <> [ "the quote amount " <> show quote.amount <> " is not a multiple of the amount step"
+       | quote <- quotes
+       , intToDecimal (floor (quote.amount / terms.lotTerms.amountStep)) * terms.lotTerms.amountStep /= quote.amount
+       ]
+    <> [ "the quote amount " <> show quote.amount <> " is more than the supply " <> show terms.lotTerms.supply
+       | quote <- quotes
+       , quote.amount > terms.lotTerms.supply
+       ]
+    <> case terms.direction of
+         Forward ->
+           [ "the quote price " <> show quote.price <> " is below the reserve price " <> show reservePrice
+           | quote <- quotes, quote.price > 0.0, quote.price < reservePrice ]
+         Reverse ->
+           [ "the quote price " <> show quote.price <> " is above the reserve price " <> show reservePrice
+           | quote <- quotes, quote.price > reservePrice ]
+  where
+    quotes = singleLotQuotes bid
+    reservePrice = terms.lotTerms.reservePrice
+
+-- | Requires the bid to have an allocation under the admin of the instrument
+-- it sends: the payment in a forward auction, the lot in a reverse auction.
+-- It applies from the bid's first allocations, so the bid is backed before it
+-- quotes.
+validateSentAllocation : HasToInterface t Bid => SingleLotAuctionTerms -> t -> Unmet
+validateSentAllocation terms bid =
+  [ "no allocation under admin " <> show sentAdmin
+  | not (Map.member sentAdmin (view (toInterface @Bid bid)).allocations)
+  ]
+  where
+    sentAdmin = case terms.direction of
+      Forward -> terms.payment.admin
+      Reverse -> terms.lotInstrumentId.admin
+
+-- | Requires a bid that quotes to have an allocation under the admin of the
+-- instrument it receives: the lot in a forward auction, the payment in a
+-- reverse auction.
+validateReceivedAllocation
+  : (HasToInterface t Bid, HasSingleLotQuotes t) => SingleLotAuctionTerms -> t -> Unmet
+validateReceivedAllocation terms bid =
+  [ "no allocation under admin " <> show receivedAdmin
+  | not (null (singleLotQuotes bid))
+  , receivedAdmin /= sentAdmin
+  , not (Map.member receivedAdmin (view (toInterface @Bid bid)).allocations)
+  ]
+  where
+    (sentAdmin, receivedAdmin) = case terms.direction of
+      Forward -> (terms.payment.admin, terms.lotInstrumentId.admin)
+      Reverse -> (terms.lotInstrumentId.admin, terms.payment.admin)
+
+-- | Requires the allocation of the instrument the bid sends to reserve what
+-- its quotes can need: the price times the amount of every quote in a
+-- forward auction, and the amount of every quote in a reverse auction.
+-- validSingleLotQuotes rejects the quotes outside the reserve price, so
+-- every quote counts.
+validateAllocationCoversQuotes : HasSingleLotQuotes t => SingleLotAuctionTerms -> AllocationsCheck t
+validateAllocationCoversQuotes terms bid =
+  validateReservedAmounts (Map.singleton sentInstrument maxSentAmount) bid
+  where
+    quotes = singleLotQuotes bid
+    (sentInstrument, maxSentAmount) = case terms.direction of
+      Forward -> (terms.payment, sum [quote.price * quote.amount | quote <- quotes])
+      Reverse -> (terms.lotInstrumentId, sum [quote.amount | quote <- quotes])
+
+
+-- Submission
+-------------
+
+-- | Requires the bid to pass every check that does not depend on other bids:
+-- it is for this auction, the owner of every allocation account signed it, its
+-- quotes are valid, it has an allocation under the admin of each instrument it
+-- sends and receives, and its allocations meet the allocation terms, have
+-- empty transfer legs and reserve what the quotes can need. At submission, call
+-- requireMet on it with the bid about to be created and its allocations fetched
+-- with fetchAllocations, whenever the bid is created, its allocations are set, or it is quoted.
+validSingleLotBid
+  : (HasSignatory t, HasToInterface t Bid, HasSingleLotQuotes t)
+  => AuctionInfo -> AuctionTerms -> AuctionSchedule -> SingleLotAuctionTerms
+  -> t -> Map Party (AccountAllocation, Alloc.AllocationView) -> Unmet
+validSingleLotBid auctionInfo terms schedule singleLotTerms bid fetchedAllocations =
+  concat
+    [ validBidAuction auctionInfo bid
+    , validBidSignatory bid
+    , validSingleLotQuotes singleLotTerms bid
+    , validateSentAllocation singleLotTerms bid
+    , validateReceivedAllocation singleLotTerms bid
+    , validAllocationTerms auctionInfo terms schedule bid fetchedAllocations
+    , validateTransferLegsAreEmpty bid fetchedAllocations
+    , validateAllocationCoversQuotes singleLotTerms bid fetchedAllocations
+    ]
+
+-- | Ignores every bid that fails a check: the checks of validSingleLotBid
+-- other than the auction, which fetchBids checks, and the checks that the
+-- bid uses none of the principal's accounts and shares no account with
+-- another bid. Use it for bids whose template may not have run the checks at
+-- submission. The checks on the bid alone run first, then the checks on its
+-- allocations, fetched only for the bids still kept, then the checks among the
+-- bids still kept. The resolver must pass only bids whose allocations it can
+-- fetch: an allocation that was withdrawn, expired or is not visible to the
+-- resolver aborts the closing instead of ignoring the bid.
+ignoreInvalidSingleLotBids
+  : (HasSignatory t, HasToInterface t Bid, HasSingleLotQuotes t)
+  => AuctionInfo -> AuctionTerms -> AuctionSchedule -> SingleLotAuctionTerms -> Map Party AccountAllocation
+  -> ContractFilter t
+ignoreInvalidSingleLotBids auctionInfo terms schedule singleLotTerms principalAllocations = applyFilters
+  [ ignoreFailing
+      [ validBidSignatory
+      , validBidAccounts principalAllocations
+      , validSingleLotQuotes singleLotTerms
+      , validateSentAllocation singleLotTerms
+      , validateReceivedAllocation singleLotTerms
+      ]
+      []
+  , ignoreFailingAllocations
+      [ validAllocationTerms auctionInfo terms schedule
+      , validateTransferLegsAreEmpty
+      , validateAllocationCoversQuotes singleLotTerms
+      ]
+  , ignoreFailing [] [distinctAccountsAmongBids]
+  ]
+
+
+-- Pricing
+----------
+-- A pricing rule turns the awards of the lot into what each winner pays.
+-- The awarded amounts are the same for every rule; the rules differ in what
+-- each winner pays. The rules are modules under Cap.Auctions.Mechanisms.
+
+-- | A pricing rule with the name an AuctionInfo uses to select it as its mechanism.
+data PricingMechanism = PricingMechanism
+  with
+    name : Text
+    pricingRule : PricingRule Int
+
+-- | To get the mechanism that an AuctionInfo names, among the ones a
+-- resolver supports, so that the rule that runs is the one the principal and the
+-- bidders agreed to.
+pricingMechanismOf : [PricingMechanism] -> AuctionInfo -> Optional PricingMechanism
+pricingMechanismOf supportedMechanisms auctionInfo =
+  find (\mechanism -> mechanism.name == auctionInfo.mechanism) supportedMechanisms
+
+-- | A pricing rule returns what each awarded bid pays, or is paid in a reverse
+-- auction. The bidId identifies each bid and breaks ties: when the remaining
+-- supply is shared among quotes at the same price and a step is left over
+-- after rounding, the lower bidId gets it. The caller chooses the bidIds, so
+-- the caller decides ties.
+type PricingRule bidId =
+  SingleLotAuctionTerms -> [(bidId, [Quote])] -> [Award bidId] -> Map bidId Decimal
+
+
+
+-- Clearing
+-----------
+
+-- | What one bid is awarded when the lot clears.
+data SingleLotAward t = SingleLotAward
+  with
+    position : Int
+    -- ^ The bid's position among the bids passed to awardSingleLot. The
+    -- pricing rule breaks ties by it.
+    bidCid : ContractId t
+    bid : t
+    amount : Decimal
+    -- ^ The amount of the lot awarded to the bid, more than 0.
+    payment : Decimal
+    -- ^ What the bid pays, or is paid in a reverse auction. It can be 0.
+
+-- | Clears the lot: awards amounts to the quotes and prices the awards with
+-- the pricing rule. Returns the bids awarded an amount, in the order they
+-- were passed. It creates no transfer legs: clearSingleLot builds them from
+-- the awards.
+--
+-- Bids are identified by their position in bids. When the remaining supply is
+-- shared among quotes at the same price, a step left over after rounding goes
+-- to the bid that comes first. The party that passes the bids, usually the
+-- resolver, decides who gets it, and it also decides which bids take part.
+-- How the order and the set of bids are chosen is handled by the
+-- implementation.
+awardSingleLot
+  : HasSingleLotQuotes t
+  => PricingRule Int -> SingleLotAuctionTerms -> Contracts t -> [SingleLotAward t]
+awardSingleLot pricingRule terms bids =
+  [ SingleLotAward with
+      position; bidCid; bid; amount
+      payment = fromOptional 0.0 (Map.lookup position payments)
+  | (position, (bidCid, bid)) <- zip [0 .. length bids - 1] bids
+  , Some amount <- [Map.lookup position amounts]
+  ]
+  where
+    quotesPerBid = [(position, singleLotQuotes bid) | (position, (_, bid)) <- zip [0 .. length bids - 1] bids]
+    awards = awardAmountPerQuote terms.direction terms.lotTerms quotesPerBid
+    amounts = Map.fromListWithR (+) [(award.bidId, award.amount) | award <- awards]
+    payments = pricingRule terms quotesPerBid awards
+
+-- | Clears the lot with awardSingleLot and returns the transfer legs of the
+-- lot and of the payments, each with the admin of its instrument. A leg id
+-- starts with the bid's position. Aborts if the principal or a winner has no
+-- allocation for an instrument it trades.
+clearSingleLot 
+  : (HasToInterface t Bid, HasSingleLotQuotes t)
+  => PricingRule Int -> SingleLotAuctionTerms -> Map Party AccountAllocation -> Contracts t
+  -> Update [(Party, Alloc.TransferLeg)]
+clearSingleLot pricingRule terms principalAllocations bids = do
+  transferLegsPerBid <- forA (awardSingleLot pricingRule terms bids) $ \award ->
+    singleLotTradeLegs terms principalAllocations (show award.position)
+      (view (toInterface @Bid award.bid)).allocations award.amount award.payment
+  pure (concat transferLegsPerBid)
+
+singleLotTradeLegs
+  : SingleLotAuctionTerms -> Map Party AccountAllocation -> Text -> Map Party AccountAllocation -> Decimal -> Decimal
+  -> Update [(Party, Alloc.TransferLeg)]
+singleLotTradeLegs terms principalAllocations legId bidderAllocations lotAmount paymentAmount = do
+  let principalPaymentA = allocationUnder "the principal" principalAllocations terms.payment
+      principalLotA = allocationUnder "the principal" principalAllocations terms.lotInstrumentId
+      bidderPaymentA = allocationUnder ("bid " <> legId) bidderAllocations terms.payment
+      bidderLotA = allocationUnder ("bid " <> legId) bidderAllocations terms.lotInstrumentId
+  let (paymentSenderF, paymentReceiverF, lotSenderF, lotReceiverF) = case terms.direction of
+        Forward -> (bidderPaymentA, principalPaymentA, principalLotA, bidderLotA)
+        Reverse -> (principalPaymentA, bidderPaymentA, bidderLotA, principalLotA)
+      paymentLeg =
+        ( terms.payment.admin
+        , Alloc.TransferLeg with
+            transferLegId = legId <> "/payment"
+            sender = paymentSenderF.account
+            receiver = paymentReceiverF.account
+            amount = paymentAmount
+            instrumentId = terms.payment.id
+            meta = emptyMetadata
+        )
+      lotLeg =
+        ( terms.lotInstrumentId.admin
+        , Alloc.TransferLeg with
+            transferLegId = legId <> "/lot"
+            sender = lotSenderF.account
+            receiver = lotReceiverF.account
+            amount = lotAmount
+            instrumentId = terms.lotInstrumentId.id
+            meta = emptyMetadata
+        )
+  pure (if paymentAmount > 0.0 then [paymentLeg, lotLeg] else [lotLeg])
+  where
+    allocationUnder who allocations instrument =
+      fromSomeNote (who <> " has no allocation under admin " <> show instrument.admin)
+        (Map.lookup instrument.admin allocations)
+
+
+-- Clearing and settling
+-------------------------
+
+-- | Clears the lot and settles it in a single transaction, from allocations
+-- with empty transfer legs: selects the pricing mechanism that the
+-- AuctionInfo names, clears the lot with clearSingleLot, and settles the
+-- legs with settleOutcome and
+-- lastIterationFinalizer.
+--
+-- The caller decides which bids take part, for example with
+-- ignoreInvalidSingleLotBids or its own completeness check, and passes only
+-- those. The bids must be distinct, each must have passed
+-- validSingleLotBid or equivalent checks, no two may use the same
+-- account under one admin, and none may use the principal's account. If one of
+-- these does not hold, the settlement aborts.
+clearAndSettleSingleLotFromEmptyLegsAllocations
+  : (HasToInterface t Bid, HasSingleLotQuotes t)
+  => [PricingMechanism] -> AuctionInfo -> SingleLotAuctionTerms -> Map Party AccountAllocation
+  -> Contracts t
+  -> Map Party SettleBatchContext
+  -> Update SettleOutcomeResult
+clearAndSettleSingleLotFromEmptyLegsAllocations supportedMechanisms auctionInfo singleLotTerms principalAllocations bids settleBatchContexts = do
+  let mechanism = fromSomeNote ("the mechanism " <> auctionInfo.mechanism <> " is not supported")
+        (pricingMechanismOf supportedMechanisms auctionInfo)
+  allTransferLegs <- clearSingleLot mechanism.pricingRule singleLotTerms principalAllocations bids
+  let allAllocations = principalAllocations :: [(view (toInterface @Bid bid)).allocations | (_, bid) <- bids]
+  settleOutcome lastIterationFinalizer auctionInfo settleBatchContexts allAllocations allTransferLegs

@@ -33,10 +33,10 @@ not the older `gov-interfaces` example model.
 | governance | vote-records | cap-governance/vote |
 | governance | voting-rights | cap-governance/voting-rights |
 | governance | action-confirmations, action-confirmation-rules | cap-governance/confirmation |
-| auctions | bid-proposals, bids | cap-auctions/interfaces/bid |
-| auctions | single-lot-quotes-bids | cap-auctions/interfaces/single-lot-quotes |
-| auctions | settlements | cap-auctions/interfaces/settlement |
-| auctions | trade-proposals | cap-auctions/interfaces/trade-proposal |
+| auctions | bid-proposals, bids | cap-auctions/bid |
+| auctions | single-lot-quotes-bids | cap-auctions/single-lot-quotes |
+| auctions | settlements | cap-auctions/settlement |
+| auctions | trade-proposals | cap-auctions/trade-proposal |
 
 Paths start with `/v1/<domain>/<collection>`. Compound Daml values retain their
 JSON encoding; AuthenticId is `{authorities,name}`. Voting rights expose

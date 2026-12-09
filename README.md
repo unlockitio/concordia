@@ -24,10 +24,10 @@ voting flow built on them.
 
 | M3 deliverable | Where to look |
 | --- | --- |
-| Weighted-vote implementation | [`examples/governance/babydso/impl`](examples/governance/babydso/impl) — weights read by [`VotingRights.daml`](cap-governance/utils/daml/Cap/Governance/Utils/VotingRights.daml) (`HasWeights`) and given to the mechanism by `finalVotes` in [`Close.daml`](cap-governance/utils/daml/Cap/Governance/Utils/Close.daml) · [sequence diagrams](examples/governance/DEMOS-happy.md#babydso) |
+| Weighted-vote implementation | [`examples/governance/babydso/impl`](https://github.com/unlockitio/concordia/blob/b48cf882cd66ff3610d2cec216e88537b2668fbd/examples/governance/babydso/impl) (as delivered; removed from the branch) — weights read by [`VotingRights.daml`](cap-governance/utils/daml/Cap/Governance/Utils/VotingRights.daml) (`HasWeights`) and given to the mechanism by `finalVotes` in [`Close.daml`](cap-governance/utils/daml/Cap/Governance/Utils/Close.daml) · [sequence diagrams](https://github.com/unlockitio/concordia/blob/b48cf882cd66ff3610d2cec216e88537b2668fbd/examples/governance/DEMOS-happy.md#babydso) |
 | Quorum, threshold, and approval logic for supported governance formats | [`Mechanism.daml`](cap-governance/utils/daml/Cap/Governance/Utils/Mechanism.daml) (`VoteMechanism`, `Verdict`, `byzantineQuorum`) and the Splice vote in [`Mechanisms/Splice.daml`](cap-governance/utils/daml/Cap/Governance/Mechanisms/Splice.daml) |
-| Downstream execution hooks for approved proposals | `ExternalAction` and `Timelock` in [`ExecutionV1`](cap-governance/execution/daml/Cap/Governance/ExecutionV1.daml) · target checks in [`Execute.daml`](cap-governance/utils/daml/Cap/Governance/Utils/Execute.daml) · drift checks in the BabyDso flow: [`BabyDso/ExecutionDemo.daml`](examples/governance/babydso/demo/daml/Cap/Examples/BabyDso/ExecutionDemo.daml) |
-| Daml Script and sandbox integration tests for supported governance formats | [`babydso/demo`](examples/governance/babydso/demo) and [`private-majority-vote/demo`](examples/governance/private-majority-vote/demo) — [how to run](#running-the-demos) · [`scripts/sandbox-test.sh`](scripts/sandbox-test.sh) — [how to run](#on-a-canton-sandbox) · library tests in [`cap-governance/tests`](cap-governance/tests) |
+| Downstream execution hooks for approved proposals | `ExternalAction` and `Timelock` in [`ExecutionV1`](cap-governance/execution/daml/Cap/Governance/ExecutionV1.daml) · target checks in [`Execute.daml`](cap-governance/utils/daml/Cap/Governance/Utils/Execute.daml) · drift checks in the BabyDso flow: [`BabyDso/ExecutionDemo.daml`](https://github.com/unlockitio/concordia/blob/b48cf882cd66ff3610d2cec216e88537b2668fbd/examples/governance/babydso/demo/daml/Cap/Examples/BabyDso/ExecutionDemo.daml) (as delivered; removed from the branch) |
+| Daml Script and sandbox integration tests for supported governance formats | [`babydso/demo`](https://github.com/unlockitio/concordia/blob/b48cf882cd66ff3610d2cec216e88537b2668fbd/examples/governance/babydso/demo) (as delivered; removed from the branch) and [`private-majority-vote/demo`](examples/governance/private-majority-vote/demo) — [how to run](#running-the-demos) · [`scripts/sandbox-test.sh`](scripts/sandbox-test.sh) — [how to run](#on-a-canton-sandbox) · library tests in [`cap-governance/tests`](cap-governance/tests) |
 
 M3 tracks as [issue #540](https://github.com/canton-foundation/canton-dev-fund/issues/540).
 
@@ -40,9 +40,9 @@ a Canton sandbox.
 
 | M2 deliverable | Where to look |
 | --- | --- |
-| Majority-vote reference slice on `cap-core` | [`examples/governance/private-majority-vote`](examples/governance/private-majority-vote) — [sequence diagrams](examples/governance/DEMOS-happy.md#private-majority-vote) |
+| Majority-vote reference slice on `cap-core` | [`examples/governance/private-majority-vote`](examples/governance/private-majority-vote) — [sequence diagram](examples/governance/private-majority-vote/README.md#happy-path) |
 | Sealed-bid auction reference slice on `cap-core` | [`examples/auctions/sealed-bid-first-price`](examples/auctions/sealed-bid-first-price) — [demos](examples/auctions/sealed-bid-first-price/DEMOS.md) |
-| Private ballot handling demonstrated | `whoSeesWhat` in [`MajorityVote/Demo.daml`](examples/governance/private-majority-vote/demo/daml/Cap/Examples/MajorityVote/Demo.daml) |
+| Private ballot handling demonstrated | `privateMajorityVote` in [`PrivateMajorityVote/Demo.daml`](examples/governance/private-majority-vote/demo/daml/Cap/Examples/PrivateMajorityVote/Demo.daml) (rewritten for the current cap-governance) |
 | Private bid handling demonstrated | `whoSeesWhat` — [auction demos](examples/auctions/sealed-bid-first-price/DEMOS.md) |
 | Daml Script demos for both slices | `.../private-majority-vote/demo`, `.../sealed-bid-first-price/demo` — [how to run](#running-the-demos) |
 | Sandbox integration tests for both slices | [`scripts/sandbox-test.sh`](scripts/sandbox-test.sh) — [how to run](#on-a-canton-sandbox) |
@@ -58,7 +58,7 @@ M2 tracks as [issue #539](https://github.com/canton-foundation/canton-dev-fund/i
 | Design document for `cap-core` | [`DESIGN.md`](DESIGN.md) |
 | First-release scope and out-of-scope items | [`SCOPE.md`](https://github.com/unlockitio/concordia/blob/827660a29a27a11969d0bb3eff6e2ad254727fab/SCOPE.md) (as delivered; removed from the branch) |
 | Extension points for downstream modules | [`POST-RELEASE.md`](https://github.com/unlockitio/concordia/blob/827660a29a27a11969d0bb3eff6e2ad254727fab/POST-RELEASE.md) (as delivered; removed from the branch) |
-| Prototype of a typical workflow on Canton sandbox | [`examples/governance/babydso`](examples/governance/babydso) |
+| Prototype of a typical workflow on Canton sandbox | [`examples/governance/babydso`](https://github.com/unlockitio/concordia/blob/b48cf882cd66ff3610d2cec216e88537b2668fbd/examples/governance/babydso) (as delivered; removed from the branch) |
 
 M1 tracks as [issue #538](https://github.com/canton-foundation/canton-dev-fund/issues/538).
 
@@ -115,10 +115,13 @@ does not know at compile time. Everything else is stored types and helpers.
 
     Each mechanism is a module under `Cap.Governance.Mechanisms`. The first
     is the Splice vote.
-- **`cap-auctions`** — the `Bid`, `SingleLotQuotesBid`, `TradeProposal` and
-  `Settlement` interfaces, the shared types, and `cap-auctions-utils` with the
-  modules `Funding`, `Clearing` and `SingleLot`. Settlement composes with the
-  Token Standard V2 rather than restating it.
+- **`cap-auctions`** — the `TradeProposal`, `BidProposal`, `Bid`,
+  `SingleLotQuotesBid` and `Settlement` interfaces, the shared types in
+  `cap-auctions-auction-v1`, and the utility package `cap-auctions-utils`.
+  `Cap.Auctions.Utils` re-exports one module per kind of app code: `Terms`,
+  `Allocations`, `TradeProposal`, `Bid`, `Close`, `Settle`, `Clearing`,
+  `SingleLot` and `Clock`. Each pricing rule is a module under `Cap.Auctions.Mechanisms`.
+  Settlement composes with the Token Standard V2 rather than restating it.
 
 A format author writes its own templates (resolver contract, vote records, bids) and uses
 the helpers it needs. CAP sits above Canton's asset and settlement layer.
@@ -142,9 +145,13 @@ concordia/
 │   ├── automation/                    #   Daml Script model of closing and pending-effect automation
 │   └── tests/unit
 ├── cap-auctions/                      # Tier 2: auctions (Token Standard V2)
-│   ├── types/                         #   AuctionTerms, LotTerms, Quote, Funding
-│   ├── interfaces/{bid,trade-proposal,single-lot-quotes,settlement}
-│   └── utils/                         #   Funding, Clearing, SingleLot, Checks
+│   ├── auction/                       #   AuctionInfo, AuctionTerms, LotTerms, Quote, AccountAllocation, PriceClock
+│   ├── trade-proposal/                #   TradeProposal
+│   ├── bid/                           #   BidProposal, Bid
+│   ├── single-lot-quotes/             #   SingleLotQuotesBid
+│   ├── settlement/                    #   Settlement, Batch, SettleBatchContext
+│   ├── utils/                         #   Utils.{Terms,Allocations,TradeProposal,Bid,Close,Settle,Clearing,SingleLot,Clock}, Mechanisms.SingleLot
+│   └── tests/{unit,ledger}
 ├── docs/governance/
 │   ├── intro.md                       # governance flows in Canton and the cap-governance architecture
 │   ├── rationale.md                   # cap-governance design decisions
@@ -156,13 +163,10 @@ concordia/
 │   ├── possible-extensions.md         # extensions not yet designed
 │   └── images/
 ├── examples/governance/
-│   ├── babydso/                       # Splice DSO governance with weighted votes
-│   │                                  #   impl/{ans,config,rights,governance,action}, demo
-│   └── private-majority-vote/         # M2: private vote records, {impl,demo}
+│   └── private-majority-vote/         # one vote record per voter on cap-governance, {templates, demo}
 ├── examples/auctions/
-│   ├── sealed-single-lot/             # sealed-bid single-lot auction on cap-auctions, {impl}
-│   │                                  #   demo/DEMOS.md: M2 sealed-bid-first-price demos
-│   └── dutch-single-lot/              # Dutch single-lot auction on cap-auctions, {impl}
+│   ├── sealed-single-lot/             # sealed-bid single-lot auction on cap-auctions, {templates, demo}
+│   └── dutch-single-lot/              # Dutch single-lot auction on cap-auctions, {templates, demo}
 ├── lib/                               # vendored Token Standard DARs (prebuilt)
 ├── scripts/sandbox-test.sh            # sandbox integration run
 ├── .github/workflows/ci.yml           # build and test on push and pull request to dev
@@ -195,8 +199,9 @@ from the repo root with `--package-root`:
 # M2 — majority vote, all scripts ok
 dpm test --package-root examples/governance/private-majority-vote/demo
 
-# BabyDso with weighted votes, all scripts ok
-dpm test --package-root examples/governance/babydso/demo
+# Auctions, all scripts ok
+dpm test --package-root examples/auctions/sealed-single-lot/demo
+dpm test --package-root examples/auctions/dutch-single-lot/demo
 ```
 
 The library tests run the same way:
@@ -231,13 +236,14 @@ dpm sandbox --static-time
 # terminal 2
 dpm script --all --ledger-host localhost --ledger-port 6865 \
   --static-time --upload-dar true \
-  --dar examples/governance/private-majority-vote/demo/.daml/dist/cap-example-majority-vote-demo-0.1.0.dar
+  --dar examples/governance/private-majority-vote/demo/.daml/dist/cap-example-private-majority-vote-demo-0.1.0.dar
 ```
 
 The other demo DARs, same shape:
 
 ```
-examples/governance/babydso/demo/.daml/dist/cap-example-babydso-demo-0.1.0.dar
+examples/auctions/sealed-single-lot/demo/.daml/dist/cap-example-auctions-sealed-single-lot-demo-0.1.0.dar
+examples/auctions/dutch-single-lot/demo/.daml/dist/cap-example-auctions-dutch-single-lot-demo-0.1.0.dar
 ```
 
 Expected: every script reports `SUCCESS`, in the same counts `dpm test` reports

@@ -7,8 +7,8 @@ import DA.Foldable (forA_)
 import DA.List (sortOn)
 import Daml.Script
 
-import Cap.Auctions.Types (Direction (..), LotTerms (..), Quote (..))
-import Cap.Auctions.Clearing (Award (..), assignAmountsByPrice, awardAmountPerQuote)
+import Cap.Auctions.AuctionV1
+import Cap.Auctions.Utils
 
 import Cap.Auctions.Tests.Fixtures (checkCase, clearingCases)
 

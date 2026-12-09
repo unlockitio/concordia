@@ -1,0 +1,85 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | For the principal's TradeProposal template: the checks that its choices
+-- require, and the checks on the allocations the principal accepts with.
+-- An implementation passes the current time and calls requireMet on the
+-- check for its choice first.
+module Cap.Auctions.Utils.TradeProposal
+  ( -- * Checks of the TradeProposal choices
+    validTradeProposalAccept
+  , validTradeProposalReject
+  , validTradeProposalWithdraw
+  , validTradeProposalExpiry
+
+    -- * Checking the principal's allocations
+  , validPrincipalAllocations
+  ) where
+
+import DA.List (dedup)
+import DA.Map (Map)
+import qualified DA.Map as Map
+
+import qualified Splice.Api.Token.AllocationV2 as Alloc
+
+import Cap.Core.Authorization (validateActorsForRights)
+import Cap.Core.Checks (Unmet)
+import Cap.Core.Time (phaseAt, validateIsClosed, validateIsOpen)
+import Cap.Auctions.AuctionV1 (AccountAllocation (..), AuctionInfo, AuctionSchedule, AuctionTerms (..), Direction (..))
+import Cap.Auctions.TradeProposalV1 (TradeProposalRight (..), TradeProposalView (..))
+import Cap.Auctions.Utils.Allocations (validAllocationTerms, validateReservedAmounts, validateTransferLegsAreEmpty)
+import Cap.Auctions.Utils.Terms (validAuctionInfo, validAuctionSchedule, validAuctionTerms, windowBefore)
+
+
+-- Checks of the TradeProposal choices
+--------------------------------------
+
+-- | For TradeProposal_Accept: the actors are entitled to accept, the
+-- proposal has not expired, and its auction info, terms and schedule are
+-- valid.
+validTradeProposalAccept : TradeProposalView -> [Party] -> Time -> Unmet
+validTradeProposalAccept proposal actors now =
+  validateActorsForRights proposal.rights TPR_Accept actors
+    <> validateIsOpen "the acceptance window" (phaseAt now (windowBefore proposal.acceptBefore))
+    <> validAuctionInfo proposal.auctionInfo
+    <> validAuctionTerms proposal.terms
+    <> validAuctionSchedule proposal.schedule
+
+-- | For TradeProposal_Reject.
+validTradeProposalReject : TradeProposalView -> [Party] -> Unmet
+validTradeProposalReject proposal = validateActorsForRights proposal.rights TPR_Reject
+
+-- | For TradeProposal_Withdraw.
+validTradeProposalWithdraw : TradeProposalView -> [Party] -> Unmet
+validTradeProposalWithdraw proposal = validateActorsForRights proposal.rights TPR_Withdraw
+
+-- | For TradeProposal_Expire: the acceptance deadline has passed.
+validTradeProposalExpiry : TradeProposalView -> Time -> Unmet
+validTradeProposalExpiry proposal now =
+  validateIsClosed "the trade proposal" (phaseAt now (windowBefore proposal.acceptBefore))
+
+
+-- Checking the principal's allocations
+---------------------------------------
+-- They abort, because the auction cannot run without the principal.
+
+-- | Requires every allocation of the principal to be an empty transfer leg
+-- allocation that meets the allocation terms (validateTransferLegsAreEmpty and
+-- validAllocationTerms), an allocation under every admin the auction trades,
+-- and the principal to reserve the most it can send (validateReservedAmounts):
+-- the supply of every lot in a forward auction, and the supply of every lot
+-- times its reserve price in a reverse auction. In TradeProposal_Accept, fetch the allocations with
+-- fetchAllocations (Cap.Auctions.Utils.Allocations) and call requireMet on it.
+validPrincipalAllocations
+  : AuctionInfo -> AuctionTerms -> AuctionSchedule -> Map Party (AccountAllocation, Alloc.AllocationView) -> Unmet
+validPrincipalAllocations auctionInfo terms schedule fetchedPrincipalAllocations =
+  validateTransferLegsAreEmpty () fetchedPrincipalAllocations
+    <> validAllocationTerms auctionInfo terms schedule () fetchedPrincipalAllocations
+    <> [ "no allocation under admin " <> show admin
+       | admin <- dedup (terms.payment.admin :: map (.admin) (Map.keys terms.lots))
+       , not (Map.member admin fetchedPrincipalAllocations)
+       ]
+    <> validateReservedAmounts mostSentPerInstrument () fetchedPrincipalAllocations
+  where
+    mostSentPerInstrument = case terms.direction of
+      Forward -> fmap (.supply) terms.lots
+      Reverse -> Map.fromList [(terms.payment, sum [lot.supply * lot.reservePrice | lot <- Map.values terms.lots])]

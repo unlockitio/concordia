@@ -1,0 +1,61 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | The weighted majority of the example. Each voter approves (True) or
+-- rejects (False) one action, with the weight that the rules contract gives
+-- it. Abstained counts towards the quorum and for neither side. Absent counts
+-- for nothing.
+--
+-- With W the weight of all voters:
+--
+-- * DO_Accepted once the approvals weigh more than W / 2.
+-- * DO_Rejected once the rejections weigh at least W / 2, because the
+--   approvals can then no longer weigh more than W / 2.
+-- * DO_Expired from the quorum deadline, unless the voters that voted or
+--   abstained weigh more than W / 2.
+-- * DO_Undecided from voteBefore, when the quorum was reached and neither
+--   side has its share.
+-- * Pending otherwise.
+--
+-- The voters can change their votes until voteBefore, so the decision ends
+-- early only when the outcome is reached, as in the splice-vote mechanism.
+module Cap.Examples.PrivateMajorityVote.Majority
+  ( majorityMechanismName
+  , majorityMechanism
+  ) where
+
+import DA.Map (Map)
+import qualified DA.Map as Map
+
+import Cap.Core.Time (isClosed, phaseAt)
+import Cap.Governance.Utils.Mechanism (DecisionState (..), VoteMechanism (..), boolVoteCodec)
+import Cap.Governance.Utils.Schedule (quorumWindow, votingWindow)
+import Cap.Governance.VoteV1 (DecisionOutcome (..), DecisionSchedule, Vote (..))
+
+
+-- | Namespaced by the app, because a wallet finds the vote format by the
+-- name alone.
+majorityMechanismName : Text
+majorityMechanismName = "private-majority-vote.majority"
+
+majorityMechanism : VoteMechanism Bool ()
+majorityMechanism = VoteMechanism with
+  name = majorityMechanismName
+  codec = boolVoteCodec
+  validVote = const []
+  evaluate = evaluateMajority
+
+evaluateMajority : Time -> DecisionSchedule -> Map Text (Decimal, Vote Bool) -> DecisionState ()
+evaluateMajority now schedule votes
+  | 2.0 * approvals > total = Final (DO_Accepted ())
+  | 2.0 * rejections >= total = Final DO_Rejected
+  | quorumPassed && 2.0 * participation <= total = Final DO_Expired
+  | votingClosed = Final DO_Undecided
+  | otherwise = Pending
+  where
+    weighted = Map.values votes
+    total = sum (map fst weighted)
+    approvals = sum [weight | (weight, Voted True) <- weighted]
+    rejections = sum [weight | (weight, Voted False) <- weighted]
+    participation = approvals + rejections + sum [weight | (weight, Abstained) <- weighted]
+    quorumPassed = isClosed (phaseAt now (quorumWindow schedule))
+    votingClosed = isClosed (phaseAt now (votingWindow schedule))

@@ -11,21 +11,13 @@ import qualified Splice.Api.Token.AllocationV2 as Alloc
 
 import Cap.Core.AuthenticIdV1 (AuthenticId (..))
 import Cap.Core.Fetch (HasCheckedFetch (..))
-import Cap.Auctions.Types (AuctionInfo)
+import Cap.Auctions.AuctionV1
+import Cap.Auctions.BidV1
+import Cap.Auctions.Mechanisms.SingleLot
+import Cap.Auctions.SettlementV1
+import Cap.Auctions.SingleLotQuotesV1
+import Cap.Auctions.Utils
 import Cap.Core.Checks (Contracts, Ignored, requireMet)
-import Cap.Auctions.Funding (fetchBids)
-import Cap.Auctions.Types (AuctionSchedule, AuctionTerms (..), Batch, Funding, Quote, SettleBatchContext)
-import Cap.Auctions.Bid
-import Cap.Auctions.Checks (validBidClose, validBidExpiry, validBidFund, validBidQuote, validBidWithdraw)
-import Cap.Auctions.SingleLotQuotesBid
-import Cap.Auctions.Funding
-  ( cancelAllocations, fetchFundingAllocations, ignoreConflictingBids
-  , lastIterationFinalizer, settleBatches
-  )
-import Cap.Auctions.SingleLot
-  ( ClearAndSettleResult, HasSingleLotQuotes (..), SingleLotAuctionTerms, clearAndSettleSingleLotFromEmptyLegsAllocations
-  , clearSingleLot, expectSingleLot, ignoreInvalidSingleLotBids, nativePricingMechanisms, validSingleLotBid
-  )
 
 
 -- Bids
@@ -39,7 +31,7 @@ template TestBid
     auctionInfo : AuctionInfo
     terms : AuctionTerms
     schedule : AuctionSchedule
-    fundings : Map Party Funding
+    allocations : Map Party AccountAllocation
     quotes : [Quote]
     actions : Map BidRight [[Party]]
   where
@@ -51,15 +43,15 @@ template TestBid
         auctionInfo
         terms
         schedule
-        fundings
+        allocations
         rights = actions
         meta = emptyMetadata
 
-      bid_fundImpl _ arg = do
+      bid_setAllocationsImpl _ arg = do
         now <- getTime
-        requireMet (validBidFund (view (toInterface @Bid this)) arg.actors now)
-        cid <- create this with fundings = arg.fundings
-        pure Bid_FundResult with bid = toInterfaceContractId cid; meta = emptyMetadata
+        requireMet (validBidSetAllocations (view (toInterface @Bid this)) arg.actors now)
+        cid <- create this with allocations = arg.allocations
+        pure Bid_SetAllocationsResult with bid = toInterfaceContractId cid; meta = emptyMetadata
 
       bid_withdrawImpl self arg = do
         now <- getTime
@@ -96,6 +88,15 @@ instance HasSingleLotQuotes TestBid where
 instance HasCheckedFetch Probe AuthenticId where
   contractGroupId probe = AuthenticId with authorities = Set.fromList probe.owners; name = "resolver"
 
+-- | The result of clearAndSettleSingleLotFromEmptyLegsAllocations as a
+-- choice can return it: cap-auctions-utils is a utility package, so its
+-- SettleOutcomeResult is not serializable.
+data ProbeClearAndSettleResult = ProbeClearAndSettleResult
+  with
+    settled : [Alloc.SettlementFactory_SettleBatchResult]
+    unsettled : [ContractId Alloc.Allocation]
+  deriving (Eq, Show, Serializable)
+
 -- Runs single library functions in a choice, so that tests can call them on ledger contracts.
 template Probe
   with
@@ -109,16 +110,15 @@ template Probe
       controller owners
       do pure (show allocationCid)
 
-    nonconsuming choice Probe_ExpectSingleLot : SingleLotAuctionTerms
+    nonconsuming choice Probe_ExpectSingleLot : ()
       with
         terms : AuctionTerms
       controller owners
-      do expectSingleLot terms
+      do expectSingleLot terms >> pure ()
 
     nonconsuming choice Probe_ValidSingleLotBid : [Text]
       with
         auctionInfo : AuctionInfo
-        settlement : Alloc.SettlementInfo
         terms : AuctionTerms
         schedule : AuctionSchedule
         bidCid : ContractId TestBid
@@ -126,70 +126,67 @@ template Probe
       do
         bid <- fetch bidCid
         singleLotTerms <- expectSingleLot terms
-        fetchedFundings <- fetchFundingAllocations bid.fundings
-        pure (validSingleLotBid auctionInfo settlement terms schedule singleLotTerms bid fetchedFundings)
+        fetchedAllocations <- fetchAllocations bid.allocations
+        pure (validSingleLotBid auctionInfo terms schedule singleLotTerms bid fetchedAllocations)
 
     nonconsuming choice Probe_FetchAndIgnoreConflictingBids : (Contracts TestBid, Ignored TestBid)
       with
         auctionInfo : AuctionInfo
-        principalFundings : Map Party Funding
+        principalAllocations : Map Party AccountAllocation
         bidCids : [ContractId TestBid]
       controller owners
       do
         presented <- fetchBids this self auctionInfo bidCids
-        ignoreConflictingBids principalFundings presented
+        ignoreConflictingBids principalAllocations presented
 
     nonconsuming choice Probe_FetchAndIgnoreInvalidSingleLotBids : (Contracts TestBid, Ignored TestBid)
       with
         auctionInfo : AuctionInfo
-        settlement : Alloc.SettlementInfo
         terms : AuctionTerms
         schedule : AuctionSchedule
-        principalFundings : Map Party Funding
+        principalAllocations : Map Party AccountAllocation
         bidCids : [ContractId TestBid]
       controller owners
       do
         singleLotTerms <- expectSingleLot terms
         presented <- fetchBids this self auctionInfo bidCids
-        ignoreInvalidSingleLotBids settlement terms schedule singleLotTerms principalFundings presented
+        ignoreInvalidSingleLotBids auctionInfo terms schedule singleLotTerms principalAllocations presented
 
     nonconsuming choice Probe_FetchAndIgnoreInvalidSingleLotQuotesBids : ([ContractId SingleLotQuotesBid], Ignored SingleLotQuotesBid)
       with
         auctionInfo : AuctionInfo
-        settlement : Alloc.SettlementInfo
         terms : AuctionTerms
         schedule : AuctionSchedule
-        principalFundings : Map Party Funding
+        principalAllocations : Map Party AccountAllocation
         bidCids : [ContractId SingleLotQuotesBid]
       controller owners
       do
         singleLotTerms <- expectSingleLot terms
         presented <- fetchBids this self auctionInfo bidCids
-        (kept, ignored) <- ignoreInvalidSingleLotBids settlement terms schedule singleLotTerms principalFundings presented
+        (kept, ignored) <- ignoreInvalidSingleLotBids auctionInfo terms schedule singleLotTerms principalAllocations presented
         pure (map fst kept, ignored)
 
     nonconsuming choice Probe_ClearSingleLot : [(Party, Alloc.TransferLeg)]
       with
         mechanism : Text
         terms : AuctionTerms
-        principalFundings : Map Party Funding
+        principalAllocations : Map Party AccountAllocation
         bidCids : [ContractId TestBid]
       controller owners
       do
-        let pricingMechanism = fromSomeNote ("no native mechanism " <> mechanism)
-              (find (\native -> native.name == mechanism) nativePricingMechanisms)
+        let pricingMechanism = fromSomeNote ("no CAP mechanism " <> mechanism)
+              (find (\candidate -> candidate.name == mechanism) capPricingMechanisms)
         singleLotTerms <- expectSingleLot terms
         bids <- forA bidCids $ \cid -> do
           bid <- fetch cid
           pure (cid, bid)
-        clearSingleLot pricingMechanism.pricingRule singleLotTerms principalFundings bids
+        clearSingleLot pricingMechanism.pricingRule singleLotTerms principalAllocations bids
 
-    nonconsuming choice Probe_ClearAndSettle : ClearAndSettleResult
+    nonconsuming choice Probe_ClearAndSettle : ProbeClearAndSettleResult
       with
         auctionInfo : AuctionInfo
-        settlement : Alloc.SettlementInfo
         terms : AuctionTerms
-        principalFundings : Map Party Funding
+        principalAllocations : Map Party AccountAllocation
         bidCids : [ContractId TestBid]
         settleBatchContexts : Map Party SettleBatchContext
       controller owners
@@ -198,24 +195,25 @@ template Probe
         bids <- forA bidCids $ \cid -> do
           bid <- fetch cid
           pure (cid, bid)
-        clearAndSettleSingleLotFromEmptyLegsAllocations nativePricingMechanisms auctionInfo settlement
-          singleLotTerms principalFundings bids settleBatchContexts
+        result <- clearAndSettleSingleLotFromEmptyLegsAllocations capPricingMechanisms auctionInfo
+          singleLotTerms principalAllocations bids settleBatchContexts
+        pure ProbeClearAndSettleResult with settled = result.settled; unsettled = result.unsettled
 
     nonconsuming choice Probe_SettleBatches : [Alloc.SettlementFactory_SettleBatchResult]
       with
-        settlement : Alloc.SettlementInfo
+        auctionInfo : AuctionInfo
         settleBatchContexts : Map Party SettleBatchContext
         batches : [Batch]
       controller owners
-      do settleBatches lastIterationFinalizer settlement settleBatchContexts batches
+      do settleBatches lastIterationFinalizer auctionInfo settleBatchContexts batches
 
     nonconsuming choice Probe_CancelAllocations : [Alloc.AllocationResult]
       with
-        settlement : Alloc.SettlementInfo
+        auctionInfo : AuctionInfo
         cancelContexts : Map (ContractId Alloc.Allocation) ExtraArgs
         allocationCids : [ContractId Alloc.Allocation]
       controller owners
-      do cancelAllocations settlement cancelContexts allocationCids
+      do cancelAllocations auctionInfo cancelContexts allocationCids
 
 instance HasCheckedFetch TestBid AuctionInfo where
   contractGroupId bid = bid.auctionInfo

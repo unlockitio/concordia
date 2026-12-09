@@ -1,0 +1,100 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | DutchAuction: the resolver of a Dutch auction of one lot. The principal
+-- creates it by accepting the trade proposal. The authorities close it once
+-- bidding closes, or earlier once the claims cover the supply.
+-- DutchAuction_Close clears the lot, settles it and cancels the unused
+-- allocations in one transaction, so the auction has no Settlement contract.
+module Cap.Examples.Auctions.DutchSingleLot.Auction
+  ( dutchMechanisms
+  , DutchAuction (..)
+  , DutchAuction_Close (..)
+  , DutchAuction_CloseResult (..)
+  ) where
+
+import DA.Foldable (forA_)
+import DA.Map (Map)
+import qualified DA.Set as Set
+
+import Splice.Api.Token.MetadataV1 (ExtraArgs (..), emptyChoiceContext, emptyMetadata)
+import qualified Splice.Api.Token.AllocationV2 as Alloc
+
+import Cap.Core.AuthenticIdV1 (AuthenticId)
+import Cap.Core.Checks (Ignored, require)
+import Cap.Core.Fetch (HasCheckedFetch (..))
+import Cap.Core.Time (isClosed, phaseAt)
+import Cap.Auctions.AuctionV1 (AccountAllocation, AuctionInfo (..), AuctionSchedule, AuctionTerms, PriceClock)
+import Cap.Auctions.BidV1 (Bid, Bid_Close (..))
+import Cap.Auctions.SettlementV1 (SettleBatchContext)
+import Cap.Auctions.Mechanisms.SingleLot (payAsBidMechanism, uniformPriceMechanism)
+import Cap.Auctions.Utils
+
+import Cap.Examples.Auctions.DutchSingleLot.Bid (DutchBid)
+
+
+-- | The pricing mechanisms a Dutch auction can name. Each claim is at the
+-- clock price, so the winners pay their own claim (pay-as-bid) or the price
+-- of the last claim awarded (uniform price). Vickrey is left out: its price
+-- depends on the claims the clock never reaches.
+dutchMechanisms : [PricingMechanism]
+dutchMechanisms = [payAsBidMechanism, uniformPriceMechanism]
+
+data DutchAuction_CloseResult = DutchAuction_CloseResult
+  with
+    settled : [Alloc.SettlementFactory_SettleBatchResult]
+    cancelled : [Alloc.AllocationResult]
+    -- ^ The allocations of the principal and the kept bids that no batch
+    -- settled.
+    ignoredBids : Ignored DutchBid
+    -- ^ The bids that use one of the principal's accounts or share an
+    -- account with another bid. Their allocations are not cancelled.
+  deriving (Eq, Show)
+
+template DutchAuction
+  with
+    principal : Party
+    auctionInfo : AuctionInfo
+    -- ^ Its resolverId names this auction, and its authorities are the
+    -- auction's authorities.
+    terms : AuctionTerms
+    schedule : AuctionSchedule
+    clock : PriceClock
+    principalAllocations : Map Party AccountAllocation
+    -- ^ The principal's allocation under each admin the auction trades.
+  where
+    signatory Set.toList auctionInfo.resolverId.authorities, principal
+
+    -- | Closes bidding: clears the lot among the presented bids, settles it,
+    -- cancels the allocations that no batch settled and closes every
+    -- presented bid. The authorities present every bid of the auction, and
+    -- give a cancel context for each allocation that will not be settled.
+    -- Before biddingClosesAt, the claims of the kept bids must cover the
+    -- supply.
+    choice DutchAuction_Close : DutchAuction_CloseResult
+      with
+        bidCids : [ContractId DutchBid]
+        settleBatchContexts : Map Party SettleBatchContext
+        -- ^ The settlement factory and its context, under each admin.
+        cancelContexts : Map (ContractId Alloc.Allocation) ExtraArgs
+        -- ^ The context to cancel each allocation that no batch settles.
+      controller Set.toList auctionInfo.resolverId.authorities
+      do
+        singleLotTerms <- expectSingleLot terms
+        presented <- fetchBids this self auctionInfo bidCids
+        (kept, ignoredBids) <- ignoreConflictingBids principalAllocations presented
+        now <- getTime
+        let claimed = sum [quote.amount | (_, bid) <- kept, quote <- singleLotQuotes bid]
+        require "the bidding window is closed or the claims cover the supply"
+          (isClosed (phaseAt now (biddingWindow schedule)) || claimed >= singleLotTerms.lotTerms.supply)
+        result <- clearAndSettleSingleLotFromEmptyLegsAllocations
+          dutchMechanisms auctionInfo singleLotTerms principalAllocations kept settleBatchContexts
+        cancelled <- cancelAllocations auctionInfo cancelContexts result.unsettled
+        forA_ bidCids $ \cid ->
+          exercise (toInterfaceContractId @Bid cid) Bid_Close with
+            actors = Set.toList auctionInfo.resolverId.authorities
+            extraArgs = ExtraArgs with context = emptyChoiceContext; meta = emptyMetadata
+        pure DutchAuction_CloseResult with settled = result.settled; cancelled; ignoredBids
+
+-- | The auction is the resolver its AuctionInfo names.
+instance HasCheckedFetch DutchAuction AuthenticId where
+  contractGroupId auction = auction.auctionInfo.resolverId

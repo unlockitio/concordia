@@ -1,0 +1,41 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | Every helper of cap-auctions-utils, by the kind of app code that uses it:
+--
+-- * Cap.Auctions.Utils.Terms: the auction's info, terms, schedule windows and
+--   SettlementInfo, which every other module reads.
+-- * Cap.Auctions.Utils.Allocations: fetching and checking the allocations
+--   that back a bid or the principal.
+-- * Cap.Auctions.Utils.TradeProposal: the principal's TradeProposal template.
+-- * Cap.Auctions.Utils.Bid: the BidProposal and Bid templates.
+-- * Cap.Auctions.Utils.Close: the resolver's closing choice.
+-- * Cap.Auctions.Utils.Settle: a closing that settles in the same
+--   transaction, and the Settlement template.
+-- * Cap.Auctions.Utils.Clearing: clearing one lot, for a format with one
+--   lot or several that clear independently.
+-- * Cap.Auctions.Utils.SingleLot: the single-lot format.
+-- * Cap.Auctions.Utils.Clock: the clock formats.
+--
+-- Import this module, or one of the nine. Each pricing rule is a module
+-- under Cap.Auctions.Mechanisms.
+module Cap.Auctions.Utils
+  ( module Cap.Auctions.Utils.Terms
+  , module Cap.Auctions.Utils.Allocations
+  , module Cap.Auctions.Utils.TradeProposal
+  , module Cap.Auctions.Utils.Bid
+  , module Cap.Auctions.Utils.Close
+  , module Cap.Auctions.Utils.Settle
+  , module Cap.Auctions.Utils.Clearing
+  , module Cap.Auctions.Utils.SingleLot
+  , module Cap.Auctions.Utils.Clock
+  ) where
+
+import Cap.Auctions.Utils.Allocations
+import Cap.Auctions.Utils.Bid
+import Cap.Auctions.Utils.Clearing
+import Cap.Auctions.Utils.Clock
+import Cap.Auctions.Utils.Close
+import Cap.Auctions.Utils.Settle
+import Cap.Auctions.Utils.SingleLot
+import Cap.Auctions.Utils.Terms
+import Cap.Auctions.Utils.TradeProposal

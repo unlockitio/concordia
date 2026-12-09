@@ -1,0 +1,75 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | SingleLotTradeProposal: the authorities propose the auction to the
+-- principal. The principal accepts with its allocations, which creates the
+-- SingleLotAuction.
+module Cap.Examples.Auctions.SealedSingleLot.TradeProposal
+  ( SingleLotTradeProposal (..)
+  ) where
+
+import qualified DA.Map as Map
+import DA.Optional (isSome)
+import qualified DA.Set as Set
+
+import Splice.Api.Token.MetadataV1 (emptyMetadata)
+
+import Cap.Core.Checks (requireMet)
+import Cap.Auctions.AuctionV1 (AuctionInfo (..), AuctionSchedule, AuctionTerms (..))
+import Cap.Auctions.Mechanisms.SingleLot (capPricingMechanisms)
+import Cap.Auctions.TradeProposalV1
+import Cap.Auctions.Utils
+
+import Cap.Examples.Auctions.SealedSingleLot.Auction (SingleLotAuction (..))
+
+
+template SingleLotTradeProposal
+  with
+    principal : Party
+    auctionInfo : AuctionInfo
+    -- ^ Its resolverId names the auction that accepting creates, and its
+    -- authorities sign the proposal.
+    terms : AuctionTerms
+    schedule : AuctionSchedule
+    acceptBefore : Time
+  where
+    signatory Set.toList auctionInfo.resolverId.authorities
+    observer principal
+
+    ensure
+      Map.size terms.lots == 1
+        && isSome (pricingMechanismOf capPricingMechanisms auctionInfo)
+        && null (validAuctionInfo auctionInfo <> validAuctionTerms terms <> validAuctionSchedule schedule)
+
+    interface instance TradeProposal for SingleLotTradeProposal where
+      view = TradeProposalView with
+        auctionInfo; terms; schedule; acceptBefore
+        rights = Map.fromList
+          [ (TPR_Accept, [[principal]])
+          , (TPR_Reject, [[principal]])
+          , (TPR_Withdraw, [Set.toList auctionInfo.resolverId.authorities])
+          ]
+        meta = emptyMetadata
+
+      tradeProposal_acceptImpl _ arg = do
+        now <- getTime
+        requireMet (validTradeProposalAccept (view (toInterface @TradeProposal this)) arg.actors now)
+        requireMet (validateAccountsSignedBy "the trade proposal" [principal] arg.allocations)
+        fetchedAllocations <- fetchAllocations arg.allocations
+        requireMet (validPrincipalAllocations auctionInfo terms schedule fetchedAllocations)
+        auctionCid <- create SingleLotAuction with
+          principal; auctionInfo; terms; schedule
+          principalAllocations = arg.allocations
+        pure TradeProposal_AcceptResult with trade = coerceContractId auctionCid; meta = emptyMetadata
+
+      tradeProposal_rejectImpl _ arg = do
+        requireMet (validTradeProposalReject (view (toInterface @TradeProposal this)) arg.actors)
+        pure TradeProposal_RejectResult with meta = emptyMetadata
+
+      tradeProposal_withdrawImpl _ arg = do
+        requireMet (validTradeProposalWithdraw (view (toInterface @TradeProposal this)) arg.actors)
+        pure TradeProposal_WithdrawResult with meta = emptyMetadata
+
+      tradeProposal_expireImpl _ _ = do
+        now <- getTime
+        requireMet (validTradeProposalExpiry (view (toInterface @TradeProposal this)) now)
+        pure TradeProposal_ExpireResult with meta = emptyMetadata

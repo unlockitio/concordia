@@ -1,0 +1,122 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | The allocations that back a bid or the principal: fetching them, and the
+-- checks against the auction's allocation terms. The trade proposal, the bid
+-- and the closing read allocations through this module.
+module Cap.Auctions.Utils.Allocations
+  ( -- * Fetching allocations
+    fetchAllocations
+
+    -- * Checks
+  , AllocationsCheck
+  , validAllocationTerms
+  , validateTransferLegsAreEmpty
+  , validateReservedAmounts
+
+    -- * Account signers
+  , accountSigner
+  , validateAccountsSignedBy
+  ) where
+
+import DA.Map (Map)
+import qualified DA.Map as Map
+import DA.Optional (fromOptional, isSome)
+import qualified DA.TextMap as TextMap
+import DA.Time (addRelTime)
+
+import qualified Splice.Api.Token.AllocationV2 as Alloc
+import Splice.Api.Token.HoldingV2 (Account (..), InstrumentId)
+
+import Cap.Core.Checks (Unmet)
+import Cap.Auctions.AuctionV1 (AccountAllocation (..), AuctionInfo (..), AuctionSchedule (..), AuctionTerms (..))
+
+
+-- Fetching allocations
+-----------------------
+
+-- | Fetches the allocation of each account allocation, keyed by admin.
+fetchAllocations : Map Party AccountAllocation -> Update (Map Party (AccountAllocation, Alloc.AllocationView))
+fetchAllocations allocations = do
+  views <- forA (Map.toList allocations) $ \(admin, allocation) -> do
+    fetched <- fetch allocation.allocationCid
+    pure (admin, (allocation, view fetched))
+  pure (Map.fromList views)
+
+
+-- Checks
+---------
+-- Each check returns its unmet conditions. Use requireMet to abort on them,
+-- or ignoreFailingAllocations (Cap.Auctions.Utils.Close) to ignore the bid at
+-- closing.
+
+-- | A check on a bid, or on the principal, and its fetched allocations.
+type AllocationsCheck t = t -> Map Party (AccountAllocation, Alloc.AllocationView) -> Unmet
+
+-- | Requires every allocation to be for this settlement, under its admin,
+-- authorized by its account, not to expire before the auction's settlement
+-- deadline, and to be committed if the terms require it.
+validAllocationTerms : AuctionInfo -> AuctionTerms -> AuctionSchedule -> AllocationsCheck t
+validAllocationTerms auctionInfo terms schedule _ allocations =
+  [ "allocation " <> show allocation.allocationCid <> " " <> errorMsg
+  | (admin, (allocation, v)) <- Map.toList allocations
+  , (False, errorMsg) <-
+      [ (v.settlement == auctionInfo.settlement, "is for another settlement")
+      , (v.allocation.admin == admin, "has another admin")
+      , (v.allocation.authorizer == allocation.account, "is authorized by another account")
+      , (optional True (>= deadline) v.allocation.settlementDeadline, "expires before the settlement deadline")
+      , (optional True (>= deadline) v.expiresAt, "can be expired by the registry before the settlement deadline")
+      , (not terms.allocationTerms.committed || v.allocation.committed, "is not committed")
+      ]
+  ]
+  where
+    deadline = addRelTime schedule.biddingClosesAt terms.allocationTerms.settlementWindow
+
+-- | Requires every allocation to have no transfer leg sides and to set
+-- nextIterationFunding.
+validateTransferLegsAreEmpty : AllocationsCheck t
+validateTransferLegsAreEmpty _ allocations =
+  [ "allocation " <> show allocation.allocationCid <> " " <> errorMsg
+  | (_, (allocation, v)) <- Map.toList allocations
+  , (False, errorMsg) <-
+      [ (null v.allocation.transferLegSides, "has transfer leg sides")
+      , (isSome v.allocation.nextIterationFunding, "does not enable iterated settlement")
+      ]
+  ]
+
+-- | Requires the allocation under the admin of each instrument to reserve at
+-- least the amount needed of that instrument, in its nextIterationFunding.
+-- An instrument without an allocation under its admin is not checked: the
+-- caller reports the missing allocation.
+validateReservedAmounts : Map InstrumentId Decimal -> AllocationsCheck t
+validateReservedAmounts neededPerInstrument _ allocations =
+  [ "allocation " <> show allocation.allocationCid <> " reserves " <> show reserved
+      <> " of " <> instrument.id <> ", less than the " <> show needed <> " needed"
+  | (instrument, needed) <- Map.toList neededPerInstrument
+  , Some (allocation, v) <- [Map.lookup instrument.admin allocations]
+  , let reserved = fromOptional 0.0 (v.allocation.nextIterationFunding >>= TextMap.lookup instrument.id)
+  , reserved < needed
+  ]
+
+
+-- Account signers
+------------------
+
+-- | The party that consents for the account: its owner, or its provider if
+-- it has no owner. None for an account with neither.
+accountSigner : Account -> Optional Party
+accountSigner account = case account.owner of
+  Some owner -> Some owner
+  None -> account.provider
+
+-- | Requires the signer of every allocation's account (accountSigner) to be
+-- one of the parties, so that no party puts another party's allocation in
+-- the contract. The contract is what the parties signed, such as "the bid".
+-- An account with neither an owner nor a provider is reported.
+validateAccountsSignedBy : Text -> [Party] -> Map Party AccountAllocation -> Unmet
+validateAccountsSignedBy contract signers allocations =
+  [ "account " <> show allocation.account <> " under admin " <> show admin <> " did not sign " <> contract
+  | (admin, allocation) <- Map.toList allocations
+  , case accountSigner allocation.account of
+      None -> True
+      Some signer -> signer `notElem` signers
+  ]

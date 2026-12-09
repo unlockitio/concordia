@@ -12,7 +12,7 @@ import Splice.TokenStandard.Utils (basicAccount)
 import Splice.Testing.Utils (discloseMany', expectMessageContains, submitMustFail'')
 import Splice.Testing.TokenStandard.WalletClientV2 (checkBalance, checkUnlockedBalance, listAllocationsV2)
 
-import Cap.Auctions.Types (Batch (..))
+import Cap.Auctions.SettlementV1
 
 import Cap.Auctions.Tests.Env
 import Cap.Auctions.Tests.Harness
@@ -28,9 +28,9 @@ test_settleBatches_missingContext = do
   principalLot <- allocateForThisLot env env.principal env.lot 10.0
   submitMustFail'' (expectMessageContains ("no settle batch context for admin " <> show env.lotAdmin)) (actAs env.authority) $
     exerciseCmd env.probe Probe_SettleBatches with
-      settlement = env.settlement
+      auctionInfo = env.auctionInfo
       settleBatchContexts = Map.empty
-      batches = [Batch with admin = env.lotAdmin; legs = []; fundings = [principalLot]]
+      batches = [Batch with admin = env.lotAdmin; legs = []; allocations = [principalLot]]
 
 -- Each batch settles at its registry with the settlement's executors as actors, the balances follow the legs, and the unused reservations are returned.
 test_settleBatches_settlesEachBatch : Script ()
@@ -45,7 +45,7 @@ test_settleBatches_settlesEachBatch = do
     , Map.fromList [(env.lotAdmin, aliceLot), (env.paymentAdmin, aliceUsd)]
     ]
   settled <- submit (actAs env.authority <> discloseMany' disclosures) $ exerciseCmd env.probe Probe_SettleBatches with
-    settlement = env.settlement
+    auctionInfo = env.auctionInfo
     settleBatchContexts
     batches =
       [ Batch with
@@ -59,7 +59,7 @@ test_settleBatches_settlesEachBatch = do
                 instrumentId = "LOT"
                 meta = emptyMetadata
             ]
-          fundings = [principalLot, aliceLot]
+          allocations = [principalLot, aliceLot]
       , Batch with
           admin = env.paymentAdmin
           legs =
@@ -71,7 +71,7 @@ test_settleBatches_settlesEachBatch = do
                 instrumentId = "USD"
                 meta = emptyMetadata
             ]
-          fundings = [principalUsd, aliceUsd]
+          allocations = [principalUsd, aliceUsd]
       ]
   length settled === 2
   checkBalance env.principal env.lot 96.0
@@ -96,9 +96,9 @@ test_cancelAllocations_missingContext = do
   aliceUsd <- allocateForThisLot env env.alice env.payment 40.0
   submitMustFail'' (expectMessageContains "no cancel context for allocation") (actAs env.authority) $
     exerciseCmd env.probe Probe_CancelAllocations with
-      settlement = env.settlement
+      auctionInfo = env.auctionInfo
       cancelContexts = Map.empty
-      allocationCids = [aliceUsd.allocation]
+      allocationCids = [aliceUsd.allocationCid]
 
 -- Cancelling as the settlement's executors removes the allocations and unlocks the reserved funds.
 test_cancelAllocations_releasesFunds : Script ()
@@ -107,12 +107,12 @@ test_cancelAllocations_releasesFunds = do
   aliceUsd <- allocateForThisLot env env.alice env.payment 40.0
   aliceLot <- allocateForThisLot env env.alice env.lot 0.0
   checkUnlockedBalance env.alice env.payment 960.0
-  let fundings = Map.fromList [(env.paymentAdmin, aliceUsd), (env.lotAdmin, aliceLot)]
-  (cancelContexts, disclosures) <- getCancelContexts env [fundings]
+  let allocations = Map.fromList [(env.paymentAdmin, aliceUsd), (env.lotAdmin, aliceLot)]
+  (cancelContexts, disclosures) <- getCancelContexts env [allocations]
   cancelled <- submit (actAs env.authority <> discloseMany' disclosures) $ exerciseCmd env.probe Probe_CancelAllocations with
-    settlement = env.settlement
+    auctionInfo = env.auctionInfo
     cancelContexts
-    allocationCids = [aliceUsd.allocation, aliceLot.allocation]
+    allocationCids = [aliceUsd.allocationCid, aliceLot.allocationCid]
   length cancelled === 2
   checkUnlockedBalance env.alice env.payment 1000.0
   checkBalance env.alice env.payment 1000.0

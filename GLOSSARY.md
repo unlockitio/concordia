@@ -39,7 +39,7 @@ mechanism. `ResolutionInfo` in `Cap.Core.ResolutionV1`; `fetchGroup` and
 
 **Execution terms** — who may execute or cancel an authorized execution, and
 when. `ExecutionTerms` in `Cap.Governance.ExecutionV1`. A settlement holds the
-same fields in `SettlementView` (`Cap.Auctions.Settlement`).
+same fields in `SettlementView` (`Cap.Auctions.SettlementV1`).
 
 **Authority, admission** — `Set Party` is authority, every member signs;
 `[[Party]]` is admission, the caller must cover one listed group entirely.

@@ -1,0 +1,225 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | The demos of the private majority vote. Each decision sets the Config
+-- from "sync-a" to "sync-b". The weights are alice 2, bob 1 and carol 1, so
+-- the approvals of alice and bob (3 of 4) accept a decision, and the
+-- rejection of alice alone (2 of 4) rejects it.
+module Cap.Examples.PrivateMajorityVote.Demo where
+
+import DA.Assert ((===))
+import DA.Foldable (forA_)
+import qualified DA.Map as Map
+import DA.Optional (isNone)
+import qualified DA.Set as Set
+import DA.Time (days)
+import Daml.Script hiding (AnyContractId)
+
+import Cap.Governance.ExecutionV1
+import Cap.Governance.VoteV1
+
+import Cap.Examples.PrivateMajorityVote.Config
+
+import Cap.Examples.PrivateMajorityVote.Demo.Setup
+
+
+------------------  HAPPY PATH  ------------------
+
+-- | Alice and bob approve, carol rejects. Each voter sees only its own vote
+-- record, the owner sees none, and the operator sees all three. The operator
+-- closes the decision, which executes the action in the same transaction.
+privateMajorityVote : Script ()
+privateMajorityVote = do
+  env <- setup
+  decision <- request env env.alice "alice" False
+  cast env env.alice "alice" decision yes
+  cast env env.bob "bob" decision yes
+  cast env env.carol "carol" decision no
+
+  -- Who sees which vote.
+  forA_ [(env.alice, "alice"), (env.bob, "bob"), (env.carol, "carol")] \(voterP, identity) -> do
+    records <- visibleRecords voterP decision
+    map (.voter) (map snd records) === [identity]
+  ownerRecords <- visibleRecords env.owner decision
+  ownerRecords === []
+  outsiderRecords <- visibleRecords env.outsider decision
+  outsiderRecords === []
+  operatorRecords <- visibleRecords env.operator decision
+  Set.fromList (map ((.voter) . snd) operatorRecords) === Set.fromList ["alice", "bob", "carol"]
+
+  result <- close env decision
+  expectAccepted result
+  result.uncounted === Map.empty
+  case result.output of
+    Some (CO_Executed _) -> pure ()
+    other -> fail ("expected CO_Executed, got " <> show other)
+  currentSetting env >>= (=== "sync-b")
+  remaining <- visibleRecords env.operator decision
+  remaining === []
+
+-- | With timelocked = True, the closing creates a MajorityTimelock. It
+-- executes from one day after voteBefore, and any one voter executes it.
+timelockedExecution : Script ()
+timelockedExecution = do
+  env <- setup
+  decision <- request env env.alice "alice" True
+  cast env env.alice "alice" decision yes
+  cast env env.bob "bob" decision yes
+  result <- close env decision
+  expectAccepted result
+  timelockCid <- case result.output of
+    Some (CO_Timelocked timelockCid) -> pure timelockCid
+    other -> fail ("expected CO_Timelocked, got " <> show other)
+  currentSetting env >>= (=== "sync-a")
+  -- The voters see the timelock, and only they and the operator execute it.
+  configCid <- findConfigCid env
+  let executeCmd actor = exerciseCmd timelockCid Timelock_Execute with
+        actors = [actor]
+        targetCids = Map.singleton env.configId (coerceContractId configCid)
+        extraArgs = noExtraArgs
+  submitMustFailContaining "the execution window opens at" env.carol (executeCmd env.carol)
+  passVoteBefore
+  passTime (days 1)
+  submitMustFailContaining notVisible env.outsider (executeCmd env.outsider)
+  _ <- submit env.carol (executeCmd env.carol)
+  currentSetting env >>= (=== "sync-b")
+
+-- | The operator cancels a timelocked action before it executes. A voter
+-- cannot cancel it.
+cancelledTimelock : Script ()
+cancelledTimelock = do
+  env <- setup
+  decision <- request env env.alice "alice" True
+  cast env env.alice "alice" decision yes
+  cast env env.carol "carol" decision yes
+  result <- close env decision
+  Some (CO_Timelocked timelockCid) <- pure result.output
+  let cancelCmd actor = exerciseCmd timelockCid Timelock_Cancel with
+        actors = [actor]
+        extraArgs = noExtraArgs
+  submitMustFailContaining "are not entitled to cancel" env.bob (cancelCmd env.bob)
+  _ <- submit env.operator (cancelCmd env.operator)
+  passVoteBefore
+  passTime (days 1)
+  currentSetting env >>= (=== "sync-a")
+
+
+------------------  OTHER OUTCOMES  ------------------
+
+-- | The rejection of alice weighs 2 of 4, so the approvals can no longer
+-- pass. The decision is rejected before voteBefore.
+rejectedEarly : Script ()
+rejectedEarly = do
+  env <- setup
+  decision <- request env env.bob "bob" False
+  cast env env.bob "bob" decision yes
+  cast env env.alice "alice" decision no
+  result <- close env decision
+  result.outcome === DO_Rejected
+  result.output === None
+  currentSetting env >>= (=== "sync-a")
+
+-- | Alice abstains, bob approves and carol rejects: every voter took part,
+-- and no side has its share. The decision is pending until voteBefore, and
+-- then undecided.
+undecidedAtVoteBefore : Script ()
+undecidedAtVoteBefore = do
+  env <- setup
+  decision <- request env env.bob "bob" False
+  cast env env.alice "alice" decision abstain
+  cast env env.bob "bob" decision yes
+  cast env env.carol "carol" decision no
+  closeMustFail "the state is pending" env decision
+  passVoteBefore
+  result <- close env decision
+  result.outcome === DO_Undecided
+
+-- | Only bob votes. His weight, 1 of 4, is no quorum, so the decision
+-- expires at voteBefore, and the others are uncounted with no vote. A voter
+-- that withdraws its vote is uncounted too.
+expiredWithoutQuorum : Script ()
+expiredWithoutQuorum = do
+  env <- setup
+  decision <- request env env.bob "bob" False
+  cast env env.bob "bob" decision yes
+  cast env env.carol "carol" decision yes
+  cast env env.carol "carol" decision withdraw
+  passVoteBefore
+  result <- close env decision
+  result.outcome === DO_Expired
+  Map.keys result.uncounted === ["alice", "carol"]
+
+
+------------------  SNAPSHOTS  ------------------
+
+-- | The request snapshots the setting "sync-a". The owner changes it before
+-- the closing, so the accepted action no longer executes, and the closing
+-- aborts.
+driftedConfigBlocksClosing : Script ()
+driftedConfigBlocksClosing = do
+  env <- setup
+  decision <- request env env.alice "alice" False
+  cast env env.alice "alice" decision yes
+  cast env env.bob "bob" decision yes
+  configCid <- findConfigCid env
+  _ <- submit env.owner $ exerciseCmd configCid Config_Set with newSetting = "sync-c"
+  closeMustFail "has drifted from its snapshot" env decision
+  currentSetting env >>= (=== "sync-c")
+
+
+------------------  CHECKS  ------------------
+
+-- | Only a voter requests a decision, through one of its acting parties, on
+-- an action that the operator can execute.
+requestChecks : Script ()
+requestChecks = do
+  env <- setup
+  requestMustFail notVisible env env.outsider "outsider" env.actionCid
+  requestMustFail "does not act for the identity" env env.bob "alice" env.actionCid
+  ownerOnlyCid <- submit env.owner $ createCmd SetSettingAction with
+    configId = env.configId
+    newSetting = "sync-b"
+    authorizers = [[env.owner]]
+    readers = [env.alice, env.operator]
+  requestMustFail "are not entitled to authorize this action" env env.alice "alice" (toInterfaceContractId ownerOnlyCid)
+
+-- | A voter casts only on its own vote record, for its own identity, and
+-- only before voteBefore.
+castChecks : Script ()
+castChecks = do
+  env <- setup
+  decision <- request env env.alice "alice" False
+  aliceRecordCid <- recordOf env.alice decision
+  castMustFail notVisible env env.bob "alice" aliceRecordCid yes
+  castMustFail "is not the voter of this vote record" env env.alice "bob" aliceRecordCid yes
+  castMustFail notVisible env env.outsider "alice" aliceRecordCid yes
+  passVoteBefore
+  castMustFail "the voting window closed at" env env.alice "alice" aliceRecordCid yes
+
+-- | The closing requires every vote record of the decision: with one left
+-- out, its voter could not be counted.
+closingRequiresEveryRecord : Script ()
+closingRequiresEveryRecord = do
+  env <- setup
+  decision <- request env env.alice "alice" False
+  cast env env.alice "alice" decision yes
+  cast env env.bob "bob" decision yes
+  records <- visibleRecords env.operator decision
+  let withoutCarol = [toInterfaceContractId cid | (cid, record) <- records, record.voter /= "carol"]
+  commands <- closeCmd env withoutCarol
+  submitMustFailContaining "is not presented" env.operator commands
+  result <- close env decision
+  expectAccepted result
+
+-- | The request names each decision by the contract id of its first vote
+-- record. Every record of the decision, and every cast, keeps it.
+decisionIsNamedByItsTrackingCid : Script ()
+decisionIsNamedByItsTrackingCid = do
+  env <- setup
+  first <- request env env.alice "alice" False
+  second <- request env env.alice "alice" False
+  first.id === ""
+  assertMsg "the request sets trackingCid" (not (isNone first.trackingCid))
+  assertMsg "two requests are two decisions" (first /= second)
+  cast env env.alice "alice" first yes
+  records <- visibleRecords env.operator first
+  map ((.decision) . snd) records === [first, first, first]

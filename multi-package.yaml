@@ -18,18 +18,20 @@ packages:
 - ./dec-operator/templates
 - ./dec-operator/tests/unit
 - ./dec-operator/tests/service
-- ./cap-auctions/interfaces/bid
-- ./cap-auctions/interfaces/settlement
+- ./cap-auctions/auction
+- ./cap-auctions/bid
+- ./cap-auctions/trade-proposal
+- ./cap-auctions/single-lot-quotes
+- ./cap-auctions/settlement
 - ./cap-auctions/utils
-- ./cap-auctions/types
-- ./cap-auctions/interfaces/trade-proposal
-- ./cap-auctions/interfaces/single-lot-quotes
 - ./cap-auctions/tests/unit
 - ./cap-auctions/tests/ledger
 - ./examples/dec-name-registry/templates
 - ./examples/dec-name-registry/demo
 - ./examples/dec-name-registry/e2e
-# The other examples are left out until they are rewritten for the current library:
-# the governance examples (babydso, private-majority-vote), and the auction
-# examples (sealed-single-lot, dutch-single-lot, demo), which depend on
-# cap-auctions-types-0.1.0 (now cap-auctions-types-v1).
+- ./examples/auctions/sealed-single-lot/templates
+- ./examples/auctions/sealed-single-lot/demo
+- ./examples/auctions/dutch-single-lot/templates
+- ./examples/auctions/dutch-single-lot/demo
+- ./examples/governance/private-majority-vote/templates
+- ./examples/governance/private-majority-vote/demo

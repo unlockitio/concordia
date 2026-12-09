@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+
+sdk-version: 3.5.11
+name: cap-auctions-trade-proposal-v1
+version: 0.1.0
+source: daml
+dependencies:
+- daml-prim
+- daml-stdlib
+data-dependencies:
+- ../../lib/splice-api-token-metadata-v1-1.0.0.dar
+- ../../lib/splice-api-token-holding-v2-1.0.0.dar
+- ../../lib/splice-api-token-allocation-v2-1.0.0.dar
+- ../../cap-core/authentic-id/types/.daml/dist/cap-core-authentic-id-v1-0.1.0.dar
+- ../auction/.daml/dist/cap-auctions-auction-v1-0.1.0.dar
+build-options:
+  - --target=2.3

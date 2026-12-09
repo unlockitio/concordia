@@ -1,0 +1,87 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | SingleLotAuction: the resolver of a sealed-bid auction of one lot. The
+-- principal creates it by accepting the trade proposal. After bidding closes,
+-- the authorities present the bids to SingleLotAuction_Close, which clears
+-- the lot, settles it and cancels the unused allocations in one transaction.
+-- The auction settles in its closing, so it has no Settlement contract.
+module Cap.Examples.Auctions.SealedSingleLot.Auction
+  ( SingleLotAuction (..)
+  , SingleLotAuction_Close (..)
+  , SingleLotAuction_CloseResult (..)
+  ) where
+
+import DA.Foldable (forA_)
+import DA.Map (Map)
+import qualified DA.Set as Set
+
+import Splice.Api.Token.MetadataV1 (ExtraArgs (..), emptyChoiceContext, emptyMetadata)
+import qualified Splice.Api.Token.AllocationV2 as Alloc
+
+import Cap.Core.AuthenticIdV1 (AuthenticId)
+import Cap.Core.Checks (Ignored, requireMet)
+import Cap.Core.Fetch (HasCheckedFetch (..))
+import Cap.Core.Time (phaseAt, validateIsClosed)
+import Cap.Auctions.AuctionV1 (AccountAllocation, AuctionInfo (..), AuctionSchedule, AuctionTerms)
+import Cap.Auctions.BidV1 (Bid, Bid_Close (..))
+import Cap.Auctions.SettlementV1 (SettleBatchContext)
+import Cap.Auctions.Mechanisms.SingleLot (capPricingMechanisms)
+import Cap.Auctions.Utils
+
+import Cap.Examples.Auctions.SealedSingleLot.Bid (SingleLotBid)
+
+
+data SingleLotAuction_CloseResult = SingleLotAuction_CloseResult
+  with
+    settled : [Alloc.SettlementFactory_SettleBatchResult]
+    cancelled : [Alloc.AllocationResult]
+    -- ^ The allocations of the principal and the kept bids that no batch
+    -- settled.
+    ignoredBids : Ignored SingleLotBid
+    -- ^ The bids that use one of the principal's accounts or share an
+    -- account with another bid. Their allocations are not cancelled.
+  deriving (Eq, Show)
+
+template SingleLotAuction
+  with
+    principal : Party
+    auctionInfo : AuctionInfo
+    -- ^ Its resolverId names this auction, and its authorities are the
+    -- auction's authorities.
+    terms : AuctionTerms
+    schedule : AuctionSchedule
+    principalAllocations : Map Party AccountAllocation
+    -- ^ The principal's allocation under each admin the auction trades.
+  where
+    signatory Set.toList auctionInfo.resolverId.authorities, principal
+
+    -- | Closes bidding: clears the lot among the presented bids, settles it,
+    -- cancels the allocations that no batch settled and closes every
+    -- presented bid. The authorities present every bid of the auction, and
+    -- give a cancel context for each allocation that will not be settled.
+    choice SingleLotAuction_Close : SingleLotAuction_CloseResult
+      with
+        bidCids : [ContractId SingleLotBid]
+        settleBatchContexts : Map Party SettleBatchContext
+        -- ^ The settlement factory and its context, under each admin.
+        cancelContexts : Map (ContractId Alloc.Allocation) ExtraArgs
+        -- ^ The context to cancel each allocation that no batch settles.
+      controller Set.toList auctionInfo.resolverId.authorities
+      do
+        now <- getTime
+        requireMet (validateIsClosed "the bidding window" (phaseAt now (biddingWindow schedule)))
+        singleLotTerms <- expectSingleLot terms
+        presentedBids <- fetchBids this self auctionInfo bidCids
+        (keptBids, ignoredBids) <- ignoreConflictingBids principalAllocations presentedBids
+        result <- clearAndSettleSingleLotFromEmptyLegsAllocations
+          capPricingMechanisms auctionInfo singleLotTerms principalAllocations keptBids settleBatchContexts
+        cancelled <- cancelAllocations auctionInfo cancelContexts result.unsettled
+        forA_ bidCids $ \cid ->
+          exercise (toInterfaceContractId @Bid cid) Bid_Close with
+            actors = Set.toList auctionInfo.resolverId.authorities
+            extraArgs = ExtraArgs with context = emptyChoiceContext; meta = emptyMetadata
+        pure SingleLotAuction_CloseResult with settled = result.settled; cancelled; ignoredBids
+
+-- | The auction is the resolver its AuctionInfo names.
+instance HasCheckedFetch SingleLotAuction AuthenticId where
+  contractGroupId auction = auction.auctionInfo.resolverId

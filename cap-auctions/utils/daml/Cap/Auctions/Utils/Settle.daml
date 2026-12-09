@@ -1,0 +1,222 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | For the code that settles an auction: a closing that settles in the same
+-- transaction, and the Settlement template. The checks that the Settlement
+-- choices require, and building, settling and cancelling Token Standard
+-- settlement batches from the allocations of the principal and the bids.
+module Cap.Auctions.Utils.Settle
+  ( -- * Checks of the Settlement choices
+    validSettlementSettle
+  , validSettlementCancel
+  , validSettlementExpiry
+
+    -- * Building batches
+  , buildBatchesByAccount
+
+    -- * Settling batches
+  , Finalizer
+  , settleBatches
+  , lastIterationFinalizer
+
+    -- * Cancelling unsettled allocations
+  , unsettledAllocations
+  , cancelAllocations
+
+    -- * Settling the outcome
+  , SettleOutcomeResult (..)
+  , settleOutcome
+  ) where
+
+import DA.List (dedup)
+import DA.Map (Map)
+import qualified DA.Map as Map
+import DA.Optional (fromSomeNote)
+
+import Splice.Api.Token.MetadataV1
+import qualified Splice.Api.Token.AllocationV2 as Alloc
+import Splice.TokenStandard.Utils (transferLegSidesWithAuthorizer)
+
+import Cap.Core.Authorization (validActors)
+import Cap.Core.Checks (Unmet)
+import Cap.Core.Time (Window (..), phaseAt, validateIsClosed, validateIsOpen)
+import Cap.Auctions.AuctionV1 (AccountAllocation (..), AuctionInfo (..))
+import Cap.Auctions.SettlementV1 (Batch (..), SettleBatchContext (..), SettlementView (..))
+
+
+-- Checks of the Settlement choices
+-----------------------------------
+
+-- | For Settlement_Settle: the settlement window is open and the actors are
+-- one of the settlers.
+validSettlementSettle : SettlementView -> [Party] -> Time -> Unmet
+validSettlementSettle settlement actors now =
+  validateIsOpen "the settlement window" (phaseAt now (settlementWindow settlement))
+    <> validActors "settle" settlement.settlers actors
+
+-- | For Settlement_Cancel: cancelAfter is no earlier than opensAt, the
+-- cancellation window is open, and the actors are one of the cancellers.
+validSettlementCancel : SettlementView -> [Party] -> Time -> Unmet
+validSettlementCancel settlement actors now =
+  [ "the cancellation window opens at " <> show settlement.cancelAfter
+      <> ", before the settlement window opens at " <> show settlement.opensAt
+  | settlement.cancelAfter < settlement.opensAt
+  ]
+    <> validateIsOpen "the cancellation window" (phaseAt now cancellation)
+    <> validActors "cancel" settlement.cancellers actors
+  where
+    cancellation = Window with opensAt = Some settlement.cancelAfter; closesAt = None
+
+-- | For Settlement_Expire: the settlement has expired. A settlement without
+-- an expiry never expires.
+validSettlementExpiry : SettlementView -> Time -> Unmet
+validSettlementExpiry settlement now = validateIsClosed "the settlement" (phaseAt now (settlementWindow settlement))
+
+settlementWindow : SettlementView -> Window
+settlementWindow settlement = Window with opensAt = Some settlement.opensAt; closesAt = settlement.expiresAt
+
+-- Building batches
+-------------------
+-- Groups the outcome's transfer legs into one settlement batch per instrument admin.
+
+-- | Groups the legs by admin into one batch per admin. The allocations SHOULD
+-- be all the allocations of this settlement, and the legs SHOULD be all the
+-- legs of the settlement.
+--
+-- It does not check that every account on the legs has a allocation. That is
+-- left to the bid filters before the outcome and to the settlement factory
+-- at settlement, because some cases might not want to abort in this
+-- function, for example not to complicate the completeness checks.
+buildBatchesByAccount
+  : [Map Party AccountAllocation]
+  -> [(Party, Alloc.TransferLeg)]
+  -> [Batch]
+buildBatchesByAccount allAllocations allLegsToSettleWithAdmin =
+  [ Batch with admin; legs; allocations
+  | (admin, legs) <- allLegsToSettleByAdmin
+  , let accounts = accountsOnLegs legs
+  , let allocations =
+          [ allocation
+          | byAdmin <- allAllocations
+          , Some allocation <- [Map.lookup admin byAdmin]
+          , allocation.account `elem` accounts
+          ]
+  ]
+  where
+    allLegsToSettleByAdmin = Map.toList (Map.fromListWithR (<>) [(admin, [leg]) | (admin, leg) <- allLegsToSettleWithAdmin])
+    accountsOnLegs legs = dedup (concatMap (\leg -> [leg.sender, leg.receiver]) legs)
+
+
+-- Settling batches
+-------------------
+-- Exercises each batch's settlement factory to settle the allocations.
+
+-- | Builds the FinalizedAllocation of one allocation in a batch, given the
+-- batch's legs. settleBatches calls it once per allocation. It does not see the
+-- allocation's contents or the other allocations in the batch.
+--
+-- The settlement factory rejects the batch unless every side of every leg is
+-- authorized by exactly one allocation. An allocation authorizes its own
+-- transferLegSides plus the extraTransferLegSides returned here.
+type Finalizer = [Alloc.TransferLeg] -> AccountAllocation -> Alloc.FinalizedAllocation
+
+-- | Settles every batch, using an allocation Finalizer each with its own extra args.
+settleBatches
+  : Finalizer
+  -> AuctionInfo
+  -> Map Party SettleBatchContext
+  -> [Batch]
+  -> Update [Alloc.SettlementFactory_SettleBatchResult]
+settleBatches finalizer auctionInfo contexts batches =
+  forA batches $ \batch -> do
+    let context = fromSomeNote ("no settle batch context for admin " <> show batch.admin) (Map.lookup batch.admin contexts)
+    exercise context.factoryCid Alloc.SettlementFactory_SettleBatch with
+      settlement = auctionInfo.settlement
+      transferLegs = batch.legs
+      allocations = map (finalizer batch.legs) batch.allocations
+      actors = auctionInfo.settlement.executors
+      extraArgs = context.extraArgs
+
+-- | Finalizes an allocation for its last settlement iteration.
+--
+-- extraTransferLegSides holds all sides of the batch legs where the allocation
+-- account is the sender or the receiver. nextIterationFunding is None, so
+-- the registry creates no next allocation and returns unused reserved funds
+-- to the authorizer.
+--
+-- Use When:
+--
+--  - every allocation has an empty transferLegSides, and sets 
+--    nextIterationFunding.
+--
+--  - each account has at most one allocation per admin in the batch.
+lastIterationFinalizer : Finalizer
+lastIterationFinalizer legs allocation = Alloc.FinalizedAllocation with
+  allocationCid = allocation.allocationCid
+  extraTransferLegSides =
+    [ side
+    | leg <- legs
+    , (account, side) <- transferLegSidesWithAuthorizer leg
+    , account == allocation.account
+    ]
+  nextIterationFunding = None
+
+
+-- Cancelling unsettled allocations
+-----------------------------------
+-- Cancels the allocations that no batch settles.
+
+-- | The allocations of the allocations that no batch settles, each once.
+unsettledAllocations : [Map Party AccountAllocation] -> [Batch] -> [ContractId Alloc.Allocation]
+unsettledAllocations allAllocations batches =
+  dedup
+    [ allocation.allocationCid
+    | byAdmin <- allAllocations
+    , allocation <- Map.values byAdmin
+    , allocation.allocationCid `notElem` settled
+    ]
+  where
+    settled = [allocation.allocationCid | batch <- batches, allocation <- batch.allocations]
+
+-- | Cancels the allocations as the settlement's executors, each with its extra
+-- args from the contexts.
+cancelAllocations
+  : AuctionInfo
+  -> Map (ContractId Alloc.Allocation) ExtraArgs
+  -> [ContractId Alloc.Allocation]
+  -> Update [Alloc.AllocationResult]
+cancelAllocations auctionInfo contexts allocationCids =
+  forA allocationCids $ \allocationCid -> do
+    let extraArgs = fromSomeNote ("no cancel context for allocation " <> show allocationCid)
+          (Map.lookup allocationCid contexts)
+    exercise allocationCid Alloc.Allocation_Cancel with
+      actors = auctionInfo.settlement.executors
+      extraArgs
+
+
+-- Settling the outcome
+-----------------------
+-- Builds the batches, settles them, and returns the allocations that no batch
+-- settled. Every format calls it once it has the transfer legs of the outcome.
+
+data SettleOutcomeResult = SettleOutcomeResult
+  with
+    settled : [Alloc.SettlementFactory_SettleBatchResult]
+    unsettled : [ContractId Alloc.Allocation]
+    -- ^ The allocations of the principal and the bids that no batch settled. Cancel them with cancelAllocations.
+  deriving (Eq, Show)
+
+-- | Groups the legs into one batch per admin (buildBatchesByAccount), settles
+-- every batch with the finalizer and the settle batch context of its admin
+-- (settleBatches), and returns the allocations that no batch settled
+-- (unsettledAllocations). 
+settleOutcome
+  : Finalizer
+  -> AuctionInfo
+  -> Map Party SettleBatchContext
+  -> [Map Party AccountAllocation]
+  -> [(Party, Alloc.TransferLeg)]
+  -> Update SettleOutcomeResult
+settleOutcome finalizer auctionInfo settleBatchContexts allAllocations allLegsWithAdmin = do
+  let batches = buildBatchesByAccount allAllocations allLegsWithAdmin
+  settled <- settleBatches finalizer auctionInfo settleBatchContexts batches
+  pure SettleOutcomeResult with settled; unsettled = unsettledAllocations allAllocations batches

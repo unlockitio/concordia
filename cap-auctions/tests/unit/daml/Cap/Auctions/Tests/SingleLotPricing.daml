@@ -9,12 +9,9 @@ import qualified DA.Map as Map
 import DA.Optional (fromOptional)
 import Daml.Script
 
-import Cap.Auctions.Types (Direction (..), LotTerms (..), Quote (..))
-import Cap.Auctions.Clearing (Award (..), awardAmountPerQuote)
-import Cap.Auctions.SingleLot
-  ( PricingRule, SingleLotAuctionTerms (..)
-  , nativePricingMechanisms, payAsBid, uniformPrice, vickrey
-  )
+import Cap.Auctions.AuctionV1
+import Cap.Auctions.Mechanisms.SingleLot
+import Cap.Auctions.Utils
 
 import Cap.Auctions.Tests.Fixtures (checkCase, clearingCases, singleLotTerms)
 
@@ -152,7 +149,7 @@ test_pricing_forwardNeverAboveOwnQuotes = do
   forA_ [c | c <- clearingCases, c.direction == Forward] $ \c -> do
     let terms = singleLotTerms with direction = c.direction; lotTerms = c.lotTerms
         own = charges payAsBid terms c.bids
-    forA_ nativePricingMechanisms $ \mechanism ->
+    forA_ capPricingMechanisms $ \mechanism ->
       forA_ (Map.toList (charges mechanism.pricingRule terms c.bids)) $ \(bidId, charge) ->
         checkCase (c.name <> ", " <> mechanism.name <> ": bid " <> show bidId <> " is charged " <> show charge)
           (charge <= fromOptional 0.0 (Map.lookup bidId own))
@@ -163,7 +160,7 @@ test_pricing_reverseNeverBelowOwnAsks = do
   forA_ [c | c <- clearingCases, c.direction == Reverse] $ \c -> do
     let terms = singleLotTerms with direction = c.direction; lotTerms = c.lotTerms
         own = charges payAsBid terms c.bids
-    forA_ nativePricingMechanisms $ \mechanism ->
+    forA_ capPricingMechanisms $ \mechanism ->
       forA_ (Map.toList (charges mechanism.pricingRule terms c.bids)) $ \(bidId, payment) ->
         checkCase (c.name <> ", " <> mechanism.name <> ": bid " <> show bidId <> " is paid " <> show payment)
           (payment >= fromOptional 0.0 (Map.lookup bidId own))
@@ -174,7 +171,7 @@ test_pricing_forwardAtLeastReserve = do
   forA_ [c | c <- clearingCases, c.direction == Forward] $ \c -> do
     let terms = singleLotTerms with direction = c.direction; lotTerms = c.lotTerms
         awarded = Map.fromListWithR (+) [(award.bidId, award.amount) | award <- awardAmountPerQuote terms.direction terms.lotTerms c.bids]
-    forA_ nativePricingMechanisms $ \mechanism ->
+    forA_ capPricingMechanisms $ \mechanism ->
       forA_ (Map.toList awarded) $ \(bidId, amount) ->
         checkCase (c.name <> ", " <> mechanism.name <> ": bid " <> show bidId <> " is charged below the reserve")
           (fromOptional 0.0 (Map.lookup bidId (charges mechanism.pricingRule terms c.bids)) >= c.lotTerms.reservePrice * amount)
@@ -184,6 +181,6 @@ test_pricing_reverseWithinPrincipalReserve : Script ()
 test_pricing_reverseWithinPrincipalReserve = do
   forA_ [c | c <- clearingCases, c.direction == Reverse] $ \c -> do
     let terms = singleLotTerms with direction = c.direction; lotTerms = c.lotTerms
-    forA_ nativePricingMechanisms $ \mechanism ->
+    forA_ capPricingMechanisms $ \mechanism ->
       checkCase (c.name <> ", " <> mechanism.name <> ": payments exceed the principal's reservation")
         (sum (Map.values (charges mechanism.pricingRule terms c.bids)) <= c.lotTerms.reservePrice * c.lotTerms.supply)

@@ -38,13 +38,14 @@ then move between that party and the winners.
 - *Bidder*: A party that submits a bid.
 - *Lot*: The asset being traded, with the supply on offer and a reserve price.
 - *Bid*: A bidder's participation in the auction. It holds the bidder's
-  quotes and funding.
+  quotes and allocations.
 - *Quote*: A price per unit of the lot at which the bidder is willing to trade
   a certain amount of the lot.
 - *Mechanism*: The rule that decides which quotes win, how much of the lot
   each winning quote trades and at what price.
-- *Funding*: The assets a party reserves for the auction through the Token
-  Standard, so that they can move at settlement.
+- *Allocation*: A Token Standard V2 allocation that reserves a party's assets
+  for the auction, so that they can move at settlement. An `AccountAllocation`
+  names the allocation and the account it is made from.
 - *Authorities*: The parties that run the auction. They propose it to the
   principal and the bidders, and resolve it.
 - *Executors*: The parties that settle the auction. Every allocation of the
@@ -121,7 +122,7 @@ sequenceDiagram
   A->>B: invite
   B->>A: accept, creates the bid
   B->>R: reserve the assets
-  B->>A: fund the bid
+  B->>A: set the bid's allocations
   B->>A: quote
   Note over A: bidding closes
   A->>E: resolve, produces the outcome
@@ -165,9 +166,9 @@ classDiagram
     «Token Standard V2»
   }
 
-  TradeProposal ..> Resolver : accept records the principal's funding
+  TradeProposal ..> Resolver : accept records the principal's allocations
   BidProposal ..> Bid : accept creates
-  Bid --> Allocation : funded by
+  Bid --> Allocation : backed by
   Resolver ..> Bid : reads at resolution
   Resolver ..> Allocation : settles
   Resolver ..> Settlement : can create, to settle later
@@ -185,24 +186,39 @@ Interfaces, one for each contract that wallets and apps need to read or act
 on:
 
 - `TradeProposal`: the proposal of an auction to the principal, which the
-  principal accepts with its funding.
+  principal accepts with its allocations.
 - `BidProposal` and `Bid`: the invitation to a bidder, and the bid it
-  creates, which the bidder funds and withdraws.
+  creates, to which the bidder adds its allocations and which it withdraws.
 - `SingleLotQuotesBid`: a bid that holds quotes for one lot.
 - `Settlement`: an outcome that is settled in a later transaction than the
   resolution.
 
-Types for the terms of an auction: its lots, schedule, quotes and fundings.
+Types that the interfaces share, in `cap-auctions-auction-v1`: the auction's
+info, terms, lots, schedule, quotes and allocations, and the price clock.
 
-Helpers:
+Helpers, in the utility package `cap-auctions-utils`. `Cap.Auctions.Utils`
+re-exports one module per kind of app code:
 
-- `Funding`: checks on bids and allocations, at submission or at resolution,
-  and settlement of the outcome through the Token Standard, one batch per
-  registry, with the unused allocations cancelled.
-- `Clearing`: awards the supply of a lot to the quotes, best price first.
-- `SingleLot`: pricing rules (pay-as-bid, uniform price, Vickrey) and the
-  clearing and settlement of an auction with one lot.
+- `Terms`: the checks on the auction's info, terms and schedule, the windows
+  of the schedule, and the auction's `SettlementInfo`.
+- `Allocations`: fetching the allocations of a bid or the principal, and the
+  checks against the allocation terms.
+- `TradeProposal`: the checks of the `TradeProposal` choices and of the
+  principal's allocations.
+- `Bid`: the checks of the `BidProposal` and `Bid` choices, and of a bid at
+  submission.
+- `Close`: fetching the bids at closing, and ignoring the bids that fail a
+  check.
+- `Settle`: the checks of the `Settlement` choices, and settlement of the
+  outcome through the Token Standard, one batch per registry, with the unused
+  allocations cancelled.
+- `Clearing`: awards the supply of one lot to its quotes, best price first.
+- `SingleLot`: the checks, clearing and settlement of an auction with one
+  lot, and the type of a pricing rule.
 - `Clock`: the price clocks of Dutch and English auctions.
+
+The pricing rules pay-as-bid, uniform price and Vickrey are in
+`Cap.Auctions.Mechanisms.SingleLot`.
 
 The settlement helpers assume that the executors are trusted. They use
 allocations with empty leg transfers, which the executors settle. The executors can be a decentralized party. [trust.md](trust.md) explains why this trust is

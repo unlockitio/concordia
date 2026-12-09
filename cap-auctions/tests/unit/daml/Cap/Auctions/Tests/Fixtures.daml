@@ -18,14 +18,9 @@ import qualified Splice.Api.Token.AllocationV2 as Alloc
 import Splice.TokenStandard.Utils (basicAccount)
 
 import Cap.Core.AuthenticIdV1 (AuthenticId (..))
-import Cap.Auctions.Types (AuctionInfo (..))
-import Cap.Auctions.Types
-  ( AllocationTerms (..), AuctionSchedule (..), AuctionTerms (..), Direction (..), Funding (..)
-  , LotTerms (..), Quote (..)
-  )
-import Cap.Auctions.Bid (Bid, BidView (..))
-import Cap.Auctions.Funding (settlementOf)
-import Cap.Auctions.SingleLot (HasSingleLotQuotes (..), SingleLotAuctionTerms (..))
+import Cap.Auctions.AuctionV1
+import Cap.Auctions.BidV1
+import Cap.Auctions.Utils
 
 
 -- templates used as data only!
@@ -36,7 +31,7 @@ template TestBid
     auctionInfo : AuctionInfo
     terms : AuctionTerms
     schedule : AuctionSchedule
-    fundings : Map Party Funding
+    allocations : Map Party AccountAllocation
     quotes : [Quote]
   where
     signatory signatories
@@ -46,10 +41,10 @@ template TestBid
         auctionInfo
         terms
         schedule
-        fundings
+        allocations
         rights = Map.empty
         meta = emptyMetadata
-      bid_fundImpl _ _ = abort "not used in unit tests"
+      bid_setAllocationsImpl _ _ = abort "not used in unit tests"
       bid_withdrawImpl _ _ = abort "not used in unit tests"
       bid_closeImpl _ _ = abort "not used in unit tests"
       bid_expireImpl _ _ = abort "not used in unit tests"
@@ -91,10 +86,12 @@ paymentAdminParty = fromSome (partyFromText "payment-admin")
 auction : AuctionInfo
 auction = AuctionInfo with
   resolverId = AuthenticId with authorities = Set.singleton authorityParty; name = "resolver"
-  resolverCid = None
   mechanism = "cap-auctions/single-lot/pay-as-bid"
-  id = "auction"
-  executors = None
+  settlement = Alloc.SettlementInfo with
+    executors = [authorityParty]
+    id = "auction"
+    cid = None
+    meta = emptyMetadata
 
 auctionTerms : AuctionTerms
 auctionTerms = AuctionTerms with
@@ -120,21 +117,21 @@ auctionSchedule = AuctionSchedule with
 auctionDeadline : Time
 auctionDeadline = addRelTime auctionSchedule.biddingClosesAt auctionTerms.allocationTerms.settlementWindow
 
--- Alice's bid for the auction, quoting 4 units at 6, with no fundings; each test adds the fundings it needs.
-unfundedBid : TestBid
-unfundedBid = TestBid with
+-- Alice's bid for the auction, quoting 4 units at 6, with no allocations; each test adds the allocations it needs.
+bidWithoutAllocations : TestBid
+bidWithoutAllocations = TestBid with
   signatories = [aliceParty]
   auctionInfo = auction
   terms = auctionTerms
   schedule = auctionSchedule
-  fundings = Map.empty
+  allocations = Map.empty
   quotes = [Quote with price = 6.0; amount = 4.0]
 
 -- The view of a valid allocation of the account for the auction's settlement, reserving the given amounts.
 validAllocationView : Party -> Party -> [(Text, Decimal)] -> Alloc.AllocationView
 validAllocationView owner admin reserved = Alloc.AllocationView with
   originalAllocationCid = None
-  settlement = settlementOf auction
+  settlement = auction.settlement
   allocation = Alloc.AllocationSpecification with
     admin
     authorizer = basicAccount owner

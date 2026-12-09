@@ -30,13 +30,15 @@ Naming conventions for the Daml packages in this repository.
 
 ## Parties
 
-- End the name of a variable, field or argument that holds parties in `P`:
-  one `Party` (`closerP`), or a collection such as `[Party]`, `Set Party` or
-  `Map Text Party` (`votersP`).
+- In Daml Script code only (tests, demos, end-to-end flows, automation and
+  the DecOperator service, which are the code that imports `Daml.Script`), end
+  the name of a variable, field or argument that holds parties in `P`: one
+  `Party` (`closerP`), or a collection such as `[Party]`, `Set Party` or
+  `Map Text Party` (`votersP`). The suffix marks the parties that a script
+  allocates and submits as.
+- In code that is not Daml Script (templates, interfaces, choices and their
+  fields, such as `bidder`, `invited` and `actors`), do not use the suffix.
 - Name the decentralized party `decOperator`, without the suffix.
-- The library packages do not follow this rule yet. Their names, such as
-  `actor`, `actors` and `authorities`, including those below, stay until they
-  are renamed.
 
 ## Interfaces and choices
 
@@ -53,7 +55,7 @@ Naming conventions for the Daml packages in this repository.
 - Name the type of the rights of an interface `<Interface>Right`.
 - Name its constructors `<Initials>_<Verb>`, where the initials abbreviate the
   type name (`BidRight` gives `BR_`), and the verb is the verb of the choice
-  the constructor entitles (`BR_Fund` for `Bid_Fund`).
+  the constructor entitles (`BR_SetAllocations` for `Bid_SetAllocations`).
 - Name the constructor for implementation-specific rights
   `<Initials>_Custom with id : Text`.
 - Name the field holding the entitlements

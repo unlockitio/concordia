@@ -1,0 +1,294 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | MajorityRules: the resolver of the example. It holds the voters with
+-- their weights, requests decisions, and implements Voting. Its authorities
+-- (the operator) sign it and every vote record, and are trusted to see every
+-- vote. The voters observe it, so that they can cast through Voting.
+--
+-- Privacy: a decision has one vote record per voter (PrivateVoteRecord).
+-- Voting_CastVote is nonconsuming, so its informees are the operator and the
+-- casting party. The re-created record has the operator and the voter as
+-- stakeholders. No other voter and no target owner sees a vote. The target
+-- owner sees only the execution of its action.
+module Cap.Examples.PrivateMajorityVote.Rules where
+
+import DA.Map (Map)
+import qualified DA.Map as Map
+import DA.Optional (fromOptional)
+import DA.Set (Set)
+import qualified DA.Set as Set
+import DA.Time (RelTime, addRelTime, seconds)
+
+import Splice.Api.Token.MetadataV1 (AnyContractId, Metadata, emptyMetadata)
+
+import Cap.Core.AuthenticIdV1 (AuthenticId (..))
+import Cap.Core.Checks (Check, requireMet)
+import Cap.Core.Fetch (HasCheckedFetch (..))
+import Cap.Core.Identity (HasActingParties (..), Identity, validPartyActingFor)
+import Cap.Governance.ExecutionV1
+import Cap.Governance.Utils
+  ( HasWeights (..)
+  , consumeVoteRecords
+  , expectFinalOutcome
+  , expectSameExecutionTiming
+  , expectSameSchedule
+  , expectSameSnapshots
+  , expectSingleAction
+  , fetchActionIds
+  , fetchVoteRecordForCast
+  , fetchVoteRecords
+  , snapshotStates
+  , validAuthorizers
+  , validCast
+  , validSchedule
+  , validateReasonWithinLength
+  )
+import Cap.Governance.VoteV1
+import Cap.Governance.VotingV1
+
+import Cap.Examples.PrivateMajorityVote.Majority (majorityMechanism, majorityMechanismName)
+import Cap.Examples.PrivateMajorityVote.Timelock (MajorityTimelock (..))
+import Cap.Examples.PrivateMajorityVote.VoteRecord (PrivateVoteRecord (..), validateAreAllShards, validateIsVoterOfShard)
+
+
+-- | A voter of the rules contract.
+data Voter = Voter
+  with
+    weight : Decimal
+    -- ^ MUST NOT be negative.
+    parties : Set Party
+    -- ^ The acting parties of the voter.
+  deriving (Eq, Show)
+
+data MajorityRules_RequestDecisionResult = MajorityRules_RequestDecisionResult
+  with
+    decision : DecisionInfo
+    voteRecordCids : [ContractId VoteRecord]
+    -- ^ One vote record per voter.
+  deriving (Eq, Show)
+
+
+template MajorityRules
+  with
+    resolverId : AuthenticId
+    -- ^ authorities = {operator}.
+    voters : Map Identity Voter
+    votingPeriod : RelTime
+    -- ^ voteBefore is the request time plus votingPeriod.
+    timelockDelay : RelTime
+    -- ^ A timelocked action opens timelockDelay after voteBefore.
+    timelockPeriod : RelTime
+    -- ^ A timelocked action expires timelockPeriod after it opens.
+    maxTextLength : Int
+    meta : Metadata
+  where
+    signatory resolverId.authorities
+    observer [party | voter <- Map.values voters, party <- Set.toList voter.parties]
+    ensure null (validMajorityRules this)
+
+    -- | A voter requests a decision on one external action. The resolver's
+    -- authorities MUST be able to execute it. The request snapshots the
+    -- setting of every target that the action leaves open, and creates one
+    -- vote record per voter. The decision is named by the contract id of
+    -- the first record: the choice creates that record, archives it, and
+    -- creates every record with trackingCid set.
+    nonconsuming choice MajorityRules_RequestDecision : MajorityRules_RequestDecisionResult
+      with
+        actor : Party
+        -- ^ An acting party of the requester.
+        requester : Identity
+        -- ^ A voter.
+        actionCid : ContractId ExternalAction
+        targetCids : Map AuthenticId AnyContractId
+        -- ^ The current contract id of every target of the action.
+        timelocked : Bool
+        -- ^ False: the closing executes the action. True: the closing
+        -- creates a MajorityTimelock that executes it later.
+        reason : Reason
+      controller actor
+      do
+        now <- getTime
+        requireMet
+          (validPartyActingFor this requester actor
+            <> validateReasonWithinLength maxTextLength reason)
+        actions <- fetchActionIds (validateIsExecutableBy resolverId) [actionCid]
+        action <- fetch actionCid
+        targets <- snapshotStates action targetCids
+        let schedule = DecisionSchedule with
+              voteBefore = addRelTime now votingPeriod
+              quorumBefore = None
+        requireMet (validSchedule schedule)
+        let timing
+              | timelocked = ET_Timelocked with executionTerms = timelockTerms this now schedule
+              | otherwise = ET_Atomic
+            allVoters = Map.keys voters
+            shardOf trackingCid (identity, voter) = PrivateVoteRecord with
+              decision = DecisionInfo with
+                resolverId
+                mechanism = majorityMechanismName
+                id = ""
+                trackingCid
+              requester
+              reason
+              actions
+              schedule
+              timing
+              targets
+              allVoters
+              voter = identity
+              voterParties = Set.toList voter.parties
+              castVote = None
+        case Map.toList voters of
+          [] -> abort "the rules contract has no voters"
+          entries@(firstEntry :: _) -> do
+            firstCid <- create (shardOf None firstEntry)
+            archive firstCid
+            let trackingCid = Some (coerceContractId firstCid)
+            recordCids <- forA entries (create . shardOf trackingCid)
+            pure MajorityRules_RequestDecisionResult with
+              decision = (shardOf trackingCid firstEntry).decision
+              voteRecordCids = map toInterfaceContractId recordCids
+
+    interface instance Voting for MajorityRules where
+      view = VotingView with
+        resolverId
+        mechanisms = [majorityMechanismName]
+        meta = emptyMetadata
+      voting_castVoteImpl _ arg = castMajorityVote this arg
+      voting_closeImpl _ arg = closeDecision this arg
+
+-- | The rules contract is named by its resolverId.
+instance HasCheckedFetch MajorityRules AuthenticId where
+  contractGroupId rules = rules.resolverId
+
+instance HasWeights MajorityRules where
+  weightsOf rules = fmap (.weight) rules.voters
+
+instance HasActingParties MajorityRules where
+  actingPartiesFor rules identity =
+    fromOptional Set.empty ((.parties) <$> Map.lookup identity rules.voters)
+
+
+------------------  CHECKS  ------------------
+
+-- | Validates the settings: at least one voter, no negative weight, and
+-- positive periods.
+validMajorityRules : Check MajorityRules
+validMajorityRules rules =
+  [ "the rules contract has no voters" | Map.null rules.voters ]
+    <> [ "the weight of " <> show identity <> " is negative"
+       | (identity, voter) <- Map.toList rules.voters
+       , voter.weight < 0.0
+       ]
+    <> [ "the " <> what <> " " <> show period <> " is not positive"
+       | (what, period) <- [("voting period", rules.votingPeriod), ("timelock period", rules.timelockPeriod)]
+       , period <= seconds 0
+       ]
+    <> [ "the timelock delay " <> show rules.timelockDelay <> " is negative"
+       | rules.timelockDelay < seconds 0
+       ]
+
+-- | Validates that the resolver's authorities cover one set of the
+-- external action's authorizers, so that the closing can execute it.
+validateIsExecutableBy : AuthenticId -> Check ExternalAction
+validateIsExecutableBy executorId action =
+  validAuthorizers (view action).authorizers (Set.toList executorId.authorities)
+
+-- | Validates that the decision names the mechanism of this resolver.
+validateIsMajorityDecision : Check DecisionInfo
+validateIsMajorityDecision decision =
+  [ "the decision names the mechanism " <> show decision.mechanism <> ", not " <> show majorityMechanismName
+  | decision.mechanism /= majorityMechanismName
+  ]
+
+
+------------------  TIMING  ------------------
+
+-- | The terms of a timelocked action. Any one acting party of a voter, or
+-- the resolver's authorities, executes it from timelockDelay after
+-- voteBefore. The resolver's authorities cancel it at any time.
+timelockTerms : MajorityRules -> Time -> DecisionSchedule -> ExecutionTerms
+timelockTerms rules now schedule =
+  let resolverParties = Set.toList rules.resolverId.authorities
+      opensAt = addRelTime schedule.voteBefore rules.timelockDelay
+  in ExecutionTerms with
+       executors = resolverParties :: [[party] | voter <- Map.values rules.voters, party <- Set.toList voter.parties]
+       cancellers = [resolverParties]
+       opensAt
+       cancelAfter = now
+       expiresAt = Some (addRelTime opensAt rules.timelockPeriod)
+       meta = emptyMetadata
+
+
+------------------  CAST  ------------------
+
+castMajorityVote : MajorityRules -> Voting_CastVote -> Update Voting_CastVoteResult
+castMajorityVote rules arg = do
+  now <- getTime
+  let recordCid = fromInterfaceContractId @PrivateVoteRecord arg.voteRecordCid
+  record <- fetchVoteRecordForCast rules recordCid
+  requireMet
+    (validateIsMajorityDecision record.decision
+      <> validateIsVoterOfShard arg.identity record
+      <> validPartyActingFor rules arg.identity arg.actor
+      <> validCast majorityMechanism arg.vote
+      <> optional [] (validateReasonWithinLength rules.maxTextLength) arg.reason)
+  let newVote = case arg.vote of
+        Absent -> None
+        vote -> Some CastVote with
+          actingParty = arg.actor
+          vote
+          reason = arg.reason
+          castAt = now
+  archive recordCid
+  newCid <- create record with castVote = newVote
+  pure Voting_CastVoteResult with
+    voteRecordCid = toInterfaceContractId newCid
+    meta = emptyMetadata
+
+
+------------------  CLOSE  ------------------
+
+-- | Any party that can present every vote record closes the decision. Only
+-- the resolver's authorities see every record, so in practice they close
+-- it.
+closeDecision : MajorityRules -> Voting_Close -> Update Voting_CloseResult
+closeDecision rules arg = do
+  now <- getTime
+  let recordCids = map (fromInterfaceContractId @PrivateVoteRecord) arg.voteRecordCids
+  (decision, presented) <- fetchVoteRecords rules recordCids
+  let records = map snd presented
+  requireMet (validateIsMajorityDecision decision <> validateAreAllShards records)
+  let (actionId, actionCid) = expectSingleAction records
+      snapshots = expectSameSnapshots records
+      timing = expectSameExecutionTiming records
+      (outcome, uncounted) =
+        expectFinalOutcome majorityMechanism now (expectSameSchedule records) (weightsOf rules) records
+  consumeVoteRecords recordCids
+  output <- case outcome of
+    DO_Accepted () -> Some <$> case timing of
+      ET_Atomic -> do
+        result <- exercise actionCid ExternalAction_Execute with
+          actors = Set.toList rules.resolverId.authorities
+          targetCids = arg.targetCids
+          actionInput = None
+          snapshots
+          extraArgs = arg.extraArgs
+        pure CO_Executed with created = result.created
+      ET_Timelocked executionTerms -> do
+        timelockCid <- create MajorityTimelock with
+          resolverId = rules.resolverId
+          actionId
+          actionCid
+          executionTerms
+          snapshots
+        pure CO_Timelocked with timelockCid = toInterfaceContractId timelockCid
+    _ -> pure None
+  pure Voting_CloseResult with
+    result = DecisionResult with
+      decision
+      closedAt = now
+      outcome = fmap (const AcceptedAction with actionId; actionInput = None) outcome
+      output
+      uncounted
+    meta = emptyMetadata

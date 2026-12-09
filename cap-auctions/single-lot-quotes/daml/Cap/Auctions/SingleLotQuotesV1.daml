@@ -1,0 +1,34 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+module Cap.Auctions.SingleLotQuotesV1 where
+
+import Splice.Api.Token.MetadataV1
+
+import Cap.Auctions.AuctionV1 (Quote)
+import Cap.Auctions.BidV1 (Bid)
+
+data SingleLotQuotesView = SingleLotQuotesView
+  with
+    quotes : [Quote]
+  deriving (Eq, Show)
+
+interface SingleLotQuotesBid requires Bid where
+  viewtype SingleLotQuotesView
+
+  singleLotQuotesBid_quoteImpl
+    : ContractId SingleLotQuotesBid -> SingleLotQuotesBid_Quote -> Update (ContractId SingleLotQuotesBid)
+
+  -- | Separate from Bid_SetAllocations because clock formats change the
+  -- quotes several times and do not allocate each time.
+  -- Implementations MUST require that the actors are entitled to BR_Quote
+  -- and that the bidding window is open (validBidQuote).
+  choice SingleLotQuotesBid_Quote : ContractId SingleLotQuotesBid
+    with
+      actors : [Party]
+      quotes : [Quote]
+      extraArgs : ExtraArgs
+    controller actors
+    do singleLotQuotesBid_quoteImpl this self arg
+
+instance Show SingleLotQuotesBid where
+  show bid = show (view (toInterface @Bid bid), view bid)
