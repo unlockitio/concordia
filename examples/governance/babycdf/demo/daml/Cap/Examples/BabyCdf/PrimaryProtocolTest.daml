@@ -1,0 +1,232 @@
+module Cap.Examples.BabyCdf.PrimaryProtocolTest where
+
+import Daml.Script
+import DA.Assert
+import DA.Foldable (forA_)
+import DA.Optional (fromSome)
+import qualified DA.List.Total as List
+import DA.Time
+import qualified DA.Set as Set
+import qualified Cap.Examples.BabyCdf.Count as Count
+import Cap.Governance.VoteV1
+import Cap.Governance.VotingV1
+import qualified DA.TextMap as TextMap
+import Cap.Governance.ExecutionV1
+import Splice.Api.Token.MetadataV1
+import qualified DA.Map as Map
+import Cap.Examples.BabyCdf.RuleVote
+import Cap.Examples.BabyCdf.Rights
+import Cap.Examples.BabyCdf.PrimaryRightsFixture
+import Cap.Examples.BabyCdf.SourceAgendaFixtures
+
+head xs = fromSome (List.head xs)
+
+openingCoverage : Script ()
+openingCoverage = script do
+  opener <- allocateParty "coverage-opener"
+  members <- mapA allocateParty ["a","b","c","d","e","f","g"]
+  governor <- submit opener $ createCmd (AgendaGovernor opener "coverage" (Set.fromList (take 5 members)) (Set.fromList (drop 5 members)))
+  rights <- fixturePrimaryRights opener governor
+  (source,subject) <- fixtureSource opener False
+  issued <- getTime
+  let open roundId closesAt primaryRights = exerciseCmd governor ProposeAgenda with
+        proposer = opener; roundId; agenda = Grant subject; baseVersion = 0; source = Some source; closesAt; primaryRights
+  _ <- submit opener $ open "fresh-21d" (addRelTime issued (days 21)) rights
+  submitMustFail opener $ open "missing-primary" (addRelTime issued (days 21)) (take 4 rights)
+  submitMustFail opener $ open "duplicate-primary" (addRelTime issued (days 21)) (take 4 rights ++ take 1 rights)
+  submitMustFail opener $ open "365d" (addRelTime issued (days 365)) rights
+  setTime (addRelTime issued (days 8))
+  _ <- submit opener $ open "aged-eight-days" (addRelTime issued (days 29)) rights
+  before <- query @AgendaProposal opener
+  setTime (addRelTime issued (days 9))
+  submitMustFail opener $ open "exclusive-boundary" (addRelTime issued (days 30)) rights
+  after <- query @AgendaProposal opener
+  length after === length before
+  setTime (addRelTime issued (days 10))
+  submitMustFail opener $ open "aged-ten-days" (addRelTime issued (days 31)) rights
+  afterAged <- query @AgendaProposal opener
+  length afterAged === length before
+
+castRevokedRightIsRejected : Script ()
+castRevokedRightIsRejected = script do
+  opener <- allocateParty "revoked-cast-opener"
+  members <- mapA allocateParty ["a","b","c","d","e","f","g"]
+  governor <- submit opener $ createCmd (AgendaGovernor opener "revoked-cast" (Set.fromList (take 5 members)) (Set.fromList (drop 5 members)))
+  rights <- fixturePrimaryRights opener governor
+  (source,subject) <- fixtureSource opener False
+  now <- getTime
+  proposal <- submit opener $ exerciseCmd governor ProposeAgenda with
+    proposer = opener; roundId = "revoked-cast"; agenda = Grant subject; baseVersion = 0
+    source = Some source; closesAt = addRelTime now (days 21); primaryRights = rights
+  ballots <- submit opener $ exerciseCmd proposal InviteBallots
+  let (member, right) = head rights
+  forA_ [cid | cid <- ballots] $ \cid -> do
+    Some ballot <- queryContractId opener cid
+    if ballot.voter == member then do
+      case right of
+        RegisteredRight credential -> submit opener $ exerciseCmd credential RegisteredVotingRight_Revoke
+        DirectRight credential -> submit opener $ exerciseCmd credential DirectVotingRight_Revoke
+      Some topic <- queryContractId opener proposal
+      let extraArgs = ExtraArgs with
+            context = ChoiceContext (TextMap.fromList
+              [("babycdf/proposal", AV_ContractId (coerceContractId proposal)),
+               ("babycdf/invited-ballot", AV_ContractId (coerceContractId cid))])
+            meta = emptyMetadata
+      forA_ [Count.Voted Yes, Count.Voted No, Count.Abstained] $ \option -> do
+        submitMustFail member $ exerciseCmd cid CastAgendaVote with option
+        submitMustFail member $ exerciseCmd (toInterfaceContractId @Voting governor) Voting_CastVote with
+          actor = member; identity = partyToText member; voteRecordCid = toInterfaceContractId @VoteRecord cid
+          vote = encodeRuleVote option; reason = None; extraArgs
+      Some unchanged <- queryContractId opener cid
+      unchanged.vote === Count.Absent
+    else pure ()
+
+castChecksBoundCredential : Script ()
+castChecksBoundCredential = script do
+  opener <- allocateParty "cast-check-opener"
+  foreign <- allocateParty "cast-check-foreign"
+  members <- mapA allocateParty ["a","b","c","d","e","f","g"]
+  governor <- submit opener $ createCmd (AgendaGovernor opener "cast-check" (Set.fromList (take 5 members)) (Set.fromList (drop 5 members)))
+  rights <- fixturePrimaryRights opener governor
+  (source,subject) <- fixtureSource opener False
+  now <- getTime
+  proposal <- submit opener $ exerciseCmd governor ProposeAgenda with
+    proposer = opener; roundId = "cast-check"; agenda = Grant subject; baseVersion = 0
+    source = Some source; closesAt = addRelTime now (days 21); primaryRights = rights
+  Some topic <- queryContractId opener proposal
+  let voter = fst (head rights)
+      other = fst (head (drop 1 rights))
+      issue issuer consortium holder issuedAt expiresAt = submit (actAs issuer <> actAs holder) $
+        createCmd DirectVotingRight with cdf = issuer; consortiumId = consortium; member = holder; issuedAt; expiresAt
+  expired <- issue opener "cast-check" voter (addRelTime now (days (-1))) now
+  future <- issue opener "cast-check" voter (addRelTime now (seconds 1)) (addRelTime now (days 30))
+  wrongHolder <- issue opener "cast-check" other now (addRelTime now (days 30))
+  wrongIssuer <- issue foreign "cast-check" voter now (addRelTime now (days 30))
+  wrongConsortium <- issue opener "other-consortium" voter now (addRelTime now (days 30))
+  revoked <- issue opener "cast-check" voter now (addRelTime now (days 30))
+  submit opener $ exerciseCmd revoked DirectVotingRight_Revoke
+  forA_ (zip [1..6] [expired,future,wrongHolder,wrongIssuer,wrongConsortium,revoked]) $ \(index,credential) -> do
+    ballot <- submit opener $ createCmd AgendaBallot with
+      opener; voter; roundId = "invalid-cast-" <> show index; actionCid = topic.actionCid
+      closesAt = topic.closesAt; consortiumId = "cast-check"; right = DirectRight credential; vote = Count.Absent
+      castAt = now; storedActionId = "invalid-test"; executionTerms = agendaExecutionTerms opener now
+    forA_ [Count.Voted Yes, Count.Voted No, Count.Abstained] $ \option ->
+      submitMultiMustFail [voter] [opener,foreign] $ exerciseCmd ballot CastAgendaVote with option
+    Some unchanged <- queryContractId opener ballot
+    unchanged.vote === Count.Absent
+
+threeYesExecutesImmediately : Script ()
+threeYesExecutesImmediately = threeYesExecution False
+
+threeYesExecutesAfterDeadline : Script ()
+threeYesExecutesAfterDeadline = threeYesExecution True
+
+threeYesExecution : Bool -> Script ()
+threeYesExecution afterDeadline = script do
+  opener <- allocateParty "early-opener"
+  members <- mapA allocateParty ["a","b","c","d","e","f","g"]
+  governor <- submit opener $ createCmd (AgendaGovernor opener "early" (Set.fromList (take 5 members)) (Set.fromList (drop 5 members)))
+  rights <- fixturePrimaryRights opener governor
+  (source,subject) <- fixtureSource opener False
+  now <- getTime
+  proposal <- submit opener $ exerciseCmd governor ProposeAgenda with
+    proposer = opener; roundId = "early-three"; agenda = Grant subject; baseVersion = 0
+    source = Some source; closesAt = addRelTime now (days 21); primaryRights = rights
+  prepared <- query @AgendaBallot opener
+  length prepared === 5
+  ballots <- submit opener $ exerciseCmd proposal InviteBallots
+  repeated <- submit opener $ exerciseCmd proposal InviteBallots
+  repeated === ballots
+  length ballots === 5
+  afterInvitation <- query @AgendaBallot opener
+  length afterInvitation === 5
+  loaded <- mapA (queryContractId opener) ballots
+  let voters = take 3 (Set.toList (Set.fromList (take 5 members)))
+      presented = [(member,right) | (member,right) <- rights, member `elem` voters]
+  cast <- forA (zip ballots loaded) $ \(cid,Some ballot) ->
+    if ballot.voter `elem` voters then submit ballot.voter $ exerciseCmd cid CastAgendaVote with option = Count.Voted Yes else pure cid
+  submitMustFail opener $ exerciseCmd governor ResolveAgenda with
+    proposalCid = proposal; ballotCids = cast ++ take 1 cast
+  other <- submit opener $ exerciseCmd governor ProposeAgenda with
+    proposer = opener; roundId = "foreign-round"; agenda = Grant subject; baseVersion = 0
+    source = Some source; closesAt = addRelTime now (days 21); primaryRights = rights
+  otherBallots <- submit opener $ exerciseCmd other InviteBallots
+  submitMustFail opener $ exerciseCmd governor ResolveAgenda with
+    proposalCid = proposal; ballotCids = take 4 cast ++ take 1 otherBallots
+  forA_ rights $ \(_, right) -> case right of
+    RegisteredRight cid -> submit opener $ exerciseCmd cid RegisteredVotingRight_Revoke
+    DirectRight cid -> submit opener $ exerciseCmd cid DirectVotingRight_Revoke
+  if afterDeadline then setTime (addRelTime now (days 31)) else pure ()
+  Resolution verdict [execution] <- submit opener $ exerciseCmd governor ResolveAgenda with
+    proposalCid = proposal; ballotCids = cast
+  verdict === Count.Decided Yes
+  atResolution <- getTime
+  atResolution === (if afterDeadline then addRelTime now (days 31) else now)
+  result <- submit opener $ exerciseCmd execution Timelock_Execute with
+    actors = [opener]; targetCids = Map.empty
+    extraArgs = ExtraArgs with context = emptyChoiceContext; meta = emptyMetadata
+  length result.created === 1
+  approved <- query @ApprovedGrantProposal opener
+  length approved === 1
+  gone <- queryContractId opener proposal
+  assert (case gone of None -> True; Some _ -> False)
+
+noEarlyRejection : Script ()
+noEarlyRejection = script do
+  opener <- allocateParty "no-early-rejection"
+  members <- mapA allocateParty ["a","b","c","d","e","f","g"]
+  governor <- submit opener $ createCmd (AgendaGovernor opener "no-early" (Set.fromList (take 5 members)) (Set.fromList (drop 5 members)))
+  rights <- fixturePrimaryRights opener governor
+  (source,subject) <- fixtureSource opener False
+  now <- getTime
+  proposal <- submit opener $ exerciseCmd governor ProposeAgenda with
+    proposer = opener; roundId = "three-no"; agenda = Grant subject; baseVersion = 0
+    source = Some source; closesAt = addRelTime now (days 21); primaryRights = rights
+  ballots <- submit opener $ exerciseCmd proposal InviteBallots
+  loaded <- mapA (queryContractId opener) ballots
+  let voters = take 3 (Set.toList (Set.fromList (take 5 members)))
+      presented = [(member,right) | (member,right) <- rights, member `elem` voters]
+  cast <- forA (zip ballots loaded) $ \(cid,Some ballot) ->
+    if ballot.voter `elem` voters then submit ballot.voter $ exerciseCmd cid CastAgendaVote with option = Count.Voted No else pure cid
+  submitMustFail opener $ exerciseCmd governor ResolveAgenda with
+    proposalCid = proposal; ballotCids = cast
+  stillThere <- queryContractId opener proposal
+  assert (case stillThere of Some _ -> True; None -> False)
+  remaining <- mapA (queryContractId opener) cast
+  length [() | Some _ <- remaining] === 5
+
+primaryThreshold : Script ()
+primaryThreshold = script do
+  opener <- allocateParty "threshold-opener"
+  members <- mapA allocateParty ["a","b","c","d","e","f","g"]
+  governor <- submit opener $ createCmd (AgendaGovernor opener "threshold" (Set.fromList (take 5 members)) (Set.fromList (drop 5 members)))
+  rights <- fixturePrimaryRights opener governor
+  (source,subject) <- fixtureSource opener False
+  now <- getTime
+  proposal <- submit opener $ exerciseCmd governor ProposeAgenda with
+    proposer = opener; roundId = "two-yes"; agenda = Grant subject; baseVersion = 0
+    source = Some source; closesAt = addRelTime now (days 21); primaryRights = rights
+  prepared <- query @AgendaBallot opener
+  length prepared === 5
+  ballots <- submit opener $ exerciseCmd proposal InviteBallots
+  repeated <- submit opener $ exerciseCmd proposal InviteBallots
+  repeated === ballots
+  length ballots === 5
+  afterInvitation <- query @AgendaBallot opener
+  length afterInvitation === 5
+  loaded <- mapA (queryContractId opener) ballots
+  let voters = take 2 (Set.toList (Set.fromList (take 5 members)))
+  let [abstainer] = take 1 (drop 2 (Set.toList (Set.fromList (take 5 members))))
+  cast <- forA (zip ballots loaded) $ \(cid,Some ballot) ->
+    if ballot.voter `elem` voters then submit ballot.voter $ exerciseCmd cid CastAgendaVote with option = Count.Voted Yes
+    else if ballot.voter == abstainer then submit ballot.voter $ exerciseCmd cid CastAgendaVote with option = Count.Abstained
+    else pure cid
+  let presented = [(member,right) | (member,right) <- rights, member `elem` voters || member == abstainer]
+  submitMustFail opener $ exerciseCmd governor ResolveAgenda with proposalCid = proposal; ballotCids = cast
+  Some stillOpen <- queryContractId opener proposal
+  stillOpen.roundId === "two-yes"
+  setTime (addRelTime now (days 21))
+  Resolution verdict executions <- submit opener $ exerciseCmd governor ResolveAgenda with
+    proposalCid = proposal; ballotCids = cast
+  assert (verdict /= Count.Decided Yes)
+  executions === []

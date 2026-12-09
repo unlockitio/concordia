@@ -1,0 +1,36 @@
+{
+  "createdConsents": 7,
+  "expiresAt": "1970-01-02T00:00:00Z",
+  "authorizedDelegate": "setup-opener-d4d95138",
+  "consentCids": ["00c04a6f876958e93f837a5ea1bb0115c70c0b59f4268c9b873abba3d98aae8ce5ed753a10c2c7023ea07834efe49eb3814fb0ec5079638a09ed48b314c533a97b", "004077fb9e291333452c7f07ac0d0a117aad55905bc12f102f2b9bca31b6869391fa7eaf2ef3c0b9149dc5e849bd9d37ff921fc4a2eba30a4dfe599fc8aa009163", "00aeb348b3abd3e3533a87337d8f9a84087fdcb4cdacc7b0490b586a1f758b14f62326ae22143aa67706739174c80e3b8bf3d943dabaacfed3686b34ef93b86eab", "00d5be8d0f083422e5f2ce746550028b9cd482dd313123cb17c3c185db6257a7776e3f1fa7b809871693bc8e51ba8c7ae9f697f8b194ddb327bc9392f71957d28c", "0055184df1540cb9207dfa011c9f1875abb7409e0ab6fd13faacc3b80f1bffc5b5e9b8fee3527ef50d72d4123c3c387c9a6de73873e0d32c5fdad873b1b1d86de5", "00ef6b30ab91857374b0cbc48ca162dfabc28dbf05d07ecf5ac8797f85fbf8ece823ca7ecf4b6bc053225079804d1870ef435257f0ffcc44a94b52946d5e13a16f", "002f3b847c3a5465f588152db0f9c1ea2112ddade5a746234e9c7f53eddfecaa079b4849c8f770a801a1d277d8428c8b3a3ddd52de8c9a56b7a7531a9c18dc7a9a"],
+  "validFrom": "1970-01-01T00:00:00Z",
+  "identities": [{
+    "party": "setup-a",
+    "handle": "setup-a"
+  }, {
+    "party": "setup-b",
+    "handle": "setup-b"
+  }, {
+    "party": "setup-c",
+    "handle": "setup-c"
+  }, {
+    "party": "setup-d",
+    "handle": "setup-d"
+  }, {
+    "party": "setup-e",
+    "handle": "setup-e"
+  }, {
+    "party": "setup-f",
+    "handle": "setup-f"
+  }, {
+    "party": "setup-g",
+    "handle": "setup-g"
+  }],
+  "createdAuthorization": true,
+  "opener": "setup-opener-d4d95138",
+  "governor": "00471c912bc8300f544fc6167a353e901714aea5ad601cef7fdfce9091cf9ec48e05648f64179bcd063f1d3740fdb3a5b425c1fe3021deafa59dc6c0fe844d3f91",
+  "reusedConsents": 0,
+  "authorization": "0066fb4057d0f313cbef67a40e131f2917f0ac995ca6465f89e6b9c34b1bfce58853b420380ad998d7f1b361c10825cac690260b67c4c861a3474968abb47e1b4d",
+  "configDigest": "ec342b19ac78592e3c28192b6f7637b5d515103cadd9909412ab8945f5536ba3",
+  "credentialValiditySeconds": 86400
+}
