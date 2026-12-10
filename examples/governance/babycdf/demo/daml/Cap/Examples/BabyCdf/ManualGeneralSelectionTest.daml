@@ -40,6 +40,7 @@ manualGeneralSelection = script do
   now <- getTime
   (source,subject) <- sourceFor state.opener 817 False 817
   proposal <- submit state.opener $ exerciseCmd state.governor ProposeAgenda with
+    policy = BallotQuorumV1
     proposer = state.opener; roundId = "general/proposal/817"; agenda = Grant subject
     baseVersion = 0; closesAt = addRelTime now (hours 2); source = Some source
     primaryRights = presentedRights state.core state.credentials
@@ -51,6 +52,7 @@ manualGeneralSelection = script do
   None <- queryContractId state.opener proposal
   (milestoneSource,milestoneSubject) <- sourceFor state.opener 918 True 817
   milestone <- submit state.opener $ exerciseCmd state.governor ProposeAgenda with
+    policy = BallotQuorumV1
     proposer = state.opener; roundId = "general/milestone/918"; agenda = Milestone milestoneSubject
     baseVersion = 0; closesAt = addRelTime now (hours 2); source = Some milestoneSource
     primaryRights = presentedRights state.core state.credentials
@@ -72,6 +74,7 @@ manualGeneralMissingOriginalApproval = script do
   now <- getTime
   (source,subject) <- sourceFor state.opener 919 True 818
   _ <- submit state.opener $ exerciseCmd state.governor ProposeAgenda with
+    policy = BallotQuorumV1
     proposer = state.opener; roundId = "general/milestone/919"; agenda = Milestone subject
     baseVersion = 0; closesAt = addRelTime now (hours 2); source = Some source
     primaryRights = presentedRights state.core state.credentials
@@ -86,6 +89,7 @@ manualGeneralClosedRound = script do
   now <- getTime
   (source,subject) <- sourceFor state.opener 820 False 820
   _ <- submit state.opener $ exerciseCmd state.governor ProposeAgenda with
+    policy = BallotQuorumV1
     proposer = state.opener; roundId = "general/proposal/820"; agenda = Grant subject
     baseVersion = 0; closesAt = addRelTime now (seconds 1); source = Some source
     primaryRights = presentedRights state.core state.credentials
@@ -114,6 +118,7 @@ manualGeneralDelegatedReceipt = script do
   active <- acceptAll voters pending
   (source,subject) <- sourceFor state.opener 821 False 821
   proposal <- submit state.opener $ exerciseCmd state.governor ProposeAgenda with
+    policy = BallotQuorumV1
     proposer = state.opener; roundId = "general/proposal/821"; agenda = Grant subject
     baseVersion = 0; closesAt = addRelTime now (hours 2); source = Some source
     primaryRights = presentedRights state.core state.credentials

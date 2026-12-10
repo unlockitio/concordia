@@ -31,6 +31,7 @@ openingCoverage = script do
   (source,subject) <- fixtureSource opener False
   issued <- getTime
   let open roundId closesAt primaryRights = exerciseCmd governor ProposeAgenda with
+        policy = BallotQuorumV1
         proposer = opener; roundId; agenda = Grant subject; baseVersion = 0; source = Some source; closesAt; primaryRights
   _ <- submit opener $ open "fresh-21d" (addRelTime issued (days 21)) rights
   submitMustFail opener $ open "missing-primary" (addRelTime issued (days 21)) (take 4 rights)
@@ -57,6 +58,7 @@ castRevokedRightIsRejected = script do
   (source,subject) <- fixtureSource opener False
   now <- getTime
   proposal <- submit opener $ exerciseCmd governor ProposeAgenda with
+    policy = BallotQuorumV1
     proposer = opener; roundId = "revoked-cast"; agenda = Grant subject; baseVersion = 0
     source = Some source; closesAt = addRelTime now (days 21); primaryRights = rights
   ballots <- submit opener $ exerciseCmd proposal InviteBallots
@@ -92,6 +94,7 @@ castChecksBoundCredential = script do
   (source,subject) <- fixtureSource opener False
   now <- getTime
   proposal <- submit opener $ exerciseCmd governor ProposeAgenda with
+    policy = BallotQuorumV1
     proposer = opener; roundId = "cast-check"; agenda = Grant subject; baseVersion = 0
     source = Some source; closesAt = addRelTime now (days 21); primaryRights = rights
   Some topic <- queryContractId opener proposal
@@ -130,6 +133,7 @@ threeYesExecution afterDeadline = script do
   (source,subject) <- fixtureSource opener False
   now <- getTime
   proposal <- submit opener $ exerciseCmd governor ProposeAgenda with
+    policy = BallotQuorumV1
     proposer = opener; roundId = "early-three"; agenda = Grant subject; baseVersion = 0
     source = Some source; closesAt = addRelTime now (days 21); primaryRights = rights
   prepared <- query @AgendaBallot opener
@@ -148,6 +152,7 @@ threeYesExecution afterDeadline = script do
   submitMustFail opener $ exerciseCmd governor ResolveAgenda with
     proposalCid = proposal; ballotCids = cast ++ take 1 cast
   other <- submit opener $ exerciseCmd governor ProposeAgenda with
+    policy = BallotQuorumV1
     proposer = opener; roundId = "foreign-round"; agenda = Grant subject; baseVersion = 0
     source = Some source; closesAt = addRelTime now (days 21); primaryRights = rights
   otherBallots <- submit opener $ exerciseCmd other InviteBallots
@@ -180,6 +185,7 @@ noEarlyRejection = script do
   (source,subject) <- fixtureSource opener False
   now <- getTime
   proposal <- submit opener $ exerciseCmd governor ProposeAgenda with
+    policy = BallotQuorumV1
     proposer = opener; roundId = "three-no"; agenda = Grant subject; baseVersion = 0
     source = Some source; closesAt = addRelTime now (days 21); primaryRights = rights
   ballots <- submit opener $ exerciseCmd proposal InviteBallots
@@ -204,6 +210,7 @@ primaryThreshold = script do
   (source,subject) <- fixtureSource opener False
   now <- getTime
   proposal <- submit opener $ exerciseCmd governor ProposeAgenda with
+    policy = BallotQuorumV1
     proposer = opener; roundId = "two-yes"; agenda = Grant subject; baseVersion = 0
     source = Some source; closesAt = addRelTime now (days 21); primaryRights = rights
   prepared <- query @AgendaBallot opener

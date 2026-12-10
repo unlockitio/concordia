@@ -1,0 +1,91 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- The outcome policy is pinned per round at creation. These scripts prove the
+-- binding exists and that only the ballot count may open a round today: the
+-- historical decider rule is declared but not yet accepted anywhere.
+module Cap.Examples.BabyCdf.OutcomePolicyTest where
+import Prelude hiding (Action)
+import Daml.Script
+import DA.Time
+import DA.Assert
+import DA.Foldable (forA_)
+import qualified DA.Set as Set
+import Cap.Examples.BabyCdf.RuleVote
+import Cap.Examples.BabyCdf.Rights (RightRef)
+import Cap.Examples.BabyCdf.SourceAgendaFixtures
+import Cap.Examples.BabyCdf.PrimaryRightsFixture
+
+-- Same committee shape the other agenda scripts use: five permanent governors
+-- and two alternates, with one registered credential per permanent governor.
+policyGovernor : Text -> Script (Party, ContractId AgendaGovernor, [(Party, RightRef)])
+policyGovernor label = do
+  opener <- allocateParty label
+  members <- mapA allocateParty
+    [label <> "-a", label <> "-b", label <> "-c", label <> "-d"
+    , label <> "-e", label <> "-f", label <> "-g"]
+  governor <- submit opener $ createCmd
+    (AgendaGovernor opener label (Set.fromList (take 5 members)) (Set.fromList (drop 5 members)))
+  rights <- fixturePrimaryRights opener governor
+  pure (opener, governor, rights)
+
+-- A round opened under the ballot count carries that policy on all three
+-- contracts it creates. Reading it back from the ledger, rather than from the
+-- choice argument, is what proves the field is actually stored on each one.
+ballotQuorumRoundPinsPolicyOnEveryContract : Script ()
+ballotQuorumRoundPinsPolicyOnEveryContract = script do
+  (opener, governor, rights) <- policyGovernor "policy-ballot"
+  (request, subject) <- fixtureSource opener False
+  now <- getTime
+  proposalCid <- submit opener $ exerciseCmd governor ProposeAgenda with
+    proposer = opener; roundId = "policy-ballot-round"; agenda = Grant subject
+    baseVersion = 0; closesAt = addRelTime now (hours 1)
+    policy = BallotQuorumV1
+    source = Some request; primaryRights = rights
+
+  Some proposal <- queryContractId opener proposalCid
+  proposal.policy === BallotQuorumV1
+
+  receipts <- query @AgendaRoundReceipt opener
+  let roundReceipts = [r | (_, r) <- receipts, r.roundId == "policy-ballot-round"]
+  length roundReceipts === 1
+  forA_ roundReceipts $ \receipt -> receipt.policy === BallotQuorumV1
+
+  actions <- query @AgendaAction opener
+  let roundActions = [a | (_, a) <- actions, a.agenda == Grant subject]
+  length roundActions === 1
+  forA_ roundActions $ \action -> action.policy === BallotQuorumV1
+
+-- The decider rule is declared but not accepted: opening a round under it must
+-- abort, so no round can exist under a rule nothing can yet resolve. The same
+-- round under the ballot count then succeeds, so the refusal is attributable to
+-- the policy and not to the rest of the request.
+historicalDeciderRoundIsRefused : Script ()
+historicalDeciderRoundIsRefused = script do
+  (opener, governor, rights) <- policyGovernor "policy-decider"
+  (request, subject) <- fixtureSource opener False
+  now <- getTime
+  let open policy roundId = exerciseCmd governor ProposeAgenda with
+        proposer = opener; roundId; agenda = Grant subject
+        baseVersion = 0; closesAt = addRelTime now (hours 1); policy
+        source = Some request; primaryRights = rights
+  submitMustFail opener $ open HistoricalDeciderV1 "policy-decider-round"
+  _ <- submit opener $ open BallotQuorumV1 "policy-ballot-control"
+  pure ()
+
+-- A replayed historical decision only ever concerns a grant proposal, so the
+-- template itself refuses the pairing with an architecture agenda. This is
+-- checked on the contract, independently of the ProposeAgenda gate above.
+historicalDeciderRejectsArchitectureAgenda : Script ()
+historicalDeciderRejectsArchitectureAgenda = script do
+  opener <- allocateParty "policy-ensure-opener"
+  let draft = RuleDraft with
+        ruleId = "architecture-review"
+        version = 1
+        designText = "architecture agenda cannot replay a historical decision"
+        ruleRef = ruleRefV1
+  submitMustFail opener $ createCmd
+    (AgendaAction opener Set.empty (Architecture draft) 0 HistoricalDeciderV1 None)
+  -- The same agenda under the ballot count is accepted, so the refusal above is
+  -- attributable to the policy pairing and not to the agenda being invalid.
+  _ <- submit opener $ createCmd
+    (AgendaAction opener Set.empty (Architecture draft) 0 BallotQuorumV1 None)
+  pure ()

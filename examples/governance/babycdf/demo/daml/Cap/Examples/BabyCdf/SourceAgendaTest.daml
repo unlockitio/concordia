@@ -26,6 +26,7 @@ credentialBoundRounds = script do
   primaryRights <- fixturePrimaryRights opener governor
   now <- getTime
   let propose roundId source agenda = exerciseCmd governor ProposeAgenda with
+        policy = BallotQuorumV1
         proposer = opener; roundId; source = Some source; agenda; baseVersion = 0; closesAt = addRelTime now (hours 1); primaryRights
   first <- submit opener $ propose "original" request (Grant subject)
   Some copied <- queryContractId member first

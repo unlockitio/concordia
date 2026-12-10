@@ -16,6 +16,7 @@ sourcePendingAcrossExistingStep2 = script do
  (source,subject) <- fixtureSource state.opener False
  now <- getTime
  proposal <- submit state.opener $ exerciseCmd state.governor ProposeAgenda with
+   policy = BallotQuorumV1
    proposer = state.opener; roundId = runId <> ":source"; agenda = Grant subject
    baseVersion = 0; closesAt = addRelTime now (seconds 120); source = Some source; primaryRights = presentedRights state.core state.credentials
  Some before <- queryContractId state.opener proposal

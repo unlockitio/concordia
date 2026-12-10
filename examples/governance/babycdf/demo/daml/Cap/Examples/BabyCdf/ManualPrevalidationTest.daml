@@ -20,6 +20,7 @@ manualBallotPrevalidation milestone invalid = script do
   (grantSource,grantSubject) <- fixtureSource state.opener False
   now <- getTime
   grant <- submit state.opener $ exerciseCmd state.governor ProposeAgenda with
+    policy = BallotQuorumV1
     proposer = state.opener; roundId = runId <> ":grant"; agenda = Grant grantSubject
     baseVersion = 0; closesAt = addRelTime now (seconds 60); source = Some grantSource
     primaryRights = presentedRights state.core state.credentials
@@ -32,6 +33,7 @@ manualBallotPrevalidation milestone invalid = script do
         delivery = DeliveryPin "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" stored.observation.bodySha256 123 (addRelTime now (seconds 60))
         source = blocked with pin = delivery
     submit state.opener $ exerciseCmd state.governor ProposeAgenda with
+      policy = BallotQuorumV1
       proposer = state.opener; roundId = runId <> ":milestone"; agenda = Milestone subject
       baseVersion = 0; closesAt = addRelTime now (hours 2); source = Some source
       primaryRights = presentedRights state.core state.credentials

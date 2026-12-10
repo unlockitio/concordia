@@ -108,7 +108,7 @@ recording otherDelegate = do
   rights <- fixturePrimaryRights opener governor
   (source, subject) <- fixtureSource opener False
   let open round = submit opener $ exerciseCmd governor ProposeAgenda with
-        proposer = opener; roundId = round; agenda = Grant subject
+        proposer = opener; roundId = round; agenda = Grant subject; policy = BallotQuorumV1
         baseVersion = 0; source = Some source; closesAt = now `addRelTime` hours 1; primaryRights = rights
   proposal <- open "delegated-round"
   prepared <- query @AgendaBallot opener
@@ -233,6 +233,7 @@ validityBoundaries = script do
   (source, subject) <- fixtureSource opener False
   proposal <- submit opener $ exerciseCmd governor ProposeAgenda with
     proposer = opener; roundId = "expiry-cast"; agenda = Grant subject; baseVersion = 0
+    policy = BallotQuorumV1
     source = Some source; closesAt = now `addRelTime` hours 6; primaryRights = rights
   ballots <- submit opener $ exerciseCmd proposal InviteBallots
   Some ballot <- queryContractId opener (head ballots)

@@ -109,6 +109,7 @@ proposerAuthorization = do
   primaryRights <- fixturePrimaryRights opener governor
   (sourceRequest,pinnedSubject) <- fixtureSource opener False
   let proposal proposer roundId = exerciseCmd governor ProposeAgenda with
+        policy = BallotQuorumV1
         proposer; roundId; agenda = Grant pinnedSubject; baseVersion = 0; source = Some sourceRequest
         closesAt = now `addRelTime` hours 1; primaryRights
       checkProposal proposer roundId = do
@@ -195,6 +196,7 @@ capRuleAndSeparateApprovalsWithMilestone = do
         opened <- getTime
         (agenda,source) <- sourceForAgenda opener original
         submit (actAs proposer <> readAs opener) $ exerciseCmd governor ProposeAgenda with
+          policy = BallotQuorumV1
           proposer; roundId; agenda; baseVersion; source; closesAt = opened `addRelTime` hours 1; primaryRights
       invite proposal = submit opener $ exerciseCmd proposal InviteBallots
       cast voter cid option = submit voter $ exerciseCmd cid CastAgendaVote with option
@@ -203,6 +205,7 @@ capRuleAndSeparateApprovalsWithMilestone = do
       execute cid targets = submit opener $ exerciseCmd cid Executable_Execute with
         actors = [opener]; targetCids = targets; extraArgs = extra
   submitMustFail outsider $ exerciseCmd governor ProposeAgenda with
+    policy = BallotQuorumV1
     proposer = outsider; roundId = "outsider"; agenda = Grant proposalSubject
     baseVersion = 0; source = None; closesAt = now `addRelTime` hours 1; primaryRights
   first <- propose a "rule-v1" (Architecture (RuleDraft "architecture-review" 1 "interfaces" ruleRefV1)) 0
@@ -343,6 +346,7 @@ capRuleAndSeparateApprovalsWithMilestone = do
   Some approvedGrant <- queryContractId a (coerceContractId grantCid : ContractId ApprovedGrantProposal)
   approvedGrant.proposal.kind === "proposal"
   submitMustFail a $ exerciseCmd governor ProposeAgenda with
+    policy = BallotQuorumV1
     proposer = a; roundId = "unpinned"; agenda = Milestone milestoneSubject
     baseVersion = 0; source = None; closesAt = current `addRelTime` hours 2; primaryRights
   milestone <- propose f "milestone" (Milestone illustrativeMilestone) 0

@@ -37,6 +37,7 @@ approvedPrerequisite runId = do
   (grantSource,grantSubject) <- fixtureSource state.opener False
   now <- getTime
   _ <- submit state.opener $ exerciseCmd state.governor ProposeAgenda with
+    policy = BallotQuorumV1
     proposer = state.opener; roundId = "canton-foundation/canton-dev-fund/pull/184"
     agenda = Grant grantSubject; baseVersion = 0
     closesAt = addRelTime now (seconds 60); source = Some grantSource
@@ -59,6 +60,7 @@ deliveryRound state roundId = do
         stored.observation.bodySha256 123 now
       source = blocked with pin; previousRound = None
   _ <- submit state.opener $ exerciseCmd state.governor ProposeAgenda with
+    policy = BallotQuorumV1
     proposer = state.opener; roundId; agenda = Milestone subject
     baseVersion = 0; closesAt = addRelTime now (hours 2); source = Some source
     primaryRights = presentedRights state.core state.credentials
@@ -71,6 +73,7 @@ blockedRound state roundId = do
   (source,subject) <- fixtureSource state.opener True
   now <- getTime
   _ <- submit state.opener $ exerciseCmd state.governor ProposeAgenda with
+    policy = BallotQuorumV1
     proposer = state.opener; roundId; agenda = Milestone subject
     baseVersion = 0; closesAt = addRelTime now (hours 2); source = Some source
     primaryRights = presentedRights state.core state.credentials

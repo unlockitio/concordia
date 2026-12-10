@@ -30,14 +30,14 @@ executionBoundaries = script do
                Milestone (subject with kind = "milestone")]
   _ <- mapA (\agenda -> do
     assert (not (agendaSnapshotConsistent opener agenda (Some copied)))
-    submitMustFail opener $ createCmd (AgendaAction opener Set.empty agenda 0 (Some copied))
+    submitMustFail opener $ createCmd (AgendaAction opener Set.empty agenda 0 BallotQuorumV1 (Some copied))
     execution <- submit opener $ createCmd (AgendaExecution opener Set.empty agenda 0 (Some copied) core Map.empty (Some (AV_Bool True)))
     submitMustFail opener $ exerciseCmd (toInterfaceContractId @Executable execution) (Executable_Execute [opener] Map.empty extra)
     pure ()) wrong
   let badPin = copied with pin = DeliveryPin "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" copied.evidenceDigest 1 now
-  submitMustFail opener $ createCmd (AgendaAction opener Set.empty (Grant subject) 0 (Some badPin))
+  submitMustFail opener $ createCmd (AgendaAction opener Set.empty (Grant subject) 0 BallotQuorumV1 (Some badPin))
   submitMustFail opener $ createCmd (ApprovedGrantProposal opener Set.empty (subject with url = "wrong") copied)
-  good <- submit opener $ createCmd (AgendaAction opener Set.empty (Grant subject) 0 (Some copied))
+  good <- submit opener $ createCmd (AgendaAction opener Set.empty (Grant subject) 0 BallotQuorumV1 (Some copied))
   authorized <- submit opener $ exerciseCmd (toInterfaceContractId @Action good)
     (Action_AuthorizeExecution [opener] core (Some (AV_Bool True)) Map.empty extra)
   let [execution] = authorized.executionCids

@@ -180,8 +180,14 @@ REPO_REL="examples/governance/babycdf/demo/daml/Cap/Examples/BabyCdf/Live.daml"
 # v30 pins vote-only steps with service-owned resolution and execution.
 # Raw debug remains in the normalized digest, including the v29 corrections
 # to the adoption-terms clause narration.
-SPEC_VERSION='v30-vote-only-service-resolution-execution'
-SPEC_DIGEST='1c4b8823ae787aeb891fdee8284aa80294b4137f48355b15ff04f92641145527'
+#
+# Reviewed normalized delta for v31, and nothing else: nine `policy =
+# BallotQuorumV1` arguments added to the ProposeAgenda calls in Live.daml,
+# because the choice field is strict and has no caller-side default. No
+# narration, assertion, constant or control flow changed; the round still
+# resolves by the same ballot count.
+SPEC_VERSION='v31-outcome-policy-pinned-per-round'
+SPEC_DIGEST='f4895f3d1c8e4ef914cb5fda77b6298b1aabea8e64f4a027b9ddf3a8f405bbe7'
 
 for required in "$LIVE" "$SELECTOR" "$RULE"; do
   if [ ! -f "$required" ]; then

@@ -759,6 +759,7 @@ ruleVoteWith closeWindow runId = do
   let closesAt = now `addRelTime` seconds state.windowSeconds
       propose roundId = do
         created <- submit (actAs state.member <> readAs state.opener) $ exerciseCmd state.governor ProposeAgenda with
+          policy = BallotQuorumV1
           proposer = state.member; roundId; agenda = Architecture (RuleDraft "architecture-review" 2 "live v2" state.proposedRuleRef)
           baseVersion = 1; source = None; closesAt; primaryRights = presentedRights state.core state.credentials
         action 2 (who state.member <> " exercises AgendaGovernor.ProposeAgenda (round " <> roundId
@@ -918,6 +919,7 @@ staleRuleChange runId = do
       let closesAt = now `addRelTime` seconds state.windowSeconds
       debug ("[TIMING] optional round 1 opens " <> show now)
       proposal <- submit (actAs state.member <> readAs state.opener) $ exerciseCmd state.governor ProposeAgenda with
+        policy = BallotQuorumV1
         proposer = state.member; roundId = runId <> ":opt-stale"
         agenda = Architecture (RuleDraft "architecture-review" 2 "stale v2 attempt" state.proposedRuleRef)
         baseVersion = 1; source = None; closesAt; primaryRights = presentedRights state.core state.credentials
@@ -1914,12 +1916,14 @@ credentialRefusalsWith closeWindow runId = do
   let closes1 = now0 `addRelTime` seconds state.windowSeconds
       substitute right = [if m == voter then (m, right) else (m, r) | (m, r) <- presentedRights state.core state.credentials]
       invalidOpening round right = exerciseCmd state.governor ProposeAgenda with
+        policy = BallotQuorumV1
         proposer = state.member; roundId = runId <> round
         agenda = Grant blockedSubject; baseVersion = 0; source = Some blockedSource
         closesAt = closes1; primaryRights = substitute right
   submitMultiMustFail [state.member] [state.opener] $ invalidOpening ":wrong-consortium" (DirectRight wrongRight)
   submitMultiMustFail [state.member] [state.opener, foreignCdf] $ invalidOpening ":foreign-issuer" (DirectRight foreignRight)
   p1 <- submit (actAs state.member <> readAs state.opener) $ exerciseCmd state.governor ProposeAgenda with
+    policy = BallotQuorumV1
     proposer = state.member; roundId = runId <> ":blocked-foreign"
     agenda = Grant blockedSubject; baseVersion = 0; source = Some blockedSource; closesAt = closes1
     primaryRights = presentedRights state.core state.credentials
@@ -1968,6 +1972,7 @@ noQuorumWith closeWindow runId = do
   now2 <- getTime
   let closes2 = now2 `addRelTime` seconds state.windowSeconds
   p2 <- submit (actAs state.member <> readAs state.opener) $ exerciseCmd state.governor ProposeAgenda with
+    policy = BallotQuorumV1
     proposer = state.member; roundId = runId <> ":blocked-quorum"
     agenda = Grant blockedSubject; baseVersion = 0; source = Some blockedSource; closesAt = closes2
     primaryRights = presentedRights state.core state.credentials
@@ -2016,6 +2021,7 @@ doubleVote runId = do
   now3 <- getTime
   let closes3 = now3 `addRelTime` seconds state.windowSeconds
   p3 <- submit (actAs state.member <> readAs state.opener) $ exerciseCmd state.governor ProposeAgenda with
+    policy = BallotQuorumV1
     proposer = state.member; roundId = runId <> ":blocked-double"
     agenda = Grant blockedSubject; baseVersion = 0; source = Some blockedSource; closesAt = closes3
     primaryRights = presentedRights state.core state.credentials
@@ -2062,6 +2068,7 @@ outsiderRefusals runId = do
   let witnesses = [state.opener, state.member]
   now3 <- getTime
   p3 <- submit (actAs state.member <> readAs state.opener) $ exerciseCmd state.governor ProposeAgenda with
+    policy = BallotQuorumV1
     proposer = state.member; roundId = runId <> ":blocked-outsider-ballot"
     agenda = Grant blockedSubject; baseVersion = 0; source = Some blockedSource
     closesAt = now3 `addRelTime` seconds state.windowSeconds
@@ -2074,6 +2081,7 @@ outsiderRefusals runId = do
   action 6 ("allocate party " <> who outsider) "allocated (outside the electorate)"
   expectedRefusal 6 "Expected 1: a non-member must not put an item on this agenda."
   stranger <- trySubmit outsider $ exerciseCmd state.governor ProposeAgenda with
+    policy = BallotQuorumV1
     proposer = outsider; roundId = runId <> ":blocked-nonmember"
     agenda = Grant blockedSubject; baseVersion = 0; source = Some blockedSource
     closesAt = now3 `addRelTime` seconds state.windowSeconds
@@ -2111,6 +2119,7 @@ outsiderRefusals runId = do
     Right _ -> abort "non-member cast a ballot"
   -- Prove the refusal left the ballot usable: its real voter still can cast.
   unauthorized <- trySubmit (actAs outsider <> readAs state.opener) $ exerciseCmd state.governor ProposeAgenda with
+    policy = BallotQuorumV1
     proposer = outsider; roundId = runId <> ":blocked-unauthorized-proposer"
     agenda = Grant blockedSubject; baseVersion = 0; source = Some blockedSource
     closesAt = now3 `addRelTime` seconds state.windowSeconds

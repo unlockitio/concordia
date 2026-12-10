@@ -22,9 +22,11 @@ triggerOnlyMilestone = script do
   let firstRound = "canton-foundation/canton-dev-fund/issues/540/comments/6038684918"
       secondRound = "canton-foundation/canton-dev-fund/issues/540/comments/6606684361"
   first <- submit opener $ exerciseCmd governor ProposeAgenda with
+    policy = BallotQuorumV1
     proposer = opener; roundId = firstRound; agenda = Milestone subject; baseVersion = 0
     source = Some source; closesAt = addRelTime now (days 21); primaryRights = rights
   second <- submit opener $ exerciseCmd governor ProposeAgenda with
+    policy = BallotQuorumV1
     proposer = opener; roundId = secondRound; agenda = Milestone subject; baseVersion = 0
     source = Some (source with previousRound = Some firstRound)
     closesAt = addRelTime now (days 21); primaryRights = rights

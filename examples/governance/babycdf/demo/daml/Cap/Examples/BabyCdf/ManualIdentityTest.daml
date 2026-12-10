@@ -29,6 +29,7 @@ manualIdentityRejectsWrongSubjectAndPin = script do
   (source,subject) <- fixtureSource state.opener False
   now <- getTime
   ref <- submit state.opener $ exerciseCmd state.governor ProposeAgenda with
+    policy = BallotQuorumV1
     proposer = state.opener; roundId = runId <> ":existing"; agenda = Grant subject
     baseVersion = 0; closesAt = addRelTime now (hours 2); source = Some source; primaryRights = presentedRights state.core state.credentials
   Some proposal <- queryContractId state.opener ref
@@ -47,6 +48,7 @@ manualIdentityRejectsWrongSubjectAndPin = script do
   assert (not (accepts proposal (snapshot with pin = BlockedPin "missing evidence")))
   assert (not (manualIdentityValid state.opener electorate subject.url False proposal snapshot action []))
   _ <- submit state.opener $ exerciseCmd state.governor ProposeAgenda with
+    policy = BallotQuorumV1
     proposer = state.opener; roundId = runId <> ":ambiguous"; agenda = Grant subject
     baseVersion = 0; closesAt = addRelTime now (hours 2); source = Some source; primaryRights = presentedRights state.core state.credentials
   receiptsBefore <- query @AgendaRoundReceipt state.opener
@@ -68,6 +70,7 @@ manualIdentityRejectsWrongSubjectAndPin = script do
   setTime (addRelTime now (hours 2))
   manualRefuses (proposalVote runId)
   _ <- submit state.opener $ exerciseCmd state.governor ProposeAgenda with
+    policy = BallotQuorumV1
     proposer = state.opener; roundId = runId <> ":blocked"; agenda = Grant subject
     baseVersion = 0; closesAt = addRelTime now (hours 3)
     source = Some (source with pin = BlockedPin "missing executable pin"); primaryRights = presentedRights state.core state.credentials

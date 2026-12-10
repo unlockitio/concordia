@@ -18,7 +18,7 @@ crossPrAmendments = script do
  primaryRights <- fixturePrimaryRights opener governor
  (original,subject) <- fixtureSource opener False
  now <- getTime
- _ <- submit opener $ exerciseCmd governor ProposeAgenda with proposer = opener; roundId = "original"; agenda = Grant subject; baseVersion = 0; closesAt = addRelTime now (hours 1); source = Some original; primaryRights
+ _ <- submit opener $ exerciseCmd governor ProposeAgenda with proposer = opener; roundId = "original"; agenda = Grant subject; baseVersion = 0; closesAt = addRelTime now (hours 1); source = Some original; primaryRights; policy = BallotQuorumV1
  Some originalSource <- queryContractId opener original.credentialCid
  _ <- mapA (\number -> do
    let o = originalSource.observation with number; sourceUrl = "https://github.com/" <> S.repository <> "/pull/" <> show number
@@ -27,17 +27,17 @@ crossPrAmendments = script do
    let source = SourceAgendaRequest cid fingerprint 1 proposalPin number None
        relation = AmendmentRelation S.repository 184 number "original" proposalPin proposalPin (Text.sha256 "checked amendment manifest") number
        agenda = Grant (GithubSubject "proposal" o.sourceUrl fingerprint)
-   _ <- mapA (\bad -> submitMustFail opener $ exerciseCmd governor ProposeAmendment with proposer = opener; roundId = "bad-" <> show number; agenda; baseVersion = 0; closesAt = addRelTime now (hours 1); source; relation = bad; primaryRights)
+   _ <- mapA (\bad -> submitMustFail opener $ exerciseCmd governor ProposeAmendment with proposer = opener; roundId = "bad-" <> show number; agenda; baseVersion = 0; closesAt = addRelTime now (hours 1); source; relation = bad; primaryRights; policy = BallotQuorumV1)
      [(relation with repo = "wrong/repo"), (relation with originalNumber = number), (relation with originalRound = "missing"),
       (relation with manifestDigest = ""), (relation with amendingNumber = 999),
       (relation with originalPin = ProposalPin "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" [FilePin "wrong" "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"])]
-   proposal <- submit opener $ exerciseCmd governor ProposeAmendment with proposer = opener; roundId = "amendment-" <> show number; agenda; baseVersion = 0; closesAt = addRelTime now (hours 1); source; relation; primaryRights
+   proposal <- submit opener $ exerciseCmd governor ProposeAmendment with proposer = opener; roundId = "amendment-" <> show number; agenda; baseVersion = 0; closesAt = addRelTime now (hours 1); source; relation; primaryRights; policy = BallotQuorumV1
    prepared <- query @AgendaBallot opener
    length [() | (_, ballot) <- prepared, ballot.roundId == "amendment-" <> show number] === 5
    ballots <- submit opener $ exerciseCmd proposal InviteBallots
    recovered <- submit opener $ exerciseCmd proposal InviteBallots
    recovered === ballots
-   submitMustFail opener $ exerciseCmd governor ProposeAmendment with proposer = opener; roundId = "amendment-" <> show number; agenda; baseVersion = 0; closesAt = addRelTime now (hours 1); source; relation; primaryRights
+   submitMustFail opener $ exerciseCmd governor ProposeAmendment with proposer = opener; roundId = "amendment-" <> show number; agenda; baseVersion = 0; closesAt = addRelTime now (hours 1); source; relation; primaryRights; policy = BallotQuorumV1
    afterRetry <- query @AgendaBallot opener
    length afterRetry === length prepared
    pure ()) [473,475]

@@ -505,7 +505,7 @@ public final class SourceOpenerLedger implements SourceOpenerQueue.Ledger,AutoCl
   var governors=rpc.active("Cap.Examples.BabyCdf.RuleVote","AgendaGovernor").stream().filter(e->e.getContractId().equals(governor)).toList();
   if(governors.size()!=1)throw new IOException("BLOCKED: governor unavailable for primary credential coverage");
   var primaryRights=PrimaryRights.references(governors.getFirst(),rpc.active("Cap.Examples.BabyCdf.Rights","RegisteredVotingRight"),party,rpc.now(),deadline);
-  var args=record("primaryRights",primaryRights,"proposer",ValueOuterClass.Value.newBuilder().setParty(party).build(),"roundId",text(b.roundId()),"agenda",agenda(b),"baseVersion",integer(0),"closesAt",timestamp(deadline),"source",ValueOuterClass.Value.newBuilder().setOptional(ValueOuterClass.Optional.newBuilder().setValue(source(b))).build());
+  var args=record("primaryRights",primaryRights,"proposer",ValueOuterClass.Value.newBuilder().setParty(party).build(),"roundId",text(b.roundId()),"agenda",agenda(b),"baseVersion",integer(0),"closesAt",timestamp(deadline),"source",ValueOuterClass.Value.newBuilder().setOptional(ValueOuterClass.Optional.newBuilder().setValue(source(b))).build(),"policy",ValueOuterClass.Value.newBuilder().setEnum(ValueOuterClass.Enum.newBuilder().setConstructor("BallotQuorumV1")).build());
   String choice="ProposeAgenda";
   if(b.kind().equals("proposal")&&!b.amendmentOriginal().isEmpty()) {
    var verified=amendments.get(b.roundId());if(verified==null)throw new IOException("verified amendment must be restored, never journal assertion");
