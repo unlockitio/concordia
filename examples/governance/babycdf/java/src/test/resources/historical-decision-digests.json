@@ -1,0 +1,65 @@
+{
+  "provenance": "decisionDigestOf values produced by Daml dpm script --ide-ledger --static-time against the unmodified HistoricalDecider.daml canonical encoding",
+  "cases": [
+    {
+      "name": "merged",
+      "repo": "canton-foundation/canton-dev-fund",
+      "number": 197,
+      "outcome": "merged",
+      "decidedAt": "2026-04-27T23:59:59Z",
+      "deciderGithubId": 51727488,
+      "githubEventId": 123456,
+      "mergeCommitSha": "0123456789abcdef0123456789abcdef01234567",
+      "sourceFingerprint": "1111111111111111111111111111111111111111111111111111111111111111",
+      "decisionDigest": "3e26ec752f1c7a2d4373f2b508b9ee09e35414dd9599a4f01fc585e18cedb01d"
+    },
+    {
+      "name": "closed_unmerged",
+      "repo": "canton-foundation/canton-dev-fund",
+      "number": 199,
+      "outcome": "closed-unmerged",
+      "decidedAt": "2026-03-01T12:34:56.123456Z",
+      "deciderGithubId": 51727488,
+      "githubEventId": 777,
+      "mergeCommitSha": "",
+      "sourceFingerprint": "2222222222222222222222222222222222222222222222222222222222222222",
+      "decisionDigest": "c2293e28f87bf0e2ff5bba897ee84a1cda381c941701139ec65081af1d079ded"
+    },
+    {
+      "name": "closed_unmerged_with_sha",
+      "repo": "canton-foundation/canton-dev-fund",
+      "number": 198,
+      "outcome": "closed-unmerged",
+      "decidedAt": "2026-02-02T00:00:00.100000Z",
+      "deciderGithubId": 51727488,
+      "githubEventId": 888,
+      "mergeCommitSha": "0123456789abcdef0123456789abcdef01234567",
+      "sourceFingerprint": "3333333333333333333333333333333333333333333333333333333333333333",
+      "decisionDigest": "8e508b6c94c494274f6c54b9d350fb06de85f1db771bc8f214aeb2d9412a020b"
+    },
+    {
+      "name": "quoted_repo",
+      "repo": "a\"\\\n\t\u0001 caf\u00e9 \ud83d\ude00/x",
+      "number": 23,
+      "outcome": "merged",
+      "decidedAt": "2026-01-02T03:04:05.060700Z",
+      "deciderGithubId": 51727488,
+      "githubEventId": 24,
+      "mergeCommitSha": "0123456789abcdef0123456789abcdef01234567",
+      "sourceFingerprint": "4444444444444444444444444444444444444444444444444444444444444444",
+      "decisionDigest": "2f6fe32356d9e08a8c0bce33af8c56fb24d44e73a4231d680c97b6850586b780"
+    },
+    {
+      "name": "control_repo",
+      "repo": "ctl\b\f\r\u001f/\u007f end",
+      "number": 1,
+      "outcome": "closed-unmerged",
+      "decidedAt": "2026-04-01T00:00:00Z",
+      "deciderGithubId": 51727488,
+      "githubEventId": 1,
+      "mergeCommitSha": "",
+      "sourceFingerprint": "5555555555555555555555555555555555555555555555555555555555555555",
+      "decisionDigest": "04d541deb2507d50bba33e92421188c7fe05b9371e77ae42518eef03a49d0073"
+    }
+  ]
+}
