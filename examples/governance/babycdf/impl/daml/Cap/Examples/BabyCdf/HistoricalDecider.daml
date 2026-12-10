@@ -1,0 +1,105 @@
+-- SPDX-License-Identifier: Apache-2.0
+module Cap.Examples.BabyCdf.HistoricalDecider where
+
+import DA.NonEmpty (NonEmpty(..))
+import qualified DA.TextMap as TextMap
+import Canton.Network.Credentials.V1
+import Splice.Api.Token.MetadataV1 (AnyValue(..))
+
+historicalDeciderView : Party -> Party -> Int -> Text -> Time -> Time -> Time -> CredentialView
+historicalDeciderView cdf deciderParty deciderGithubId consortiumId issuedAt expiresAt historicalBound = CredentialView with
+  id = Some ("urn:babycdf:historical-decider:" <> consortiumId <> ":" <> show cdf <> ":" <> show deciderParty)
+  credentialTypes = ["VerifiableCredential", "BabyCDFHistoricalDecider"]
+  issuer = W3C_VC_Identifier_Party cdf
+  validFrom = Some issuedAt
+  validUntil = Some expiresAt
+  credentialSubject = NonEmpty (CredentialSubject (Some (W3C_VC_Identifier_Party deciderParty))
+    (TextMap.fromList [("babycdf/consortiumId", AV_Text consortiumId)
+      , ("babycdf/deciderGithubId", AV_Text (show deciderGithubId))
+      , ("babycdf/historicalBound", AV_Text (show historicalBound))])) []
+  credentialSchema = []
+  securing = None
+  holders = [deciderParty]
+  anchorers = NonEmpty cdf []
+
+template HistoricalDeciderCredential
+  with
+    cdf : Party
+    deciderParty : Party
+    deciderGithubId : Int
+    consortiumId : Text
+    issuedAt : Time
+    expiresAt : Time
+    historicalBound : Time
+  where
+    signatory [cdf, deciderParty]
+    ensure cdf /= deciderParty && issuedAt < expiresAt
+      && historicalBound <= issuedAt
+      && deciderGithubId > 0 && consortiumId /= ""
+
+    interface instance Credential for HistoricalDeciderCredential where
+      view = historicalDeciderView cdf deciderParty deciderGithubId consortiumId issuedAt expiresAt historicalBound
+      credential_publicFetchImpl _ _ = pure (view (toInterface @Credential this))
+      credential_removeSelfAsHolderImpl _ _ = abort "historical decider holder cannot be removed"
+      credential_archiveAsAllHoldersImpl _ _ = abort "issuer revocation required"
+
+    choice HistoricalDeciderCredential_Revoke : ()
+      controller cdf
+      do pure ()
+
+template ActiveHistoricalDeciderAuthorization
+  with
+    opener : Party
+    deciderParty : Party
+    authorizedDelegate : Party
+    credentialCid : ContractId HistoricalDeciderCredential
+    consortiumId : Text
+    deciderGithubId : Int
+    validFrom : Time
+    expiresAt : Time
+    historicalBound : Time
+  where
+    signatory [opener, deciderParty]
+    observer authorizedDelegate
+    ensure validFrom < expiresAt && historicalBound <= validFrom
+
+    nonconsuming choice CheckHistoricalDeciderAuthorization : ()
+      controller authorizedDelegate
+      do
+        credential <- fetch credentialCid
+        assertMsg "historical decider credential matches authorization"
+          (credential.cdf == opener && credential.deciderParty == deciderParty
+            && credential.consortiumId == consortiumId
+            && credential.deciderGithubId == deciderGithubId
+            && credential.historicalBound == historicalBound
+            && credential.issuedAt <= validFrom && expiresAt <= credential.expiresAt)
+        now <- getTime
+        assertMsg "historical decider authorization outside configured validity"
+          (validFrom <= now && now < expiresAt)
+
+    choice CloseHistoricalDeciderAuthorization : ()
+      controller opener
+      do pure ()
+
+template HistoricalDeciderInvitation
+  with
+    cdf : Party
+    deciderParty : Party
+    deciderGithubId : Int
+    consortiumId : Text
+    expiresAt : Time
+    historicalBound : Time
+  where
+    signatory cdf
+    observer deciderParty
+    ensure cdf /= deciderParty && deciderGithubId > 0 && consortiumId /= ""
+
+    choice AcceptHistoricalDeciderCredential : ContractId HistoricalDeciderCredential
+      controller deciderParty
+      do
+        issuedAt <- getTime
+        assertMsg "historical decider invitation expired" (issuedAt < expiresAt)
+        -- Intentionally redundant with the credential ensure for a clearer rejection message.
+        assertMsg "historical bound must be in the past" (historicalBound <= issuedAt)
+        create HistoricalDeciderCredential with
+          cdf; deciderParty; deciderGithubId; consortiumId; issuedAt; expiresAt; historicalBound
