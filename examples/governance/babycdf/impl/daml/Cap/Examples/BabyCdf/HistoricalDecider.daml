@@ -2,9 +2,87 @@
 module Cap.Examples.BabyCdf.HistoricalDecider where
 
 import DA.NonEmpty (NonEmpty(..))
+import DA.Set (Set)
+import qualified DA.Set as Set
+import qualified DA.Text as Text
+import Cap.Examples.BabyCdf.SourceObservationCredential (jsonText, canonicalTime, validDigest)
+import Cap.Examples.BabyCdf.SourceAgenda (validSha1)
 import qualified DA.TextMap as TextMap
 import Canton.Network.Credentials.V1
 import Splice.Api.Token.MetadataV1 (AnyValue(..))
+
+data HistoricalOutcome = DecidedMerged | DecidedClosedUnmerged
+  deriving (Eq, Show)
+
+data HistoricalDecisionEvidence = HistoricalDecisionEvidence with
+    repo : Text
+    number : Int
+    outcome : HistoricalOutcome
+    decidedAt : Time
+    deciderGithubId : Int
+    githubEventId : Int
+    mergeCommitSha : Text
+    sourceFingerprint : Text
+    decisionDigest : Text
+  deriving (Eq, Show)
+
+-- Byte parity specification: SHA256 of UTF-8 compact JSON, no whitespace/newline.
+-- Array order: version, repo, number, outcome, decidedAt, deciderGithubId,
+-- githubEventId, mergeCommitSha, sourceFingerprint. Integers are base-10 JSON
+-- numbers; outcome strings are "merged" and "closed-unmerged". Time is UTC
+-- YYYY-MM-DDTHH:MM:SS.ffffffZ (six microsecond digits). jsonText escapes quote,
+-- backslash, b/f/n/r/t and other U+0000..001F as lowercase \u00hh; all other
+-- Unicode scalars remain literal UTF-8, with no normalization or slash escaping.
+-- decisionDigest itself, credential CID and attestation time are not encoded.
+canonicalDecisionEvidence : HistoricalDecisionEvidence -> Text
+canonicalDecisionEvidence evidence = "[" <> Text.intercalate ","
+  [ jsonText "babycdf-historical-decision-v1"
+  , jsonText evidence.repo
+  , show evidence.number
+  , jsonText (case evidence.outcome of DecidedMerged -> "merged"; DecidedClosedUnmerged -> "closed-unmerged")
+  , jsonText (canonicalTime evidence.decidedAt)
+  , show evidence.deciderGithubId
+  , show evidence.githubEventId
+  , jsonText evidence.mergeCommitSha
+  , jsonText evidence.sourceFingerprint
+  ] <> "]"
+
+decisionDigestOf : HistoricalDecisionEvidence -> Text
+decisionDigestOf = Text.sha256 . canonicalDecisionEvidence
+
+template HistoricalDecisionAttestation
+  with
+    opener : Party
+    members : Set Party
+    deciderParty : Party
+    credentialCid : ContractId HistoricalDeciderCredential
+    evidence : HistoricalDecisionEvidence
+    attestedAt : Time
+  where
+    signatory opener
+    observer Set.toList members
+    ensure evidence.repo /= "" && evidence.number > 0
+      && evidence.deciderGithubId > 0 && evidence.githubEventId > 0
+      && validDigest evidence.sourceFingerprint && validDigest evidence.decisionDigest
+      && evidence.decisionDigest == decisionDigestOf evidence
+      && (case evidence.outcome of
+            DecidedMerged -> validSha1 evidence.mergeCommitSha
+            DecidedClosedUnmerged -> True)
+    key (opener, evidence.repo, evidence.number) : (Party, Text, Int)
+    maintainer key._1
+
+checkHistoricalDeciderValidity : ActiveHistoricalDeciderAuthorization -> Update ()
+checkHistoricalDeciderValidity authorization = do
+  credential <- fetch authorization.credentialCid
+  assertMsg "historical decider credential matches authorization"
+    (credential.cdf == authorization.opener && credential.deciderParty == authorization.deciderParty
+      && credential.consortiumId == authorization.consortiumId
+      && credential.deciderGithubId == authorization.deciderGithubId
+      && credential.historicalBound == authorization.historicalBound
+      && credential.issuedAt <= authorization.validFrom && authorization.expiresAt <= credential.expiresAt)
+  now <- getTime
+  assertMsg "historical decider authorization outside configured validity"
+    (authorization.validFrom <= now && now < authorization.expiresAt)
 
 historicalDeciderView : Party -> Party -> Int -> Text -> Time -> Time -> Time -> CredentialView
 historicalDeciderView cdf deciderParty deciderGithubId consortiumId issuedAt expiresAt historicalBound = CredentialView with
@@ -65,17 +143,22 @@ template ActiveHistoricalDeciderAuthorization
 
     nonconsuming choice CheckHistoricalDeciderAuthorization : ()
       controller authorizedDelegate
+      do checkHistoricalDeciderValidity this
+
+    nonconsuming choice RecordHistoricalDecision : ContractId HistoricalDecisionAttestation
+      with
+        members : Set Party
+        evidence : HistoricalDecisionEvidence
+      controller authorizedDelegate
       do
-        credential <- fetch credentialCid
-        assertMsg "historical decider credential matches authorization"
-          (credential.cdf == opener && credential.deciderParty == deciderParty
-            && credential.consortiumId == consortiumId
-            && credential.deciderGithubId == deciderGithubId
-            && credential.historicalBound == historicalBound
-            && credential.issuedAt <= validFrom && expiresAt <= credential.expiresAt)
-        now <- getTime
-        assertMsg "historical decider authorization outside configured validity"
-          (validFrom <= now && now < expiresAt)
+        checkHistoricalDeciderValidity this
+        assertMsg "historical decision decider matches authorization" (evidence.deciderGithubId == deciderGithubId)
+        assertMsg "historical decision must precede historical bound" (evidence.decidedAt < historicalBound)
+        assertMsg "historical decision digest matches evidence" (evidence.decisionDigest == decisionDigestOf evidence)
+        existing <- lookupByKey @HistoricalDecisionAttestation (opener, evidence.repo, evidence.number)
+        assertMsg "historical decision already attested" (existing == None)
+        attestedAt <- getTime
+        create HistoricalDecisionAttestation with opener; members; deciderParty; credentialCid; evidence; attestedAt
 
     choice CloseHistoricalDeciderAuthorization : ()
       controller opener
