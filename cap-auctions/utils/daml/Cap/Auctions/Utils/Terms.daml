@@ -54,7 +54,7 @@ validLotTerms lot =
 
 -- | Requires the auction to have at least one lot, every lot to pass
 -- validLotTerms, no lot to be the payment instrument, and a positive
--- settlement window.
+-- settlement period.
 validAuctionTerms : AuctionTerms -> Unmet
 validAuctionTerms terms =
   [ "the auction has no lots" | Map.null terms.lots ]
@@ -66,8 +66,8 @@ validAuctionTerms terms =
        | instrument <- Map.keys terms.lots
        , instrument == terms.payment
        ]
-    <> [ "the settlement window is not positive"
-       | convertRelTimeToMicroseconds terms.allocationTerms.settlementWindow <= 0
+    <> [ "the settlement period is not positive"
+       | convertRelTimeToMicroseconds terms.allocationTerms.settlementPeriod <= 0
        ]
 
 -- | Requires the bidding window not to be empty and the bids to expire after

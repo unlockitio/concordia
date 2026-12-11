@@ -19,7 +19,7 @@ import Cap.DecOperator.DecOperatorRulesV1
 import Cap.DecOperator.MembershipRequest (MembershipRequest (..))
 import Cap.DecOperator.MemberState (MemberState (..))
 
-import Cap.Examples.NameRegistry.Actions (GovernanceAction (..))
+import Cap.Examples.NameRegistry.Rules (GovernanceAction (..))
 
 import Cap.Examples.NameRegistry.Demo.Setup
 

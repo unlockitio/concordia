@@ -22,6 +22,7 @@ data-dependencies:
 - ../../../dec-operator/templates/.daml/dist/dec-operator-templates-0.1.0.dar
 - ../../../cap-governance/automation/.daml/dist/cap-governance-automation-0.1.0.dar
 - ../../../dec-operator/tests/service/.daml/dist/dec-operator-tests-service-0.1.0.dar
-- ../templates/.daml/dist/cap-example-name-registry-templates-0.1.0.dar
+- ../names/.daml/dist/cap-example-name-registry-names-0.1.0.dar
+- ../governance/.daml/dist/cap-example-name-registry-governance-0.1.0.dar
 build-options:
   - --target=2.3

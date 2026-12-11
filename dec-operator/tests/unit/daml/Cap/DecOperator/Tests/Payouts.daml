@@ -1,0 +1,98 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | fetchActiveMemberStates and beneficiaryWeights in
+-- Cap.DecOperator.MemberState.
+module Cap.DecOperator.Tests.Payouts where
+
+import DA.Assert ((===))
+import qualified DA.Map as Map
+import qualified DA.Set as Set
+import Daml.Script
+
+import Cap.Core.Identity (Identity)
+
+import Cap.DecOperator.DecOperatorRulesV1
+import Cap.DecOperator.MemberState
+
+import Cap.DecOperator.Tests.Fixtures
+
+
+------------------  FIXTURES  ------------------
+
+-- | Runs fetchActiveMemberStates and beneficiaryWeights with the authority of
+-- the decentralized party.
+template PayoutHarness
+  with
+    operator : Party
+  where
+    signatory operator
+
+    nonconsuming choice PayoutHarness_Weights : Map.Map Party Decimal
+      with
+        rules : DecOperatorRulesView
+        memberStateCids : Map.Map Identity (ContractId MemberState)
+      controller operator
+      do beneficiaryWeights <$> fetchActiveMemberStates rules memberStateCids
+
+-- | The MemberState of an admission of a member of the fixtures' rules.
+createState : Parties -> Identity -> Int -> Optional [(Party, Decimal)] -> Script (ContractId MemberState)
+createState ps member admissionNumber beneficiaries = submit ps.operator $ createCmd MemberState with
+  decOperatorRulesId = decOperatorRulesIdOf ps.operator
+  member
+  actingParties = Set.empty
+  admissionNumber
+  beneficiaries
+
+weightsOf : Parties -> ContractId PayoutHarness -> [(Identity, ContractId MemberState)] -> Commands (Map.Map Party Decimal)
+weightsOf ps harness states = exerciseCmd harness PayoutHarness_Weights with
+  rules = rulesView ps False
+  memberStateCids = Map.fromList states
+
+
+------------------  FETCHING  ------------------
+
+-- The fixtures' rules have one Active member, alice, at admission 0, and
+-- the Admitted member bank. alice's payoutWeight is 2.5.
+fetchesTheStateOfEveryActiveMember : Script ()
+fetchesTheStateOfEveryActiveMember = do
+  ps <- allocate "unit-payouts"
+  harness <- submit ps.operator $ createCmd PayoutHarness with operator = ps.operator
+  let alice = partyToText ps.alice
+  aliceCid <- createState ps alice 0 (Some [(ps.alice, 0.6), (ps.aliceOps, 0.4)])
+  bankCid <- createState ps "bank" 0 (Some [(ps.bank, 1.0)])
+
+  weights <- submit ps.operator $ weightsOf ps harness [(alice, aliceCid)]
+  weights === Map.fromList [(ps.alice, 1.5), (ps.aliceOps, 1.0)]
+
+  -- A missing Active member, and a member that is not Active.
+  submitMustFail ps.operator $ weightsOf ps harness []
+  submitMustFail ps.operator $ weightsOf ps harness [(alice, aliceCid), ("bank", bankCid)]
+
+  -- The contract of another member, and of an earlier admission.
+  submitMustFail ps.operator $ weightsOf ps harness [(alice, bankCid)]
+  earlierCid <- createState ps alice 1 (Some [(ps.alice, 1.0)])
+  submitMustFail ps.operator $ weightsOf ps harness [(alice, earlierCid)]
+
+
+------------------  WEIGHTS  ------------------
+
+-- A member without beneficiaries is left out, and a party that two members
+-- name gets the sum of its weights.
+beneficiaryWeightsSumsAndSkips : Script ()
+beneficiaryWeightsSumsAndSkips = do
+  ps <- allocate "unit-weights"
+  let rules = rulesView ps False
+      Some aliceMember = Map.lookup (partyToText ps.alice) rules.members
+      Some bankMember = Map.lookup "bank" rules.members
+      stateOf member beneficiaries = MemberState with
+        decOperatorRulesId = rules.decOperatorRulesId
+        member
+        actingParties = Set.empty
+        admissionNumber = 0
+        beneficiaries
+  beneficiaryWeights
+    [ (aliceMember, stateOf (partyToText ps.alice) (Some [(ps.alice, 0.5), (ps.bank, 0.5)]))
+    , (bankMember, stateOf "bank" (Some [(ps.bank, 1.0)]))
+    , ((bankMember with payoutWeight = 4.0), stateOf "fund" None)
+    ]
+    === Map.fromList [(ps.alice, 1.25), (ps.bank, 2.5)]

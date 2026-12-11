@@ -25,11 +25,9 @@ import Cap.Governance.VotingV1 (Voting, Voting_CastVote (..), Voting_CastVoteRes
 import Cap.DecOperator.DecOperatorBootstrap (DecOperatorBootstrap (..), DecOperatorBootstrap_Sign (..))
 import Cap.DecOperator.DecOperatorRulesV1
 
-import Cap.Examples.NameRegistry.Actions (GovernanceAction)
+import Cap.Examples.NameRegistry.Rules (GovernanceAction, NamingRules, NamingRules_RequestDecision (..), NamingVoteRecord)
 import Cap.Examples.NameRegistry.Bootstrap (NamingBootstrap (..), NamingBootstrap_Complete (..))
 import Cap.Examples.NameRegistry.Registry (Fees (..), NameRegistry (..), NameRegistry_Pause (..))
-import Cap.Examples.NameRegistry.Rules (NamingRules, NamingRules_RequestDecision (..))
-import Cap.Examples.NameRegistry.VoteRecord (NamingVoteRecord)
 
 
 ------------------  PARTIES  ------------------

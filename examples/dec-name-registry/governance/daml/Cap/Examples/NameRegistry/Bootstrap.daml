@@ -51,5 +51,6 @@ template NamingBootstrap
           formerMembers = Map.empty
           config = result.config
           registryId
+          releaseTerms = None
           meta = emptyMetadata
         pure (rulesCid, registryCid)

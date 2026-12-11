@@ -24,7 +24,7 @@ import Cap.DecOperator.MemberState (MemberState (..))
 import Cap.DecOperator.Service (DecOperatorService, MemberAutomationRunResult (..), reconcile, reconcileUntilStable, runMemberAutomationIfActive)
 import Cap.DecOperator.Topology
 
-import Cap.Examples.NameRegistry.Actions (GovernanceAction (..))
+import Cap.Examples.NameRegistry.Rules (GovernanceAction (..))
 import Cap.Examples.NameRegistry.Registry (Fees (..))
 
 import Cap.Examples.NameRegistry.E2E.Network

@@ -41,10 +41,9 @@ import Cap.DecOperator.MembershipRequest (MembershipRequest (..))
 import Cap.DecOperator.Service (DecOperatorService (..))
 import Cap.DecOperator.Topology (Topology, bootstrapTopology)
 
-import Cap.Examples.NameRegistry.Actions (GovernanceAction)
+import Cap.Examples.NameRegistry.Rules (GovernanceAction, NamingRules (..), NamingRules_RequestDecision (..))
 import Cap.Examples.NameRegistry.Bootstrap (NamingBootstrap (..), NamingBootstrap_Complete (..))
 import Cap.Examples.NameRegistry.Registry (Fees (..), NameRegistry)
-import Cap.Examples.NameRegistry.Rules (NamingRules (..), NamingRules_RequestDecision (..))
 
 
 ------------------  PARTIES  ------------------

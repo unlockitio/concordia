@@ -69,7 +69,6 @@ sealedSingleLotUniformPrice = do
     accepted <- submit bidderP $
       exerciseCmd (toInterfaceContractId @BidProposal bidProposal) BidProposal_Accept with
         actors = [bidderP]
-        auctionInfo
         extraArgs = emptyExtraArgs
     payment <- allocateForThisLot env bidderP env.payment (price * amount)
     lot <- allocateForThisLot env bidderP env.lot 0.0

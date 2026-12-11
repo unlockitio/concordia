@@ -1,0 +1,173 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | NameAuction: the Dutch auction of one expired name.
+--
+-- The price falls from the start price by one step per tick to the reserve
+-- price. The first bidder to claim at the clock price buys the name. The
+-- claim archives the auction, sends the bidder's Canton Coin to the payees
+-- with the payment's TransferFactory, and gives the bidder the name, in one
+-- transaction. A later claim fails, because the auction is archived.
+--
+-- The decentralized party holds the name, locked until bidding closes, so
+-- that no registrar releases it again while the auction is open. It takes
+-- part in no payment: the bidder pays the payees directly.
+module Cap.Examples.NameRegistry.NameAuction
+  ( NameAuction (..)
+  , NameAuction_Claim (..)
+  , NameAuction_ClaimResult (..)
+  , NameAuction_Expire (..)
+  , Payout (..)
+  , splitByWeight
+  , biddingWindow
+  ) where
+
+import DA.Action (foldlA)
+import DA.List (init)
+import DA.Map (Map)
+import qualified DA.Map as Map
+import DA.Optional (fromSomeNote)
+import DA.Time (RelTime, addRelTime, subTime)
+
+import Splice.Api.Token.MetadataV1 (AnyContractId, ExtraArgs, emptyMetadata)
+import qualified Splice.Api.Token.HoldingV2 as V2
+import qualified Splice.Api.Token.TransferInstructionV2 as TI
+import Splice.TokenStandard.Utils (basicAccount)
+
+import Cap.Core.Checks (require, requireMet)
+import Cap.Core.Time (Window (..), isClosed, phaseAt, validateIsOpen)
+import Cap.Auctions.AuctionV1 (Direction (..), PriceClock (..))
+import Cap.Auctions.Utils (dutchClockPrice, validDutchClock, validDutchClockDeadline)
+
+import Cap.Examples.NameRegistry.NameRecord (NameRecord (..))
+
+
+------------------  RESULTS  ------------------
+
+-- | One transfer of the bidder's Canton Coin.
+data Payout = Payout
+  with
+    receiver : Party
+    amount : Decimal
+    receiverHoldingCids : [ContractId V2.Holding]
+  deriving (Eq, Show)
+
+data NameAuction_ClaimResult = NameAuction_ClaimResult
+  with
+    price : Decimal
+    -- ^ The clock price that the bidder paid.
+    recordCid : ContractId NameRecord
+    -- ^ The bidder's record of the name.
+    payouts : [Payout]
+    senderChangeCids : [ContractId V2.Holding]
+    -- ^ The bidder's change.
+  deriving (Eq, Show)
+
+
+------------------  AUCTION  ------------------
+
+template NameAuction
+  with
+    decOperator : Party
+    name : Text
+    recordCid : ContractId NameRecord
+    -- ^ The decentralized party's record of the name, locked until
+    -- biddingClosesAt.
+    reservePrice : Decimal
+    -- ^ The registry's minimum price at the release.
+    clock : PriceClock
+    biddingOpensAt : Time
+    biddingClosesAt : Time
+    registrationPeriod : RelTime
+    -- ^ The sold name expires this long after the claim.
+    payment : V2.InstrumentId
+    -- ^ Canton Coin.
+    paymentFactoryCid : AnyContractId
+    -- ^ The TransferFactory of the payment. The claim exercises it with the
+    -- authority of the decentralized party in scope, so the auction fixes
+    -- it.
+    payees : Map Party Decimal
+    -- ^ The receivers of the Canton Coin and their weights, fixed at the
+    -- release: the parties entitled when the auction was created.
+  where
+    signatory decOperator
+
+    -- The clock reaches the reserve price before bidding closes, so every
+    -- price down to the reserve can be claimed.
+    ensure
+      name /= ""
+        && reservePrice > 0.0
+        && not (Map.null payees) && all (> 0.0) (Map.values payees)
+        && null (validDutchClock Forward reservePrice clock
+             <> validDutchClockDeadline Forward reservePrice clock (subTime biddingClosesAt biddingOpensAt))
+
+    -- | Buys the name at the clock price. Each transfer to a payee must
+    -- complete: the sender can withdraw a pending transfer, so a pending one
+    -- would let the bidder keep the name without paying.
+    choice NameAuction_Claim : NameAuction_ClaimResult
+      with
+        bidder : Party
+        inputHoldingCids : [ContractId V2.Holding]
+        -- ^ The bidder's Canton Coin, at least the clock price.
+        transferContexts : Map Party ExtraArgs
+        -- ^ The context of the transfer to each payee.
+        requestedAt : Time
+      controller bidder
+      do
+        now <- getTime
+        requireMet (validateIsOpen "the bidding window" (phaseAt now (biddingWindow this)))
+        let price = dutchClockPrice Forward reservePrice clock biddingOpensAt now
+
+        (senderChangeCids, payouts) <- foldlA
+          (\(inputs, done) (receiver, amount) -> do
+              let extraArgs = fromSomeNote ("no transfer context for " <> show receiver)
+                    (Map.lookup receiver transferContexts)
+              result <- exercise (coerceContractId @_ @TI.TransferFactory paymentFactoryCid) TI.TransferFactory_Transfer with
+                transfer = TI.Transfer with
+                  sender = basicAccount bidder
+                  receiver = basicAccount receiver
+                  amount
+                  instrumentId = payment
+                  requestedAt
+                  executeBefore = biddingClosesAt
+                  inputHoldingCids = inputs
+                  meta = emptyMetadata
+                actors = [bidder]
+                extraArgs
+              case result.output of
+                TI.TransferInstructionResult_Completed receiverHoldingCids ->
+                  pure (result.senderChangeCids, done <> [Payout with receiver; amount; receiverHoldingCids])
+                output -> abort ("the transfer to " <> show receiver <> " did not complete: " <> show output))
+          (inputHoldingCids, [])
+          (splitByWeight payees price)
+
+        record <- fetch recordCid
+        archive recordCid
+        newRecordCid <- create record with
+          holder = bidder
+          expiresAt = addRelTime now registrationPeriod
+          lock = None
+        pure NameAuction_ClaimResult with price; recordCid = newRecordCid; payouts; senderChangeCids
+
+    -- | Archives an auction that nobody claimed, after biddingClosesAt. The
+    -- lock of the name's record has then expired, and a registrar can
+    -- release the name again.
+    choice NameAuction_Expire : ()
+      controller decOperator
+      do
+        now <- getTime
+        require "the bidding window is closed" (isClosed (phaseAt now (biddingWindow this)))
+
+biddingWindow : NameAuction -> Window
+biddingWindow auction = Window with
+  opensAt = Some auction.biddingOpensAt
+  closesAt = Some auction.biddingClosesAt
+
+-- | Splits the amount by weight. The last payee takes the remainder of the
+-- rounding, so the amounts sum to the amount.
+splitByWeight : Map Party Decimal -> Decimal -> [(Party, Decimal)]
+splitByWeight weights amount = case Map.toList weights of
+  [] -> []
+  payees -> zip (map fst payees) (init amounts <> [amount - sum (init amounts)])
+    where
+      total = sum (Map.values weights)
+      amounts = [ amount * weight / total | (_, weight) <- payees ]

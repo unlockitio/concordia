@@ -1,0 +1,85 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | NameRecord: one registered name, held as a Token Standard holding. Each
+-- name is its own instrument, { admin = decentralized party, id = name }, with
+-- amount 1.0. The decentralized party locks its record of a name while the
+-- name's auction is open (NamingRules_Release).
+module Cap.Examples.NameRegistry.NameRecord
+  ( NameRecord (..)
+  , NameRecord_LockForAuction (..)
+  , registryAdmin
+  , nameInstrumentId
+  ) where
+
+import DA.Action (unless)
+import DA.Assert (assertDeadlineExceeded)
+import DA.Foldable (forA_)
+import qualified DA.Set as Set
+
+import Splice.Api.Token.MetadataV1 (emptyMetadata)
+import qualified Splice.Api.Token.HoldingV2 as V2
+import Splice.TokenStandard.Utils (basicAccount)
+
+import Cap.Core.AuthenticIdV1 (AuthenticId (..))
+import Cap.Core.Fetch (HasCheckedFetch (..))
+
+
+template NameRecord
+  with
+    registryId : AuthenticId
+    -- ^ The NameRegistry of the name. Its one authority, the decentralized
+    -- party, signs the record and is the admin of the name instrument.
+    holder : Party
+    name : Text
+    expiresAt : Time
+    -- ^ The end of the registration period.
+    lock : Optional V2.Lock
+    -- ^ Some while the name's auction is open.
+  where
+    signatory registryId.authorities, holder
+
+    ensure name /= "" && Set.size registryId.authorities == 1
+
+    -- | The decentralized party takes the name for an auction and locks its
+    -- record until bidding closes. Only after it is expired.
+    choice NameRecord_LockForAuction : ContractId NameRecord
+      with
+        biddingClosesAt : Time
+      controller registryId.authorities
+      do
+        let admin = registryAdmin registryId
+        unless (holder == admin) $
+          assertDeadlineExceeded "expiresAt" expiresAt
+        forA_ lock $ \l -> case l.expiresAt of
+          None -> abort "the name record is locked indefinitely"
+          Some lockExpiresAt -> assertDeadlineExceeded "lock.expiresAt" lockExpiresAt
+        create this with
+          holder = admin
+          lock = Some V2.Lock with
+            holders = [admin]
+            expiresAt = Some biddingClosesAt
+            expiresAfter = None
+            context = Some ("auction of " <> name)
+
+    interface instance V2.Holding for NameRecord where
+      view = V2.HoldingView with
+        account = basicAccount holder
+        instrumentId = nameInstrumentId (registryAdmin registryId) name
+        amount = 1.0
+        lock
+        meta = emptyMetadata
+
+-- | A record is named by its registryId. NameRecord is signed by
+-- registryId.authorities, so a record with the registry's id is signed by the
+-- decentralized party and belongs to that registry.
+instance HasCheckedFetch NameRecord AuthenticId where
+  contractGroupId record = record.registryId
+
+-- | The one authority of the registry: the decentralized party.
+registryAdmin : AuthenticId -> Party
+registryAdmin registryId = case Set.toList registryId.authorities of
+  [admin] -> admin
+  authorities -> error ("the registry has " <> show (length authorities) <> " authorities, not one")
+
+nameInstrumentId : Party -> Text -> V2.InstrumentId
+nameInstrumentId decOperator name = V2.InstrumentId with admin = decOperator; id = name

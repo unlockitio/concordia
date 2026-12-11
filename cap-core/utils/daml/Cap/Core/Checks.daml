@@ -47,19 +47,19 @@ require msg invariant =
 -- | The conditions of a check that are not met. Empty when the check passes.
 type Unmet = [Text]
 
--- | A check on one contract alone.
+-- | A check on one type alone.
 type Check t = t -> Unmet
 
--- | A check on one contract among the others presented with it.
+-- | A check on one type among the others presented with it.
 type AmongCheck t = [t] -> t -> Unmet
 
 -- | Runs every check, and joins their unmet conditions in order.
 validateAll : [Check t] -> Check t
 validateAll checks t = concatMap (\check -> check t) checks
 
--- | The unmet conditions of every contract, one contract after the other:
--- first the checks on the contract alone, then the checks among all the
--- contracts.
+-- | The unmet conditions of every type, one type after the other:
+-- first the checks on the type alone, then the checks among all the
+-- types.
 unmetFrom : [Check t] -> [AmongCheck t] -> [t] -> Unmet
 unmetFrom checks amongChecks contracts =
   concat [check c | c <- contracts, check <- checks]

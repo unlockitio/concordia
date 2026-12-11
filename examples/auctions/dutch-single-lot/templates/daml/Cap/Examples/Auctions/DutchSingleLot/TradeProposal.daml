@@ -1,50 +1,62 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- | DutchTradeProposal: the authorities propose the auction and its price
--- clock to the principal. The principal accepts with its allocations, which
--- creates the DutchAuction.
+-- | DutchTradeProposal: the authorities propose the auction, its price clock
+-- and its settlement factories to the principal. The principal accepts with
+-- its allocations, which creates the DutchAuction.
 module Cap.Examples.Auctions.DutchSingleLot.TradeProposal
   ( DutchTradeProposal (..)
   ) where
 
+import DA.Map (Map)
 import qualified DA.Map as Map
-import DA.Optional (isSome)
 import qualified DA.Set as Set
+import DA.Time (subTime)
 
 import Splice.Api.Token.MetadataV1 (emptyMetadata)
+import qualified Splice.Api.Token.AllocationV2 as Alloc
 
 import Cap.Core.Checks (requireMet)
-import Cap.Auctions.AuctionV1 (AuctionInfo (..), AuctionSchedule (..), AuctionTerms (..), PriceClock)
+import Cap.Auctions.AuctionV1 (AuctionInfo (..), AuctionSchedule (..), AuctionTerms (..), Direction (..), PriceClock)
+import Cap.Auctions.Mechanisms.SingleLot (payAsBidMechanism)
 import Cap.Auctions.TradeProposalV1
 import Cap.Auctions.Utils
 
-import Cap.Examples.Auctions.DutchSingleLot.Auction (DutchAuction (..), dutchMechanisms)
+import Cap.Examples.Auctions.DutchSingleLot.Auction (DutchAuction (..))
 
 
 template DutchTradeProposal
   with
     principal : Party
     auctionInfo : AuctionInfo
-    -- ^ Its resolverId names the auction that accepting creates, and its
-    -- authorities sign the proposal.
+    -- ^ The authorities of its resolverId sign the proposal.
     terms : AuctionTerms
     schedule : AuctionSchedule
     clock : PriceClock
+    settlementFactories : Map Party (ContractId Alloc.SettlementFactory)
     acceptBefore : Time
   where
     signatory Set.toList auctionInfo.resolverId.authorities
     observer principal
 
-    -- The clock must reach the reserve price before bidding closes, so that
-    -- every price down to the reserve can be claimed.
+    -- A claim settles at once, so each pays its own price (pay-as-bid), and
+    -- the principal sends the lot (forward). The reserve price is positive, so
+    -- every claim has a payment leg, and the clock must reach it before bidding
+    -- closes. The executors settle and cancel with the authority of the
+    -- auction, so they are among the authorities. The clock starts at
+    -- biddingOpensAt, so the principal accepts before then.
     ensure
-      isSome (pricingMechanismOf dutchMechanisms auctionInfo)
+      auctionInfo.mechanism == payAsBidMechanism.name
+        && terms.direction == Forward
+        && all (`Set.member` auctionInfo.resolverId.authorities) auctionInfo.settlement.executors
+        && acceptBefore <= schedule.biddingOpensAt
         && null (validAuctionInfo auctionInfo <> validAuctionTerms terms <> validAuctionSchedule schedule)
-        && case Map.values terms.lots of
-             [lotTerms] ->
-               null (validDutchClock terms.direction lotTerms.reservePrice clock
-                 <> validDutchClockDeadline terms.direction lotTerms.reservePrice clock
-                      schedule.biddingOpensAt schedule.biddingClosesAt)
+        && case Map.toList terms.lots of
+             [(lot, lotTerms)] ->
+               lotTerms.reservePrice > 0.0
+                 && all (`Map.member` settlementFactories) [lot.admin, terms.payment.admin]
+                 && null (validDutchClock terms.direction lotTerms.reservePrice clock
+                   <> validDutchClockDeadline terms.direction lotTerms.reservePrice clock
+                        (subTime schedule.biddingClosesAt schedule.biddingOpensAt))
              _ -> False
 
     interface instance TradeProposal for DutchTradeProposal where
@@ -63,9 +75,11 @@ template DutchTradeProposal
         requireMet (validateAccountsSignedBy "the trade proposal" [principal] arg.allocations)
         fetchedAllocations <- fetchAllocations arg.allocations
         requireMet (validPrincipalAllocations auctionInfo terms schedule fetchedAllocations)
+        singleLotTerms <- expectSingleLot terms
         auctionCid <- create DutchAuction with
-          principal; auctionInfo; terms; schedule; clock
+          principal; auctionInfo; terms; schedule; clock; settlementFactories
           principalAllocations = arg.allocations
+          remaining = singleLotTerms.lotTerms.supply
         pure TradeProposal_AcceptResult with trade = coerceContractId auctionCid; meta = emptyMetadata
 
       tradeProposal_rejectImpl _ arg = do

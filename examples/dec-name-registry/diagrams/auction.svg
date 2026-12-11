@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-20 -110 1540 870" width="1540" height="870" font-family="Helvetica, Arial, sans-serif" fill="#111">
+<defs><marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#333"/></marker></defs>
+<rect x="-20" y="-110" width="1540" height="870" fill="#ffffff"/>
+<text x="0" y="-56" font-size="34" text-anchor="start">Auctioning expired .canton names</text>
+<rect x="0" y="0" width="460" height="650" rx="8" fill="#fafafa" stroke="#999" stroke-width="1.2"/>
+<text x="0" y="-10" font-size="16" text-anchor="start">1. Release</text>
+<rect x="520" y="0" width="460" height="650" rx="8" fill="#fafafa" stroke="#999" stroke-width="1.2"/>
+<text x="520" y="-10" font-size="16" text-anchor="start">2. Bid</text>
+<rect x="1040" y="0" width="460" height="650" rx="8" fill="#fafafa" stroke="#999" stroke-width="1.2"/>
+<text x="1040" y="-10" font-size="16" text-anchor="start">3. Close and split</text>
+<rect x="24" y="40" width="220" height="56" rx="28.0" fill="#fff3b0" stroke="#333" stroke-width="1.2"/>
+<text x="134.0" y="73" font-size="14" text-anchor="middle">Any registrar</text>
+<rect x="24" y="160" width="412" height="84" rx="10" fill="#eeeeee" stroke="#333" stroke-width="1.2"/>
+<text x="230.0" y="189" font-size="14" text-anchor="middle"><tspan font-weight="bold">ReleaseRules</tspan>, in the auction package</text>
+<text x="230.0" y="207" font-size="14" text-anchor="middle">ReleaseRules_Release</text>
+<text x="230.0" y="225" font-size="14" text-anchor="middle">terms set by GA_UpdateReleaseAuction</text>
+<text x="24" y="281" font-size="13" text-anchor="start">Creates, in the same transaction:</text>
+<rect x="24" y="300" width="196" height="72" rx="10" fill="#eeeeee" stroke="#333" stroke-width="1.2"/>
+<text x="122.0" y="332" font-size="14" text-anchor="middle">Expired NameRecord</text>
+<text x="122.0" y="350" font-size="14" text-anchor="middle">archived</text>
+<rect x="240" y="300" width="196" height="72" rx="10" fill="#eeeeee" stroke="#333" stroke-width="1.2"/>
+<text x="338.0" y="332" font-size="14" text-anchor="middle">NameRecord</text>
+<text x="338.0" y="350" font-size="14" text-anchor="middle">holder = DRO</text>
+<rect x="24" y="400" width="196" height="72" rx="10" fill="#d8f0d8" stroke="#333" stroke-width="1.2"/>
+<text x="122.0" y="432" font-size="14" text-anchor="middle">Name allocation</text>
+<text x="122.0" y="450" font-size="14" text-anchor="middle">from the DRO</text>
+<rect x="240" y="400" width="196" height="72" rx="10" fill="#d8f0d8" stroke="#333" stroke-width="1.2"/>
+<text x="338.0" y="432" font-size="14" text-anchor="middle">Receipt allocation, 0 CC</text>
+<text x="338.0" y="450" font-size="14" text-anchor="middle">for the DRO to receive CC</text>
+<rect x="24" y="500" width="412" height="72" rx="10" fill="#eeeeee" stroke="#333" stroke-width="1.2"/>
+<text x="230.0" y="532" font-size="14" text-anchor="middle">DutchTradeProposal accepted:</text>
+<text x="230.0" y="550" font-size="14" text-anchor="middle"><tspan font-weight="bold">DutchAuction</tspan> and <tspan font-weight="bold">DutchBidProposal</tspan></text>
+<rect x="544" y="40" width="220" height="56" rx="28.0" fill="#fff3b0" stroke="#333" stroke-width="1.2"/>
+<text x="654.0" y="73" font-size="14" text-anchor="middle">Bidder (end user)</text>
+<text x="784" y="53" font-size="13" text-anchor="start">Reads the bid proposal as a</text>
+<text x="784" y="71" font-size="13" text-anchor="start">disclosed contract from any</text>
+<text x="784" y="88" font-size="13" text-anchor="start">registrar's node</text>
+<rect x="544" y="160" width="412" height="64" rx="10" fill="#eeeeee" stroke="#333" stroke-width="1.2"/>
+<text x="750.0" y="188" font-size="14" text-anchor="middle"><tspan font-weight="bold">DutchBidProposal</tspan></text>
+<text x="750.0" y="206" font-size="14" text-anchor="middle">BidProposal_Accept</text>
+<rect x="544" y="290" width="412" height="64" rx="10" fill="#eeeeee" stroke="#333" stroke-width="1.2"/>
+<text x="750.0" y="318" font-size="14" text-anchor="middle"><tspan font-weight="bold">DutchBid</tspan>, signed by the DRO and the bidder</text>
+<text x="750.0" y="336" font-size="14" text-anchor="middle">Bid_SetAllocations, then a claim</text>
+<rect x="544" y="420" width="196" height="72" rx="10" fill="#d8f0d8" stroke="#333" stroke-width="1.2"/>
+<text x="642.0" y="452" font-size="14" text-anchor="middle">CC allocation</text>
+<text x="642.0" y="470" font-size="14" text-anchor="middle">from the bidder</text>
+<text x="780" y="393" font-size="13" text-anchor="start">Clock price</text>
+<text x="800" y="413" font-size="13" text-anchor="start">floor + premium</text>
+<polyline points="780,408 780,520 780,520 956,520" fill="none" stroke="#333" stroke-width="2"/>
+<polyline points="784,424 810,424 810,424 810,440 810,440 836,440 836,440 836,456 836,456 862,456 862,456 862,472 862,472 888,472 888,472 888,488 888,488 914,488 914,488 914,504 914,504 954,504" fill="none" stroke="#333" stroke-width="4"/>
+<text x="820" y="543" font-size="13" text-anchor="start">floor = reserve price</text>
+<text x="544" y="595" font-size="15" text-anchor="start">The first claim at the clock price wins.</text>
+<rect x="1064" y="40" width="220" height="56" rx="28.0" fill="#fff3b0" stroke="#333" stroke-width="1.2"/>
+<text x="1174.0" y="73" font-size="14" text-anchor="middle">Any registrar</text>
+<rect x="1064" y="160" width="412" height="84" rx="10" fill="#cfe2ff" stroke="#333" stroke-width="1.2"/>
+<text x="1270.0" y="198" font-size="14" text-anchor="middle"><tspan font-weight="bold">DutchAuction_Close</tspan></text>
+<text x="1270.0" y="216" font-size="14" text-anchor="middle">from the first claim, or at biddingClosesAt</text>
+<text x="1064" y="281" font-size="13" text-anchor="start">Settles, one batch per admin:</text>
+<rect x="1064" y="300" width="196" height="64" rx="10" fill="#d8f0d8" stroke="#333" stroke-width="1.2"/>
+<text x="1162.0" y="328" font-size="14" text-anchor="middle">Name</text>
+<text x="1162.0" y="346" font-size="14" text-anchor="middle">DRO → winner</text>
+<rect x="1280" y="300" width="196" height="64" rx="10" fill="#d8f0d8" stroke="#333" stroke-width="1.2"/>
+<text x="1378.0" y="328" font-size="14" text-anchor="middle">Canton Coin</text>
+<text x="1378.0" y="346" font-size="14" text-anchor="middle">winner → DRO</text>
+<rect x="1064" y="410" width="412" height="84" rx="10" fill="#d8f0d8" stroke="#333" stroke-width="1.2"/>
+<text x="1270.0" y="439" font-size="14" text-anchor="middle"><tspan font-weight="bold">Split</tspan>: DRO → each registrar</text>
+<text x="1270.0" y="457" font-size="14" text-anchor="middle">TransferFactory_Transfer to its TransferPreapproval</text>
+<text x="1270.0" y="475" font-size="14" text-anchor="middle">The DRO keeps no Canton Coin.</text>
+<rect x="1064" y="562" width="124" height="56" rx="28.0" fill="#fff3b0" stroke="#333" stroke-width="1.2"/>
+<text x="1126.0" y="595" font-size="14" text-anchor="middle">Registrar A</text>
+<rect x="1208" y="562" width="124" height="56" rx="28.0" fill="#fff3b0" stroke="#333" stroke-width="1.2"/>
+<text x="1270.0" y="595" font-size="14" text-anchor="middle">Registrar B</text>
+<rect x="1352" y="562" width="124" height="56" rx="28.0" fill="#fff3b0" stroke="#333" stroke-width="1.2"/>
+<text x="1414.0" y="595" font-size="14" text-anchor="middle">Registrar C</text>
+<text x="0" y="724" font-size="24" text-anchor="start">Key</text>
+<rect x="120" y="706" width="48" height="28" rx="10" fill="#eeeeee" stroke="#333" stroke-width="1.2"/>
+<text x="180" y="725" font-size="15" text-anchor="start">Contract signed by the DRO</text>
+<rect x="448" y="706" width="48" height="28" rx="14.0" fill="#fff3b0" stroke="#333" stroke-width="1.2"/>
+<text x="508" y="725" font-size="15" text-anchor="start">Party</text>
+<rect x="608" y="706" width="48" height="28" rx="10" fill="#d8f0d8" stroke="#333" stroke-width="1.2"/>
+<text x="668" y="725" font-size="15" text-anchor="start">Token Standard allocation or transfer</text>
+<rect x="1024" y="706" width="48" height="28" rx="10" fill="#cfe2ff" stroke="#333" stroke-width="1.2"/>
+<text x="1084" y="725" font-size="15" text-anchor="start">The closing</text>
+<polyline points="134,96 134,128 230,128 230,160" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#head)"/>
+<polyline points="654,96 654,128 750,128 750,160" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#head)"/>
+<polyline points="750,224 750,290" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#head)"/>
+<polyline points="642,420 642,387 750,387 750,354" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#head)"/>
+<polyline points="436,536 490,536 490,192 544,192" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#head)"/>
+<polyline points="1174,96 1174,128 1270,128 1270,160" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#head)"/>
+<polyline points="956,322 1010,322 1010,202 1064,202" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#head)"/>
+<polyline points="1378,364 1378,387 1270,387 1270,410" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#head)"/>
+<polyline points="1270,494 1270,528 1126,528 1126,562" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#head)"/>
+<polyline points="1270,494 1270,562" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#head)"/>
+<polyline points="1270,494 1270,528 1414,528 1414,562" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#head)"/>
+</svg>

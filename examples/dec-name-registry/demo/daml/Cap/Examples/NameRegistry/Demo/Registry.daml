@@ -7,7 +7,7 @@ module Cap.Examples.NameRegistry.Demo.Registry where
 import DA.Assert ((===))
 import Daml.Script
 
-import Cap.Examples.NameRegistry.Actions (GovernanceAction (..))
+import Cap.Examples.NameRegistry.Rules (GovernanceAction (..))
 
 import Cap.Examples.NameRegistry.Demo.Setup
 
@@ -25,13 +25,14 @@ pauseThenUnpauseByVote = do
   (_, registry) <- findRegistry env
   registry.paused === False
 
--- | The rules reject fees with a negative minimum price, or a registrar share
--- outside 0 to 1, before the vote.
+-- | The rules reject fees with a minimum price that is not positive, or a
+-- registrar share outside 0 to 1, before the vote.
 feesMustBeValid : Script ()
 feesMustBeValid = do
   env <- setupAndBootstrap
   requestMustFail env env.rA "a" (GA_UpdateFees (newFees with minPrice = -1.0))
+  requestMustFail env env.rA "a" (GA_UpdateFees (newFees with minPrice = 0.0))
   requestMustFail env env.rA "a" (GA_UpdateFees (newFees with registrarShare = -0.1))
   requestMustFail env env.rA "a" (GA_UpdateFees (newFees with registrarShare = 1.5))
-  result <- decide env (GA_UpdateFees (newFees with minPrice = 0.0; registrarShare = 1.0))
+  result <- decide env (GA_UpdateFees (newFees with minPrice = 0.0000000001; registrarShare = 1.0))
   expectAccepted result

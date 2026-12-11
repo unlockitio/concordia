@@ -84,22 +84,20 @@ test_validDutchClock_eachCondition = do
 -- A clock that is still above the reserve just before closing is reported.
 test_dutchClockReachesReserveBy_slowClock : Script ()
 test_dutchClockReachesReserveBy_slowClock = do
-  let closesAt = at (hours 2)
-  validDutchClockDeadline Forward 5.0 (clock 10.0 1.0) t0 closesAt
-    === ["the clock does not reach the reserve price before " <> show closesAt]
+  validDutchClockDeadline Forward 5.0 (clock 10.0 1.0) (hours 2)
+    === ["the clock does not reach the reserve price within " <> show (hours 2)]
 
 -- A clock that reaches the reserve only at closing, when no one can quote, is reported.
 test_dutchClockReachesReserveBy_reserveOnlyAtClose : Script ()
 test_dutchClockReachesReserveBy_reserveOnlyAtClose = do
-  let closesAt = at (hours 2)
-  validDutchClockDeadline Forward 5.0 (clock 7.0 1.0) t0 closesAt
-    === ["the clock does not reach the reserve price before " <> show closesAt]
+  validDutchClockDeadline Forward 5.0 (clock 7.0 1.0) (hours 2)
+    === ["the clock does not reach the reserve price within " <> show (hours 2)]
 
 -- A clock that reaches the reserve before closing passes in both directions.
 test_dutchClockReachesReserveBy_reserveBeforeClose : Script ()
 test_dutchClockReachesReserveBy_reserveBeforeClose = do
-  validDutchClockDeadline Forward 5.0 (clock 7.0 1.0) t0 (at (microseconds 7200000001)) === []
-  validDutchClockDeadline Reverse 5.0 (clock 3.0 1.0) t0 (at (microseconds 7200000001)) === []
+  validDutchClockDeadline Forward 5.0 (clock 7.0 1.0) (microseconds 7200000001) === []
+  validDutchClockDeadline Reverse 5.0 (clock 3.0 1.0) (microseconds 7200000001) === []
 
 
 -- Testing englishClockPrice

@@ -115,8 +115,8 @@ sequenceDiagram
     O->>BP: create, invited [A, B, C]
 
     Note over O,WF: Bidding, between biddingOpensAt and biddingClosesAt
-    A->>BP: BidProposal_Accept (nonconsuming) with auctionInfo
-    BP->>BP: A is invited, the bidding window is open, the auctionInfo matches
+    A->>BP: BidProposal_Accept (nonconsuming)
+    BP->>BP: A is invited and the bidding window is open
     BP->>BID: create SingleLotBid: bidder A, no allocations, no quotes
     A->>A: allocate 48 USD and 0 LOT, executors [O]
     A->>BID: Bid_SetAllocations with allocations by admin

@@ -25,7 +25,7 @@ module Cap.Auctions.Utils.Clock
   ) where
 
 import qualified DA.TextMap as TextMap
-import DA.Time (RelTime, addRelTime, convertRelTimeToMicroseconds, microseconds, subTime)
+import DA.Time (RelTime, convertRelTimeToMicroseconds, microseconds, subTime)
 
 import Splice.Api.Token.MetadataV1 (Metadata (..))
 
@@ -41,8 +41,13 @@ import Cap.Auctions.AuctionV1 (Direction (..), PriceClock (..), Quote (..))
 -- down, so the tick only advances once a full interval has passed. It is 0
 -- before opensAt and for the first interval after it.
 clockTick : RelTime -> Time -> Time -> Int
-clockTick tickInterval opensAt now =
-  max 0 (convertRelTimeToMicroseconds (subTime now opensAt) / convertRelTimeToMicroseconds tickInterval)
+clockTick tickInterval opensAt now = ticksIn tickInterval (subTime now opensAt)
+
+-- | The number of whole tick intervals in the elapsed time, 0 if it is
+-- negative.
+ticksIn : RelTime -> RelTime -> Int
+ticksIn tickInterval elapsed =
+  max 0 (convertRelTimeToMicroseconds elapsed / convertRelTimeToMicroseconds tickInterval)
 
 
 -- Dutch clock
@@ -55,11 +60,15 @@ clockTick tickInterval opensAt now =
 
 dutchClockPrice : Direction -> Decimal -> PriceClock -> Time -> Time -> Decimal
 dutchClockPrice direction reservePrice clock opensAt now =
+  dutchClockPriceAtTick direction reservePrice clock (clockTick clock.tickInterval opensAt now)
+
+dutchClockPriceAtTick : Direction -> Decimal -> PriceClock -> Int -> Decimal
+dutchClockPriceAtTick direction reservePrice clock tick =
   case direction of
     Forward -> max reservePrice (clock.startPrice - moved)
     Reverse -> min reservePrice (clock.startPrice + moved)
   where
-    moved = intToDecimal (clockTick clock.tickInterval opensAt now) * clock.priceStep
+    moved = intToDecimal tick * clock.priceStep
 
 validDutchClock : Direction -> Decimal -> PriceClock -> Unmet
 validDutchClock direction reservePrice clock =
@@ -76,11 +85,16 @@ validDutchClock direction reservePrice clock =
       Forward -> clock.startPrice >= reservePrice
       Reverse -> clock.startPrice <= reservePrice
 
-validDutchClockDeadline : Direction -> Decimal -> PriceClock -> Time -> Time -> Unmet
-validDutchClockDeadline direction reservePrice clock opensAt closesAt =
-  [ "the clock does not reach the reserve price before " <> show closesAt
-  | dutchClockPrice direction reservePrice clock opensAt (closesAt `addRelTime` microseconds (-1)) /= reservePrice
+-- | Requires the price to reach the reserve price while bidding is open, that
+-- is, within less than the bidding period. The tick interval must be positive
+-- (validDutchClock).
+validDutchClockDeadline : Direction -> Decimal -> PriceClock -> RelTime -> Unmet
+validDutchClockDeadline direction reservePrice priceClock biddingPeriod =
+  [ "the clock does not reach the reserve price within " <> show biddingPeriod
+  | dutchClockPriceAtTick direction reservePrice priceClock lastTick /= reservePrice
   ]
+  where
+    lastTick = ticksIn priceClock.tickInterval (biddingPeriod - microseconds 1)
 
 
 -- English clock

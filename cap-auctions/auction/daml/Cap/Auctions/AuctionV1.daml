@@ -71,9 +71,9 @@ data LotTerms = LotTerms
 
 data AllocationTerms = AllocationTerms
   with
-    settlementWindow : RelTime
+    settlementPeriod : RelTime
     -- ^ The settlement deadline of every allocation of an auction is the
-    -- biddingClosesAt of the auction's schedule plus settlementWindow.
+    -- biddingClosesAt of the auction's schedule plus settlementPeriod.
     committed : Bool
     -- ^ If True, the allocations of an auction cannot be withdrawn by owners
   deriving (Eq, Show)

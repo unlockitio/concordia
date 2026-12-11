@@ -2,16 +2,15 @@
 
 -- | The fees and NameRegistry, with the pause flag and the choices that the
 -- governance actions exercise on it. The decentralized party signs the
--- registry, and the registrars are the Active members of NamingRules. A
--- registrar choice reads the rules contract through DecOperatorRules, so this
--- module does not import Rules.
+-- registry, and the registrars are the Active members of NamingRules. A registrar choice reads the rules contract
+-- through DecOperatorRules, so this module does not import Rules.
 module Cap.Examples.NameRegistry.Registry where
 
-import Splice.Api.Token.MetadataV1 (AnyContractId, emptyMetadata)
+import Splice.Api.Token.MetadataV1 (emptyMetadata)
 
 import Cap.Core.AuthenticIdV1 (AuthenticId)
 import Cap.Core.Checks (Check, requireMet)
-import Cap.Core.Fetch (HasCheckedFetch (..), fetchCheckedAny)
+import Cap.Core.Fetch (HasCheckedFetch (..))
 import Cap.Governance.ExecutionV1 (Target, TargetView (..))
 
 import Cap.DecOperator.DecOperatorRulesV1 (DecOperatorRules)
@@ -30,12 +29,13 @@ data Fees = Fees
     -- to 1.
   deriving (Eq, Show)
 
--- | Validates that the minimum price is not negative and that the registrar
--- share is from 0 to 1.
+-- | Validates that the minimum price is positive and that the registrar share
+-- is from 0 to 1. The minimum price is the reserve price of every auction,
+-- and the payment's TransferFactory rejects a transfer of 0.
 validFees : Check Fees
 validFees fees =
-  [ "the minimum price " <> show fees.minPrice <> " is negative"
-  | fees.minPrice < 0.0
+  [ "the minimum price " <> show fees.minPrice <> " is not positive"
+  | fees.minPrice <= 0.0
   ]
     <> [ "the registrar share " <> show fees.registrarShare <> " is not from 0 to 1"
        | fees.registrarShare < 0.0 || fees.registrarShare > 1.0
@@ -88,12 +88,8 @@ template NameRegistry
     interface instance Target for NameRegistry where
       view = TargetView with id = registryId; meta = emptyMetadata
 
--- | The registry is named by its registryId.
+-- | The registry is named by its registryId. NameRegistry is signed by
+-- registryId.authorities, so a registry with this id is signed by the id's
+-- authorities.
 instance HasCheckedFetch NameRegistry AuthenticId where
   contractGroupId registry = registry.registryId
-
--- | Fetches the registry that the id names, from the contract id presented
--- for it. NameRegistry is signed by registryId.authorities, so a registry
--- with this id is signed by the id's authorities.
-fetchRegistry : AuthenticId -> AnyContractId -> Update (ContractId NameRegistry, NameRegistry)
-fetchRegistry = fetchCheckedAny

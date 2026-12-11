@@ -26,7 +26,9 @@ packages:
 - ./cap-auctions/utils
 - ./cap-auctions/tests/unit
 - ./cap-auctions/tests/ledger
-- ./examples/dec-name-registry/templates
+- ./examples/dec-name-registry/names
+- ./examples/dec-name-registry/auction
+- ./examples/dec-name-registry/governance
 - ./examples/dec-name-registry/demo
 - ./examples/dec-name-registry/e2e
 - ./examples/auctions/sealed-single-lot/templates

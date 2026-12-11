@@ -18,6 +18,7 @@ import qualified Splice.Api.Token.AllocationV2 as Alloc
 import Splice.TokenStandard.Utils (basicAccount)
 
 import Cap.Auctions.AuctionV1
+import Cap.Auctions.BidV1 (BidProposalView (..), BidderAccess (..))
 import Cap.Auctions.SettlementV1
 import Cap.Auctions.TradeProposalV1
 import Cap.Auctions.Utils
@@ -74,13 +75,13 @@ test_validAuctionTerms_lotIsPayment = do
   validAuctionTerms (auctionTerms with lots = Map.fromList [(auctionTerms.payment, (LotTerms with supply = 10.0; amountStep = 1.0; reservePrice = 5.0))])
     === ["the lot " <> show auctionTerms.payment <> " is the payment instrument"]
 
--- A zero or negative settlement window is reported.
-test_validAuctionTerms_nonPositiveWindow : Script ()
-test_validAuctionTerms_nonPositiveWindow = do
+-- A zero or negative settlement period is reported.
+test_validAuctionTerms_nonPositivePeriod : Script ()
+test_validAuctionTerms_nonPositivePeriod = do
   let base = auctionTerms
-      withWindow window = base with allocationTerms = base.allocationTerms with settlementWindow = window
-  validAuctionTerms (withWindow (days 0)) === ["the settlement window is not positive"]
-  validAuctionTerms (withWindow (days (-1))) === ["the settlement window is not positive"]
+      withPeriod period = base with allocationTerms = base.allocationTerms with settlementPeriod = period
+  validAuctionTerms (withPeriod (days 0)) === ["the settlement period is not positive"]
+  validAuctionTerms (withPeriod (days (-1))) === ["the settlement period is not positive"]
 
 -- An empty executor list and a settlement id longer than 255 characters are reported.
 test_validAuctionInfo : Script ()
@@ -692,6 +693,28 @@ test_validTradeProposalAccept = do
     (tradeProposal with schedule = auctionSchedule with biddingClosesAt = auctionSchedule.biddingOpensAt)
     [aliceParty] now
     === ["the bidding window is empty"]
+
+-- A public proposal admits any one bidder, a permissioned one only the listed
+-- bidders, and neither admits more than one actor.
+test_validBidProposalAccept : Script ()
+test_validBidProposalAccept = do
+  let public = BidProposalView with
+        authorities = Set.singleton authorityParty
+        auctionInfo = auction
+        terms = auctionTerms
+        bidderAccess = Public
+        rights = Map.empty
+        meta = emptyMetadata
+      permissioned = public with bidderAccess = Permissioned [aliceParty]
+  validBidProposalAccept public [bobParty] === []
+  validBidProposalAccept permissioned [aliceParty] === []
+  validBidProposalAccept permissioned [bobParty]
+    === ["the bidder " <> show bobParty <> " is not permitted to accept"]
+  forA_ [public, permissioned] $ \proposal -> do
+    validBidProposalAccept proposal [aliceParty, bobParty]
+      === ["a bid proposal is accepted by one bidder, not by " <> show [aliceParty, bobParty]]
+    validBidProposalAccept proposal []
+      === ["a bid proposal is accepted by one bidder, not by []"]
 
 -- Rejecting and withdrawing each need their own right.
 test_validTradeProposalRejectAndWithdraw : Script ()

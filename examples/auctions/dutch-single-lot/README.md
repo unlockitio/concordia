@@ -2,25 +2,63 @@
 
 # Dutch single-lot auction
 
-A Dutch clock auction of one lot on cap-auctions, with the pay-as-bid or uniform-price rule
+A Dutch clock auction in which each claim settles in its own transaction
 
-The price starts at `startPrice` when bidding opens and moves one `priceStep` per `tickInterval` towards the reserve price, where it stops. A quote is a **claim**: an amount at the clock price of the moment it is made. An earlier claim has a better price, so it is awarded first. The authorities can close the auction once the claims cover the supply, without waiting for `biddingClosesAt`.
+The principal sells one lot. The price starts at `startPrice` when bidding opens and falls by `priceStep` every `tickInterval` until it reaches the reserve price. A bidder claims an amount at the current price, and the claim settles at once: the bidder receives that amount of the lot and the principal receives the payment. Claims continue until the lot is sold or bidding closes.
+
+## Price clock
+
+No contract stores the current price. `DutchAuction_Claim` computes it from the ledger time with `dutchClockPrice`:
+
+```
+tick  = max 0 (floor ((now - biddingOpensAt) / tickInterval))
+price = max reservePrice (startPrice - tick * priceStep)
+```
+
+With a start price of 10, a step of 1, a tick of one hour and a reserve price of 5:
+
+| Time after bidding opens | Price |
+| --- | --- |
+| less than 1 hour | 10 |
+| 1 to 2 hours | 9 |
+| 2 to 3 hours | 8 |
+| 3 to 4 hours | 7 |
+| 4 to 5 hours | 6 |
+| 5 hours or more | 5 |
+
+The choice has no price argument. The price only falls, so a bidder pays at most the price it saw. The submitter chooses the ledger time within the skew that the synchronizer allows, so make `tickInterval` much longer than that skew.
 
 ## Contracts
 
-| Template | Implements | Signatories | Created by |
-| --- | --- | --- | --- |
-| `DutchTradeProposal` | `TradeProposal` | authorities | the authorities |
-| `DutchAuction` | none, it is the resolver | authorities, principal | `TradeProposal_Accept` |
-| `DutchBidProposal` | `BidProposal` | authorities | the authorities |
-| `DutchBid` | `Bid`, `SingleLotQuotesBid` | authorities, bidder | `BidProposal_Accept` |
+| Template | Signatories | Choices |
+| --- | --- | --- |
+| `DutchTradeProposal` | authorities | the `TradeProposal` interface |
+| `DutchAuction` | authorities, principal | `DutchAuction_Claim` by any bidder, `DutchAuction_Expire` by the principal or the authorities |
 
-- **The clock** is a `PriceClock` stored in each template. The views carry it in their metadata (`clockMeta`).
-- **The trade proposal** requires one lot, a valid clock (`validDutchClock`), and a clock that reaches the reserve price before `biddingClosesAt` (`validDutchClockDeadline`). Accepting it runs the same checks on the principal as in the sealed example.
-- **The mechanisms** are pay-as-bid and uniform price (`dutchMechanisms`). Vickrey is left out: its price depends on claims that the clock never reaches once the auction closes early.
-- **A claim is final.** `SingleLotQuotesBid_Quote` keeps the existing claims (`validQuoteAppend`) and appends at least one, each at the clock price (`validQuotesAtClockPrice`). A bid with claims cannot be withdrawn.
-- **Every change to a bid** runs `validSingleLotBid`, so the allocation must reserve what every claim can cost before the bidder claims.
-- **`DutchAuction_Close`** runs from `biddingClosesAt`, or earlier once the kept bids claim the whole supply. Like the sealed example, it settles in its own transaction, cancels the allocations that no batch settles and closes every presented bid. The authorities give a settle context for each admin and a cancel context for each unsettled allocation.
+- **The trade proposal** carries the terms, the schedule, the clock and the settlement factories. Accepting it with the principal's allocations creates the auction. It requires the pay-as-bid mechanism, a forward auction of one lot, a positive reserve price, and a clock that reaches the reserve price before `biddingClosesAt`. It also requires the executors to be among the authorities, and `acceptBefore` to be no later than `biddingOpensAt`. The claim and the expiry settle and cancel with the authority of the auction's signatories, so executors outside the authorities could do neither. The clock starts at `biddingOpensAt`, so a later acceptance would start the auction at a lower price.
+- **The settlement factories** are fixed in the auction. A claim runs them with the authority of the principal and the authorities, so a bidder who could choose a factory could run its own code with that authority.
+- **A claim** archives the auction. If part of the lot remains, it creates the auction again with that amount and with the principal's allocations for the next settlement iteration (`nextIterationFunding`).
+- **A claim pays a positive amount.** A payment that rounds to 0 has no payment leg, so the claim fails instead of giving the lot away.
+- **Expiry** is possible from `biddingClosesAt`, by the principal or by every authority. It cancels the principal's allocations, which returns the unsold lot. The principal does not depend on the authorities to get it back.
+
+## What a bidder does
+
+1. **Allocate the payment.** Reserve the price you see times the amount. If the price falls before the claim, the registry returns the difference.
+2. **Allocate an empty allocation for the lot.** You need it to receive the lot.
+3. **Claim.** Submit `DutchAuction_Claim` with both allocations and the context of the settlement factory of each admin, the lot's and the payment's. Disclose the auction, the principal's allocations and the contracts that the registries require.
+
+Allocate from your basic account: the claim builds your account as `basicAccount bidder`, and the settlement factory rejects an allocation of another account. The auction does not fetch your allocations; the settlement factory checks them.
+
+Make both allocations uncommitted. A claim fails if another claim archives the auction first or takes the amount you want, and you can then withdraw them.
+
+## Limits
+
+- **Contention.** Every claim consumes the auction, so two claims on the same contract conflict.
+- **Visibility.** A bidder receives the auction as a disclosed contract and sees the principal, the clock and the remaining amount.
+- **Pay-as-bid only.** Each claim settles at its own price. A uniform price is known only after the last claim, so it needs bids and a closing.
+- **No bid interfaces.** The example does not implement `BidProposal`, `Bid` or `SingleLotQuotesBid`, so a client that lists bids through `Bid` does not see the claims. For bidding with those interfaces, see [the sealed single-lot auction](../sealed-single-lot/).
+
+Decision [0053](../../../docs/decisions/auctions.md) records the open question of whether a clock format needs bid contracts.
 
 ## Packages
 
@@ -30,8 +68,7 @@ examples/auctions/dutch-single-lot/
 ├── templates/        cap-example-auctions-dutch-single-lot-templates
 │   └── daml/Cap/Examples/Auctions/DutchSingleLot/
 │       ├── TradeProposal.daml
-│       ├── Auction.daml
-│       └── Bid.daml
+│       └── Auction.daml
 └── demo/             cap-example-auctions-dutch-single-lot-demo
     └── daml/Cap/Examples/Auctions/DutchSingleLot/Demo.daml
 ```
@@ -43,13 +80,14 @@ dpm build --all
 dpm test --package-root examples/auctions/dutch-single-lot/demo
 ```
 
-## Happy path
+| Script | What it runs |
+| --- | --- |
+| `dutchSingleLotPayAsBid` | Alice claims 6 at 8 and Bob claims 4 at 7, which sells the lot. A claim before bidding opens and a claim for more than what remains fail. |
+| `unsoldLotReturns` | Alice reserves 48 USD, claims 6 after the price has reached 5 and pays 30. Expiry fails while bidding is open, and afterwards returns the other 4 LOT. |
+| `principalExpires` | After bidding closes, a bidder cannot expire the auction, and the principal expires it without the authorities. |
+| `proposalChecks` | The trade proposal fails with an executor outside the authorities, or with `acceptBefore` after `biddingOpensAt`. |
 
-`dutchSingleLotPayAsBid` runs a forward auction of 10 LOT at a reserve price of 5 USD, in steps of 1, under the pay-as-bid rule. The operator is the only authority. The price starts at 10 and falls by 1 every hour. Alice claims 6 at hour 2, at 8. Bob claims 4 at hour 3, at 7. The claims then cover the supply, so the operator closes. Each winner pays its own claim.
-
-The demo also checks three rejections. A claim away from the clock price fails. Alice cannot withdraw a bid with a claim. The operator cannot close at hour 2, when 6 of 10 are claimed.
-
-### Short version
+## Sequence
 
 ```mermaid
 sequenceDiagram
@@ -61,84 +99,20 @@ sequenceDiagram
 
     Note over P,AU: Setup
     P->>P: allocates 10 LOT and 0 USD, executors [O]
-    O->>P: DutchTradeProposal (pay-as-bid, clock from 10, 1 per hour)
+    O->>P: DutchTradeProposal (clock from 10, 1 per hour, factories)
     P->>AU: TradeProposal_Accept with the two allocations, creates DutchAuction
-    O->>O: DutchBidProposal, invited A, B
 
-    Note over P,AU: Bidding, hour 2, price 8
-    A->>A: BidProposal_Accept, allocates 48 USD and 0 LOT, Bid_SetAllocations
-    A->>A: SingleLotQuotesBid_Quote, claims 6 at 8
+    Note over P,AU: Hour 2, price 8
+    A->>A: allocates 48 USD and 0 LOT
+    A->>AU: DutchAuction_Claim, 6
+    AU->>P: 48 USD
+    AU->>A: 6 LOT
+    AU->>AU: creates the auction again with 4 LOT
 
-    Note over P,AU: Bidding, hour 3, price 7
-    B->>B: BidProposal_Accept, allocates 28 USD and 0 LOT, Bid_SetAllocations
-    B->>B: SingleLotQuotesBid_Quote, claims 4 at 7
-    Note over P,AU: claims 10, the supply
-
-    Note over P,AU: Close early
-    O->>O: BidProposal_Withdraw
-    O->>AU: DutchAuction_Close with both bids
-    AU->>AU: clear: earlier claims first, each at its own price
-    AU->>P: settle: 48 from A, 28 from B
-    AU->>A: settle: 6 LOT
-    AU->>B: settle: 4 LOT
-    AU->>AU: Bid_Close on both bids
-```
-
-### Long version
-
-```mermaid
-sequenceDiagram
-    box Parties
-        participant O as Operator
-        participant P as Principal
-        participant A as Alice
-        participant B as Bob
-    end
-    box Contracts
-        participant TP as DutchTradeProposal
-        participant AU as DutchAuction
-        participant BP as DutchBidProposal
-        participant BID as DutchBid
-        participant AF as USD factory
-        participant WF as LOT factory
-    end
-
-    Note over O,WF: Setup
-    O->>TP: create: auctionInfo (pay-as-bid), terms, schedule, clock, acceptBefore
-    TP->>TP: ensure: a Dutch mechanism, valid auction info, terms and schedule
-    TP->>TP: ensure: validDutchClock, the clock reaches 5 before biddingClosesAt
-    P->>P: allocate 10 LOT and 0 USD for auctionInfo.settlement, executors [O]
-    P->>TP: TradeProposal_Accept with allocations by admin
-    TP->>TP: validTradeProposalAccept, validateAccountsSignedBy, validPrincipalAllocations
-    TP->>AU: create DutchAuction, signed by O and P, with the clock
-    O->>BP: create, invited [A, B]
-
-    Note over O,WF: Bidding, hour 2, price 8
-    A->>BP: BidProposal_Accept (nonconsuming) with auctionInfo
-    BP->>BP: A is invited, the bidding window is open, the auctionInfo matches
-    BP->>BID: create DutchBid: bidder A, no allocations, no claims
-    A->>A: allocate 48 USD and 0 LOT, executors [O]
-    A->>BID: Bid_SetAllocations with allocations by admin
-    BID->>BID: validSingleLotBid, archive and re-create with the allocations
-    A->>BID: SingleLotQuotesBid_Quote, 6 at 8
-    BID->>BID: dutchClockPrice: 10 - 2 x 1 = 8
-    BID->>BID: validQuoteAppend, validQuotesAtClockPrice: one new claim, at 8
-    BID->>BID: validSingleLotBid: 48 covers it, archive and re-create with the claim
-
-    Note over O,WF: Bidding, hour 3, price 7
-    B->>BID: the same, reserves 28 USD, claims 4 at 7
-
-    Note over O,WF: Close, before biddingClosesAt
-    O->>BP: BidProposal_Withdraw
-    O->>AU: DutchAuction_Close: bidCids, settleBatchContexts, cancelContexts
-    AU->>BID: fetchBids: the auction names this resolver, distinct bids of this auction
-    AU->>AU: ignoreConflictingBids: no principal account, no shared account
-    AU->>AU: the bidding window is closed or the claims cover the supply: 10 >= 10
-    AU->>AU: clearSingleLot payAsBid: A 6 at 8, B 4 at 7
-    AU->>AU: buildBatchesByAccount: one batch per admin
-    AU->>AF: SettlementFactory_SettleBatch: 48 A to P, 28 B to P, lastIterationFinalizer
-    AU->>WF: SettlementFactory_SettleBatch: 6 P to A, 4 P to B
-    AU->>AU: cancelAllocations: nothing left unsettled
-    AU->>BID: Bid_Close on A and B, archive
-    AU-->>O: CloseResult: settled, cancelled [], ignoredBids []
+    Note over P,AU: Hour 3, price 7
+    B->>B: allocates 28 USD and 0 LOT
+    B->>AU: DutchAuction_Claim, 4
+    AU->>P: 28 USD
+    AU->>B: 4 LOT
+    Note over P,AU: sold, no auction remains
 ```

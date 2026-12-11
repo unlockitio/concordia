@@ -34,9 +34,16 @@ import Cap.Auctions.Utils.Terms (biddingWindow, windowBefore)
 -- Checks of the BidProposal choices
 ------------------------------------
 
--- | For BidProposal_Accept.
+-- | For BidProposal_Accept: the actors are one party, which the proposal's
+-- bidderAccess admits.
 validBidProposalAccept : BidProposalView -> [Party] -> Unmet
-validBidProposalAccept proposal = validateActorsForRights proposal.rights BPR_Accept
+validBidProposalAccept proposal actors = case actors of
+  [bidder] ->
+    [ "the bidder " <> show bidder <> " is not permitted to accept"
+    | Permissioned bidders <- [proposal.bidderAccess]
+    , bidder `notElem` bidders
+    ]
+  _ -> ["a bid proposal is accepted by one bidder, not by " <> show actors]
 
 -- | For BidProposal_Withdraw.
 validBidProposalWithdraw : BidProposalView -> [Party] -> Unmet

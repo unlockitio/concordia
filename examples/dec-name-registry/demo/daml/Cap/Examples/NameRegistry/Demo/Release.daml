@@ -1,0 +1,308 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | The auction of an expired name (README, "Auctioning expired names").
+-- Alice's name has expired. Registrar a releases it into a Dutch auction
+-- (NameAuction), and Bob claims it at the clock price. In one transaction,
+-- Bob's Canton Coin goes to the registrars by payoutWeight, and Bob gets the
+-- name. Amulet runs from splice-amulet through the registries of
+-- cap-auctions/tests/ledger.
+module Cap.Examples.NameRegistry.Demo.Release where
+
+import DA.Assert ((===))
+import DA.Foldable (forA_)
+import qualified DA.Map as Map
+import qualified DA.Set as Set
+import DA.Time (addRelTime, days, hours)
+import Daml.Script
+
+import Splice.Api.Token.MetadataV1 (emptyMetadata)
+import qualified Splice.Api.Token.MetadataV1 as Metadata
+import qualified Splice.Api.Token.HoldingV2 as V2
+import qualified Splice.Api.Token.TransferInstructionV2 as TI
+import Splice.TokenStandard.Utils (basicAccount)
+
+import Splice.Testing.Utils (Disclosures', discloseMany', emptyExtraArgs, queryDisclosure')
+import Splice.Testing.Registries.AmuletRegistryV2 (AmuletRegistry, createTransferPreapproval, defaultAmuletRegistryConfig, tapFaucet)
+import qualified Splice.Testing.Registries.TestRegistries as TestRegistries
+import Splice.Testing.TokenStandard.RegistryApiV2 (RegistryApi (..))
+import Splice.Testing.TokenStandard.WalletClientV2 (checkBalance, listHoldings)
+
+import Cap.Core.AuthenticIdV1 (AuthenticId (..))
+import Cap.Auctions.AuctionV1 (PriceClock (..))
+
+import Cap.DecOperator.MemberState (MemberState (..), MemberState_SetBeneficiaries (..))
+
+import Cap.Examples.NameRegistry.Rules (GovernanceAction (..), NamingRules, NamingRules_ExpireAuction (..), NamingRules_Release (..), ReleaseTerms (..))
+import Cap.Examples.NameRegistry.NameAuction
+import Cap.Examples.NameRegistry.NameRecord (NameRecord (..))
+
+import Cap.Examples.NameRegistry.Demo.Setup
+
+
+------------------  SETUP  ------------------
+
+data ReleaseEnv = ReleaseEnv
+  with
+    env : Env
+    bobP : Party
+    aliceP : Party
+    amulet : AmuletRegistry
+    releaseTerms : ReleaseTerms
+    recordCid : ContractId NameRecord
+
+-- | The price starts at the minimum price of 10 plus a premium of 90, and
+-- falls by 10 every hour, so it reaches the minimum price after nine hours.
+releaseTermsFor : AmuletRegistry -> Metadata.AnyContractId -> ReleaseTerms
+releaseTermsFor amulet paymentFactoryCid = ReleaseTerms with
+  payment = amulet.instrumentId
+  paymentFactoryCid
+  premium = 90.0
+  clock = PriceClock with startPrice = 0.0; priceStep = 10.0; tickInterval = hours 1
+  biddingPeriod = hours 10
+  registrationPeriod = days 365
+
+-- | The naming bootstrap, Amulet, a GA_UpdateReleaseTerms decision, and
+-- Alice's name alice.canton, which expired 31 days ago. Each registrar is its
+-- member's only beneficiary and, with preapprovals, has a
+-- TransferPreapproval. Alice and Bob hold 100 CC each.
+setupRelease : Bool -> Script ReleaseEnv
+setupRelease withPreapprovals = do
+  env <- setupAndBootstrap
+  splice <- TestRegistries.initialize TestRegistries.defaultConfig with
+    amulet = defaultAmuletRegistryConfig with dsoPartyName = "dso"
+  aliceP <- allocateParty "alice"
+  bobP <- allocateParty "bob"
+  forA_ [aliceP, bobP] $ \p -> tapFaucet splice.amuletV2 p 100.0
+  now <- getTime
+  forA_ (zip ["a", "b", "c"] [env.rA, env.rB, env.rC]) $ \(identity, registrarP) -> do
+    [(stateCid, _)] <- filter (\(_, s) -> s.member == identity) <$> query @MemberState registrarP
+    submit registrarP $ exerciseCmd stateCid MemberState_SetBeneficiaries with
+      actor = registrarP
+      newBeneficiaries = [(registrarP, 1.0)]
+    if withPreapprovals
+      then () <$ createTransferPreapproval splice.amuletV2 registrarP registrarP (addRelTime now (days 30))
+      else pure ()
+
+  amuletFactory <- getTransferFactory splice.amuletV2 (transferArg splice.amuletV2 aliceP env.rA 1.0 [] now)
+  let releaseTerms = releaseTermsFor splice.amuletV2 (coerceContractId amuletFactory.factoryCid)
+  decide env (GA_UpdateReleaseTerms (Some releaseTerms)) >>= expectAccepted
+  (_, registry) <- findRegistry env
+  recordCid <- submit (actAs [env.dro, aliceP]) $ createCmd NameRecord with
+    registryId = registry.registryId
+    holder = aliceP
+    name = "alice.canton"
+    expiresAt = addRelTime now (days (-31))
+    lock = None
+  pure ReleaseEnv with amulet = splice.amuletV2; ..
+
+
+------------------  STEPS  ------------------
+
+-- | A transfer of CC, to ask Amulet for its transfer factory and context.
+transferArg : AmuletRegistry -> Party -> Party -> Decimal -> [ContractId V2.Holding] -> Time -> TI.TransferFactory_Transfer
+transferArg amulet senderP receiverP amount inputHoldingCids requestedAt = TI.TransferFactory_Transfer with
+  transfer = TI.Transfer with
+    sender = basicAccount senderP
+    receiver = basicAccount receiverP
+    amount
+    instrumentId = amulet.instrumentId
+    requestedAt
+    executeBefore = addRelTime requestedAt (days 1)
+    inputHoldingCids
+    meta = emptyMetadata
+  actors = [senderP]
+  extraArgs = emptyExtraArgs
+
+-- | A command on the current NamingRules.
+rulesCmd : Choice NamingRules c res => ReleaseEnv -> c -> Script (Commands res)
+rulesCmd r arg = do
+  rulesCid <- findRulesCid r.env
+  pure (exerciseCmd rulesCid arg)
+
+releaseArg : ReleaseEnv -> Party -> ContractId NameRecord -> Script NamingRules_Release
+releaseArg r registrarP recordCid = do
+  (registryCid, _) <- findRegistry r.env
+  memberStates <- query @MemberState r.env.dro
+  pure NamingRules_Release with
+    actor = registrarP
+    registryCid = coerceContractId registryCid
+    recordCid
+    memberStateCids = Map.fromList [ (state.member, cid) | (cid, state) <- memberStates ]
+
+releaseCmd : ReleaseEnv -> Party -> ContractId NameRecord -> Script (Commands (ContractId NameAuction))
+releaseCmd r registrarP recordCid = releaseArg r registrarP recordCid >>= rulesCmd r
+
+releaseName : ReleaseEnv -> Party -> ContractId NameRecord -> Script (ContractId NameAuction)
+releaseName r registrarP recordCid = do
+  cmd <- releaseCmd r registrarP recordCid
+  submit (asMember r.env registrarP) cmd
+
+-- | The bidder builds the claim with its CC holdings. It asks Amulet for the
+-- context of the transfer to each payee. The auction and the decentralized
+-- party's locked record come as disclosed contracts, as a registrar's
+-- backend would return them.
+claimArg : ReleaseEnv -> ContractId NameAuction -> Party -> Script (NameAuction_Claim, Disclosures')
+claimArg r auctionCid bidderP = do
+  Some auction <- queryContractId r.env.dro auctionCid
+  now <- getTime
+  holdings <- map fst <$> listHoldings bidderP r.amulet.instrumentId
+  transfers <- forA (Map.keys auction.payees) $ \receiverP -> do
+    enriched <- getTransferFactory r.amulet (transferArg r.amulet bidderP receiverP 1.0 holdings now)
+    pure ((receiverP, enriched.arg.extraArgs), enriched.disclosures)
+  auctionD <- queryDisclosure' r.env.dro auctionCid
+  recordD <- queryDisclosure' r.env.dro auction.recordCid
+  pure
+    ( NameAuction_Claim with
+        bidder = bidderP
+        inputHoldingCids = holdings
+        transferContexts = Map.fromList (map fst transfers)
+        requestedAt = now
+    , auctionD <> recordD <> mconcat (map snd transfers) )
+
+claim : ReleaseEnv -> ContractId NameAuction -> Party -> Script NameAuction_ClaimResult
+claim r auctionCid bidderP = do
+  (arg, disclosures) <- claimArg r auctionCid bidderP
+  submit (actAs bidderP <> discloseMany' disclosures) $ exerciseCmd auctionCid arg
+
+expireCmd : ReleaseEnv -> Party -> ContractId NameAuction -> Script (Commands ())
+expireCmd r registrarP auctionCid = rulesCmd r NamingRules_ExpireAuction with actor = registrarP; auctionCid
+
+-- | The decentralized party's record of the name.
+droRecord : ReleaseEnv -> Script (ContractId NameRecord, NameRecord)
+droRecord r = do
+  [record] <- filter (\(_, record) -> record.holder == r.env.dro) <$> query @NameRecord r.env.dro
+  pure record
+
+
+------------------  TESTS  ------------------
+
+-- | Registrar a releases alice.canton, and Bob claims it two hours in at
+-- 80 CC. Each registrar receives a third of the 80 CC from Bob, and Bob holds
+-- the name for a year from the claim. The decentralized party holds no CC.
+releaseAndSell : Script ()
+releaseAndSell = do
+  r <- setupRelease True
+  auctionCid <- releaseName r r.env.rA r.recordCid
+  Some auction <- queryContractId r.env.dro auctionCid
+  Map.keys auction.payees === [r.env.rA, r.env.rB, r.env.rC]
+  (_, locked) <- droRecord r
+  assertMsg "the release locks the decentralized party's record" (locked.lock /= None)
+
+  let claimedAt = addRelTime auction.biddingOpensAt (hours 2)
+  setTime claimedAt
+  result <- claim r auctionCid r.bobP
+  result.price === 80.0
+  map (.receiver) result.payouts === [r.env.rA, r.env.rB, r.env.rC]
+  sum (map (.amount) result.payouts) === 80.0
+
+  [(_, bobRecord)] <- query @NameRecord r.bobP
+  bobRecord.name === "alice.canton"
+  bobRecord.expiresAt === addRelTime claimedAt r.releaseTerms.registrationPeriod
+  bobRecord.lock === None
+  checkBalance r.bobP r.amulet.instrumentId 20.0
+  checkBalance r.env.dro r.amulet.instrumentId 0.0
+  forA_ result.payouts $ \payout -> checkBalance payout.receiver r.amulet.instrumentId payout.amount
+
+-- | Without a claim, the auction ends at biddingClosesAt: a claim then
+-- fails, a registrar archives the auction, and the lock of the name has
+-- expired, so a registrar releases the name again.
+releaseWithoutClaim : Script ()
+releaseWithoutClaim = do
+  r <- setupRelease True
+  auctionCid <- releaseName r r.env.rA r.recordCid
+  Some auction <- queryContractId r.env.dro auctionCid
+  (droRecordCid, _) <- droRecord r
+  -- While the auction is open, the name is not released again and the
+  -- auction is not archived.
+  again <- releaseCmd r r.env.rC droRecordCid
+  submitMustFail (asMember r.env r.env.rC) again
+  early <- expireCmd r r.env.rB auctionCid
+  submitMustFail (asMember r.env r.env.rB) early
+
+  setTime auction.biddingClosesAt
+  (late, d) <- claimArg r auctionCid r.bobP
+  submitMustFail (actAs r.bobP <> discloseMany' d) $ exerciseCmd auctionCid late
+  expire <- expireCmd r r.env.rB auctionCid
+  submit (asMember r.env r.env.rB) expire
+  _ <- releaseName r r.env.rC droRecordCid
+  pure ()
+
+-- | Only an Active member releases and archives an auction, a name is
+-- released only after its expiresAt, the release needs the MemberState
+-- of every Active member, and only the first claim buys the name.
+releaseChecks : Script ()
+releaseChecks = do
+  r <- setupRelease True
+  outsiderRelease <- releaseCmd r r.env.outsider r.recordCid
+  submitMustFail (asMember r.env r.env.outsider) outsiderRelease
+
+  -- A name that has not expired.
+  now <- getTime
+  (_, registry) <- findRegistry r.env
+  recentCid <- submit (actAs [r.env.dro, r.aliceP]) $ createCmd NameRecord with
+    registryId = registry.registryId
+    holder = r.aliceP
+    name = "recent.canton"
+    expiresAt = addRelTime now (days 1)
+    lock = None
+  recentRelease <- releaseCmd r r.env.rA recentCid
+  submitMustFail (asMember r.env r.env.rA) recentRelease
+
+  -- A registrar cannot sign a record of the registry alone, and a record
+  -- that it signs alone names another registry, so the release aborts.
+  let forged = NameRecord with
+        registryId = registry.registryId
+        holder = r.env.rA
+        name = "alice.canton"
+        expiresAt = now
+        lock = None
+  submitMustFail r.env.rA $ createCmd forged
+  forgedCid <- submit r.env.rA $ createCmd forged with
+    registryId = AuthenticId with authorities = Set.singleton r.env.rA; name = registry.registryId.name
+  forgedRelease <- releaseCmd r r.env.rA forgedCid
+  submitMustFail (asMember r.env r.env.rA) forgedRelease
+
+  -- A release that leaves out member c could pay a and b more.
+  missingC <- releaseArg r r.env.rA r.recordCid
+  cmd <- rulesCmd r missingC with
+    memberStateCids = Map.delete "c" missingC.memberStateCids
+  submitMustFail (asMember r.env r.env.rA) cmd
+
+  auctionCid <- releaseName r r.env.rA r.recordCid
+  Some auction <- queryContractId r.env.dro auctionCid
+  outsiderExpire <- expireCmd r r.env.outsider auctionCid
+  setTime (addRelTime auction.biddingOpensAt (hours 2))
+  (first, firstD) <- claimArg r auctionCid r.bobP
+  (second, secondD) <- claimArg r auctionCid r.aliceP
+  _ <- submit (actAs r.bobP <> discloseMany' firstD) $ exerciseCmd auctionCid first
+  submitMustFail (actAs r.aliceP <> discloseMany' secondD) $ exerciseCmd auctionCid second
+  setTime auction.biddingClosesAt
+  submitMustFail (asMember r.env r.env.outsider) outsiderExpire
+
+-- | A registrar without a TransferPreapproval: the transfer to it would be
+-- pending, and Bob could withdraw it, so the claim fails.
+claimNeedsPreapprovals : Script ()
+claimNeedsPreapprovals = do
+  r <- setupRelease False
+  auctionCid <- releaseName r r.env.rA r.recordCid
+  Some auction <- queryContractId r.env.dro auctionCid
+  setTime (addRelTime auction.biddingOpensAt (hours 2))
+  (arg, d) <- claimArg r auctionCid r.bobP
+  submitMustFail (actAs r.bobP <> discloseMany' d) $ exerciseCmd auctionCid arg
+  checkBalance r.bobP r.amulet.instrumentId 100.0
+
+-- | GA_UpdateReleaseTerms: invalid terms are rejected at the request, and
+-- None stops new releases.
+releaseTermsByVote : Script ()
+releaseTermsByVote = do
+  r <- setupRelease True
+  requestMustFail r.env r.env.rA "a" (GA_UpdateReleaseTerms (Some r.releaseTerms with premium = -1.0))
+  requestMustFail r.env r.env.rA "a" (GA_UpdateReleaseTerms (Some r.releaseTerms with biddingPeriod = hours 0))
+  -- In 5 hours the clock falls by 40 of the premium of 90.
+  requestMustFail r.env r.env.rA "a" (GA_UpdateReleaseTerms (Some r.releaseTerms with biddingPeriod = hours 5))
+  decide r.env (GA_UpdateReleaseTerms None) >>= expectAccepted
+  stopped <- releaseCmd r r.env.rA r.recordCid
+  submitMustFail (asMember r.env r.env.rA) stopped
+  decide r.env (GA_UpdateReleaseTerms (Some r.releaseTerms)) >>= expectAccepted
+  _ <- releaseName r r.env.rA r.recordCid
+  pure ()

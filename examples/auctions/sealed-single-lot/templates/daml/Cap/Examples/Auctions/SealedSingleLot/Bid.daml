@@ -43,11 +43,11 @@ template SingleLotBidProposal
     interface instance BidProposal for SingleLotBidProposal where
       view = BidProposalView with
         authorities
-        auctionInfo = Some auctionInfo
+        auctionInfo
         terms
+        bidderAccess = Permissioned invited
         rights = Map.fromList
-          [ (BPR_Accept, [[bidder] | bidder <- invited])
-          , (BPR_Withdraw, [Set.toList authorities])
+          [ (BPR_Withdraw, [Set.toList authorities])
           ]
         meta = emptyMetadata
 
@@ -55,7 +55,6 @@ template SingleLotBidProposal
         now <- getTime
         requireMet (validBidProposalAccept (view (toInterface @BidProposal this)) arg.actors
           <> validateIsOpen "the bidding window" (phaseAt now (biddingWindow schedule)))
-        require "the bidder accepts the auction of the proposal" (arg.auctionInfo == auctionInfo)
         let bidder = fromSomeNote "a bid proposal is accepted by one bidder" (singleOptional arg.actors)
         bid <- create SingleLotBid with
           authorities; bidder; auctionInfo; terms; schedule

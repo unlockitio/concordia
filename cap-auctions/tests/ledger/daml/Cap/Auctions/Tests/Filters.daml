@@ -206,7 +206,7 @@ test_ignoreInvalidSingleLotBids_eachCheck = do
     admin = env.paymentAdmin
     authorizer = basicAccount env.alice
     transferLegSides = []
-    settlementDeadline = Some (addRelTime env.schedule.biddingClosesAt env.terms.allocationTerms.settlementWindow)
+    settlementDeadline = Some (addRelTime env.schedule.biddingClosesAt env.terms.allocationTerms.settlementPeriod)
     nextIterationFunding = Some (TextMap.fromList [("USD", 24.0)])
     committed = True
     meta = emptyMetadata
@@ -222,7 +222,7 @@ test_ignoreInvalidSingleLotBids_eachCheck = do
           instrumentId = "USD"
           meta = emptyMetadata
       ]
-    settlementDeadline = Some (addRelTime env.schedule.biddingClosesAt env.terms.allocationTerms.settlementWindow)
+    settlementDeadline = Some (addRelTime env.schedule.biddingClosesAt env.terms.allocationTerms.settlementPeriod)
     nextIterationFunding = Some (TextMap.fromList [("USD", 24.0)])
     committed = True
     meta = emptyMetadata

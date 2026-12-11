@@ -32,6 +32,7 @@ module Cap.Auctions.Utils.SingleLot
   , SingleLotAward (..)
   , awardSingleLot
   , clearSingleLot
+  , singleLotTradeLegs
 
     -- * Clearing and settling
   , clearAndSettleSingleLotFromEmptyLegsAllocations
@@ -322,6 +323,11 @@ clearSingleLot pricingRule terms principalAllocations bids = do
       (view (toInterface @Bid award.bid)).allocations award.amount award.payment
   pure (concat transferLegsPerBid)
 
+-- | The transfer legs of one trade between the principal and a bidder: the
+-- lot and, if the payment is above 0, the payment, each with the admin of
+-- its instrument. The leg ids start with legId. Aborts if the principal or
+-- the bidder has no allocation under the admin of an instrument. A format
+-- that settles each claim when it is made, without bids, calls it directly.
 singleLotTradeLegs
   : SingleLotAuctionTerms -> Map Party AccountAllocation -> Text -> Map Party AccountAllocation -> Decimal -> Decimal
   -> Update [(Party, Alloc.TransferLeg)]

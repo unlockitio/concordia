@@ -46,8 +46,7 @@ fetchAllocations allocations = do
 -- Checks
 ---------
 -- Each check returns its unmet conditions. Use requireMet to abort on them,
--- or ignoreFailingAllocations (Cap.Auctions.Utils.Close) to ignore the bid at
--- closing.
+-- or ignoreFailingAllocations to ignore the bid at closing.
 
 -- | A check on a bid, or on the principal, and its fetched allocations.
 type AllocationsCheck t = t -> Map Party (AccountAllocation, Alloc.AllocationView) -> Unmet
@@ -69,7 +68,7 @@ validAllocationTerms auctionInfo terms schedule _ allocations =
       ]
   ]
   where
-    deadline = addRelTime schedule.biddingClosesAt terms.allocationTerms.settlementWindow
+    deadline = addRelTime schedule.biddingClosesAt terms.allocationTerms.settlementPeriod
 
 -- | Requires every allocation to have no transfer leg sides and to set
 -- nextIterationFunding.

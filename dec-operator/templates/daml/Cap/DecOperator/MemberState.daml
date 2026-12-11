@@ -5,15 +5,17 @@
 -- does not re-create the rules contract.
 module Cap.DecOperator.MemberState where
 
+import DA.Map (Map)
 import qualified DA.Map as Map
+import DA.Optional (fromSomeNote)
 import DA.Set (Set)
 import qualified DA.Set as Set
 
 import Splice.Api.Token.MetadataV1 (emptyMetadata)
 
 import Cap.Core.AuthenticIdV1 (AuthenticId (..))
-import Cap.Core.Checks (Check, requireMet, validateAreDistinct)
-import Cap.Core.Fetch (HasCheckedFetch (..), fetchCheckedAny)
+import Cap.Core.Checks (Check, require, requireMet, validateAreDistinct)
+import Cap.Core.Fetch (HasCheckedFetch (..), fetchChecked, fetchCheckedAny)
 import Cap.Core.Identity (HasActingParties (..), Identity, validPartyActingFor)
 import Cap.Governance.ExecutionV1
 
@@ -28,6 +30,7 @@ import Cap.DecOperator.DecOperatorRulesV1
 -- `MemberState_SetBeneficiaries` checks only this contract, so it also runs
 -- on a removed member's contract before `ArchiveMemberState` executes. Every
 -- reader MUST check it with `isCurrentAdmission` and ignore it otherwise.
+-- `fetchActiveMemberStates` does so.
 template MemberState
   with
     decOperatorRulesId : AuthenticId
@@ -90,6 +93,7 @@ isCurrentAdmission : DecOperatorRulesView -> MemberState -> Bool
 isCurrentAdmission rules state =
   optional False (\m -> m.admissionNumber == state.admissionNumber) (Map.lookup state.member rules.members)
 
+
 -- | Validates that there is at least one beneficiary, that no beneficiary
 -- appears twice, that every share is positive and that the shares sum to 1.0.
 validBeneficiaries : Check [(Party, Decimal)]
@@ -106,6 +110,36 @@ validBeneficiaries beneficiaries =
        ]
   where
     total = sum (map snd beneficiaries)
+
+
+------------------  PAYOUTS  ------------------
+
+-- | Fetches the presented `MemberState` of every Active member, and aborts
+-- unless there is exactly one for each. A presenter cannot leave a member
+-- out of a payout. The checked id names the member's current admission, so
+-- an earlier admission's contract aborts.
+fetchActiveMemberStates
+  : DecOperatorRulesView -> Map Identity (ContractId MemberState) -> Update [(Member, MemberState)]
+fetchActiveMemberStates rules memberStateCids = do
+  let active = [ (identity, member) | (identity, member) <- Map.toList rules.members, member.status == Active ]
+  require "a MemberState for each Active member, and no other"
+    (Map.keys memberStateCids == map fst active)
+  forA active $ \(identity, member) -> do
+    let cid = fromSomeNote ("no MemberState for " <> identity) (Map.lookup identity memberStateCids)
+    state <- fetchChecked (memberStateId rules.decOperatorRulesId identity member.admissionNumber) cid
+    pure (member, state)
+
+-- | The payout weight of each beneficiary: the member's `payoutWeight` times
+-- the beneficiary's share. A member without beneficiaries is left out. A
+-- party that several members name gets the sum.
+beneficiaryWeights : [(Member, MemberState)] -> Map Party Decimal
+beneficiaryWeights memberStates = Map.fromListWithR (+)
+  [ (party, member.payoutWeight * share)
+  | (member, state) <- memberStates
+  , Some beneficiaries <- [state.beneficiaries]
+  , (party, share) <- beneficiaries
+  , member.payoutWeight * share > 0.0
+  ]
 
 
 ------------------  ARCHIVING A REMOVED ADMISSION  ------------------

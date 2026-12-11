@@ -1,135 +1,195 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- | The happy path that README.md draws, with the Dutch rules it meets on the
--- way. The principal sells 10 LOT at a reserve price of 5 USD under the
--- pay-as-bid rule. The operator is the only authority and the only executor.
--- The registries, parties and allocation helpers come from
+-- | The principal sells 10 LOT for USD, from a clock price of 10 down to a
+-- reserve price of 5. The operator is the only authority and the only
+-- executor. The registries, parties and allocation helpers come from
 -- cap-auctions/tests/ledger: LOT and USD are two test-token registries, and
 -- every party starts with 100 LOT and 1000 USD.
 module Cap.Examples.Auctions.DutchSingleLot.Demo where
 
 import DA.Assert ((===))
-import DA.Foldable (forA_)
+import DA.Map (Map)
 import qualified DA.Map as Map
-import DA.Time (addRelTime, hours)
+import DA.Time (addRelTime, days, hours, minutes)
 import Daml.Script
 
+import Splice.Api.Token.MetadataV1 (ExtraArgs)
+import qualified Splice.Api.Token.AllocationV2 as Alloc
 import Splice.TokenStandard.Utils (basicAccount)
-import Splice.Testing.Utils (discloseMany', emptyExtraArgs)
+import Splice.Testing.Utils (Disclosures', discloseMany', emptyExtraArgs, queryDisclosure')
+import Splice.Testing.Tokens.TestTokenV2.Allocation (TokenAllocationV2)
 import Splice.Testing.TokenStandard.WalletClientV2 (checkBalance, listAllocationsV2)
 
-import Cap.Auctions.AuctionV1 (PriceClock (..), Quote (..))
-import Cap.Auctions.BidV1
-import Cap.Auctions.SingleLotQuotesV1
+import Cap.Auctions.AuctionV1 (AccountAllocation, PriceClock (..))
 import Cap.Auctions.TradeProposalV1
 
-import Cap.Examples.Auctions.DutchSingleLot.Auction (DutchAuction, DutchAuction_Close (..))
-import Cap.Examples.Auctions.DutchSingleLot.Bid (DutchBid, DutchBidProposal (..))
+import Cap.Examples.Auctions.DutchSingleLot.Auction
 import Cap.Examples.Auctions.DutchSingleLot.TradeProposal (DutchTradeProposal (..))
 
-import Cap.Auctions.Tests.Env (allocateForThisLot, getSettleBatchContexts, setupTest)
+import Cap.Auctions.Tests.Env (TestEnv (..), allocateForThisLot, getCancelContexts, getSettleBatchContexts, setupTest)
 
 
--- | The price starts at 10 when bidding opens and falls by 1 every hour.
--- Alice claims 6 two hours in, at 8, and Bob claims 4 three hours in, at 7.
--- The claims then cover the supply, so the operator closes before
--- biddingClosesAt. Each winner pays its own claim.
+-- | Alice claims 6 two hours after bidding opens, at 8. Bob claims 4 three
+-- hours after it opens, at 7, which sells the lot. Each claim settles at once.
 dutchSingleLotPayAsBid : Script ()
 dutchSingleLotPayAsBid = do
-  env <- setupTest "dutch-pay-as-bid"
-  let auctionInfo = env.auctionInfo
-      operator = env.authority
-      clock = PriceClock with startPrice = 10.0; priceStep = 1.0; tickInterval = hours 1
+  (env, auction) <- setupAuction "dutch-claims"
 
-  -- Setup: the principal allocates the lot and accepts the trade proposal.
-  principalLot <- allocateForThisLot env env.principal env.lot 10.0
-  principalPayment <- allocateForThisLot env env.principal env.payment 0.0
-  let principalAllocations = Map.fromList [(env.lotAdmin, principalLot), (env.paymentAdmin, principalPayment)]
-  tradeProposal <- submit operator $ createCmd DutchTradeProposal with
-    principal = env.principal
-    auctionInfo
-    terms = env.terms
-    schedule = env.schedule
-    clock
-    acceptBefore = env.schedule.biddingOpensAt
+  -- Before bidding opens a claim fails.
+  early <- prepareClaim env auction env.alice 8.0 6.0
+  submitMustFail early.options early.command
+
+  setTime (addRelTime env.schedule.biddingOpensAt (hours 2))
+  alice <- claim env auction env.alice 8.0 6.0
+  alice.price === 8.0
+  Some rest <- pure alice.auction
+  checkBalance env.alice env.lot 106.0
+  checkBalance env.principal env.payment 1048.0
+
+  -- Bob cannot claim more than what remains.
+  setTime (addRelTime env.schedule.biddingOpensAt (hours 3))
+  tooMuch <- prepareClaim env rest env.bob 7.0 5.0
+  submitMustFail tooMuch.options tooMuch.command
+
+  bob <- claim env rest env.bob 7.0 4.0
+  bob.price === 7.0
+  bob.auction === None
+
+  checkBalance env.principal env.lot 90.0
+  checkBalance env.principal env.payment 1076.0
+  checkBalance env.alice env.payment 952.0
+  checkBalance env.bob env.lot 104.0
+  checkBalance env.bob env.payment 972.0
+  -- Alice keeps the allocations of her early claim, which she can withdraw.
+  listAllocationsV2 (basicAccount env.principal) env.principal >>= (=== [])
+
+-- | The price stops at the reserve price. After bidding closes, the operator
+-- expires the auction, which returns the unsold lot to the principal.
+unsoldLotReturns : Script ()
+unsoldLotReturns = do
+  (env, auction) <- setupAuction "dutch-unsold"
+
+  -- A bidder that reserved the price of an earlier hour pays the lower price
+  -- of now and gets the rest back.
+  setTime (addRelTime env.schedule.biddingOpensAt (hours 8 + minutes 30))
+  alice <- claim env auction env.alice 8.0 6.0
+  alice.price === 5.0
+  Some rest <- pure alice.auction
+  checkBalance env.alice env.payment 970.0
+
+  tooEarly <- cancelContextsOf env rest
+  submitMustFail (actAs env.authority <> discloseMany' tooEarly.disclosures) $
+    exerciseCmd rest DutchAuction_Expire with actors = [env.authority]; cancelContexts = tooEarly.contexts
+
+  setTime (addRelTime env.schedule.biddingOpensAt (days 1))
+  cancel <- cancelContextsOf env rest
+  result <- submit (actAs env.authority <> discloseMany' cancel.disclosures) $
+    exerciseCmd rest DutchAuction_Expire with actors = [env.authority]; cancelContexts = cancel.contexts
+  result.unsold === 4.0
+  checkBalance env.principal env.lot 94.0
+  checkBalance env.principal env.payment 1030.0
+  listAllocationsV2 (basicAccount env.principal) env.principal >>= (=== [])
+
+-- | The principal expires the auction without the authorities. A bidder
+-- cannot expire it.
+principalExpires : Script ()
+principalExpires = do
+  (env, auction) <- setupAuction "dutch-principal-expires"
+  setTime (addRelTime env.schedule.biddingOpensAt (days 1))
+  cancel <- cancelContextsOf env auction
+  submitMustFail (actAs env.alice <> discloseMany' cancel.disclosures) $
+    exerciseCmd auction DutchAuction_Expire with actors = [env.alice]; cancelContexts = cancel.contexts
+  result <- submit (actAs env.principal <> discloseMany' cancel.disclosures) $
+    exerciseCmd auction DutchAuction_Expire with actors = [env.principal]; cancelContexts = cancel.contexts
+  result.unsold === 10.0
+  checkBalance env.principal env.lot 100.0
+  listAllocationsV2 (basicAccount env.principal) env.principal >>= (=== [])
+
+-- | The trade proposal requires the executors to be among the authorities,
+-- and the principal to accept before bidding opens.
+proposalChecks : Script ()
+proposalChecks = do
+  env <- setupTest "dutch-proposal-checks"
+  (_, proposal) <- proposalFor env
+  submitMustFail env.authority $ createCmd proposal with
+    auctionInfo.settlement.executors = [env.alice]
+  submitMustFail env.authority $ createCmd proposal with
+    acceptBefore = addRelTime env.schedule.biddingOpensAt (hours 1)
+  _ <- submit env.authority $ createCmd proposal
+  pure ()
+
+
+------------------  HELPERS  ------------------
+
+-- | The principal allocates the lot and accepts the trade proposal, with a
+-- clock from 10 that falls by 1 every hour.
+setupAuction : Text -> Script (TestEnv, ContractId DutchAuction)
+setupAuction ns = do
+  env <- setupTest ns
+  (principalAllocations, proposal) <- proposalFor env
+  tradeProposal <- submit env.authority $ createCmd proposal
   accepted <- submit env.principal $
     exerciseCmd (toInterfaceContractId @TradeProposal tradeProposal) TradeProposal_Accept with
       actors = [env.principal]
       allocations = principalAllocations
       extraArgs = emptyExtraArgs
-  let auction = coerceContractId accepted.trade : ContractId DutchAuction
-  bidProposal <- submit operator $ createCmd DutchBidProposal with
-    authorities = auctionInfo.resolverId.authorities
-    auctionInfo
+  pure (env, coerceContractId accepted.trade)
+
+-- | The principal allocates the lot, and the trade proposal of the operator,
+-- not yet created.
+proposalFor : TestEnv -> Script (Map Party AccountAllocation, DutchTradeProposal)
+proposalFor env = do
+  principalLot <- allocateForThisLot env env.principal env.lot 10.0
+  principalPayment <- allocateForThisLot env env.principal env.payment 0.0
+  let principalAllocations = Map.fromList [(env.lotAdmin, principalLot), (env.paymentAdmin, principalPayment)]
+  (factories, _) <- getSettleBatchContexts env [principalAllocations]
+  pure (principalAllocations, DutchTradeProposal with
+    principal = env.principal
+    auctionInfo = env.auctionInfo
     terms = env.terms
     schedule = env.schedule
-    clock
-    invited = [env.alice, env.bob]
+    clock = PriceClock with startPrice = 10.0; priceStep = 1.0; tickInterval = hours 1
+    settlementFactories = fmap (.factoryCid) factories
+    acceptBefore = env.schedule.biddingOpensAt)
 
-  -- Bidding: each bidder waits for its price, accepts the bid proposal, sets
-  -- the allocations its claim needs, and claims at the clock price.
-  let bid bidderP tick price amount = do
-        setTime (addRelTime env.schedule.biddingOpensAt (hours tick))
-        accepted <- submit bidderP $
-          exerciseCmd (toInterfaceContractId @BidProposal bidProposal) BidProposal_Accept with
-            actors = [bidderP]
-            auctionInfo
-            extraArgs = emptyExtraArgs
-        payment <- allocateForThisLot env bidderP env.payment (price * amount)
-        lot <- allocateForThisLot env bidderP env.lot 0.0
-        let allocations = Map.fromList [(env.paymentAdmin, payment), (env.lotAdmin, lot)]
-        allocated <- submit bidderP $ exerciseCmd accepted.bid Bid_SetAllocations with
-          actors = [bidderP]
-          allocations
-          extraArgs = emptyExtraArgs
-        let quoteBid = toInterfaceContractId @SingleLotQuotesBid (fromInterfaceContractId @DutchBid allocated.bid)
-            claim quotePrice = exerciseCmd quoteBid SingleLotQuotesBid_Quote with
-              actors = [bidderP]
-              quotes = [Quote with price = quotePrice; amount]
-              extraArgs = emptyExtraArgs
-        -- A claim away from the clock price is rejected.
-        submitMustFail bidderP $ claim (price + 1.0)
-        quoted <- submit bidderP $ claim price
-        pure (fromInterfaceContractId @DutchBid quoted, allocations)
+data PreparedClaim = PreparedClaim with
+  options : SubmitOptions
+  command : Commands DutchAuction_ClaimResult
 
-  (aliceBid, aliceAllocations) <- bid env.alice 2 8.0 6.0
+-- | The bidder allocates the payment at the price it expects and an empty
+-- allocation for the lot, both uncommitted so that it can withdraw them if the
+-- claim fails. It then collects what it must disclose: the auction,
+-- the principal's allocations and the registries' contracts.
+prepareClaim : TestEnv -> ContractId DutchAuction -> Party -> Decimal -> Decimal -> Script PreparedClaim
+prepareClaim env auctionCid bidderP price amount = do
+  let uncommitted = env with terms.allocationTerms.committed = False
+  payment <- allocateForThisLot uncommitted bidderP env.payment (price * amount)
+  lot <- allocateForThisLot uncommitted bidderP env.lot 0.0
+  let bidderAllocations = Map.fromList [(env.paymentAdmin, payment), (env.lotAdmin, lot)]
+  Some auction <- queryContractId env.authority auctionCid
+  auctionD <- queryDisclosure' @DutchAuction env.authority auctionCid
+  principalD <- forA (Map.values auction.principalAllocations) $ \allocation ->
+    queryDisclosure' @TokenAllocationV2 env.authority (coerceContractId allocation.allocationCid)
+  (settle, settleD) <- getSettleBatchContexts env [auction.principalAllocations, bidderAllocations]
+  pure PreparedClaim with
+    options = actAs bidderP <> discloseMany' (auctionD <> mconcat principalD <> settleD)
+    command = exerciseCmd auctionCid DutchAuction_Claim with
+      bidder = bidderP
+      amount
+      bidderAllocations = fmap (.allocationCid) bidderAllocations
+      settleContexts = fmap (.extraArgs) settle
 
-  -- Alice's claim binds her: she cannot withdraw. Her 6 do not cover the
-  -- supply of 10, so the operator cannot close yet.
-  submitMustFail env.alice $ exerciseCmd (toInterfaceContractId @Bid aliceBid) Bid_Withdraw with
-    actors = [env.alice]
-    extraArgs = emptyExtraArgs
-  submitMustFail operator $ exerciseCmd auction DutchAuction_Close with
-    bidCids = [aliceBid]
-    settleBatchContexts = Map.empty
-    cancelContexts = Map.empty
+claim : TestEnv -> ContractId DutchAuction -> Party -> Decimal -> Decimal -> Script DutchAuction_ClaimResult
+claim env auction bidderP price amount = do
+  prepared <- prepareClaim env auction bidderP price amount
+  submit prepared.options prepared.command
 
-  (bobBid, bobAllocations) <- bid env.bob 3 7.0 4.0
+data CancelContexts = CancelContexts with
+  contexts : Map (ContractId Alloc.Allocation) ExtraArgs
+  disclosures : Disclosures'
 
-  -- Close early: the claims cover the supply three hours in. Every
-  -- allocation is settled, so there is nothing to cancel.
-  submit operator $ exerciseCmd (toInterfaceContractId @BidProposal bidProposal) BidProposal_Withdraw with
-    actors = [operator]
-    extraArgs = emptyExtraArgs
-  (settleBatchContexts, settleDisclosures) <- getSettleBatchContexts env [principalAllocations, aliceAllocations, bobAllocations]
-  result <- submit (actAs operator <> discloseMany' settleDisclosures) $
-    exerciseCmd auction DutchAuction_Close with
-      bidCids = [aliceBid, bobBid]
-      settleBatchContexts
-      cancelContexts = Map.empty
-  length result.settled === 2
-  result.cancelled === []
-  result.ignoredBids === []
-
-  -- Alice pays 48 and Bob 28, exactly what each reserved.
-  checkBalance env.principal env.lot 90.0
-  checkBalance env.principal env.payment 1076.0
-  checkBalance env.alice env.lot 106.0
-  checkBalance env.alice env.payment 952.0
-  checkBalance env.bob env.lot 104.0
-  checkBalance env.bob env.payment 972.0
-  forA_ [env.principal, env.alice, env.bob] $ \party ->
-    listAllocationsV2 (basicAccount party) party >>= (=== [])
-  forA_ [aliceBid, bobBid] $ \cid ->
-    queryContractId operator cid >>= (=== None)
-  queryContractId operator auction >>= (=== None)
+cancelContextsOf : TestEnv -> ContractId DutchAuction -> Script CancelContexts
+cancelContextsOf env auctionCid = do
+  Some auction <- queryContractId env.authority auctionCid
+  (contexts, disclosures) <- getCancelContexts env [auction.principalAllocations]
+  pure CancelContexts with contexts; disclosures

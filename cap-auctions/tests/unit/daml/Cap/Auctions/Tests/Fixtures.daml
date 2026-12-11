@@ -98,7 +98,7 @@ auctionTerms = AuctionTerms with
   direction = Forward
   lots = Map.fromList [((InstrumentId with admin = lotAdminParty; id = "LOT"), LotTerms with supply = 10.0; amountStep = 1.0; reservePrice = 5.0)]
   payment = InstrumentId with admin = paymentAdminParty; id = "USD"
-  allocationTerms = AllocationTerms with settlementWindow = days 2; committed = True
+  allocationTerms = AllocationTerms with settlementPeriod = days 2; committed = True
 
 singleLotTerms : SingleLotAuctionTerms
 singleLotTerms = SingleLotAuctionTerms with
@@ -115,7 +115,7 @@ auctionSchedule = AuctionSchedule with
 
 -- The time until which every allocation must stay settleable.
 auctionDeadline : Time
-auctionDeadline = addRelTime auctionSchedule.biddingClosesAt auctionTerms.allocationTerms.settlementWindow
+auctionDeadline = addRelTime auctionSchedule.biddingClosesAt auctionTerms.allocationTerms.settlementPeriod
 
 -- Alice's bid for the auction, quoting 4 units at 6, with no allocations; each test adds the allocations it needs.
 bidWithoutAllocations : TestBid

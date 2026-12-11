@@ -15,8 +15,7 @@ import Cap.Governance.VoteV1 (DecisionOutcome (..))
 
 import Cap.DecOperator.DecOperatorRulesV1 (DecOperatorAction (..))
 
-import Cap.Examples.NameRegistry.Actions (GovernanceAction (..))
-import Cap.Examples.NameRegistry.Rules (NamingRules_RequestDecision (..))
+import Cap.Examples.NameRegistry.Rules (GovernanceAction (..), NamingRules_RequestDecision (..))
 
 import Cap.Examples.NameRegistry.Demo.Setup
 

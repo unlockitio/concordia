@@ -10,9 +10,17 @@ import Splice.Api.Token.AllocationV2 (Allocation)
 
 import Cap.Auctions.AuctionV1 (AuctionInfo, AuctionSchedule, AuctionTerms, AccountAllocation)
 
+-- | Who may accept a bid proposal.
+data BidderAccess
+  = Public
+    -- ^ Any party that sees the proposal, as an observer or by explicit
+    -- disclosure.
+  | Permissioned [Party]
+    -- ^ Only the listed parties.
+  deriving (Eq, Show)
+
 data BidProposalRight
-  = BPR_Accept
-  | BPR_Withdraw
+  = BPR_Withdraw
   | BPR_Custom with
       id : Text
   deriving (Eq, Ord, Show)
@@ -32,8 +40,10 @@ data BidProposal_WithdrawResult = BidProposal_WithdrawResult
 data BidProposalView = BidProposalView
   with
     authorities : Set Party
-    auctionInfo : Optional AuctionInfo
+    auctionInfo : AuctionInfo
     terms : AuctionTerms
+    bidderAccess : BidderAccess
+    -- ^ Who may accept the proposal.
     rights : Map BidProposalRight [[Party]]
     meta : Metadata
   deriving (Eq, Show)
@@ -48,12 +58,11 @@ interface BidProposal where
   bidProposal_withdrawImpl
     : ContractId BidProposal -> BidProposal_Withdraw -> Update BidProposal_WithdrawResult
 
-  -- | Implementations MUST require that the actors are entitled to BPR_Accept
-  -- (validBidProposalAccept).
+  -- | Implementations MUST require that the actors are one party, which
+  -- bidderAccess admits, and create the bid for it (validBidProposalAccept).
   nonconsuming choice BidProposal_Accept : BidProposal_AcceptResult
     with
       actors : [Party]
-      auctionInfo : AuctionInfo
       extraArgs : ExtraArgs
     controller actors
     do bidProposal_acceptImpl this self arg
