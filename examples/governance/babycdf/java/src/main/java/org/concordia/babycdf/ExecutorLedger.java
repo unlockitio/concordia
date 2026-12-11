@@ -35,9 +35,12 @@ final class ExecutorLedger implements Executor.Transport {
             if (!affirmative.hasVariant() || !affirmative.getVariant().getConstructor().equals("AV_Bool")
                     || !affirmative.getVariant().getValue().hasBool() || !affirmative.getVariant().getValue().getBool()) continue;
             var snapshots = value(args, "snapshots");
-            if (!snapshots.hasGenMap() || (!rules && snapshots.getGenMap().getEntriesCount() != 0))
+            boolean milestone = agenda.getVariant().getConstructor().equals("Milestone");
+            if (!snapshots.hasGenMap() || (!rules && !milestone && snapshots.getGenMap().getEntriesCount() != 0))
                 throw new IOException("BLOCKED: unexpected source execution targets");
-            var targets = rules ? ruleTargets(args) : ValueOuterClass.Value.newBuilder()
+            var targets = rules ? ruleTargets(args)
+                    : agenda.getVariant().getConstructor().equals("Milestone") ? parentTargets(args)
+                    : ValueOuterClass.Value.newBuilder()
                     .setGenMap(ValueOuterClass.GenMap.getDefaultInstance()).build();
             var core = record(args, "core");
             if (!parties(core, "authorities").equals(Set.of(opener))) throw new IOException("BLOCKED: foreign execution authority");
@@ -100,6 +103,55 @@ final class ExecutorLedger implements Executor.Transport {
                 || state.getOptional().getValue().getVariant().getValue().getInt64() != base
                 || !cid.hasOptional() || cid.getOptional().hasValue())
             throw new IOException("BLOCKED: rules registry version pin mismatch");
+    }
+
+    private ValueOuterClass.Value parentTargets(ValueOuterClass.Record args) throws IOException {
+        var snapshot = value(args, "sourceSnapshot").getOptional().getValue().getRecord();
+        long parent = IntakeLedger.number(snapshot, "originalProposal");
+        var parentPR = optionalValue(record(snapshot, "observation"), "parentPR");
+        if (!parentPR.hasOptional() || !parentPR.getOptional().hasValue()
+                || !parentPR.getOptional().getValue().hasInt64()
+                || parentPR.getOptional().getValue().getInt64() != parent)
+            throw new IOException("BLOCKED: milestone parent identity mismatch");
+        var approvals = rpc.active("ApprovedGrantProposal").stream().filter(event -> {
+            try {
+                var fields = event.getCreateArguments();
+                var parentSnapshot = value(fields, "sourceSnapshot").getRecord();
+                return event.getSignatoriesList().equals(List.of(opener))
+                        && party(fields, "opener").equals(opener)
+                        && IntakeLedger.number(parentSnapshot, "originalProposal") == parent
+                        && IntakeLedger.number(record(parentSnapshot, "observation"), "number") == parent
+                        && ServiceSourceSnapshot.validate(opener, ValueOuterClass.Value.newBuilder().setVariant(
+                                ValueOuterClass.Variant.newBuilder().setConstructor("Grant")
+                                        .setValue(value(fields, "proposal"))).build(),
+                                ValueOuterClass.Value.newBuilder().setOptional(ValueOuterClass.Optional.newBuilder()
+                                        .setValue(value(fields, "sourceSnapshot"))).build(), null);
+            } catch (IOException malformed) { return false; }
+        }).toList();
+        if (approvals.size() != 1) throw new IOException("BLOCKED: approved grant parent missing or ambiguous");
+        String keyId = "babycdf-approved-grant:https://github.com/" + SourceCatalogueCodec.REPOSITORY
+                + "/pull/" + parent;
+        var snapshots = value(args, "snapshots");
+        if (!snapshots.hasGenMap() || snapshots.getGenMap().getEntriesCount() != 1)
+            throw new IOException("BLOCKED: approved parent snapshot required");
+        var entry = snapshots.getGenMap().getEntries(0);
+        if (!entry.getKey().hasRecord()
+                || !parties(entry.getKey().getRecord(), "authorities").equals(Set.of(opener))
+                || !IntakeLedger.text(entry.getKey().getRecord(), "id").equals(keyId)
+                || !entry.getValue().hasRecord())
+            throw new IOException("BLOCKED: approved parent snapshot key mismatch");
+        var state = optionalValue(entry.getValue().getRecord(), "state");
+        var pinnedCid = optionalValue(entry.getValue().getRecord(), "cid");
+        if (!state.hasOptional() || !state.getOptional().hasValue()
+                || !state.getOptional().getValue().hasVariant()
+                || !state.getOptional().getValue().getVariant().getConstructor().equals("AV_Int")
+                || !state.getOptional().getValue().getVariant().getValue().hasInt64()
+                || state.getOptional().getValue().getVariant().getValue().getInt64() != parent
+                || !pinnedCid.hasOptional() || pinnedCid.getOptional().hasValue())
+            throw new IOException("BLOCKED: approved parent snapshot state mismatch");
+        return ValueOuterClass.Value.newBuilder().setGenMap(ValueOuterClass.GenMap.newBuilder().addEntries(
+                ValueOuterClass.GenMap.Entry.newBuilder().setKey(entry.getKey())
+                        .setValue(cid(approvals.getFirst().getContractId())))).build();
     }
 
     private ValueOuterClass.Value ruleTargets(ValueOuterClass.Record args) throws IOException {

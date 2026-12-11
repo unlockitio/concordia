@@ -7,6 +7,14 @@ legacy ambient GITHUB_TOKEN is ignored. The same Intake validator is reused.
 
 **Status of this revision: OFFLINE VALIDATION ONLY, LIVE ACCEPTANCE PENDING.**
 
+Milestone execution requires the actual active approved grant for the copied
+parent PR. Executor supplies its CID through the snapshotted parent target;
+Daml independently fetches `ApprovedGrantProposal` and checks opener and PR
+lineage before creating `ApprovedMilestone`. The target pins parent identity,
+not a CID selected before voting. This guarantee applies to `AgendaExecution`,
+not an authorized direct template create. Admission and Step 5's exact
+approval/run/round bindings remain unchanged; no live acceptance is claimed.
+
 ### Startup sequencing
 
 `up` runs bootstrap, delegation setup and checked publication. **Intake FULL is

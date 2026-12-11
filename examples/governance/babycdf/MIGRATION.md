@@ -9,6 +9,18 @@ reviews rounds without a conclusive ledger decision. Manual steps vote only;
 Resolver and Executor include Architecture. See demo/DEMO.md and demo/INTAKE.md.
 No live acceptance of this revision has been performed.
 
+Milestone `AgendaExecution` now requires an active `ApprovedGrantProposal` target
+for its copied parent PR before creating `ApprovedMilestone`. The target key is
+`babycdf-approved-grant:https://github.com/canton-foundation/canton-dev-fund/pull/<number>`
+with the execution opener as its authority. The snapshot pins the parent number
+as `AV_Int` state and leaves the CID unpinned; no active approval is required
+before voting. Executor selects the matching active approval at execution time,
+and Daml independently fetches its typed contract and checks opener and parent
+lineage. Grant and architecture execution, admission, and Step 5 bindings are
+unchanged. This protects the `AgendaExecution` path only: an authorized direct
+create of `ApprovedMilestone` remains possible because its pure ensure cannot
+fetch a parent. Historical copied evidence still outlives source authority.
+
 Target branch source: `f516b8dfd2f5bd48662302d6d87c26a9ddc2b739`.
 SDK 3.5.11, LF 2.3, existing dpm 1.0.22. BabyCDF stays outside root
 multi-package.yaml. No live deployment, payment, beneficiary mint or

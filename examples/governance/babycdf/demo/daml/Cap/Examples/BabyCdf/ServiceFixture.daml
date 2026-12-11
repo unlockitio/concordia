@@ -18,8 +18,18 @@ resolveAndExecuteFixture state = do
     Resolution _ executions <- submit state.opener $ exerciseCmd state.governor ResolveAgenda with
       proposalCid = proposal; ballotCids = selected; closure = BallotClosure
     forA_ executions $ \execution -> do
+      Some active <- queryContractId state.opener (fromInterfaceContractId @AgendaExecution execution)
+      targets <- case active.agenda of
+        Milestone _ -> do
+          let Some copied = active.sourceSnapshot
+          parents <- query @ApprovedGrantProposal state.opener
+          let [(parent,_)] = [(ref,a) | (ref,a) <- parents, a.opener == state.opener,
+                a.sourceSnapshot.originalProposal == copied.originalProposal,
+                a.sourceSnapshot.observation.number == copied.originalProposal]
+          pure (Map.singleton (approvedParentKey state.opener copied.originalProposal) (coerceContractId parent))
+        _ -> pure Map.empty
       _ <- submit state.opener $ exerciseCmd execution Executable_Execute with
-        actors = [state.opener]; targetCids = Map.empty; extraArgs = extra
+        actors = [state.opener]; targetCids = targets; extraArgs = extra
       pure ()
 
 activateRuleFixture : LiveState -> Time -> Script ()

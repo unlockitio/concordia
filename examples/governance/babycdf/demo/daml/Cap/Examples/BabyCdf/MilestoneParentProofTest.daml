@@ -1,0 +1,68 @@
+-- SPDX-License-Identifier: Apache-2.0
+module Cap.Examples.BabyCdf.MilestoneParentProofTest where
+import Prelude hiding (Action)
+import Daml.Script
+import DA.Assert
+import qualified DA.Map as Map
+import qualified DA.Set as Set
+import Cap.Core.Types
+import Cap.Governance.ExecutableV1
+import Splice.Api.Token.MetadataV1
+import Cap.Examples.BabyCdf.RuleVote
+import Cap.Examples.BabyCdf.SourceAgenda
+import Cap.Examples.BabyCdf.SourceAgendaFixtures
+import qualified Cap.Examples.BabyCdf.SourceObservationCredential as S
+
+parentProof : Script ()
+parentProof = script do
+  opener <- allocateParty "parent-proof-opener"
+  other <- allocateParty "parent-proof-other"
+  (request,subject) <- fixtureSource opener False
+  Some source <- queryContractId opener request.credentialCid
+  (milestoneRequest,milestone) <- fixtureSource opener True
+  Some milestoneSource <- queryContractId opener milestoneRequest.credentialCid
+  now <- getTime
+  let parentSnapshot = SourceAgendaSnapshot request.credentialCid opener source.observation source.fingerprint source.version source.previousDigest
+        source.observation.bodySha256 request.pin "parent" 184 None
+      copied = SourceAgendaSnapshot milestoneRequest.credentialCid opener milestoneSource.observation milestoneSource.fingerprint
+        milestoneSource.version milestoneSource.previousDigest milestoneSource.observation.bodySha256
+        (DeliveryPin "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" milestoneSource.observation.bodySha256 123 now) "milestone" 184 None
+      agenda = Milestone milestone
+      snapshots = agendaTargets opener agenda 0 (Some copied)
+      core = ExecutionCore (Set.singleton opener) (Map.fromList [(EA_Execute,[[opener]])]) now now None emptyMetadata
+      extra = ExtraArgs emptyChoiceContext emptyMetadata
+      target any = Map.fromList [(approvedParentKey opener 184,any)]
+      execute targets snapshot = do
+        execution <- submit opener $ createCmd (AgendaExecution opener Set.empty agenda 0 (Some snapshot) core snapshots (Some (AV_Bool True)))
+        pure (exerciseCmd (toInterfaceContractId @Executable execution) (Executable_Execute [opener] targets extra))
+  parent <- submit opener $ createCmd (ApprovedGrantProposal opener Set.empty subject parentSnapshot)
+  let contradictoryObservation = copied.observation with parentPR = Some 999
+      contradictoryFingerprint = S.fingerprintOf S.repository contradictoryObservation 1 None
+      contradictorySnapshot = copied with observation = contradictoryObservation; fingerprint = contradictoryFingerprint
+      contradictorySubject = milestone with contentVersion = contradictoryFingerprint
+  contradictoryExecution <- submit opener $ createCmd (AgendaExecution opener Set.empty (Milestone contradictorySubject) 0
+    (Some contradictorySnapshot) core snapshots (Some (AV_Bool True)))
+  submitMustFail opener $ exerciseCmd (toInterfaceContractId @Executable contradictoryExecution)
+    (Executable_Execute [opener] (target (coerceContractId parent)) extra)
+  missing <- execute Map.empty copied
+  submitMustFail opener missing
+  wrongType <- execute (target (coerceContractId request.credentialCid)) copied
+  submitMustFail opener wrongType
+  contradictory <- execute (target (coerceContractId parent)) (copied with originalProposal = 999)
+  submitMustFail opener contradictory
+  badParent <- submit opener $ createCmd (ApprovedGrantProposal opener Set.empty subject (parentSnapshot with originalProposal = 999))
+  different <- execute (target (coerceContractId badParent)) copied
+  submitMustFail opener different
+  (foreignRequest,foreignSubject) <- fixtureSource other False
+  Some foreignSource <- queryContractId other foreignRequest.credentialCid
+  let foreignSnapshot = SourceAgendaSnapshot foreignRequest.credentialCid other foreignSource.observation foreignSource.fingerprint
+        foreignSource.version foreignSource.previousDigest foreignSource.observation.bodySha256 foreignRequest.pin "foreign" 184 None
+  foreign <- submit other $ createCmd (ApprovedGrantProposal other (Set.singleton opener) foreignSubject foreignSnapshot)
+  wrongOpener <- execute (target (coerceContractId foreign)) copied
+  submitMustFail opener wrongOpener
+  correct <- execute (target (coerceContractId parent)) copied
+  result <- submit opener correct
+  length result.created === 1
+  submit opener $ archiveCmd parent
+  inactive <- execute (target (coerceContractId parent)) copied
+  submitMustFail opener inactive

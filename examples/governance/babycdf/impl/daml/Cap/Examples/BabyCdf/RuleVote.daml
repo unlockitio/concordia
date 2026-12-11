@@ -341,14 +341,30 @@ template ApprovedMilestone
     observer Set.toList members
     ensure agendaSnapshotConsistent opener (Milestone milestone) (Some sourceSnapshot) && executablePin sourceSnapshot.pin
 
-agendaTargets : Party -> Agenda -> Int -> Map AuthenticKey Snapshot
-agendaTargets opener agenda baseVersion = case agenda of
+approvedParentKey : Party -> Int -> AuthenticKey
+approvedParentKey opener number = AuthenticKey with
+  authorities = Set.singleton opener
+  id = "babycdf-approved-grant:https://github.com/" <> Source.repository <> "/pull/" <> show number
+
+instance HasState ApprovedGrantProposal Int where
+  stateOf approved = approved.sourceSnapshot.originalProposal
+
+instance HasCheckedFetch ApprovedGrantProposal AuthenticKey where
+  contractGroupId approved = signedKey
+    ("babycdf-approved-grant:" <> approved.proposal.url) approved
+
+agendaTargets : Party -> Agenda -> Int -> Optional SourceAgendaSnapshot -> Map AuthenticKey Snapshot
+agendaTargets opener agenda baseVersion sourceSnapshot = case agenda of
   Architecture _ -> Map.fromList [(registryKey opener,
     Snapshot with state = Some (toAnyValue baseVersion); cid = None)]
+  Milestone _ -> case sourceSnapshot of
+    Some copied -> Map.fromList [(approvedParentKey opener copied.originalProposal,
+      Snapshot with state = Some (toAnyValue copied.originalProposal); cid = None)]
+    None -> Map.empty
   _ -> Map.empty
 
 -- A real Action contract is signed by the demo authority. The registry target
--- is snapshotted by state; approval agendas have no execution target.
+-- is snapshotted by state; milestones snapshot the approved parent PR, not its CID.
 -- Durable keyed identity survives proposal/action archival and local journal loss.
 -- Built-in Archive is an authorized opener reset: duplicate protection lasts
 -- only WHILE the receipt is active. S3 scheduler MUST NEVER archive receipts.
@@ -397,7 +413,7 @@ template AgendaAction
     interface instance Action for AgendaAction where
       view = ActionView with
         authorizers = [[opener]]
-        snapshots = agendaTargets opener agenda baseVersion
+        snapshots = agendaTargets opener agenda baseVersion sourceSnapshot
         meta = emptyMetadata
       action_readStateImpl key cid
         | key == registryKey opener = readState @RuleRegistry key cid
@@ -407,7 +423,7 @@ template AgendaAction
         assertMsg "blocked_pin: no executable approval" (case agenda of
           Architecture _ -> True
           _ -> case sourceSnapshot of Some copied -> executablePin copied.pin; None -> False)
-        snapshots <- mergeSnapshotsWithoutConflicts (agendaTargets opener agenda baseVersion) arg.snapshots
+        snapshots <- mergeSnapshotsWithoutConflicts (agendaTargets opener agenda baseVersion sourceSnapshot) arg.snapshots
         execution <- create AgendaExecution with
           opener; members; agenda; baseVersion; snapshots; sourceSnapshot
           core = arg.executionCore; outcome = arg.outcome
@@ -448,6 +464,15 @@ template AgendaExecution
             None -> abort "blocked_pin: approval requires a copied source snapshot"
           Milestone milestone -> case sourceSnapshot of
             Some copied -> do
+              (_, parent) <- fetchTargetMatchingSnapshot @ApprovedGrantProposal unchanged
+                (approvedParentKey opener copied.originalProposal) snapshots targetCids
+              assertMsg "approved parent opener mismatch" (parent.opener == opener)
+              assertMsg "approved parent identity mismatch"
+                (copied.observation.parentPR == Some copied.originalProposal
+                  && parent.sourceSnapshot.observation.number == copied.originalProposal
+                  && parent.sourceSnapshot.originalProposal == copied.originalProposal
+                  && agendaSnapshotConsistent opener (Grant parent.proposal) (Some parent.sourceSnapshot)
+                  && executablePin parent.sourceSnapshot.pin)
               cid <- create ApprovedMilestone with opener; members; milestone; sourceSnapshot = copied
               pure [coerceContractId cid]
             None -> abort "blocked_pin: approval requires a copied source snapshot"

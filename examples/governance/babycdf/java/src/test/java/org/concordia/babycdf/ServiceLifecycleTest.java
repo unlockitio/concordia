@@ -68,6 +68,39 @@ class ServiceLifecycleTest {
             acs.put("AgendaProposal",List.of(created("proposal","AgendaProposal",record("opener",party(OPENER),"members",members,"roundId",text("round"),"actionCid",ServiceLedgerValues.cid("action"),
                     "closesAt",time(closes),"sourceSnapshot",optional(snapshot),"consortiumId",text("cdf"),"primaryRights",ValueOuterClass.Value.newBuilder().setGenMap(rights).build()))));
             acs.put("AgendaBallot",ballots);
+            var parentObservation = IntakeLedger.field(snapshot.getRecord(), "observation").getRecord().toBuilder();
+            for (int i=0;i<parentObservation.getFieldsCount();i++) {
+                var field = parentObservation.getFields(i);
+                switch (field.getLabel()) {
+                    case "number" -> parentObservation.setFields(i,IntakeLedger.f("number",integer(3)));
+                    case "kind" -> parentObservation.setFields(i,IntakeLedger.f("kind",enumeration("SourceProposal")));
+                    case "sourceUrl" -> parentObservation.setFields(i,IntakeLedger.f("sourceUrl",text(
+                            "https://github.com/" + SourceCatalogueCodec.REPOSITORY + "/pull/3")));
+                    case "parentPR" -> parentObservation.setFields(i,IntakeLedger.f("parentPR",optional(null)));
+                    default -> { }
+                }
+            }
+            var parentValue = ValueOuterClass.Value.newBuilder().setRecord(parentObservation).build();
+            String parentFingerprint = SourceCatalogueDigest.digest(parentObservation.build(),1,null);
+            var parentSnapshot = record("sourceCid",ServiceLedgerValues.cid("parent-source"),"opener",party(OPENER),
+                    "observation",parentValue,"fingerprint",text(parentFingerprint),"version",integer(1),
+                    "previousDigest",optional(null),"evidenceDigest",text(source.bodySha256()),
+                    "pin",variant("ProposalPin",record("headCommit",text("c".repeat(40)),"files",list(
+                            record("path",text("proposal.md"),"blob",text("d".repeat(40)))))),
+                    "roundId",text("parent-round"),"originalProposal",integer(3),"previousRound",optional(null));
+            acs.put("ApprovedGrantProposal", List.of(created("parent-approval", "ApprovedGrantProposal",
+                    record("opener",party(OPENER),"sourceSnapshot",parentSnapshot,"proposal",record("kind",text("proposal"),
+                            "url",text("https://github.com/" + SourceCatalogueCodec.REPOSITORY + "/pull/3"),
+                            "contentVersion",text(parentFingerprint))))));
+        }
+        ValueOuterClass.Value parentKey() {
+            return record("authorities", PrimaryRightsFixtures.electorate(List.of(OPENER)), "id",
+                    text("babycdf-approved-grant:https://github.com/" + SourceCatalogueCodec.REPOSITORY + "/pull/3"));
+        }
+        ValueOuterClass.Value parentSnapshots() {
+            return ValueOuterClass.Value.newBuilder().setGenMap(ValueOuterClass.GenMap.newBuilder().addEntries(
+                    ValueOuterClass.GenMap.Entry.newBuilder().setKey(parentKey())
+                            .setValue(record("state", optional(variant("AV_Int", integer(3))), "cid", optional(null))))).build();
         }
         @Override List<EventOuterClass.CreatedEvent> active(String type) { return acs.getOrDefault(type,List.of()); }
         @Override Instant now() { return clock; }
@@ -87,12 +120,16 @@ class ServiceLifecycleTest {
                 if(!blocked) {
                     var execution = created("execution","AgendaExecution",record("opener",party(OPENER),"members",members,"agenda",agenda,"baseVersion",integer(0),"sourceSnapshot",optional(snapshot),
                             "core",record("authorities",PrimaryRightsFixtures.electorate(List.of(OPENER)),"opensAt",time(clock),"expiresAt",optional(null)),
-                            "snapshots",emptyMap(),"outcome",optional(variant("AV_Bool",ValueOuterClass.Value.newBuilder().setBool(true).build()))));
+                            "snapshots",parentSnapshots(),"outcome",optional(variant("AV_Bool",ValueOuterClass.Value.newBuilder().setBool(true).build()))));
                     acs.put("AgendaExecution",List.of(execution)); tx.addEvents(EventOuterClass.Event.newBuilder().setCreated(execution));
                 }
                 acs.put("AgendaProposal",List.of()); acs.put("AgendaBallot",List.of());
             } else {
                 assertEquals("Executable_Execute",command.getChoice()); executes++;
+                var targets = IntakeLedger.field(command.getChoiceArgument().getRecord(), "targetCids").getGenMap();
+                assertEquals(1, targets.getEntriesCount());
+                assertEquals(parentKey(), targets.getEntries(0).getKey());
+                assertEquals("parent-approval", targets.getEntries(0).getValue().getContractId());
                 var approval = created("approval","ApprovedMilestone",record("opener",party(OPENER),"members",members,
                         "milestone",agenda.getVariant().getValue(),"sourceSnapshot",snapshot));
                 acs.put("ApprovedMilestone",List.of(approval)); acs.put("AgendaExecution",List.of());
@@ -104,6 +141,26 @@ class ServiceLifecycleTest {
                     .addActingParties(OPENER).setConsuming(command.getChoice().equals("Executable_Execute")).setExerciseResult(result)));
             transactions.add(tx.build()); if(lostAck) throw new java.io.IOException("lost acknowledgement");
         }
+    }
+    @Test void missingApprovedParentRejectsBeforeSubmission() throws Exception {
+        var ledger = new Ledger(3,false);
+        new Resolver(new ResolverLedger(ledger,OPENER,PKG,"governor","user-resolver"),root).step();
+        ledger.acs.put("ApprovedGrantProposal", List.of());
+        assertThrows(java.io.IOException.class, () -> new ExecutorLedger(
+                ledger,OPENER,PKG,"governor","user-executor",EXEC).discover());
+        assertEquals(0,ledger.executes);
+    }
+    @Test void wrongParentSnapshotRejectsBeforeSubmission() throws Exception {
+        var ledger = new Ledger(3,false);
+        new Resolver(new ResolverLedger(ledger,OPENER,PKG,"governor","user-resolver"),root).step();
+        var execution = ledger.acs.get("AgendaExecution").getFirst();
+        var fields = execution.getCreateArguments().toBuilder();
+        for (int i=0;i<fields.getFieldsCount();i++) if (fields.getFields(i).getLabel().equals("snapshots"))
+            fields.setFields(i,IntakeLedger.f("snapshots",emptyMap()));
+        ledger.acs.put("AgendaExecution",List.of(execution.toBuilder().setCreateArguments(fields).build()));
+        assertThrows(java.io.IOException.class, () -> new ExecutorLedger(
+                ledger,OPENER,PKG,"governor","user-executor",EXEC).discover());
+        assertEquals(0,ledger.executes);
     }
     @Test void independentResolverExecutorAndConsumedRestart() throws Exception {
         var ledger = new Ledger(3,false); ledger.lostAck = true;
