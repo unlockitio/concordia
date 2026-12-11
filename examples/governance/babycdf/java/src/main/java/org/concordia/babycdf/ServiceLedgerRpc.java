@@ -29,9 +29,19 @@ class ServiceLedgerRpc implements AutoCloseable {
     }
 
     List<EventOuterClass.CreatedEvent> active(String entity) throws IOException {
-        var rows = inventory.active(RULE, entity, opener, Set.of());
+        return active(RULE, entity);
+    }
+
+    /**
+     * Same opener-only inventory read for a template declared in another module of the SAME
+     * deployed implementation package. Only the module varies: the deployed package ID, the acting
+     * party and every verification below are unchanged, so this widens which templates can be READ
+     * and grants no additional authority.
+     */
+    List<EventOuterClass.CreatedEvent> active(String module, String entity) throws IOException {
+        var rows = inventory.active(module, entity, opener, Set.of());
         for (var row : rows) {
-            IntakeLedger.verifyActiveEvent(row, IntakeLedger.id(impl, RULE, entity), opener);
+            IntakeLedger.verifyActiveEvent(row, IntakeLedger.id(impl, module, entity), opener);
             if (!row.getSignatoriesList().equals(List.of(opener))
                     || !ServiceLedgerValues.party(row.getCreateArguments(), "opener").equals(opener))
                 throw new IOException("BLOCKED: foreign service inventory");

@@ -86,9 +86,17 @@ public final class Resolver {
         if (!exercise.getChoice().equals("ResolveAgenda") || !exercise.getChoiceArgument().hasRecord()) return false;
         if (exercise.getChoiceArgument().getRecord().getFieldsCount() == 0) return false;
         var closure = IntakeLedger.field(exercise.getChoiceArgument().getRecord(), "closure");
-        return closure.hasVariant() && closure.getVariant().getConstructor().equals("HistoricalClosure")
-                && closure.getVariant().getValue().hasOptional()
-                && !closure.getVariant().getValue().getOptional().hasValue();
+        if (!closure.hasVariant() || !closure.getVariant().getConstructor().equals("HistoricalClosure"))
+            return false;
+        // RuleVote.daml declares `HistoricalClosure with attestationCid`, and a Daml variant with a
+        // field block is a RECORD on the wire, exactly as the EvidencePin constructors are read
+        // elsewhere. The attestation therefore lives under its own label, and a declared trailing
+        // None may be elided, which optionalField resolves to None. A bare Optional is the older
+        // encoding and states the same fact, so both are accepted and neither is inferred.
+        var value = closure.getVariant().getValue();
+        var attestation = value.hasRecord()
+                ? IntakeLedger.optionalField(value.getRecord(), "attestationCid") : value;
+        return attestation.hasOptional() && !attestation.getOptional().hasValue();
     }
 
     public int step() throws IOException {

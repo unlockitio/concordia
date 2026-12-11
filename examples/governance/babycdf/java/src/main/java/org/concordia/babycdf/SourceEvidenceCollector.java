@@ -60,6 +60,26 @@ public final class SourceEvidenceCollector {
   var comments=array("/issues/"+positive(number)+"/comments?per_page=100");
   return comments.complete()?comments.data():null;
  }
+ /**
+  * Read-only historical capture of one proposal: the pull-request metadata plus the issue events
+  * and comments of the same number, through the existing bounded pagination, cache, pacing and
+  * target restrictions. No new transport, endpoint family or client: {@link #object} and
+  * {@link #array} are the same seams every other collection uses.
+  *
+  * <p>Completeness is the CONJUNCTION of all three captures. A partial page set, a deadline, a
+  * backoff, an HTTP failure or a pagination cycle therefore yields {@code complete=false}, which
+  * the classifier turns into a reason-carrying {@code incomplete_capture} skip. It never attests a
+  * decision from a capture that is not known to be whole.
+  */
+ public HistoricalDecisionInputs.Capture historicalCapture(long number)throws IOException {
+  var proposal=object("/pulls/"+positive(number));
+  var events=array("/issues/"+number+"/events?per_page=100");
+  var comments=array("/issues/"+number+"/comments?per_page=100");
+  return new HistoricalDecisionInputs.Capture(proposal.data(),events.data(),comments.data(),
+    proposal.complete()&&events.complete()&&comments.complete());
+ }
+ /** Capture seam bound to this collector; one reason-carrying skip per unavailable proposal. */
+ public HistoricalDecisionInputs.Source historicalSource(){return this::historicalCapture;}
  public Set<Long> observedSourceIds(long number)throws IOException {
   var comments=array("/issues/"+positive(number)+"/comments?per_page=100");if(!comments.complete())throw new IOException("amendment source comments incomplete");var ids=new HashSet<Long>();for(var c:comments.data())if(commentSource(c,number)&&time(c,"created_at").equals(time(c,"updated_at"))&&c.path("body").asText().matches("(?s).*\\bamends:[1-9][0-9]*\\b.*"))ids.add(c.path("id").asLong());return Set.copyOf(ids);
  }

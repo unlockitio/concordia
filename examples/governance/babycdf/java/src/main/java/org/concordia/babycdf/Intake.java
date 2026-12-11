@@ -742,7 +742,39 @@ public final class Intake {
         if (resource==null) return;
         try { resource.close(); } catch (Exception ignored) { /* adapter close failures must not mask the original fault */ }
     }
+    /**
+     * Explicitly configured historical replay. Returns true only when it ran, so an unconfigured
+     * deployment reaches the normal entry points unchanged. Records attestations and nothing else:
+     * it opens no round and assigns no decider identity.
+     */
+    static boolean historicalReplay(String[] args,java.util.Map<String,String> environment) throws Exception {
+        if(!"true".equals(environment.get(HistoricalDecisionReplay.ENABLED)))return false;
+        if(args.length<8||!args[0].equals("--historical-replay"))
+            throw new IllegalArgumentException("usage: --historical-replay PORT PARTY IMPL DEMO GOVERNOR USER JOURNAL"
+                    +" (requires "+HistoricalDecisionReplay.AUTHORIZATION_CID+", "
+                    +HistoricalDecisionReplay.DELEGATE+" and "+HistoricalDecisionReplay.PROPOSALS+")");
+        int port=Integer.parseInt(args[1]);String party=args[2],impl=args[3],governor=args[5],user=args[6];
+        var clock=java.time.Clock.systemUTC();
+        var collector=SourceEvidenceCollector.configured(environment,clock);
+        try(var rpc=new ServiceLedgerRpc(port,party,impl)) {
+            // The electorate is the pinned governor's own permanent membership, read from the
+            // ledger rather than configured, so the attestation observers cannot be widened here.
+            var governors=rpc.active("AgendaGovernor").stream()
+                    .filter(e->e.getContractId().equals(governor)).toList();
+            if(governors.size()!=1)throw new IOException("BLOCKED: pinned governor missing or ambiguous");
+            var members=ServiceLedgerValues.parties(governors.getFirst().getCreateArguments(),"permanent");
+            // The authoritative current pin comes from the ledger too, not just the electorate:
+            // a replayed decision is bound to the round's validated snapshot fingerprint.
+            var replay=HistoricalDecisionReplay.configured(environment,rpc,party,impl,members,collector,
+                    clock,System.out::println,HistoricalDecisionReplay.ledgerPins(rpc,party));
+            if(replay==null)return false;
+            System.out.println("Historical replay: recorded "+replay.step()+" attestation(s); no round opened");
+        }
+        return true;
+    }
+
     public static void main(String[] args) throws Exception {
+        if (historicalReplay(args,System.getenv())) return;
         if (explicitLifecycle(args,System.getenv())) return;
         if(args.length==10 && args[0].equals("--integrated-demo")) {
             int port=Integer.parseInt(args[1]);String party=args[2],impl=args[3],demo=args[4],governor=args[5],user=args[6];Path journal=Path.of(args[7]);
