@@ -22,6 +22,7 @@ import Cap.Governance.VoteTopicV1
 import Cap.Governance.ResolverV1
 import Cap.Governance.Utils
 import qualified Cap.Governance.Utils.Count as Count
+import Cap.Examples.BabyCdf.HistoricalDecider
 import Cap.Examples.BabyCdf.Rights (RightRef, checkRight)
 import Cap.Examples.BabyCdf.SourceAgenda
 import qualified Cap.Examples.BabyCdf.SourceObservationCredential as Source
@@ -203,7 +204,7 @@ data Agenda = Architecture RuleDraft | Grant GithubSubject | Milestone GithubSub
 -- Which outcome rule a round was opened under. Pinned per round at creation, so
 -- a round can never be reinterpreted under a rule it was not opened with.
 -- BallotQuorumV1 is the ballot count; HistoricalDeciderV1 replays an already
--- decided committee-era Foundation decision and is not yet accepted anywhere.
+-- decided committee-era Foundation decision.
 data OutcomePolicy = BallotQuorumV1 | HistoricalDeciderV1
   deriving (Eq, Show)
 
@@ -213,6 +214,37 @@ policyAgendaCompatible BallotQuorumV1 _ = True
 policyAgendaCompatible HistoricalDeciderV1 agenda = case agenda of
   Grant _ -> True
   _ -> False
+
+-- How a round is closed. The resolver states it explicitly so a caller can
+-- never be read as implying the other rule, and the round's pinned policy still
+-- decides which closure is admissible. HistoricalClosure carries the replayed
+-- attestation when supplied; None resolves to Undecided and never executes.
+historicalDeciderGithubId : Int
+historicalDeciderGithubId = 51727488
+
+data HistoricalRoundIdentity = HistoricalRoundIdentity with
+    deciderParty : Party
+    deciderGithubId : Int
+    credentialCid : ContractId HistoricalDeciderCredential
+  deriving (Eq, Show)
+
+template HistoricalRoundBinding
+  with opener : Party; roundId : Text; deciderIdentity : HistoricalRoundIdentity
+  where
+    signatory opener
+    ensure roundId /= "" && deciderIdentity.deciderGithubId > 0 && deciderIdentity.deciderParty /= opener
+    key (opener, roundId) : (Party, Text)
+    maintainer key._1
+
+data AgendaClosure
+  = BallotClosure
+  | HistoricalClosure with attestationCid : Optional (ContractId HistoricalDecisionAttestation)
+  deriving (Eq, Show)
+
+policyClosureMatches : OutcomePolicy -> AgendaClosure -> Bool
+policyClosureMatches BallotQuorumV1 BallotClosure = True
+policyClosureMatches HistoricalDeciderV1 (HistoricalClosure _) = True
+policyClosureMatches _ _ = False
 
 validAgenda : Agenda -> Bool
 validAgenda (Architecture draft) = draft.ruleId == "architecture-review"
@@ -333,9 +365,12 @@ template AgendaRoundReceipt
   with opener : Party; proposer : Party; roundId : Text; baseVersion : Int
        agenda : Agenda; actionCid : ContractId Action
        policy : OutcomePolicy
+       historicalIdentity : Optional HistoricalRoundIdentity
+       voters : Set Party
        sourceSnapshot : Optional SourceAgendaSnapshot
   where
     signatory opener
+    observer Set.toList voters
     ensure roundId /= "" && baseVersion >= 0 && validAgenda agenda
       && agendaSnapshotConsistent opener agenda sourceSnapshot
       && (case sourceSnapshot of
@@ -353,6 +388,12 @@ template AgendaAction
     observer Set.toList members
     ensure validAgenda agenda && agendaSnapshotConsistent opener agenda sourceSnapshot
       && policyAgendaCompatible policy agenda
+      -- Direct creation retains the historical grant/source pairing.
+      && (case policy of
+        HistoricalDeciderV1 -> case sourceSnapshot of
+          Some copied -> copied.observation.kind == Source.SourceProposal
+          None -> False
+        BallotQuorumV1 -> True)
     interface instance Action for AgendaAction where
       view = ActionView with
         authorizers = [[opener]]
@@ -427,6 +468,14 @@ template AgendaBallot
       with option : Count.Vote RuleVote
       controller voter
       do
+        -- The round's pinned policy is read first, so a member holding a
+        -- perfectly valid credential is refused on a historical round before
+        -- any credential check runs and before any vote is recorded.
+        (_, receipt) <- fetchByKey @AgendaRoundReceipt (opener, roundId)
+        assertMsg "ballot does not belong to this round"
+          (receipt.actionCid == actionCid && voter `Set.member` receipt.voters)
+        assertMsg "historical round is decided by recorded evidence, not by member votes"
+          (receipt.policy == BallotQuorumV1)
         now <- getTime
         assertMsg "voting closed" (now < closesAt)
         assertMsg "already cast" (vote == Count.Absent)
@@ -456,6 +505,89 @@ data Resolution = Resolution with
     executions : [ContractId Executable]
   deriving (Eq, Show)
 
+-- Resolution of a historical round. Nothing here counts a vote: the verdict is
+-- read from the recorded attestation for exactly the proposal this round pinned.
+--
+-- Deliberately NOT checked: the decider's credential and authorization. The
+-- attestation is the durable evidence, and it must keep resolving after the
+-- credential is revoked and the authorization closed, so the credential CID is
+-- carried as a reference only and is never fetched here.
+--
+-- Trust boundary, unchanged and not improved by this slice: the attestation is
+-- signed by the opener alone and can be created directly by the opener, so it
+-- evidences what the opener recorded, not independently proven GitHub history.
+resolveHistorically : Party -> Set Party -> ContractId AgendaProposal -> AgendaProposal
+  -> Optional (ContractId HistoricalDecisionAttestation) -> Update Resolution
+resolveHistorically opener members proposalCid proposal attestationCid = do
+  (_, receipt) <- fetchByKey @AgendaRoundReceipt (opener, proposal.roundId)
+  assertMsg "receipt does not pin the historical rule for this round"
+    (receipt.opener == opener && receipt.roundId == proposal.roundId
+      && receipt.voters == members
+      && receipt.proposer == proposal.proposer && receipt.policy == HistoricalDeciderV1
+      && receipt.actionCid == proposal.actionCid
+      && receipt.sourceSnapshot == proposal.sourceSnapshot)
+  actionData <- fetch (fromInterfaceContractId @AgendaAction @Action proposal.actionCid)
+  assertMsg "action lineage does not match this historical round"
+    (actionData.opener == opener && actionData.policy == HistoricalDeciderV1
+      && actionData.members == members && actionData.agenda == receipt.agenda
+      && actionData.sourceSnapshot == receipt.sourceSnapshot
+      && actionData.baseVersion == receipt.baseVersion)
+  copied <- case (receipt.agenda, receipt.sourceSnapshot) of
+    (Grant _, Some copied) -> pure copied
+    _ -> abort "a historical round must pin a grant proposal source snapshot"
+  assertMsg "source snapshot does not belong to this round"
+    (copied.opener == opener && copied.roundId == proposal.roundId
+      && copied.observation.kind == Source.SourceProposal
+      && agendaSnapshotConsistent opener receipt.agenda (Some copied)
+      && proposal.subject == Reason copied.observation.sourceUrl copied.fingerprint)
+  now <- getTime
+  verdict <- case attestationCid of
+    -- No evidence supplied: remain undecided without execution.
+    None -> pure Count.Undecided
+    Some cid -> do
+      attestation <- fetch cid
+      let evidence = attestation.evidence
+      assertMsg "attestation belongs to another opener" (attestation.opener == opener)
+      -- The replayed decision must be about exactly the proposal this round
+      -- pinned: same repository, same proposal number, same source fingerprint
+      -- as the snapshot currently pinned on the receipt and the action.
+      assertMsg "attestation is about another repository or proposal"
+        (evidence.repo == Source.repository
+          && evidence.number == copied.observation.number)
+      assertMsg "attestation does not match the pinned source fingerprint"
+        (evidence.sourceFingerprint == copied.fingerprint)
+      assertMsg "attestation digest does not match its own evidence"
+        (Source.validDigest evidence.decisionDigest
+          && evidence.decisionDigest == decisionDigestOf evidence)
+      identity <- case receipt.historicalIdentity of
+        Some identity -> pure identity
+        None -> abort "historical round has no pinned decider identity"
+      assertMsg "attestation does not match the opening-bound decider identity"
+        (attestation.deciderParty == identity.deciderParty
+          && evidence.deciderGithubId == identity.deciderGithubId
+          && attestation.credentialCid == identity.credentialCid)
+      pure (case evidence.outcome of
+        DecidedMerged -> Count.Decided Yes
+        DecidedClosedUnmerged -> Count.Decided No)
+  executions <- case verdict of
+    Count.Decided Yes | executablePin copied.pin -> do
+      result <- exercise proposal.actionCid Action_AuthorizeExecution with
+        actors = [opener]
+        executionCore = ExecutionCore with
+          authorities = Set.singleton opener
+          availableActions = Map.fromList [(EA_Execute, [[opener]])]
+          opensAt = now
+          cancelAfter = proposal.closesAt
+          expiresAt = None
+          meta = emptyMetadata
+        outcome = Some (toAnyValue True)
+        snapshots = Map.empty
+        extraArgs = ExtraArgs with context = emptyChoiceContext; meta = emptyMetadata
+      pure result.executionCids
+    _ -> pure []
+  archive proposalCid
+  pure Resolution with verdict; executions
+
 template AgendaProposal
   with opener : Party; members : Set Party; roundId : Text
        actionCid : ContractId Action; closesAt : Time
@@ -476,6 +608,10 @@ template AgendaProposal
         effectiveAt = Some closesAt
         meta = emptyMetadata
       voteTopic_castVoteImpl _ arg = do
+        -- Same refusal as the direct choice, and for the same reason: a
+        -- historical round carries no member votes, whatever the caster holds.
+        assertMsg "historical round is decided by recorded evidence, not by member votes"
+          (policy == BallotQuorumV1)
         assertMsg "caster owns the vote" (arg.ownerId == partyAsOwnerId arg.caster)
         assertMsg "not an eligible voter" (arg.caster `Set.member` members)
         now <- getTime
@@ -517,6 +653,7 @@ template AgendaResolverRequest
   with
     opener : Party
     proposalCid : ContractId AgendaProposal
+    closure : AgendaClosure
   where
     signatory opener
 
@@ -566,6 +703,7 @@ template AgendaGovernor
         result <- exercise (fromInterfaceContractId @AgendaGovernor self) ResolveAgenda with
           proposalCid = request.proposalCid
           ballotCids = map (fromInterfaceContractId @AgendaBallot) arg.voteRecordCids
+          closure = request.closure
         archive requestCid
         pure Resolver_ResolveResult with
           status = case result.verdict of
@@ -591,9 +729,27 @@ template AgendaGovernor
         assertMsg "not opener or eligible member"
           (proposer == opener || proposer `Set.member` Set.union permanent alternates)
         assertMsg "invalid agenda or window" (validAgenda agenda && now < closesAt)
-        -- The decider path is not accepted yet: only the ballot count may open a round.
-        assertMsg "unsupported outcome policy" (policy == BallotQuorumV1)
+        -- A historical round is now openable, but only as a grant replay. The
+        -- replayed decision's identity is not a new argument: it is exactly the
+        -- (repository, proposal number, fingerprint) already pinned by the
+        -- mandatory source snapshot below, so no second, unverified copy of it
+        -- can be introduced here.
         assertMsg "outcome policy does not fit this agenda" (policyAgendaCompatible policy agenda)
+        historicalIdentity <- case policy of
+          BallotQuorumV1 -> pure None
+          HistoricalDeciderV1 -> do
+            (_, binding) <- fetchByKey @HistoricalRoundBinding (opener, roundId)
+            let identity = binding.deciderIdentity
+            credential <- fetch identity.credentialCid
+            assertMsg "historical policy requires the approved decider GitHub identity"
+              (identity.deciderGithubId == historicalDeciderGithubId)
+            assertMsg "historical credential outside opening validity window"
+              (credential.issuedAt <= now && now < credential.expiresAt)
+            assertMsg "historical identity does not match the recorded credential"
+              (credential.cdf == opener && credential.consortiumId == consortiumId
+                && credential.deciderParty == identity.deciderParty
+                && credential.deciderGithubId == identity.deciderGithubId)
+            pure (Some identity)
         let primaryMembers = map fst primaryRights
         assertMsg "one credential per primary governor required"
           (unique primaryMembers && Set.fromList primaryMembers == permanent
@@ -645,7 +801,8 @@ template AgendaGovernor
           opener; members = eligible permanent alternates; agenda; baseVersion; policy
           sourceSnapshot = snapshot
         _ <- create AgendaRoundReceipt with
-          opener; proposer; roundId; baseVersion; agenda; policy
+          opener; proposer; roundId; baseVersion; agenda; policy; historicalIdentity
+          voters = eligible permanent alternates
           actionCid = toInterfaceContractId action; sourceSnapshot = snapshot
         forA_ primaryRights $ \(voter, right) -> do
           _ <- create AgendaBallot with
@@ -695,6 +852,7 @@ template AgendaGovernor
     nonconsuming choice ResolveAgenda : Resolution
       with proposalCid : ContractId AgendaProposal
            ballotCids : [ContractId AgendaBallot]
+           closure : AgendaClosure
       controller opener
       do
         proposal <- fetch proposalCid
@@ -703,55 +861,67 @@ template AgendaGovernor
           (proposal.opener == opener && proposal.members == members
             && proposal.consortiumId == consortiumId
             && Set.fromList (Map.keys proposal.primaryRights) == members)
-        now <- getTime
-        presented <- fetchGroup (agendaResolution opener proposal.roundId) ballotCids
-        let (cids, ballots) = unzip presented
-        assertMsg "ballots do not cover exactly this electorate"
-          (Set.fromList (map (.voter) ballots) == members
-            && unique (map (.voter) ballots) && length ballots == Set.size members)
-        forA_ ballots $ \b ->
-          assertMsg "ballot from different round, window or authority"
-            (b.closesAt == proposal.closesAt && b.consortiumId == consortiumId
-              && Map.lookup b.voter proposal.primaryRights == Some b.right)
-        let interfaceBallots = map (toInterface @VoteRecord) ballots
-            action = expectUniformAction interfaceBallots
-            snapshots = expectUniformSnapshots interfaceBallots
-        assertMsg "ballots reference another action" (action == proposal.actionCid)
-        forA_ interfaceBallots $ \ballot -> requireMet
-          (validVoteRecordSignatories [opener] ballot <> validConsumers [opener] ballot
-            <> validVoteRecordVoters (Set.fromList (map partyAsOwnerId (Set.toList members))) ballot
-            <> distinctVotersAmongVoteRecords interfaceBallots ballot
-            <> validVotes decodeRuleVote (const []) ballot)
-        let casts = Cap.Governance.Utils.casts decodeRuleVote
-              (Map.fromList [(partyAsOwnerId member, 1.0) | member <- Set.toList members]) interfaceBallots
-        let yesCount = length [() | cast <- Map.values casts, cast.vote == Count.Voted Yes]
-        assertMsg "voting still open without three primary YES votes"
-          (now >= proposal.closesAt || yesCount >= 3)
-        let counted = Count.decide (Count.atLeastPresent 3) (Count.shareOfVotes 1 2) casts
-            verdict = if yesCount >= 3 then Count.Decided Yes else case counted of
-              Count.Decided Yes -> Count.Undecided
-              other -> other
-        consumeVoteRecords cids
-        let actionDataCid = fromInterfaceContractId @AgendaAction @Action proposal.actionCid
-        actionData <- fetch actionDataCid
-        let canExecute = case actionData.sourceSnapshot of
-              None -> case actionData.agenda of Architecture _ -> True; _ -> False
-              Some copied -> executablePin copied.pin
-        executions <- case verdict of
-          Count.Decided Yes | canExecute -> do
-            result <- exercise proposal.actionCid Action_AuthorizeExecution with
-              actors = [opener]
-              executionCore = ExecutionCore with
-                authorities = Set.singleton opener
-                availableActions = Map.fromList [(EA_Execute, [[opener]])]
-                opensAt = now
-                cancelAfter = proposal.closesAt
-                expiresAt = None
-                meta = emptyMetadata
-              outcome = Some (toAnyValue True)
-              snapshots
-              extraArgs = ExtraArgs with context = emptyChoiceContext; meta = emptyMetadata
-            pure result.executionCids
-          _ -> pure []
-        archive proposalCid
-        pure Resolution with verdict; executions
+        -- The closure must be the one the round was opened under. There is no
+        -- fallback in either direction: a mismatch is refused, never silently
+        -- reinterpreted as the other rule.
+        assertMsg "closure does not match the policy this round was opened under"
+          (policyClosureMatches proposal.policy closure)
+        case closure of
+          HistoricalClosure attestationCid -> do
+            -- A historical round carries no ballots at all, and there is no
+            -- fallback to counting them if the evidence is missing.
+            assertMsg "historical closure takes no ballots" (null ballotCids)
+            resolveHistorically opener members proposalCid proposal attestationCid
+          BallotClosure -> do
+            now <- getTime
+            presented <- fetchGroup (agendaResolution opener proposal.roundId) ballotCids
+            let (cids, ballots) = unzip presented
+            assertMsg "ballots do not cover exactly this electorate"
+              (Set.fromList (map (.voter) ballots) == members
+                && unique (map (.voter) ballots) && length ballots == Set.size members)
+            forA_ ballots $ \b ->
+              assertMsg "ballot from different round, window or authority"
+                (b.closesAt == proposal.closesAt && b.consortiumId == consortiumId
+                  && Map.lookup b.voter proposal.primaryRights == Some b.right)
+            let interfaceBallots = map (toInterface @VoteRecord) ballots
+                action = expectUniformAction interfaceBallots
+                snapshots = expectUniformSnapshots interfaceBallots
+            assertMsg "ballots reference another action" (action == proposal.actionCid)
+            forA_ interfaceBallots $ \ballot -> requireMet
+              (validVoteRecordSignatories [opener] ballot <> validConsumers [opener] ballot
+                <> validVoteRecordVoters (Set.fromList (map partyAsOwnerId (Set.toList members))) ballot
+                <> distinctVotersAmongVoteRecords interfaceBallots ballot
+                <> validVotes decodeRuleVote (const []) ballot)
+            let casts = Cap.Governance.Utils.casts decodeRuleVote
+                  (Map.fromList [(partyAsOwnerId member, 1.0) | member <- Set.toList members]) interfaceBallots
+            let yesCount = length [() | cast <- Map.values casts, cast.vote == Count.Voted Yes]
+            assertMsg "voting still open without three primary YES votes"
+              (now >= proposal.closesAt || yesCount >= 3)
+            let counted = Count.decide (Count.atLeastPresent 3) (Count.shareOfVotes 1 2) casts
+                verdict = if yesCount >= 3 then Count.Decided Yes else case counted of
+                  Count.Decided Yes -> Count.Undecided
+                  other -> other
+            consumeVoteRecords cids
+            let actionDataCid = fromInterfaceContractId @AgendaAction @Action proposal.actionCid
+            actionData <- fetch actionDataCid
+            let canExecute = case actionData.sourceSnapshot of
+                  None -> case actionData.agenda of Architecture _ -> True; _ -> False
+                  Some copied -> executablePin copied.pin
+            executions <- case verdict of
+              Count.Decided Yes | canExecute -> do
+                result <- exercise proposal.actionCid Action_AuthorizeExecution with
+                  actors = [opener]
+                  executionCore = ExecutionCore with
+                    authorities = Set.singleton opener
+                    availableActions = Map.fromList [(EA_Execute, [[opener]])]
+                    opensAt = now
+                    cancelAfter = proposal.closesAt
+                    expiresAt = None
+                    meta = emptyMetadata
+                  outcome = Some (toAnyValue True)
+                  snapshots
+                  extraArgs = ExtraArgs with context = emptyChoiceContext; meta = emptyMetadata
+                pure result.executionCids
+              _ -> pure []
+            archive proposalCid
+            pure Resolution with verdict; executions

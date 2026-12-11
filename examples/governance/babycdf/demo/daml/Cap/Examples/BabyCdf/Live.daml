@@ -942,7 +942,7 @@ staleRuleChange runId = do
       phase 0 "RESOLUTION"
       business 0 "The window has closed. The count runs exactly as it does in a main round."
       Resolution verdict executions <- submit state.opener $ exerciseCmd state.governor ResolveAgenda with
-        proposalCid = proposal; ballotCids = voted
+        proposalCid = proposal; ballotCids = voted; closure = BallotClosure
       action 0 (who state.opener <> " exercises AgendaGovernor.ResolveAgenda ("
         <> show (length voted) <> " durable ballots)")
         (show verdict <> "; " <> show (length executions) <> " execution(s)")
@@ -1596,7 +1596,7 @@ resolveWhenClosed : Int -> Party -> ContractId AgendaGovernor
   -> Script Resolution
 resolveWhenClosed attempt opener governor proposalCid ballotCids = do
   outcome <- trySubmit opener $ exerciseCmd governor ResolveAgenda with
-    proposalCid; ballotCids
+    proposalCid; ballotCids; closure = BallotClosure
   case outcome of
     Right resolution -> pure resolution
     Left err
@@ -1936,7 +1936,7 @@ credentialRefusalsWith closeWindow runId = do
   closeWindow closes1
   sleep (seconds 3)
   Resolution blockedVerdict blockedExecutions <- submit state.opener $
-    exerciseCmd state.governor ResolveAgenda with proposalCid = p1; ballotCids = v1
+    exerciseCmd state.governor ResolveAgenda with proposalCid = p1; ballotCids = v1; closure = BallotClosure
   assert (blockedVerdict == Count.Decided Yes && null blockedExecutions)
   outcomeEvidence 6 witnesses "After case 1 (no new approval or execution)"
   -- Case 2: quorum is atLeastPresent 3, so two casts cannot decide. The engine

@@ -1,0 +1,154 @@
+-- SPDX-License-Identifier: Apache-2.0
+module Cap.Examples.BabyCdf.HistoricalClosureTest where
+
+import Daml.Script
+import DA.Assert
+import DA.Time
+import DA.Foldable (forA_)
+import qualified DA.Set as Set
+import qualified DA.Map as Map
+import qualified DA.Text as Text
+import qualified DA.TextMap as TextMap
+import Cap.Examples.BabyCdf.RuleVote
+import Cap.Examples.BabyCdf.HistoricalDecider
+import qualified Cap.Examples.BabyCdf.HistoricalDeciderCredentialTest as C
+import qualified Cap.Examples.BabyCdf.HistoricalDecisionAttestationTest as A
+import Cap.Examples.BabyCdf.PrimaryRightsFixture
+import Cap.Examples.BabyCdf.SourceAgendaFixtures
+import Cap.Examples.BabyCdf.SourceAgenda
+import Cap.Governance.ResolverV1
+import Cap.Governance.ExecutableV1
+import Cap.Governance.Types
+import Cap.Governance.Utils (partyAsOwnerId)
+import qualified Cap.Governance.Utils.Count as Count
+import Splice.Api.Token.MetadataV1
+
+historicalClosures : Script ()
+historicalClosures = script do
+  (opener, decider, delegate, _, credential, authorization, auth) <- C.setup ()
+  members <- mapA allocateParty ["ha", "hb", "hc", "hd", "he", "hf", "hg"]
+  governor <- submit opener $ createCmd (AgendaGovernor opener "foundation" (Set.fromList (take 5 members)) (Set.fromList (drop 5 members)))
+  rights <- fixturePrimaryRights opener governor
+  (source, subject) <- fixtureSource opener False
+  now <- getTime
+  let identity = HistoricalRoundIdentity decider authorization.deciderGithubId credential
+      open roundId policy = exerciseCmd governor ProposeAgenda with
+        proposer = opener; roundId; agenda = Grant subject; baseVersion = 0
+        closesAt = addRelTime now (hours 1); policy; source = Some source; primaryRights = rights
+      bind roundId = submit opener $ createCmd (HistoricalRoundBinding opener roundId identity)
+      resolve proposal closure ballotCids = submit opener $ exerciseCmd governor ResolveAgenda with proposalCid = proposal; closure; ballotCids
+      evidence = A.signed ((A.example authorization.historicalBound) with number = 184; sourceFingerprint = source.expectedFingerprint)
+  submitMustFail opener $ open "no-identity" HistoricalDeciderV1
+  _ <- submit opener $ createCmd (HistoricalRoundBinding opener "wrong-identity" (identity with deciderGithubId = 1))
+  submitMustFail opener $ open "wrong-identity" HistoricalDeciderV1
+  _ <- bind "none"
+  missing <- submit opener $ open "none" HistoricalDeciderV1
+  Resolution undecided noneExecutions <- resolve missing (HistoricalClosure None) []
+  undecided === Count.Undecided
+  noneExecutions === []
+  ballotProposal <- submit opener $ open "ballot-control" BallotQuorumV1
+  submitMustFail opener $ exerciseCmd governor ResolveAgenda with
+    proposalCid = ballotProposal; closure = HistoricalClosure None; ballotCids = []
+  _ <- bind "merged"
+  proposal <- submit opener $ open "merged" HistoricalDeciderV1
+  ballots <- submit opener $ exerciseCmd proposal InviteBallots
+  Some proposalData <- queryContractId opener proposal
+  forA_ [(proposalData with roundId = "foreign-round"), (proposalData with sourceSnapshot = None)] $ \badProposal -> do
+    bad <- submit opener $ createCmd badProposal
+    submitMustFail opener $ exerciseCmd governor ResolveAgenda with
+      proposalCid = bad; closure = HistoricalClosure None; ballotCids = []
+  before <- query @AgendaBallot opener
+  forA_ ballots $ \cid -> do
+    Some ballot <- queryContractId opener cid
+    submitMultiMustFail [ballot.voter] [opener] $ exerciseCmd cid CastAgendaVote with option = Count.Voted Yes
+    let extraArgs = ExtraArgs (ChoiceContext (TextMap.fromList
+          [("babycdf/proposal", AV_ContractId (coerceContractId proposal)),
+           ("babycdf/invited-ballot", AV_ContractId (coerceContractId cid))])) emptyMetadata
+    submitMultiMustFail [ballot.voter] [opener] $ exerciseCmd (toInterfaceContractId @Resolver governor) Resolver_CastVote with
+      caster = ballot.voter; ownerId = partyAsOwnerId ballot.voter
+      resolution = agendaResolution opener "merged"; vote = encodeRuleVote (Count.Voted Yes)
+      action = Some ballot.actionCid; reason = None; extraArgs
+  after <- query @AgendaBallot opener
+  before === after
+  submitMustFail opener $ exerciseCmd governor ResolveAgenda with proposalCid = proposal; closure = BallotClosure; ballotCids = ballots
+  submitMustFail opener $ exerciseCmd governor ResolveAgenda with proposalCid = proposal; closure = HistoricalClosure None; ballotCids = ballots
+  recorded <- submit (actAs delegate <> readAs opener) $ exerciseCmd auth RecordHistoricalDecision with members = Set.fromList members; evidence
+  Some original <- queryContractId opener recorded
+  other <- allocateParty "foreign-attestation-opener"
+  wrongParty <- allocateParty "wrong-decider"
+  wrongCredential <- submitMulti [opener, decider] [] $ createCmd HistoricalDeciderCredential with
+    cdf = opener; deciderParty = decider; deciderGithubId = authorization.deciderGithubId
+    consortiumId = "foundation"; issuedAt = now; expiresAt = addRelTime now (hours 4); historicalBound = now
+  forA_ [ (original with opener = other)
+        , (original with credentialCid = wrongCredential)
+        , (original with deciderParty = wrongParty)
+        , (original with evidence = A.signed (evidence with repo = "other/repo"))
+        , (original with evidence = A.signed (evidence with number = 185))
+        , (original with evidence = A.signed (evidence with sourceFingerprint = Text.sha256 "other"))
+        , (original with evidence = A.signed (evidence with deciderGithubId = 1))
+        ] $ \invalid -> do
+    if invalid.opener == opener then do
+      Some (existing, _) <- queryContractKey @HistoricalDecisionAttestation opener (opener, evidence.repo, evidence.number)
+      submit opener $ exerciseCmd existing Archive
+    else pure ()
+    bad <- submit invalid.opener $ createCmd invalid
+    submitMultiMustFail [opener] [invalid.opener] $ exerciseCmd governor ResolveAgenda with
+      proposalCid = proposal; closure = HistoricalClosure (Some bad); ballotCids = []
+    submit invalid.opener $ exerciseCmd bad Archive
+    if invalid.opener == opener then do
+      _ <- submit opener $ createCmd original
+      pure ()
+    else pure ()
+  -- Resolve the current original assertion, not an archived CID.
+  current <- queryContractKey @HistoricalDecisionAttestation opener (opener, evidence.repo, evidence.number)
+  let Some (currentCid, _) = current
+  setTime (addRelTime now (hours 1))
+  submitMustFail opener $ exerciseCmd governor ResolveAgenda with
+    proposalCid = proposal; closure = BallotClosure; ballotCids = ballots
+  _ <- bind "revoked-opening"
+  submit opener $ exerciseCmd credential HistoricalDeciderCredential_Revoke
+  submitMustFail opener $ exerciseCmd governor ProposeAgenda with
+    proposer = opener; roundId = "revoked-opening"; agenda = Grant subject; baseVersion = 0
+    closesAt = addRelTime now (hours 2); policy = HistoricalDeciderV1
+    source = Some source; primaryRights = rights
+  submitMultiMustFail [delegate] [opener] $ exerciseCmd auth RecordHistoricalDecision with
+    members = Set.empty; evidence = A.signed (evidence with number = 186)
+  submit opener $ exerciseCmd auth CloseHistoricalDeciderAuthorization
+  submitMultiMustFail [delegate] [opener] $ exerciseCmd auth RecordHistoricalDecision with
+    members = Set.empty; evidence = A.signed (evidence with number = 186)
+  Resolution yes executions <- resolve proposal (HistoricalClosure (Some currentCid)) []
+  yes === Count.Decided Yes
+  length executions === 1
+  forA_ executions $ \execution -> do
+    result <- submit opener $ exerciseCmd execution Executable_Execute with
+      actors = [opener]; targetCids = Map.empty; extraArgs = ExtraArgs emptyChoiceContext emptyMetadata
+    length result.created === 1
+  approved <- query @ApprovedGrantProposal opener
+  length approved === 1
+
+closedUnmergedResolution : Script ()
+closedUnmergedResolution = script do
+  (opener, decider, delegate, _, credential, authorization, auth) <- C.setup ()
+  members <- mapA allocateParty ["na", "nb", "nc", "nd", "ne", "nf", "ng"]
+  governor <- submit opener $ createCmd (AgendaGovernor opener "foundation" (Set.fromList (take 5 members)) (Set.fromList (drop 5 members)))
+  rights <- fixturePrimaryRights opener governor
+  (source, subject) <- fixtureSource opener False
+  now <- getTime
+  _ <- submit opener $ createCmd (HistoricalRoundBinding opener "unmerged" (HistoricalRoundIdentity decider authorization.deciderGithubId credential))
+  proposal <- submit opener $ exerciseCmd governor ProposeAgenda with
+    proposer = opener; roundId = "unmerged"; agenda = Grant subject; baseVersion = 0
+    closesAt = addRelTime now (hours 1); policy = HistoricalDeciderV1; source = Some source; primaryRights = rights
+  let evidence = A.signed ((A.example authorization.historicalBound) with
+        number = 184; sourceFingerprint = source.expectedFingerprint
+        outcome = DecidedClosedUnmerged; mergeCommitSha = "")
+  recorded <- submit (actAs delegate <> readAs opener) $ exerciseCmd auth RecordHistoricalDecision with members = Set.empty; evidence
+  request <- submit opener $ createCmd AgendaResolverRequest with
+    opener; proposalCid = proposal; closure = HistoricalClosure (Some recorded)
+  result <- submit opener $ exerciseCmd (toInterfaceContractId @Resolver governor) Resolver_Resolve with
+    actors = [opener]; resolution = agendaResolution opener "unmerged"; voteRecordCids = []
+    extraArgs = ExtraArgs (ChoiceContext (TextMap.singleton "babycdf/request" (AV_ContractId (coerceContractId request)))) emptyMetadata
+  result.status === RS_Rejected
+  result.outcome === Some (AV_Bool False)
+  result.executions === []
+  approved <- query @ApprovedGrantProposal opener
+  approved === []

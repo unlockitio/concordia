@@ -186,8 +186,10 @@ REPO_REL="examples/governance/babycdf/demo/daml/Cap/Examples/BabyCdf/Live.daml"
 # because the choice field is strict and has no caller-side default. No
 # narration, assertion, constant or control flow changed; the round still
 # resolves by the same ballot count.
-SPEC_VERSION='v31-outcome-policy-pinned-per-round'
-SPEC_DIGEST='f4895f3d1c8e4ef914cb5fda77b6298b1aabea8e64f4a027b9ddf3a8f405bbe7'
+# v32 adds only explicit BallotClosure arguments at the three ResolveAgenda
+# sites. Existing live ballot counting, narration and execution are unchanged.
+SPEC_VERSION='v32-explicit-ballot-closure'
+SPEC_DIGEST='7f8f83a49e997da9c5a3798b65f3121e5377df8e63c0db0b0acee3d64d3f0ac8'
 
 for required in "$LIVE" "$SELECTOR" "$RULE"; do
   if [ ! -f "$required" ]; then

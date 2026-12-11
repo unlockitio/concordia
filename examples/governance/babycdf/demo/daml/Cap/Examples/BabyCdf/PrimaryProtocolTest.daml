@@ -150,20 +150,20 @@ threeYesExecution afterDeadline = script do
   cast <- forA (zip ballots loaded) $ \(cid,Some ballot) ->
     if ballot.voter `elem` voters then submit ballot.voter $ exerciseCmd cid CastAgendaVote with option = Count.Voted Yes else pure cid
   submitMustFail opener $ exerciseCmd governor ResolveAgenda with
-    proposalCid = proposal; ballotCids = cast ++ take 1 cast
+    proposalCid = proposal; ballotCids = cast ++ take 1 cast; closure = BallotClosure
   other <- submit opener $ exerciseCmd governor ProposeAgenda with
     policy = BallotQuorumV1
     proposer = opener; roundId = "foreign-round"; agenda = Grant subject; baseVersion = 0
     source = Some source; closesAt = addRelTime now (days 21); primaryRights = rights
   otherBallots <- submit opener $ exerciseCmd other InviteBallots
   submitMustFail opener $ exerciseCmd governor ResolveAgenda with
-    proposalCid = proposal; ballotCids = take 4 cast ++ take 1 otherBallots
+    proposalCid = proposal; ballotCids = take 4 cast ++ take 1 otherBallots; closure = BallotClosure
   forA_ rights $ \(_, right) -> case right of
     RegisteredRight cid -> submit opener $ exerciseCmd cid RegisteredVotingRight_Revoke
     DirectRight cid -> submit opener $ exerciseCmd cid DirectVotingRight_Revoke
   if afterDeadline then setTime (addRelTime now (days 31)) else pure ()
   Resolution verdict [execution] <- submit opener $ exerciseCmd governor ResolveAgenda with
-    proposalCid = proposal; ballotCids = cast
+    proposalCid = proposal; ballotCids = cast; closure = BallotClosure
   verdict === Count.Decided Yes
   atResolution <- getTime
   atResolution === (if afterDeadline then addRelTime now (days 31) else now)
@@ -195,7 +195,7 @@ noEarlyRejection = script do
   cast <- forA (zip ballots loaded) $ \(cid,Some ballot) ->
     if ballot.voter `elem` voters then submit ballot.voter $ exerciseCmd cid CastAgendaVote with option = Count.Voted No else pure cid
   submitMustFail opener $ exerciseCmd governor ResolveAgenda with
-    proposalCid = proposal; ballotCids = cast
+    proposalCid = proposal; ballotCids = cast; closure = BallotClosure
   stillThere <- queryContractId opener proposal
   assert (case stillThere of Some _ -> True; None -> False)
   remaining <- mapA (queryContractId opener) cast
@@ -229,11 +229,11 @@ primaryThreshold = script do
     else if ballot.voter == abstainer then submit ballot.voter $ exerciseCmd cid CastAgendaVote with option = Count.Abstained
     else pure cid
   let presented = [(member,right) | (member,right) <- rights, member `elem` voters || member == abstainer]
-  submitMustFail opener $ exerciseCmd governor ResolveAgenda with proposalCid = proposal; ballotCids = cast
+  submitMustFail opener $ exerciseCmd governor ResolveAgenda with proposalCid = proposal; ballotCids = cast; closure = BallotClosure
   Some stillOpen <- queryContractId opener proposal
   stillOpen.roundId === "two-yes"
   setTime (addRelTime now (days 21))
   Resolution verdict executions <- submit opener $ exerciseCmd governor ResolveAgenda with
-    proposalCid = proposal; ballotCids = cast
+    proposalCid = proposal; ballotCids = cast; closure = BallotClosure
   assert (verdict /= Count.Decided Yes)
   executions === []

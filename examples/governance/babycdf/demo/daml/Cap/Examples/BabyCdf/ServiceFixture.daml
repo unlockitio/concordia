@@ -16,7 +16,7 @@ resolveAndExecuteFixture state = do
   forA_ proposals $ \(proposal,p) -> do
     let selected = [ref | (ref,b) <- ballots, b.roundId == p.roundId]
     Resolution _ executions <- submit state.opener $ exerciseCmd state.governor ResolveAgenda with
-      proposalCid = proposal; ballotCids = selected
+      proposalCid = proposal; ballotCids = selected; closure = BallotClosure
     forA_ executions $ \execution -> do
       _ <- submit state.opener $ exerciseCmd execution Executable_Execute with
         actors = [state.opener]; targetCids = Map.empty; extraArgs = extra
@@ -32,7 +32,7 @@ activateRuleFixture state _ = do
       [a] -> case a.agenda of
         Architecture _ -> do
           Resolution _ [execution] <- submit state.opener $ exerciseCmd state.governor ResolveAgenda with
-            proposalCid = proposal; ballotCids = [ref | (ref,b) <- ballots, b.roundId == p.roundId]
+            proposalCid = proposal; ballotCids = [ref | (ref,b) <- ballots, b.roundId == p.roundId]; closure = BallotClosure
           _ <- submit state.opener $ exerciseCmd execution Executable_Execute with
             actors = [state.opener]; targetCids = Map.singleton (registryKey state.opener) (coerceContractId state.registry); extraArgs = extra
           pure ()

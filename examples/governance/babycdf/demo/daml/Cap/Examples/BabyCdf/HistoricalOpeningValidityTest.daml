@@ -1,0 +1,57 @@
+-- SPDX-License-Identifier: Apache-2.0
+module Cap.Examples.BabyCdf.HistoricalOpeningValidityTest where
+
+import Daml.Script
+import DA.Assert
+import DA.Time
+import qualified DA.Set as Set
+import Cap.Examples.BabyCdf.RuleVote
+import Cap.Examples.BabyCdf.HistoricalDecider
+import qualified Cap.Examples.BabyCdf.HistoricalDeciderCredentialTest as C
+import qualified Cap.Examples.BabyCdf.HistoricalDecisionAttestationTest as A
+import Cap.Examples.BabyCdf.PrimaryRightsFixture
+import Cap.Examples.BabyCdf.SourceAgendaFixtures
+import qualified Cap.Governance.Utils.Count as Count
+
+openingIdentityAndTimeBoundaries : Script ()
+openingIdentityAndTimeBoundaries = script do
+  (opener, decider, _, credentialData, _, _, _) <- C.setup ()
+  members <- mapA allocateParty ["va", "vb", "vc", "vd", "ve", "vf", "vg"]
+  governor <- submit opener $ createCmd (AgendaGovernor opener "foundation" (Set.fromList (take 5 members)) (Set.fromList (drop 5 members)))
+  rights <- fixturePrimaryRights opener governor
+  (source, subject) <- fixtureSource opener False
+  now <- getTime
+  let issuedAt = addRelTime now (hours 1)
+      expiresAt = addRelTime now (hours 2)
+      credential = credentialData with issuedAt; expiresAt
+      open roundId = exerciseCmd governor ProposeAgenda with
+        proposer = opener; roundId; agenda = Grant subject; baseVersion = 0
+        closesAt = addRelTime now (hours 3); policy = HistoricalDeciderV1
+        source = Some source; primaryRights = rights
+  cid <- submitMulti [opener, decider] [] $ createCmd credential
+  wrong <- submitMulti [opener, decider] [] $ createCmd credential with deciderGithubId = 123
+  let bind roundId credentialCid deciderGithubId = submit opener $ createCmd
+        (HistoricalRoundBinding opener roundId (HistoricalRoundIdentity decider deciderGithubId credentialCid))
+  _ <- bind "before-issuance" cid historicalDeciderGithubId
+  submitMustFail opener $ open "before-issuance"
+  setTime issuedAt
+  _ <- bind "consistent-wrong-id" wrong 123
+  submitMustFail opener $ open "consistent-wrong-id"
+  _ <- bind "wrong-credential-id" wrong historicalDeciderGithubId
+  submitMustFail opener $ open "wrong-credential-id"
+  _ <- bind "exact-issuance" cid historicalDeciderGithubId
+  durable <- submit opener $ open "exact-issuance"
+  let evidence = A.signed ((A.example now) with number = 184; sourceFingerprint = source.expectedFingerprint)
+  recorded <- submit opener $ createCmd HistoricalDecisionAttestation with
+    opener; members = Set.empty; deciderParty = decider; credentialCid = cid
+    evidence; attestedAt = issuedAt
+  setTime (addRelTime expiresAt (microseconds (-1)))
+  _ <- bind "just-before-expiry" cid historicalDeciderGithubId
+  _ <- submit opener $ open "just-before-expiry"
+  setTime expiresAt
+  _ <- bind "exact-expiry" cid historicalDeciderGithubId
+  submitMustFail opener $ open "exact-expiry"
+  Resolution verdict executions <- submit opener $ exerciseCmd governor ResolveAgenda with
+    proposalCid = durable; ballotCids = []; closure = HistoricalClosure (Some recorded)
+  verdict === Count.Decided Yes
+  length executions === 1

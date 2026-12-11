@@ -201,7 +201,7 @@ capRuleAndSeparateApprovalsWithMilestone = do
       invite proposal = submit opener $ exerciseCmd proposal InviteBallots
       cast voter cid option = submit voter $ exerciseCmd cid CastAgendaVote with option
       resolve proposal ballots = submit opener $ exerciseCmd governor ResolveAgenda with
-        proposalCid = proposal; ballotCids = ballots
+        proposalCid = proposal; ballotCids = ballots; closure = BallotClosure
       execute cid targets = submit opener $ exerciseCmd cid Executable_Execute with
         actors = [opener]; targetCids = targets; extraArgs = extra
   submitMustFail outsider $ exerciseCmd governor ProposeAgenda with
@@ -260,7 +260,7 @@ capRuleAndSeparateApprovalsWithMilestone = do
   submitMustFail b $ exerciseCmd bb CastAgendaVote with option = Count.Absent
   votedB <- cast b bb (Count.Voted Yes)
   submitMustFail opener $ exerciseCmd governor ResolveAgenda with
-    proposalCid = first; ballotCids = [votedA,votedB,bc,bd,be]
+    proposalCid = first; ballotCids = [votedA,votedB,bc,bd,be]; closure = BallotClosure
   abstained <- cast c bc (Count.Voted Yes)
   setTime (now `addRelTime` hours 1)
   Resolution verdict executions <- resolve first [votedA,votedB,abstained,bd,be]
@@ -313,7 +313,7 @@ capRuleAndSeparateApprovalsWithMilestone = do
   -- Resolve through the generic interface using a signed, typed request;
   -- it must execute the same strict durable-ballot resolution path.
   request <- submit opener $ createCmd AgendaResolverRequest with
-    opener; proposalCid = grant
+    opener; proposalCid = grant; closure = BallotClosure
   let requestExtra = ExtraArgs with
         context = ChoiceContext (TextMap.singleton "babycdf/request" (AV_ContractId (coerceContractId request)))
         meta = emptyMetadata
@@ -322,7 +322,7 @@ capRuleAndSeparateApprovalsWithMilestone = do
     voteRecordCids = map (toInterfaceContractId @VoteRecord) [ga1,gb1,gc1,gd,ge]
     extraArgs = requestExtra
   wrongRequest <- submit opener $ createCmd AgendaResolverRequest with
-    opener; proposalCid = grant
+    opener; proposalCid = grant; closure = BallotClosure
   submitMustFail opener $ exerciseCmd (toInterfaceContractId @Resolver governor) Resolver_Resolve with
     actors = [opener]; resolution = agendaResolution opener "another-proposal"
     voteRecordCids = map (toInterfaceContractId @VoteRecord) [ga1,gb1,gc1,gd,ge]

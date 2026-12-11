@@ -1,15 +1,16 @@
 -- SPDX-License-Identifier: Apache-2.0
--- The outcome policy is pinned per round at creation. These scripts prove the
--- binding exists and that only the ballot count may open a round today: the
--- historical decider rule is declared but not yet accepted anywhere.
+-- The outcome policy is pinned per round at creation. Historical grant rounds
+-- may open without decision evidence and close undecided without execution.
 module Cap.Examples.BabyCdf.OutcomePolicyTest where
 import Prelude hiding (Action)
 import Daml.Script
 import DA.Time
 import DA.Assert
+import qualified Cap.Governance.Utils.Count as Count
 import DA.Foldable (forA_)
 import qualified DA.Set as Set
 import Cap.Examples.BabyCdf.RuleVote
+import Cap.Examples.BabyCdf.HistoricalDecider
 import Cap.Examples.BabyCdf.Rights (RightRef)
 import Cap.Examples.BabyCdf.SourceAgendaFixtures
 import Cap.Examples.BabyCdf.PrimaryRightsFixture
@@ -54,12 +55,9 @@ ballotQuorumRoundPinsPolicyOnEveryContract = script do
   length roundActions === 1
   forA_ roundActions $ \action -> action.policy === BallotQuorumV1
 
--- The decider rule is declared but not accepted: opening a round under it must
--- abort, so no round can exist under a rule nothing can yet resolve. The same
--- round under the ballot count then succeeds, so the refusal is attributable to
--- the policy and not to the rest of the request.
-historicalDeciderRoundIsRefused : Script ()
-historicalDeciderRoundIsRefused = script do
+-- No attestation is an explicit undecided closure, not an opening prerequisite.
+historicalDeciderWithoutEvidenceIsUndecided : Script ()
+historicalDeciderWithoutEvidenceIsUndecided = script do
   (opener, governor, rights) <- policyGovernor "policy-decider"
   (request, subject) <- fixtureSource opener False
   now <- getTime
@@ -67,7 +65,19 @@ historicalDeciderRoundIsRefused = script do
         proposer = opener; roundId; agenda = Grant subject
         baseVersion = 0; closesAt = addRelTime now (hours 1); policy
         source = Some request; primaryRights = rights
-  submitMustFail opener $ open HistoricalDeciderV1 "policy-decider-round"
+  decider <- allocateParty "policy-decider-holder"
+  credential <- submitMulti [opener, decider] [] $ createCmd HistoricalDeciderCredential with
+    cdf = opener; deciderParty = decider; deciderGithubId = 51727488
+    consortiumId = "policy-decider"; issuedAt = now; expiresAt = addRelTime now (hours 4)
+    historicalBound = now
+  _ <- submit opener $ createCmd HistoricalRoundBinding with
+    opener; roundId = "policy-decider-round"
+    deciderIdentity = HistoricalRoundIdentity decider 51727488 credential
+  historical <- submit opener $ open HistoricalDeciderV1 "policy-decider-round"
+  Resolution verdict executions <- submit opener $ exerciseCmd governor ResolveAgenda with
+    proposalCid = historical; ballotCids = []; closure = HistoricalClosure None
+  verdict === Count.Undecided
+  executions === []
   _ <- submit opener $ open BallotQuorumV1 "policy-ballot-control"
   pure ()
 

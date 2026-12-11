@@ -79,6 +79,18 @@ public final class Resolver {
         return observed;
     }
 
+    private static boolean missingHistoricalEvidence(Candidate candidate) throws IOException {
+        var request = com.daml.ledger.api.v2.CommandServiceOuterClass.SubmitAndWaitRequest.parseFrom(candidate.command());
+        if (request.getCommands().getCommandsCount() != 1) return false;
+        var exercise = request.getCommands().getCommands(0).getExercise();
+        if (!exercise.getChoice().equals("ResolveAgenda") || !exercise.getChoiceArgument().hasRecord()) return false;
+        if (exercise.getChoiceArgument().getRecord().getFieldsCount() == 0) return false;
+        var closure = IntakeLedger.field(exercise.getChoiceArgument().getRecord(), "closure");
+        return closure.hasVariant() && closure.getVariant().getConstructor().equals("HistoricalClosure")
+                && closure.getVariant().getValue().hasOptional()
+                && !closure.getVariant().getValue().getOptional().hasValue();
+    }
+
     public int step() throws IOException {
         for (byte[] intent : journal.intents("resolve")) {
             var request = com.daml.ledger.api.v2.CommandServiceOuterClass.SubmitAndWaitRequest.parseFrom(intent);
@@ -103,9 +115,21 @@ public final class Resolver {
         int resolved = 0;
         for (var candidate : candidates) {
             String round = transport.roundId(candidate);
+            // Read the closure once, before resolving: a malformed command must fail
+            // here, never after a successful reconcile has already produced an outcome.
+            boolean historicalWithoutEvidence = missingHistoricalEvidence(candidate);
             var resolution = resolve(candidate);
             if (resolution != null) {
                 log.accept("[Resolver] round=" + round + " outcome=" + resolution.verdict());
+                if (historicalWithoutEvidence) {
+                    // RuleVote.daml:544-546 resolves absent evidence to Undecided without
+                    // execution. Any other verdict here is a broken coupling, not a result
+                    // to narrate silently.
+                    if (!resolution.verdict().equals("Undecided"))
+                        throw new IOException("BLOCKED: missing historical evidence returned verdict " + resolution.verdict());
+                    if (!resolution.executions().isEmpty()) throw new IOException("BLOCKED: missing historical evidence returned execution");
+                    log.accept("[Resolver] round=" + round + " REJECTED: no recorded evidence supplied for the public Foundation outcome replayed and attested by synthetic demo parties; no member votes counted; no execution");
+                }
                 resolved++;
             }
         }

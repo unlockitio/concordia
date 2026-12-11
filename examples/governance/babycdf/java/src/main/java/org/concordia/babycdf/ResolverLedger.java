@@ -79,7 +79,10 @@ final class ResolverLedger implements Resolver.Transport {
             var ballotValues = ValueOuterClass.List.newBuilder();
             selected.forEach(cid -> ballotValues.addElements(cid(cid)));
             var argument = recordValue(ValueOuterClass.Record.newBuilder().addFields(IntakeLedger.f("proposalCid", cid(event.getContractId())))
-                    .addFields(IntakeLedger.f("ballotCids", ValueOuterClass.Value.newBuilder().setList(ballotValues).build())));
+                    .addFields(IntakeLedger.f("ballotCids", ValueOuterClass.Value.newBuilder().setList(ballotValues).build()))
+                    .addFields(IntakeLedger.f("closure", ValueOuterClass.Value.newBuilder().setVariant(
+                            ValueOuterClass.Variant.newBuilder().setConstructor("BallotClosure")
+                                    .setValue(ValueOuterClass.Value.newBuilder().setUnit(com.google.protobuf.Empty.getDefaultInstance()))).build())));
             var exercise = CommandsOuterClass.ExerciseCommand.newBuilder().setTemplateId(IntakeLedger.id(impl, ServiceLedgerRpc.RULE, "AgendaGovernor"))
                     .setContractId(governor).setChoice("ResolveAgenda").setChoiceArgument(argument);
             var command = CommandServiceOuterClass.SubmitAndWaitRequest.newBuilder().setCommands(CommandsOuterClass.Commands.newBuilder()

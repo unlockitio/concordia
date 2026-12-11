@@ -14,8 +14,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Every Java writer that opens an agenda round must pin the round's outcome policy, and it must
- * pin the ballot count: the historical decider rule is declared in Daml but not accepted, so a
- * writer submitting it would have its command rejected on the ledger.
+ * pin the ballot count. Historical replay is an explicit separate closure path;
+ * these ordinary ballot writers must not opt into it.
  *
  * <p>These assertions read the SUBMITTED choice argument, not the writer's own constants, so they
  * fail if a writer stops sending the field, sends it under another label, or sends another
@@ -30,7 +30,7 @@ class OutcomePolicyWriterTest {
 
     @TempDir Path path;
 
-    /** The Daml enum constructor every writer must send while the decider path is unaccepted. */
+    /** The Daml enum constructor these ordinary ballot writers must send. */
     private static final String EXPECTED = "BallotQuorumV1";
 
     /** The only grant command the sandbox opener accepts, as AdvisoryTest constructs it. */

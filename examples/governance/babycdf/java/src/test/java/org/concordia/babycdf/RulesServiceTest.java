@@ -35,6 +35,10 @@ class RulesServiceTest {
             var tx = TransactionOuterClass.Transaction.newBuilder().setUpdateId("rules-"+transactions.size()).setOffset(transactions.size()+1);
             ValueOuterClass.Value result;
             if(command.getChoice().equals("ResolveAgenda")) {
+                var closure = IntakeLedger.field(command.getChoiceArgument().getRecord(), "closure");
+                assertTrue(closure.hasVariant());
+                assertEquals("BallotClosure", closure.getVariant().getConstructor());
+                assertTrue(closure.getVariant().getValue().hasUnit());
                 resolves++;
                 var execution = created("execution","AgendaExecution",record("opener",party(OPENER),"members",members,"agenda",agenda,"baseVersion",integer(1),"sourceSnapshot",optional(null),
                         "core",record("authorities",PrimaryRightsFixtures.electorate(List.of(OPENER)),"opensAt",time(clock),"expiresAt",optional(null)),

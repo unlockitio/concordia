@@ -198,7 +198,7 @@ recording otherDelegate = do
     DirectRight cid -> submit opener $ exerciseCmd cid DirectVotingRight_Revoke
   setTime (now `addRelTime` hours 4)
   _ <- submit opener $ exerciseCmd governor ResolveAgenda with
-    proposalCid = proposal; ballotCids = voted :: normal :: drop 2 ballots
+    proposalCid = proposal; ballotCids = voted :: normal :: drop 2 ballots; closure = BallotClosure
   None <- queryContractId opener voted
   Some afterResolution <- queryContractId voter receipt
   afterResolution.evidence === evidence

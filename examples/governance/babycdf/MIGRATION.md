@@ -31,8 +31,27 @@ Foundation authority is implied; Java CouponAllocation stays BLOCKED.
   consuming cast checks that bound right at ledger time.
 - ResolverV1 adapts generic casts through `babycdf/proposal` and the invited
   ballot context. Generic resolve receives a signed AgendaResolverRequest CID
-  under `babycdf/request`, containing only the typed proposal reference.
-  It delegates to strict ResolveAgenda and archives the request on success.
+  under `babycdf/request`, containing the typed proposal reference and explicit
+  `AgendaClosure`. Ordinary callers send `BallotClosure`; historical grant replay
+  sends `HistoricalClosure` with optional recorded attestation and no ballots.
+  The resolver delegates to strict ResolveAgenda and archives the request on
+  success.
+  Historical rounds copy a precreated opener-signed `HistoricalRoundBinding`
+  into the receipt at opening, checking its credential's party, GitHub ID and
+  consortium. The binding is keyed by `(opener, roundId)` and contains only
+  decider party, positive GitHub ID and credential CID; its ensure rejects an
+  empty round ID or the opener as decider. Only the opener can create this
+  assertion. It pins expected identity, not a manifest, new outcome policy or
+  proof of recording-choice provenance. A revoked credential cannot be fetched
+  for a new opening; prior opened rounds retain the copied identity. Historical
+  opening additionally requires the approved hythloda GitHub ID `51727488`
+  (`historicalDeciderGithubId`, explicit user design) and ledger time within
+  `issuedAt <= now < expiresAt`. Expiry after opening does not invalidate recorded
+  evidence at closure. Closure compares recorded identity references without fetching the
+  credential or authorization, so revocation does not erase prior evidence.
+  The opener-signed attestation remains an assertion, not proof of choice provenance.
+  Receipts expose the pinned policy to the opening electorate so direct casts can
+  read and refuse historical rounds before touching voting credentials.
   Resolution/proposal/action, actors, full electorate and windows remain checked.
   Credentials are checked at opening and cast, never fetched at resolution.
   Expiry or revocation after a valid cast does not invalidate its durable vote.

@@ -44,7 +44,7 @@ triggerOnlyMilestone = script do
   cast <- forA (zip ballots loaded) $ \(cid,Some ballot) ->
     if ballot.voter `elem` voters then submit ballot.voter $ exerciseCmd cid CastAgendaVote with option = Count.Voted Yes else pure cid
   Resolution verdict executions <- submit opener $ exerciseCmd governor ResolveAgenda with
-    proposalCid = first; ballotCids = cast
+    proposalCid = first; ballotCids = cast; closure = BallotClosure
   verdict === Count.Decided Yes
   length executions === 0
   approvals <- query @ApprovedMilestone opener
