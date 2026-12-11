@@ -515,8 +515,16 @@ public final class Intake {
                 // The collector re-establishes eligibility on the snapshot it actually pins, so it
                 // needs the same cutoff the selection uses. One value, installed in one place.
                 collector.historicalCutoff(cutoff);
+                // The externally approved opening allowlist. Enabling the feature provisions the
+                // identity; it does NOT approve any proposal. An empty list means no proposal is
+                // historical, so no champion exemption is granted and no historical round opens,
+                // while the ordinary catalogue and ballot path runs unchanged.
+                collector.historicalAllowlist(historical.allowlist());
                 scheduler.historicalSelection(new HistoricalPolicySelection(
-                        collector.historicalSource(),cutoff));
+                        collector.historicalSource(),cutoff,historical.allowlist()));
+                if (historical.allowlist().isEmpty())
+                    System.out.println("[Intake] historical opening configured with an EMPTY approved"
+                            +" proposal list; no proposal is historical and no historical round opens");
             }
             return adapters(config,sources,opener,queue,ingestion,scheduler);
         } catch (IOException | RuntimeException failure) {

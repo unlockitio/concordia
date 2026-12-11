@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.time.Instant;
+import java.util.Set;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -40,8 +41,51 @@ class HistoricalPolicySelectionTest {
         return new HistoricalDecisionInputs.Capture(proposal, events, JSON.createArrayNode(), true);
     }
 
+    /**
+     * The fixture's approved allowlist. Classifier eligibility is necessary but NOT sufficient:
+     * opening is additionally gated on an externally approved proposal list, so these tests state
+     * the number they exercise as approved. A test that omitted it would assert the gate, not the
+     * classifier.
+     */
+    static final Set<Long> APPROVED = Set.of(197L);
+
     HistoricalPolicySelection selection(HistoricalDecisionInputs.Source source) {
-        return new HistoricalPolicySelection(source, CUTOFF);
+        return new HistoricalPolicySelection(source, CUTOFF, APPROVED);
+    }
+
+    @Test void anEligibleProposalThatIsNotApprovedStaysOrdinary() throws Exception {
+        var capture = merged("2026-04-27T23:59:59Z", HistoricalDecisionInputs.DECIDER_GITHUB_ID);
+        // The SAME capture that is historical under an approving allowlist.
+        assertTrue(selection(number -> capture).select(197, "proposal", OBSERVED).historical());
+        // With no approved list, nothing is historical: this is the state until a list is reviewed.
+        var none = new HistoricalPolicySelection(number -> capture, CUTOFF, Set.of());
+        var chosen = none.select(197, "proposal", OBSERVED);
+        assertFalse(chosen.historical(), "an empty approved list must make every proposal ordinary");
+        assertEquals(HistoricalPolicySelection.BALLOT, chosen.policy());
+        assertEquals("historical_selection_not_approved", chosen.reason());
+        assertNull(chosen.proof(), "an unapproved selection carries no proof");
+        // The default constructor is the safe one.
+        assertFalse(new HistoricalPolicySelection(number -> capture, CUTOFF)
+                .select(197, "proposal", OBSERVED).historical(),
+                "the default selection must approve nothing");
+        // A different approved number does not approve this one.
+        var other = new HistoricalPolicySelection(number -> capture, CUTOFF, Set.of(198L));
+        assertFalse(other.select(197, "proposal", OBSERVED).historical(),
+                "only the listed numbers are approved");
+        assertTrue(other.allowlist().contains(198L));
+    }
+
+    @Test void reclassifyCannotRestoreAnUnapprovedHistoricalVerdict() throws Exception {
+        var capture = merged("2026-04-27T23:59:59Z", HistoricalDecisionInputs.DECIDER_GITHUB_ID);
+        var approved = selection(number -> capture);
+        var genuine = approved.select(197, "proposal", OBSERVED);
+        assertTrue(genuine.historical());
+        // The TOCTOU re-check is gated too, so a proof taken while approved cannot be honoured by a
+        // selector whose allowlist no longer approves the number.
+        var withdrawn = new HistoricalPolicySelection(number -> capture, CUTOFF, Set.of());
+        var rechecked = withdrawn.reclassify(197, capture, OBSERVED, genuine.proof());
+        assertFalse(rechecked.historical(), "reclassify must not bypass the approved allowlist");
+        assertEquals("historical_selection_not_approved", rechecked.reason());
     }
 
     @Test void anApprovedPreCutoffMergeIsSelectedHistorical() throws Exception {

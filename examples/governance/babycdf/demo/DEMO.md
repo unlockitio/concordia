@@ -10,8 +10,10 @@ legacy ambient GITHUB_TOKEN is ignored. The same Intake validator is reused.
 ### Startup sequencing
 
 `up` runs bootstrap, delegation setup and checked publication. **Intake FULL is
-opt-in and does NOT run on the default `up`**: select it with `./run-demo.sh up --full`,
-the only option `up` accepts. A cold FULL is about 3500 requests and can exceed the
+opt-in and does NOT run on the default `up`**: select it with `./run-demo.sh up --full`.
+`up` accepts exactly two options, `--full` and `--historical-decider`, each at most
+once; see [Historical decider provisioning](#historical-decider-provisioning-opt-in)
+for the second. A cold FULL is about 3500 requests and can exceed the
 startup bound, and nothing requires it any more: INCREMENTAL bootstraps its own
 checkpoint, and a completed catalogue sweep (INCREMENTAL's own, or a batch's) lets
 INCREMENTAL establish its `admit=new` admission boundary, which it records in its own
@@ -225,6 +227,75 @@ docker network rm babycdf-live_credential-network
 
 Do not restart a live validation just to apply these renames.
 
+## Historical decider provisioning (opt-in)
+
+`./run-demo.sh up --historical-decider` provisions a dedicated synthetic party. Without
+the flag nothing is provisioned, no decider exists, and the demo behaves exactly as it
+does today.
+
+**The flag provisions an identity; it opens nothing.** Which public outcomes the demo may
+replay is a separate decision, approved outside this repository and supplied as
+`BABYCDF_HISTORICAL_PROPOSALS`. Both opening and replay are constrained to that list.
+Until it is configured the list is **empty**, which means no proposal is historical, no
+champion exemption applies and no historical round is ever opened. The ordinary catalogue
+collection and ballot path run exactly as before; nothing is skipped. Classifier
+eligibility is necessary but never sufficient: an eligible proposal nobody approved stays
+ordinary, with the stated reason `historical_selection_not_approved`. A list that is
+supplied but malformed is refused with a reason rather than silently ignored.
+
+**What a historical round shows.** A public Foundation outcome replayed and attested
+by synthetic demo parties. That is the whole claim. The members did not vote on it:
+no ballot is issued, none is cast, and the verdict comes from the attested public
+record, not from a vote. The ordinary rounds keep their existing narration unchanged;
+nothing in this section alters what steps 2 to 5 say about the ballots they really do
+cast.
+
+**What provisioning grants.** Authority to attest, and nothing else:
+
+- The party is **dedicated** and **disjoint** from the seven-member electorate and
+  from the opener. Both the host check and the Daml templates refuse an overlap.
+- It receives **no** `RegisteredVotingRight`, **no** `DirectVotingRight` and **no**
+  committee membership. The five permanent members and two alternates are unchanged,
+  and so are the seven voting rights the ordinary bootstrap issued.
+- The credential is accepted by the decider itself through the existing
+  `HistoricalDeciderInvitation` choice, so it is genuinely multi-signatory rather than
+  fabricated by the opener.
+- The authorized delegate is the **opener**, because the service transport accepts
+  `actAs=[opener]` with an **empty** `readAs` and nothing else, so no other delegate
+  is submittable by this service.
+
+**The real decider is an identity on the public record, not a party here.** The
+credential pins the approved GitHub account id; the synthetic party is a demo vehicle
+and is not a claim that anyone holds a party on this ledger. The historical bound is
+the approved strict boundary: a decision **at or after** it is refused, and a decision
+strictly before it is eligible. The validity window follows the existing governor
+conventions, issued at or before now and expiring after it.
+
+**Revocation is forward-only.** Revoking the credential stops every later use, and the
+delegate's authorization check then fails closed. Attestations already recorded are
+preserved: each is a separate opener-signed contract, so revocation never rewrites
+history it already attested.
+
+**Setup is repeatable.** A live matching credential and authorization are reused rather
+than duplicated, and the dedicated party is allocated once and found again afterwards.
+
+**Replay is NOT enabled by this flag.** Opening and replay are separate switches that
+share one approved list. Replay additionally needs
+`BABYCDF_HISTORICAL_REPLAY_ENABLED`, an authorization contract and a delegate. Enabling
+opening never enables replay, and an empty list means neither does anything.
+
+**The corpus is not approved yet.** No proposal selection is shipped, defaulted or
+implied. The research establishing which public outcomes belong in the demo is
+incomplete and the list is pending user review, so this document deliberately states
+**no** expected number of replayed outcomes and no fixed Yes/No split. Any proposal
+number appearing in this repository, a fixture or a test is an illustration of a
+shape, not an approved selection or a whitelist. Treat any count you may have seen
+elsewhere as unverified until the selection is reviewed.
+
+**Status: offline validation only.** Provisioning was exercised against the in-memory
+script ledger under static time past the approved bound. No live network run, no
+issuance against a running stack and no acceptance evidence is claimed here.
+
 ## Pane layout
 
 Terminal 1, the narration of the system:
@@ -239,6 +310,7 @@ Terminal 2, the journey:
 export LEDGER_PORT=41010 AGENT_INTERVAL=5
 sh examples/governance/babycdf/demo/run-demo.sh up
 sh examples/governance/babycdf/demo/run-demo.sh up --full   # additionally run Intake FULL
+sh examples/governance/babycdf/demo/run-demo.sh up --historical-decider   # additionally provision the historical decider
 sh examples/governance/babycdf/demo/run-demo.sh all    # or: step 2 .. step 5
 sh examples/governance/babycdf/demo/run-demo.sh down
 ```

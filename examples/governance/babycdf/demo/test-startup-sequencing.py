@@ -50,13 +50,21 @@ up_stage() { shift 2; "$@"; }
         self.assertTrue(calls[1].endswith('resolver executor'))
         self.assertTrue(calls[2].endswith('reviewer intake'))
 
-    def test_up_accepts_only_the_full_option(self):
-        """`--full` is the only accepted option; anything else is refused by name."""
+    def test_up_accepts_only_the_allowlisted_options(self):
+        """`--full` and `--historical-decider` are the only accepted options."""
         up = (HERE / 'run-demo.sh').read_text().split('  up)', 1)[1].split('  batch)', 1)[0]
-        self.assertIn('only --full is accepted', up)
-        self.assertIn('--full) UP_INTAKE_FULL=1', up)
+        self.assertIn('only --full and --historical-decider are accepted', up)
+        self.assertIn('UP_INTAKE_FULL=1', up)
         self.assertIn('UP_INTAKE_FULL=0', up)
         self.assertIn('export UP_INTAKE_FULL', up)
+        # Historical provisioning is opt-in on the same footing as FULL.
+        self.assertIn('UP_HISTORICAL_DECIDER=0', up)
+        self.assertIn('UP_HISTORICAL_DECIDER=1', up)
+        self.assertIn('export UP_INTAKE_FULL UP_HISTORICAL_DECIDER', up)
+        self.assertIn('if [ "${UP_HISTORICAL_DECIDER:-0}" = 1 ]; then', up)
+        # Each option may appear at most once, so a duplicate is refused.
+        self.assertIn('up: --full given twice.', up)
+        self.assertIn('up: --historical-decider given twice.', up)
         # The FULL stage must be reached only through the opt-in flag.
         agents = self.function('start_agents')
         self.assertIn('if [ "${UP_INTAKE_FULL:-0}" = 1 ]; then', agents)
@@ -80,7 +88,7 @@ up_stage() { shift 2; "$@"; }
 compose() { printf 'COMPOSE %s\\n' "$*" >> "$LOG"; }
 docker() { printf 'DOCKER %s\\n' "$*" >> "$LOG"; }
 ''' + block + '''
-printf 'ACCEPTED full=%s\\n' "$UP_INTAKE_FULL"
+printf 'ACCEPTED full=%s historical=%s\\n' "$UP_INTAKE_FULL" "$UP_HISTORICAL_DECIDER"
 '''
             # `sh -c script name args...` sets $0=name, so the subcommand itself
             # must be passed as the first ARGUMENT to reproduce the dispatch's
@@ -90,11 +98,69 @@ printf 'ACCEPTED full=%s\\n' "$UP_INTAKE_FULL"
                                     env=dict(os.environ, LOG=str(log)))
             return result, log.read_text()
 
+    def test_up_accepts_both_options_in_either_order_preserving_both(self):
+        """`--full` and `--historical-decider` compose, in both permutations."""
+        for arguments in (('--full', '--historical-decider'),
+                          ('--historical-decider', '--full')):
+            result, calls = self.run_up_options(*arguments)
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertIn('ACCEPTED full=1 historical=1', result.stdout,
+                          'both flags must survive, in order ' + str(arguments))
+            # Parsing alone must still touch no container.
+            self.assertEqual('', calls, calls)
+
+    def test_up_each_option_alone_sets_only_its_own_flag(self):
+        """One flag must never imply the other."""
+        result, _ = self.run_up_options('--full')
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn('ACCEPTED full=1 historical=0', result.stdout,
+                      '--full must not enable historical provisioning')
+        result, _ = self.run_up_options('--historical-decider')
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn('ACCEPTED full=0 historical=1', result.stdout,
+                      '--historical-decider must not enable Intake FULL')
+        result, _ = self.run_up_options()
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn('ACCEPTED full=0 historical=0', result.stdout,
+                      'a bare up must enable neither')
+
+    def test_up_refuses_a_duplicate_option_even_beside_the_other_one(self):
+        """A repeat is refused by name, and a valid second flag does not excuse it."""
+        for arguments, message in (
+                (('--full', '--full'), 'up: --full given twice.'),
+                (('--historical-decider', '--historical-decider'),
+                 'up: --historical-decider given twice.'),
+                (('--full', '--historical-decider', '--full'), 'up: --full given twice.'),
+                (('--historical-decider', '--full', '--historical-decider'),
+                 'up: --historical-decider given twice.')):
+            result, calls = self.run_up_options(*arguments)
+            self.assertEqual(2, result.returncode, result.stdout)
+            self.assertIn(message, result.stderr)
+            self.assertNotIn('ACCEPTED', result.stdout)
+            self.assertEqual('', calls, calls)
+
+    def test_up_refuses_a_trailing_argument_after_either_option(self):
+        """The count refusal names the last accepted option, whichever it was."""
+        result, _ = self.run_up_options('--historical-decider', 'extra')
+        self.assertEqual(2, result.returncode, result.stdout)
+        self.assertIn('up takes no further arguments; got 1 after --historical-decider.',
+                      result.stderr)
+        result, _ = self.run_up_options('--full', '--historical-decider', 'extra')
+        self.assertEqual(2, result.returncode, result.stdout)
+        self.assertIn('up takes no further arguments; got 1 after --historical-decider.',
+                      result.stderr)
+        # An unknown option is still named as such, never as a count problem.
+        result, _ = self.run_up_options('--historical-decider', '--bogus')
+        self.assertEqual(2, result.returncode, result.stdout)
+        self.assertIn('Unknown up option --bogus', result.stderr)
+        self.assertNotIn('no further arguments', result.stderr)
+
     def test_up_refuses_an_unknown_option_with_exit_2_and_no_side_effect(self):
         result, calls = self.run_up_options('--bogus')
         self.assertEqual(2, result.returncode, result.stdout)
-        self.assertIn('Unknown up option --bogus; only --full is accepted.', result.stderr)
-        self.assertIn('Usage: ./run-demo.sh up [--full]', result.stderr)
+        self.assertIn('Unknown up option --bogus; only --full and --historical-decider are accepted.',
+                      result.stderr)
+        self.assertIn('Usage: ./run-demo.sh up [--full] [--historical-decider]', result.stderr)
         self.assertNotIn('ACCEPTED', result.stdout)
         # No container command may run before the refusal.
         self.assertEqual('', calls, calls)
@@ -104,7 +170,7 @@ printf 'ACCEPTED full=%s\\n' "$UP_INTAKE_FULL"
         result, calls = self.run_up_options('--full', 'extra')
         self.assertEqual(2, result.returncode, result.stdout)
         self.assertIn('up takes no further arguments; got 1 after --full.', result.stderr)
-        self.assertIn('Usage: ./run-demo.sh up [--full]', result.stderr)
+        self.assertIn('Usage: ./run-demo.sh up [--full] [--historical-decider]', result.stderr)
         self.assertNotIn('ACCEPTED', result.stdout)
         self.assertEqual('', calls, calls)
         # Two trailing arguments are counted, not just the first.

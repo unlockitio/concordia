@@ -1,0 +1,377 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Idempotent historical decider provisioning for the demo bootstrap, in the
+-- same shape as DelegationSetup: the host script acts as the synthetic parties,
+-- every credential is accepted by its own holder, and a live matching grant is
+-- reused rather than duplicated.
+--
+-- What this provisions is AUTHORITY TO ATTEST a public record, nothing else.
+-- The synthetic decider party is dedicated and disjoint from the electorate, it
+-- receives no RegisteredVotingRight and no committee membership, and the seven
+-- existing voting rights are left exactly as the ordinary bootstrap created
+-- them. A historical round therefore records a public Foundation outcome
+-- replayed and attested by synthetic demo parties; no member votes on it.
+--
+-- Revocation semantics, stated exactly as they behave. Issuer revocation is a
+-- CONSUMING choice, so the credential is archived. The old authorization is NOT
+-- archived with it and remains on the ledger, but it is permanently unusable:
+-- it still names the archived credential, which
+-- `checkHistoricalDeciderValidity` can no longer fetch, so every later
+-- CheckHistoricalDeciderAuthorization against it fails. Attestations already
+-- recorded are untouched, as HistoricalDecisionAttestation is a separate
+-- opener-signed contract keyed by (opener, repo, number).
+--
+-- It is NOT a permanent block on the feature. An archived credential is not in
+-- the active set, so a later OPT-IN rerun finds nothing matching and issues a
+-- FRESH credential and authorization. That is deliberate and is not a loophole:
+-- reissuing requires the explicit flag again, the new grant is a new contract
+-- with its own window, the revoked one is never resurrected or extended, and
+-- the previously recorded attestations remain exactly as they were. No new
+-- prohibition is invented here, because nothing in the requirements asks for
+-- one.
+--
+-- Parameterized entry points are deliberately excluded from dpm test discovery.
+module Cap.Examples.BabyCdf.HistoricalDeciderSetup where
+
+import qualified DA.List
+import DA.Optional (isSome)
+import qualified DA.Set as Set
+import qualified DA.Text as Text
+import DA.Time (addRelTime, seconds)
+import Daml.Script
+
+import Cap.Examples.BabyCdf.HistoricalDecider
+import Cap.Examples.BabyCdf.Live (DemoAnchor(..))
+import Cap.Examples.BabyCdf.Rights
+import Cap.Examples.BabyCdf.RuleVote
+
+data HistoricalDeciderSetupInput = HistoricalDeciderSetupInput with
+    demoRunId : Text
+    credentialValiditySeconds : Int
+    -- The approved strict historical bound. SUPPLIED, never defaulted here: the
+    -- Java side pins the same boundary (HistoricalDecisionReplay.APPROVED_CUTOFF)
+    -- and a decision at or after it is out of scope.
+    historicalBound : Time
+  deriving (Eq, Show)
+
+data HistoricalDeciderSetupOutput = HistoricalDeciderSetupOutput with
+    opener : Party
+    deciderParty : Party
+    authorizedDelegate : Party
+    credentialCid : ContractId HistoricalDeciderCredential
+    authorizationCid : ContractId ActiveHistoricalDeciderAuthorization
+    deciderGithubId : Int
+    consortiumId : Text
+    historicalBound : Time
+    issuedAt : Time
+    validFrom : Time
+    expiresAt : Time
+    -- Published so the host runner can check, from the script's own result,
+    -- that provisioning changed neither the electorate nor its rights.
+    electorateSize : Int
+    permanentSize : Int
+    alternateSize : Int
+    deciderInElectorate : Bool
+    deciderVotingRights : Int
+    electorateVotingRights : Int
+    createdCredential : Bool
+    createdAuthorization : Bool
+  deriving (Eq, Show)
+
+-- The configured lifetime bound is the one the bootstrap entry point and
+-- credential_validity.py already enforce: whole hours, 1h to 365d.
+validityIssues : Int -> [Text]
+validityIssues validitySeconds =
+  [ "configured credential validity must be whole hours between 1h and 365d"
+  | not (validitySeconds >= 3600 && validitySeconds <= 365 * 24 * 60 * 60
+      && validitySeconds % 3600 == 0) ]
+
+-- The historical bound must already be in the past. A future bound would widen
+-- the approved historical window, so it is refused here before any submission;
+-- the invitation's own acceptance choice refuses it independently too.
+boundIssues : Time -> Time -> [Text]
+boundIssues bound now =
+  [ "the historical bound must not be in the future" | not (bound <= now) ]
+
+-- Fail-closed checks evaluated BEFORE any submission. Daml re-checks the same
+-- properties inside every transaction; this never replaces that.
+deciderIssues : Party -> Party -> Set.Set Party -> Set.Set Party -> [Text]
+deciderIssues opener decider permanent alternates = concat
+  [ [ "historical decider must not be the opener" | decider == opener ]
+  , [ "historical decider must be disjoint from the electorate"
+    | Set.member decider (Set.union permanent alternates) ]
+  , [ "the electorate must keep its five permanent members" | Set.size permanent /= 5 ]
+  , [ "the electorate must keep its two alternates" | Set.size alternates /= 2 ]
+  ]
+
+-- Currency is the SAME window the templates enforce at use time:
+-- `issuedAt <= now < expiresAt` for a credential, `validFrom <= now < expiresAt`
+-- for an authorization (`checkHistoricalDeciderValidity`). Stated once so reuse
+-- cannot drift from what the ledger will actually accept.
+credentialCurrent : HistoricalDeciderCredential -> Time -> Bool
+credentialCurrent credential now = credential.issuedAt <= now && now < credential.expiresAt
+
+-- Whether a rerun may reuse what is already on the ledger, or must stop. It is
+-- a pure decision over the matching and currently-usable sets, so the
+-- fail-closed rule is directly testable rather than only observable as an abort.
+--
+-- `Reusable` means a current grant exists. `Issue` means nothing matching exists
+-- at all, so provisioning may create one. `Expired` means something matching
+-- exists but is no longer usable: that is a stop, never a silent renewal,
+-- because reissuing would widen authority on a retry.
+data ReuseDecision = Reusable | Issue | Expired
+  deriving (Eq, Show)
+
+reuseDecision : Int -> Int -> ReuseDecision
+reuseDecision matchingCount usableCount
+  | usableCount > 0 = Reusable
+  | matchingCount == 0 = Issue
+  | otherwise = Expired
+
+-- What an ensure* helper resolved to, returned instead of being asserted at the
+-- call site. `Ensured` carries the contract to use and whether it was created;
+-- `Refused` carries the reason an expired grant stops the rerun.
+--
+-- Returning this makes the fail-closed path directly testable: a test can call
+-- the helper after the clock has passed the window and observe `Refused`,
+-- rather than only observing a script abort it cannot inspect. The abort still
+-- happens, in one thin caller, so behaviour is unchanged.
+data Ensured a = Ensured with
+    cid : ContractId a
+    payload : a
+    created : Bool
+  deriving (Eq, Show)
+
+data EnsureResult a = Resolved (Ensured a) | Refused Text
+  deriving (Eq, Show)
+
+ensureResultRefusal : EnsureResult a -> Optional Text
+ensureResultRefusal (Refused reason) = Some reason
+ensureResultRefusal (Resolved _) = None
+
+-- The thin caller: a refusal becomes the abort the script already produced, so
+-- the fail-closed behaviour and its message are preserved exactly.
+requireEnsured : EnsureResult a -> Script (Ensured a)
+requireEnsured (Resolved ensured) = pure ensured
+requireEnsured (Refused reason) = abort reason
+
+authorizationCurrent : ActiveHistoricalDeciderAuthorization -> Time -> Bool
+authorizationCurrent authorization now =
+  authorization.validFrom <= now && now < authorization.expiresAt
+
+-- Rights held by one party, counted across BOTH right templates, so a decider
+-- that somehow held either kind is refused rather than reported as rightless.
+votingRightsOf : Party -> Party -> Script Int
+votingRightsOf opener holder = do
+  direct <- query @DirectVotingRight opener
+  registered <- query @RegisteredVotingRight opener
+  pure (length [() | (_, right) <- direct, right.member == holder]
+    + length [() | (_, right) <- registered, right.member == holder])
+
+electorateRightsOf : Party -> Set.Set Party -> Script Int
+electorateRightsOf opener electorate = do
+  direct <- query @DirectVotingRight opener
+  registered <- query @RegisteredVotingRight opener
+  pure (length [() | (_, right) <- direct, Set.member right.member electorate]
+    + length [() | (_, right) <- registered, Set.member right.member electorate])
+
+-- Reuses a structurally correct credential that is CURRENTLY valid, meaning
+-- `issuedAt <= now < expiresAt`, exactly the window the template's own
+-- `checkHistoricalDeciderValidity` enforces. Otherwise it issues one through
+-- the EXISTING invitation and acceptance choices, so the holder accepts for
+-- itself.
+--
+-- Reuse is deliberately NOT conditioned on the existing expiry covering a fresh
+-- `now + validity` window. That stricter test made a rerun at a later wall
+-- clock abort on a credential that was still perfectly valid, which is a false
+-- refusal. Reuse also never extends an expiry and never renews: a matching
+-- credential that has EXPIRED is a fail-closed stop asking for an explicit
+-- reset, because silently issuing a replacement would widen authority, and a
+-- revoked (archived) credential simply is not in the active set, so it cannot
+-- be resurrected here.
+ensureCredential : Party -> Party -> Int -> Text -> Time -> Time -> Time
+  -> Script (EnsureResult HistoricalDeciderCredential)
+ensureCredential opener decider githubId consortiumId bound now expiresAt = do
+  existing <- query @HistoricalDeciderCredential opener
+  let matching =
+        [ (cid, credential)
+        | (cid, credential) <- existing
+        , credential.cdf == opener
+        , credential.deciderParty == decider
+        , credential.deciderGithubId == githubId
+        , credential.consortiumId == consortiumId
+        , credential.historicalBound == bound
+        ]
+      usable = DA.List.sortOn (\(cid, _) -> show cid)
+        [ (cid, credential) | (cid, credential) <- matching
+        , credentialCurrent credential now ]
+  assertMsg "multiple reusable historical decider credentials for one decider" (length usable <= 1)
+  case reuseDecision (length matching) (length usable) of
+    Expired -> pure (Refused "an expired historical decider credential for this identity is still active; take the demo down first")
+    Reusable -> case usable of
+      ((cid, credential) :: _) -> pure (Resolved (Ensured cid credential False))
+      [] -> pure (Refused "inconsistent historical decider credential reuse state")
+    Issue -> do
+      invitation <- submit opener $ createCmd HistoricalDeciderInvitation with
+        cdf = opener; deciderParty = decider; deciderGithubId = githubId
+        consortiumId; expiresAt; historicalBound = bound
+      -- The decider itself accepts its own credential: multi-signatory through
+      -- the existing invitation choice, never an opener-side fabrication.
+      cid <- submit decider $ exerciseCmd invitation AcceptHistoricalDeciderCredential
+      Some credential <- queryContractId opener cid
+      pure (Resolved (Ensured cid credential True))
+
+-- Reuse follows the same current-validity rule as the credential, and the
+-- authorization must additionally be CONTAINED in its credential's window,
+-- which is what `checkHistoricalDeciderValidity` re-checks on every use. A
+-- fresh later expiry is deliberately NOT required: demanding one aborted a
+-- rerun whose grant was still live, which is a false refusal. A matching but
+-- expired grant is a fail-closed stop asking for an explicit reset, never a
+-- silent renewal, so authority is never widened here.
+ensureAuthorization : Party -> Party -> Party -> ContractId HistoricalDeciderCredential
+  -> HistoricalDeciderCredential -> Time
+  -> Script (EnsureResult ActiveHistoricalDeciderAuthorization)
+ensureAuthorization opener decider delegate credentialCid credential now = do
+  existing <- query @ActiveHistoricalDeciderAuthorization opener
+  let matching =
+        [ (cid, authorization)
+        | (cid, authorization) <- existing
+        , authorization.opener == opener
+        , authorization.deciderParty == decider
+        , authorization.authorizedDelegate == delegate
+        , authorization.credentialCid == credentialCid
+        , authorization.consortiumId == credential.consortiumId
+        , authorization.deciderGithubId == credential.deciderGithubId
+        , authorization.historicalBound == credential.historicalBound
+        ]
+      usable = DA.List.sortOn (\(cid, _) -> show cid)
+        [ (cid, authorization) | (cid, authorization) <- matching
+        , authorizationCurrent authorization now ]
+  assertMsg "multiple live historical decider authorizations match the configuration" (length usable <= 1)
+  case reuseDecision (length matching) (length usable) of
+    Expired -> pure (Refused "an expired historical decider authorization for this configuration is still active; take the demo down first")
+    Reusable -> case usable of
+      ((cid, authorization) :: _) -> do
+        -- A live grant is authoritative and is never duplicated. Proving it with
+        -- the delegate's own check also proves the credential is still valid.
+        submit delegate $ exerciseCmd cid CheckHistoricalDeciderAuthorization
+        pure (Resolved (Ensured cid authorization False))
+      [] -> pure (Refused "inconsistent historical decider authorization reuse state")
+    Issue -> do
+      let authorization = ActiveHistoricalDeciderAuthorization with
+            opener; deciderParty = decider; authorizedDelegate = delegate
+            credentialCid; consortiumId = credential.consortiumId
+            deciderGithubId = credential.deciderGithubId
+            validFrom = now; expiresAt = credential.expiresAt
+            historicalBound = credential.historicalBound
+      cid <- submitMulti [opener, decider] [] $ createCmd authorization
+      submit delegate $ exerciseCmd cid CheckHistoricalDeciderAuthorization
+      pure (Resolved (Ensured cid authorization True))
+
+-- The dedicated decider party, allocated once and reused afterwards. The party
+-- hint is the identity: an already allocated one is found by it, so setup is
+-- repeatable and never ends up with two synthetic deciders.
+deciderPartyHint : Text
+deciderPartyHint = "historical-decider"
+
+ensureDeciderParty : Script Party
+ensureDeciderParty = do
+  known <- listKnownParties
+  let existing = DA.List.dedup
+        [ details.party | details <- known
+        , Text.takeWhile (/= ":") (partyToText details.party) == deciderPartyHint ]
+  case existing of
+    [party] -> pure party
+    [] -> allocatePartyWithHint deciderPartyHint (PartyIdHint deciderPartyHint)
+    _ -> abort "more than one synthetic historical decider party exists; take the demo down first"
+
+setupHistoricalDecider : Party -> ContractId AgendaGovernor -> Int -> Time
+  -> Script HistoricalDeciderSetupOutput
+setupHistoricalDecider opener governorCid validitySeconds bound = do
+  known <- queryContractId opener governorCid
+  governor <- case known of
+    Some governor -> pure governor
+    None -> abort "configured governor is not active for the demo opener"
+  assertMsg "historical decider setup requires the configured opener" (governor.opener == opener)
+  now <- getTime
+  let electorate = Set.union governor.permanent governor.alternates
+      -- Rights before provisioning, so the comparison afterwards is against the
+      -- observed baseline rather than an assumed seven.
+      expiresAt = addRelTime now (seconds validitySeconds)
+  rightsBefore <- electorateRightsOf opener electorate
+  -- A DEDICATED synthetic party, allocated for attestation only. It is not
+  -- named after the real decider: the real identity is carried by the pinned
+  -- GitHub id in the credential, which is a statement about the public record,
+  -- not a claim that anyone holds a party on this ledger.
+  --
+  -- An existing one is REUSED rather than reallocated: the hint is stable, so a
+  -- second allocation fails with PartyAlreadyExists and would make a rerun
+  -- after a partial setup unrecoverable.
+  decider <- ensureDeciderParty
+  let issues = validityIssues validitySeconds <> boundIssues bound now
+        <> deciderIssues opener decider governor.permanent governor.alternates
+  assertMsg ("refused historical decider configuration: " <> Text.intercalate "; " issues) (null issues)
+  -- Each helper RETURNS its decision; the thin caller turns a refusal into the
+  -- same abort as before, so the fail-closed path is observable in a test while
+  -- the script's behaviour is unchanged.
+  credentialEnsured <- requireEnsured =<< ensureCredential opener decider
+    historicalDeciderGithubId governor.consortiumId bound now expiresAt
+  let credentialCid = credentialEnsured.cid
+      credential = credentialEnsured.payload
+      createdCredential = credentialEnsured.created
+  authorizationEnsured <- requireEnsured =<< ensureAuthorization opener decider
+    opener credentialCid credential now
+  let authorizationCid = authorizationEnsured.cid
+      authorization = authorizationEnsured.payload
+      createdAuthorization = authorizationEnsured.created
+  -- Provisioning must not have created a right or a membership, and must not
+  -- have disturbed the rights the ordinary bootstrap issued.
+  deciderRights <- votingRightsOf opener decider
+  rightsAfter <- electorateRightsOf opener electorate
+  assertMsg "historical decider provisioning must not create a voting right" (deciderRights == 0)
+  assertMsg "historical decider provisioning must not change the electorate rights"
+    (rightsAfter == rightsBefore)
+  governors <- query @AgendaGovernor opener
+  assertMsg "historical decider provisioning must not change committee membership"
+    (null [ () | (_, other) <- governors, other.opener == opener
+          , Set.member decider (Set.union other.permanent other.alternates) ])
+  live <- queryContractId opener credentialCid
+  assertMsg "the provisioned historical decider credential must be active" (isSome live)
+  pure HistoricalDeciderSetupOutput with
+    opener; deciderParty = decider; authorizedDelegate = opener
+    credentialCid; authorizationCid
+    deciderGithubId = credential.deciderGithubId
+    consortiumId = credential.consortiumId
+    historicalBound = credential.historicalBound
+    issuedAt = credential.issuedAt
+    validFrom = authorization.validFrom
+    expiresAt = authorization.expiresAt
+    electorateSize = Set.size electorate
+    permanentSize = Set.size governor.permanent
+    alternateSize = Set.size governor.alternates
+    deciderInElectorate = Set.member decider electorate
+    deciderVotingRights = deciderRights
+    electorateVotingRights = rightsAfter
+    createdCredential; createdAuthorization
+
+-- Resolves the single demo anchor for the configured run, exactly as
+-- DelegationSetup does, so provisioning binds to the opener and governor the
+-- ordinary bootstrap already published rather than to a guessed party.
+resolveAnchor : Text -> Script (Party, ContractId AgendaGovernor)
+resolveAnchor demoRunId = do
+  parties <- listKnownParties
+  anchors <- concat <$> forA parties (\details -> query @DemoAnchor details.party)
+  let matching = DA.List.dedup
+        [(anchor.opener, anchor.governor) | (_, anchor) <- anchors, anchor.demoRunId == demoRunId]
+  case matching of
+    [resolved] -> pure resolved
+    _ -> abort "exactly one demo anchor must match the configured demo run"
+
+provisionHistoricalDecider : HistoricalDeciderSetupInput -> Script HistoricalDeciderSetupOutput
+provisionHistoricalDecider input = do
+  (opener, governorCid) <- resolveAnchor input.demoRunId
+  -- BabyCDF attests as its own opener: the service transport accepts
+  -- actAs=[opener] with an EMPTY readAs and nothing else
+  -- (`ServiceLedgerRpc.submit`), so the opener is the only possible authorized
+  -- delegate. A different delegate would be configuration, never an implicit
+  -- default, and would need authority this service does not have.
+  setupHistoricalDecider opener governorCid input.credentialValiditySeconds input.historicalBound

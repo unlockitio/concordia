@@ -8,6 +8,55 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ServiceTransportTest {
+
+    /**
+     * The service authority guard, asserted on the REAL transport rather than on a double.
+     *
+     * <p>{@code ServiceLedgerRpc.submit} accepts {@code actAs=[opener]} with an EMPTY {@code readAs}
+     * and nothing else. Both halves matter and are asserted separately: the historical attestation
+     * path relies on this being the whole of the service's authority, which is why its authorized
+     * delegate can only ever be the opener. Existing adapter tests re-state the same rule against
+     * their own doubles, so without this test a weakened real guard goes unnoticed.
+     */
+    @Test void theServiceGuardAcceptsOpenerActAsWithAnEmptyReadAsAndNothingElse() {
+        var rpc = new ServiceLedgerRpc("opener", "a".repeat(64));
+        var exercise = CommandsOuterClass.ExerciseCommand.newBuilder()
+                .setContractId("cid-1").setChoice("Noop");
+        java.util.function.Function<CommandsOuterClass.Commands.Builder, byte[]> request =
+                commands -> CommandServiceOuterClass.SubmitAndWaitRequest.newBuilder()
+                        .setCommands(commands.addCommands(
+                                CommandsOuterClass.Command.newBuilder().setExercise(exercise)))
+                        .build().toByteArray();
+
+        // A non-empty readAs is refused even when actAs is exactly the opener.
+        var withReadAs = request.apply(CommandsOuterClass.Commands.newBuilder()
+                .addActAs("opener").addReadAs("observer"));
+        assertEquals("BLOCKED: service authority differs from opener",
+                assertThrows(java.io.IOException.class, () -> rpc.submit(withReadAs)).getMessage(),
+                "the service must refuse any readAs: it holds none");
+
+        // A foreign actAs is refused.
+        var foreignActAs = request.apply(CommandsOuterClass.Commands.newBuilder().addActAs("someone-else"));
+        assertEquals("BLOCKED: service authority differs from opener",
+                assertThrows(java.io.IOException.class, () -> rpc.submit(foreignActAs)).getMessage());
+
+        // So is an additional actAs beside the opener, and an empty actAs.
+        var widened = request.apply(CommandsOuterClass.Commands.newBuilder()
+                .addActAs("opener").addActAs("decider"));
+        assertEquals("BLOCKED: service authority differs from opener",
+                assertThrows(java.io.IOException.class, () -> rpc.submit(widened)).getMessage());
+        var noActAs = request.apply(CommandsOuterClass.Commands.newBuilder());
+        assertEquals("BLOCKED: service authority differs from opener",
+                assertThrows(java.io.IOException.class, () -> rpc.submit(noActAs)).getMessage());
+
+        // The accepted shape passes the guard and fails later, at the absent channel, which proves
+        // the guard itself did not reject it.
+        var accepted = request.apply(CommandsOuterClass.Commands.newBuilder().addActAs("opener"));
+        var passed = assertThrows(Exception.class, () -> rpc.submit(accepted));
+        assertFalse("BLOCKED: service authority differs from opener".equals(passed.getMessage()),
+                "opener actAs with an empty readAs must pass the authority guard");
+    }
+
     @Test void actualLoopbackHistoryUsesVerboseLedgerEffectsAndContinues() throws Exception {
         var pages = new AtomicInteger();
         var ledgerEnd = new AtomicInteger(2001);

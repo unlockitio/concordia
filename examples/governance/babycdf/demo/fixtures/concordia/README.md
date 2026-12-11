@@ -28,6 +28,14 @@ current API metadata: mark blocked_pin rather than substitute today's text/head.
 No historical branch reachability capture claimed. No delivery commit proofs
 captured; source enrichment must fail closed where they are absent.
 
+These captures are evidence of SHAPE, not an approved historical selection. No file here
+is a whitelist of proposals to replay, and the numbers present (184, 473, 474, 475, 1028;
+issues538..545) were captured for the existing demo paths, not chosen as historical
+outcomes. The historical corpus is still pending user review; completeness of the
+underlying public research is partial, so no count or Yes/No split is asserted anywhere
+in this repository. A historical round attests a public outcome replayed by synthetic
+demo parties; it is not a record of members voting.
+
 #540 includes command6038684918 Oct7 and6606684361 Nov3, bot vote-created comments,
 and passed result6792262767 Nov11. #541 command7048515679 has vote-created but no
 closing result in this capture. GitVote parsing must not equate merged/closed to

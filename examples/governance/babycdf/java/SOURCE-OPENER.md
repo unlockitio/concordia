@@ -133,3 +133,31 @@ without upgrading them. No scheduler receipt/head archival is authorized.
 
 Reads bound10000responses/20MB/15s; missing history blocks reconciliation. Explicit
 production CLI is wired but no live runtime/network/stack validation was performed.
+
+## Historical opening configuration (demo provisioning)
+
+Historical opening and replay are configured, never defaulted. Both are off unless the
+respective enabled variable is exactly `"true"`, so an unconfigured deployment opens
+exactly the rounds it opened before. The demo Compose file forwards every
+`BABYCDF_HISTORICAL_*` variable to Intake only, with an empty default; no other service
+receives them. A deployment that enables opening without supplying the decider party and
+credential fails closed with a reason rather than defaulting to an identity nobody chose,
+and a malformed cutoff or one later than the approved boundary is refused.
+
+`./run-demo.sh up --historical-decider` provisions the synthetic decider offline and
+exports the party and credential contract id it actually created. That provisioning grants
+attestation authority only: the party is disjoint from the opener and the electorate and
+holds no voting right, so opening a historical round cannot introduce one. The authorized
+delegate is the opener, matching what the service transport actually accepts:
+`actAs=[opener]` with an EMPTY `readAs` and nothing else (`ServiceLedgerRpc.submit`). A
+distinct delegate party is refused with a reason rather than emulated.
+
+The flag provisions the identity ONLY. It enables no historical selection by itself:
+both opening and replay are additionally constrained to an explicitly configured
+proposal allowlist that is approved outside this repository. An empty or absent
+allowlist means no proposal is historical, no champion exemption applies and no
+historical round is ever opened, while the ordinary catalogue and ballot path runs
+exactly as before.
+
+A historical round records a public Foundation outcome replayed and attested by synthetic
+demo parties. It is not a vote, and no ballot is issued or cast for it.

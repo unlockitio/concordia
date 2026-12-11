@@ -74,6 +74,8 @@ class HistoricalChampionExemptionTest {
     @Test void anExemptUnassignedProposalBecomesReady() throws Exception {
         var collector = unassignedCollector(new ArrayList<>());
         collector.historicalCutoff(HistoricalDecisionReplay.APPROVED_CUTOFF);
+        // Opening is gated on the externally approved list as well as eligibility.
+        collector.historicalAllowlist(java.util.Set.of(PROPOSAL, PROPOSAL + 1, PROPOSAL + 99));
         collector.exemptHistorical(PROPOSAL, proof(PROPOSAL));
         var ready = collector.readyProposal(PROPOSAL, NOW);
         assertTrue(ready.isPresent(),
@@ -102,6 +104,7 @@ class HistoricalChampionExemptionTest {
         var withExemption = new ArrayList<String>();
         var exempt = unassignedCollector(withExemption);
         exempt.historicalCutoff(HistoricalDecisionReplay.APPROVED_CUTOFF);
+        exempt.historicalAllowlist(java.util.Set.of(PROPOSAL, PROPOSAL + 1, PROPOSAL + 99));
         exempt.exemptHistorical(PROPOSAL, proof(PROPOSAL));
         exempt.readyProposal(PROPOSAL, NOW);
         // The exempt path proceeds to the full collection, so it necessarily reads more; what must

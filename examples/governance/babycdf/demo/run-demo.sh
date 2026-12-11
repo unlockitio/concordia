@@ -1020,7 +1020,8 @@ start_agents() {
 
 case "${1:-help}" in
   up)
-    # `up` takes either NOTHING or exactly `--full`, and nothing else.
+    # `up` takes NOTHING, or `--full`, or `--historical-decider`, or both of
+    # them in either order, and nothing else.
     #
     # Allowlisted by name exactly like `batch --size` and `down`'s no-option
     # check, so a typo is refused rather than ignored. The argument COUNT is
@@ -1028,24 +1029,61 @@ case "${1:-help}" in
     # `extra`, because ignoring a supplied argument hides a mistaken command
     # from the operator.
     UP_INTAKE_FULL=0
-    case "${2:-}" in
-      '') ;;
-      --full) UP_INTAKE_FULL=1 ;;
-      *) printf 'Unknown up option %s; only --full is accepted.\n' "$2" >&2
-         echo 'Usage: ./run-demo.sh up [--full]' >&2
-         echo 'Intake FULL is opt-in: the default up does not run it, because' >&2
-         echo 'INCREMENTAL bootstraps its own checkpoint and does not need one.' >&2
-         exit 2 ;;
-    esac
-    # The option is recognized; now refuse anything AFTER it. Checked second so
-    # an unknown option is always named as such, rather than being reported as
-    # a count problem.
-    if [ "$#" -gt 2 ]; then
-      printf 'up takes no further arguments; got %s after %s.\n' "$(( $# - 2 ))" "$2" >&2
-      echo 'Usage: ./run-demo.sh up [--full]' >&2
-      exit 2
-    fi
-    export UP_INTAKE_FULL
+    UP_HISTORICAL_DECIDER=0
+    # Each option is allowlisted by name and may appear at most once, so a typo
+    # or a duplicate is refused rather than ignored. Order does not matter.
+    #
+    # A non-option argument is still refused as a COUNT problem, naming the last
+    # option it followed, exactly as the single-option form did: `up --full
+    # extra` must not silently drop `extra`, because ignoring a supplied
+    # argument hides a mistaken command from the operator.
+    UP_LAST_OPTION=''
+    while [ "$#" -gt 1 ]; do
+      case "$2" in
+        --full)
+          if [ "$UP_INTAKE_FULL" = 1 ]; then
+            echo 'up: --full given twice.' >&2
+            echo 'Usage: ./run-demo.sh up [--full] [--historical-decider]' >&2
+            exit 2
+          fi
+          UP_INTAKE_FULL=1; UP_LAST_OPTION=$2 ;;
+        --historical-decider)
+          if [ "$UP_HISTORICAL_DECIDER" = 1 ]; then
+            echo 'up: --historical-decider given twice.' >&2
+            echo 'Usage: ./run-demo.sh up [--full] [--historical-decider]' >&2
+            exit 2
+          fi
+          UP_HISTORICAL_DECIDER=1; UP_LAST_OPTION=$2 ;;
+        --*)
+           # An unrecognized OPTION is always named as such, never reported as a
+           # count problem, even when a valid option preceded it.
+           printf 'Unknown up option %s; only --full and --historical-decider are accepted.\n' "$2" >&2
+           echo 'Usage: ./run-demo.sh up [--full] [--historical-decider]' >&2
+           echo 'Intake FULL is opt-in: the default up does not run it, because' >&2
+           echo 'INCREMENTAL bootstraps its own checkpoint and does not need one.' >&2
+           echo 'Historical opening is opt-in too: the default up provisions no' >&2
+           echo 'historical decider and opens exactly the rounds it always did.' >&2
+           exit 2 ;;
+        *)
+           # A NON-OPTION argument following a recognized option is a COUNT
+           # problem, naming that option; a bare one is a plain count problem.
+           if [ -n "$UP_LAST_OPTION" ]; then
+             printf 'up takes no further arguments; got %s after %s.\n' \
+               "$(( $# - 1 ))" "$UP_LAST_OPTION" >&2
+             echo 'Usage: ./run-demo.sh up [--full] [--historical-decider]' >&2
+             exit 2
+           fi
+           printf 'Unknown up option %s; only --full and --historical-decider are accepted.\n' "$2" >&2
+           echo 'Usage: ./run-demo.sh up [--full] [--historical-decider]' >&2
+           echo 'Intake FULL is opt-in: the default up does not run it, because' >&2
+           echo 'INCREMENTAL bootstraps its own checkpoint and does not need one.' >&2
+           echo 'Historical opening is opt-in too: the default up provisions no' >&2
+           echo 'historical decider and opens exactly the rounds it always did.' >&2
+           exit 2 ;;
+      esac
+      shift
+    done
+    export UP_INTAKE_FULL UP_HISTORICAL_DECIDER
     credential_validity_seconds=$(python3 "$HERE/credential_validity.py" "${BABYCDF_CREDENTIAL_VALIDITY:-30d}") || exit $?
     case "${BABYCDF_STARTUP_TIMEOUT:-600}" in ''|*[!0-9]*|0*|?????*) echo 'BABYCDF_STARTUP_TIMEOUT must be 180..1800 seconds' >&2; exit 2;; esac
     [ "${BABYCDF_STARTUP_TIMEOUT:-600}" -ge 180 ] && [ "${BABYCDF_STARTUP_TIMEOUT:-600}" -le 1800 ] || { echo 'BABYCDF_STARTUP_TIMEOUT must be 180..1800 seconds' >&2; exit 2; }
@@ -1113,7 +1151,7 @@ case "${1:-help}" in
       echo 'dedicated demo down first; never delete individual markers.' >&2
       exit 2
     fi
-    rm -f -- "$HERE/compose/state/readback" "$STATE/readback-intake" "$STATE/intake-demo-package" "$STATE/impl-package.json" "$HERE/compose/state/bootstrap.json" "$STATE/step-2.json" "$STATE/step-3.json" "$STATE/step-4.json" "$STATE/step-4-selection.json" "$STATE/step-5.json" "$STATE/step-6.json" "$STATE/step-2.attempted" "$STATE/step-3.attempted" "$STATE/step-4.attempted" "$STATE/step-5.attempted" "$STATE/step-6.attempted" "$STATE/demo-dar.json" "$STATE/demo-inspect.json" "$STATE/run-id.json" "$STATE/bootstrap-input.json" "$STATE/delegation-input.json" "$STATE/delegation.json" "$STATE/delegated-identities.json" "$STATE/delegated-governor" "$STATE/opt-step-1.json" "$STATE/opt-step-1.attempted" "$STATE/opt-step-2.json" "$STATE/opt-step-2.attempted" "$STATE/opt-step-3.json" "$STATE/opt-step-3.attempted" "$STATE/opt-step-4.json" "$STATE/opt-step-4.attempted" "$STATE/opt-step-5.json" "$STATE/opt-step-5.attempted"
+    rm -f -- "$HERE/compose/state/readback" "$STATE/readback-intake" "$STATE/intake-demo-package" "$STATE/impl-package.json" "$HERE/compose/state/bootstrap.json" "$STATE/step-2.json" "$STATE/step-3.json" "$STATE/step-4.json" "$STATE/step-4-selection.json" "$STATE/step-5.json" "$STATE/step-6.json" "$STATE/step-2.attempted" "$STATE/step-3.attempted" "$STATE/step-4.attempted" "$STATE/step-5.attempted" "$STATE/step-6.attempted" "$STATE/demo-dar.json" "$STATE/demo-inspect.json" "$STATE/run-id.json" "$STATE/bootstrap-input.json" "$STATE/delegation-input.json" "$STATE/delegation.json" "$STATE/delegated-identities.json" "$STATE/delegated-governor" "$STATE/opt-step-1.json" "$STATE/opt-step-1.attempted" "$STATE/opt-step-2.json" "$STATE/opt-step-2.attempted" "$STATE/opt-step-3.json" "$STATE/opt-step-3.attempted" "$STATE/opt-step-4.json" "$STATE/opt-step-4.attempted" "$STATE/opt-step-5.json" "$STATE/opt-step-5.attempted" "$STATE/historical-decider-input.json" "$STATE/historical-decider.json"
     # Interrupted steps can leave their atomic temp file behind; these are exact
     # fixed-prefix demo paths, never a recursive delete.
     rm -f -- "$STATE"/step-2-next-* "$STATE"/step-3-next-* "$STATE"/step-4-next-* "$STATE"/step-5-next-* "$STATE"/step-6-next-* "$STATE"/bootstrap-next-* "$STATE"/delegation-next-* "$STATE"/proposal-next-* "$STATE"/opt-step-1-next-* "$STATE"/opt-step-2-next-* "$STATE"/opt-step-3-next-* "$STATE"/opt-step-4-next-* "$STATE"/opt-step-5-next-* "$STATE"/step-3-selector-* "$STATE"/step-4-selector-* "$STATE"/manual-selection-input-* "$STATE"/manual-selection-output-* "$STATE"/step-3.lock/pid "$STATE"/step-3.lock/uncertain "$STATE"/step-4.lock/pid "$STATE"/step-4.lock/uncertain "$STATE"/step-5.lock/pid "$STATE"/step-5.lock/uncertain "$STATE"/step-2.attempted.attempt "$STATE"/step-3.attempted.attempt "$STATE"/step-4.attempted.attempt "$STATE"/step-5.attempted.attempt "$STATE"/step-6.attempted.attempt
@@ -1181,6 +1219,79 @@ PY
       --ledger-port "$LEDGER_PORT" --wall-clock-time --output-file "$STATE/delegation.json"
     up_stage delegation-publication 'Publishing checked delegation identities and governor pin' \
       python3 "$HERE/publish-delegation.py" "$STATE"
+    # Opt-in only. Without --historical-decider nothing below runs, no synthetic
+    # decider exists and Intake sees the historical variables empty, so the
+    # ordinary demo is bit-for-bit the one it was before.
+    if [ "${UP_HISTORICAL_DECIDER:-0}" = 1 ]; then
+      python3 - "$STATE" "$credential_validity_seconds" <<'PY'
+import json, sys
+from pathlib import Path
+state = Path(sys.argv[1])
+bootstrap = json.loads((state / 'bootstrap.json').read_text())
+# The approved strict historical bound, the same boundary the Java side pins as
+# HistoricalDecisionReplay.APPROVED_CUTOFF. Supplied explicitly rather than
+# defaulted inside the script, and never widened here.
+(state / 'historical-decider-input.json').write_text(json.dumps(dict(
+    demoRunId=bootstrap['userName'],
+    credentialValiditySeconds=int(sys.argv[2]),
+    historicalBound='2026-04-28T00:00:00Z')) + '\n')
+PY
+      up_stage historical-decider-setup 'Provisioning the synthetic historical decider (attestation authority only)' \
+        dpm script --dar "$HERE/.daml/dist/cap-example-babycdf-demo-0.1.0.dar" \
+        --script-name Cap.Examples.BabyCdf.HistoricalDeciderSetup:provisionHistoricalDecider \
+        --input-file "$STATE/historical-decider-input.json" --ledger-host 127.0.0.1 \
+        --ledger-port "$LEDGER_PORT" --wall-clock-time \
+        --output-file "$STATE/historical-decider.json"
+      # Checked before anything is exported: the script's own result must show
+      # the electorate untouched, the decider disjoint and rightless, and the
+      # delegate equal to the opener the service guard actually acts as.
+      python3 - "$STATE" <<'PY'
+import json, re, sys
+from pathlib import Path
+state = Path(sys.argv[1])
+provisioned = json.loads((state / 'historical-decider.json').read_text())
+bootstrap = json.loads((state / 'bootstrap.json').read_text())
+opener = bootstrap['opener']
+def need(condition, message):
+    if not condition:
+        raise SystemExit('Invalid historical-decider.json: ' + message)
+need(provisioned.get('opener') == opener, 'opener must match bootstrap.json')
+need(provisioned.get('electorateSize') == 7, 'the electorate must still have seven members')
+need(provisioned.get('permanentSize') == 5, 'five permanent members required')
+need(provisioned.get('alternateSize') == 2, 'two alternates required')
+need(provisioned.get('deciderInElectorate') is False, 'the decider must be outside the electorate')
+need(provisioned.get('deciderVotingRights') == 0, 'the decider must hold no voting right')
+need(provisioned.get('electorateVotingRights') == 7, 'the seven existing voting rights must be unchanged')
+need(provisioned.get('deciderGithubId') == 51727488, 'the approved decider GitHub id is required')
+need(provisioned.get('historicalBound') is not None, 'a historical bound is required')
+party = provisioned.get('deciderParty')
+credential = provisioned.get('credentialCid')
+authorization = provisioned.get('authorizationCid')
+delegate = provisioned.get('authorizedDelegate')
+for name, value in (('deciderParty', party), ('credentialCid', credential),
+                    ('authorizationCid', authorization), ('authorizedDelegate', delegate)):
+    need(isinstance(value, str) and value and not any(c.isspace() for c in value),
+         name + ' must be a nonblank identifier')
+need(party != opener, 'the decider must not be the opener')
+# The service transport accepts actAs=[opener] with an EMPTY readAs and nothing
+# else, so the opener is the only delegate it can submit as.
+need(delegate == opener, 'the authorized delegate must be the opener')
+PY
+      # The identity is PROVISIONED; no historical selection is enabled by it.
+      # Opening is additionally gated on an explicitly configured proposal
+      # allowlist (BABYCDF_HISTORICAL_PROPOSALS), approved outside this
+      # repository. This flag never populates that list, so with the list empty
+      # no proposal is historical, no champion exemption applies and no
+      # historical round opens. Replay stays separately configured and off.
+      BABYCDF_HISTORICAL_OPENING_ENABLED=true
+      BABYCDF_HISTORICAL_DECIDER_PARTY=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["deciderParty"])' "$STATE/historical-decider.json")
+      BABYCDF_HISTORICAL_DECIDER_CREDENTIAL_CID=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["credentialCid"])' "$STATE/historical-decider.json")
+      export BABYCDF_HISTORICAL_OPENING_ENABLED BABYCDF_HISTORICAL_DECIDER_PARTY \
+        BABYCDF_HISTORICAL_DECIDER_CREDENTIAL_CID
+      printf '[INIT] historical decider PROVISIONED (identity only); the approved proposal list is\n'
+      printf '[INIT] pending review, so historical selection is DISABLED until BABYCDF_HISTORICAL_PROPOSALS\n'
+      printf '[INIT] is configured. No historical round opens and replay stays off; ordinary rounds unchanged.\n'
+    fi
     up_inspect_demo() {
       dpm inspect-dar "$HERE/.daml/dist/cap-example-babycdf-demo-0.1.0.dar" --json > "$STATE/demo-inspect.json"
     }
@@ -1423,7 +1534,7 @@ PY
         fi
       done
     fi
-    rm -f -- "$HERE/compose/state/readback" "$STATE/readback-intake" "$STATE/intake-demo-package" "$STATE/impl-package.json" "$HERE/compose/state/bootstrap.json" "$STATE/step-2.json" "$STATE/step-3.json" "$STATE/step-4.json" "$STATE/step-4-selection.json" "$STATE/step-5.json" "$STATE/step-6.json" "$STATE/step-2.attempted" "$STATE/step-3.attempted" "$STATE/step-4.attempted" "$STATE/step-5.attempted" "$STATE/step-6.attempted" "$STATE/demo-dar.json" "$STATE/demo-inspect.json" "$STATE/run-id.json" "$STATE/bootstrap-input.json" "$STATE/delegation-input.json" "$STATE/delegation.json" "$STATE/delegated-identities.json" "$STATE/delegated-governor" "$STATE/opt-step-1.json" "$STATE/opt-step-1.attempted" "$STATE/opt-step-2.json" "$STATE/opt-step-2.attempted" "$STATE/opt-step-3.json" "$STATE/opt-step-3.attempted" "$STATE/opt-step-4.json" "$STATE/opt-step-4.attempted" "$STATE/opt-step-5.json" "$STATE/opt-step-5.attempted"
+    rm -f -- "$HERE/compose/state/readback" "$STATE/readback-intake" "$STATE/intake-demo-package" "$STATE/impl-package.json" "$HERE/compose/state/bootstrap.json" "$STATE/step-2.json" "$STATE/step-3.json" "$STATE/step-4.json" "$STATE/step-4-selection.json" "$STATE/step-5.json" "$STATE/step-6.json" "$STATE/step-2.attempted" "$STATE/step-3.attempted" "$STATE/step-4.attempted" "$STATE/step-5.attempted" "$STATE/step-6.attempted" "$STATE/demo-dar.json" "$STATE/demo-inspect.json" "$STATE/run-id.json" "$STATE/bootstrap-input.json" "$STATE/delegation-input.json" "$STATE/delegation.json" "$STATE/delegated-identities.json" "$STATE/delegated-governor" "$STATE/opt-step-1.json" "$STATE/opt-step-1.attempted" "$STATE/opt-step-2.json" "$STATE/opt-step-2.attempted" "$STATE/opt-step-3.json" "$STATE/opt-step-3.attempted" "$STATE/opt-step-4.json" "$STATE/opt-step-4.attempted" "$STATE/opt-step-5.json" "$STATE/opt-step-5.attempted" "$STATE/historical-decider-input.json" "$STATE/historical-decider.json"
     # Interrupted steps can leave their atomic temp file behind; these are exact
     # fixed-prefix demo paths, never a recursive delete.
     rm -f -- "$STATE"/step-2-next-* "$STATE"/step-3-next-* "$STATE"/step-4-next-* "$STATE"/step-5-next-* "$STATE"/step-6-next-* "$STATE"/bootstrap-next-* "$STATE"/delegation-next-* "$STATE"/proposal-next-* "$STATE"/opt-step-1-next-* "$STATE"/opt-step-2-next-* "$STATE"/opt-step-3-next-* "$STATE"/opt-step-4-next-* "$STATE"/opt-step-5-next-* "$STATE"/step-3-selector-* "$STATE"/step-4-selector-* "$STATE"/manual-selection-input-* "$STATE"/manual-selection-output-* "$STATE"/step-3.lock/pid "$STATE"/step-3.lock/uncertain "$STATE"/step-4.lock/pid "$STATE"/step-4.lock/uncertain "$STATE"/step-5.lock/pid "$STATE"/step-5.lock/uncertain "$STATE"/step-2.attempted.attempt "$STATE"/step-3.attempted.attempt "$STATE"/step-4.attempted.attempt "$STATE"/step-5.attempted.attempt "$STATE"/step-6.attempted.attempt
@@ -1456,7 +1567,7 @@ PY
     exit $?
     ;;
   help)
-    printf 'Usage: sh %s {up [--full]|logs|down|step N|batch K I|all|help}\n' "$0"
+    printf 'Usage: sh %s {up [--full] [--historical-decider]|logs|down|step N|batch K I|all|help}\n' "$0"
     printf '  up        build, start Canton, bootstrap and start the offline agents,\n'
     printf '            then run ONE proposal batch (chunk 1) and, once an approval\n'
     printf '            exists, ONE milestone batch (chunk 1). Every other chunk is\n'
@@ -1464,6 +1575,20 @@ PY
     printf '            A milestone whose parent is approved AFTER that wait is opened\n'
     printf '            by INCREMENTAL itself under admit=new, at most ten per cycle;\n'
     printf '            the explicit milestone batch remains available.\n'
+    printf '  up --historical-decider\n'
+    printf '            also provision the synthetic historical decider and enable\n'
+    printf '            historical OPENING for this run. Opt-in: without it no\n'
+    printf '            decider exists and the demo opens exactly the rounds it\n'
+    printf '            always did. It grants authority to ATTEST a public record\n'
+    printf '            and nothing else: the party is dedicated and disjoint from\n'
+    printf '            the seven-member electorate, receives no voting right and no\n'
+    printf '            committee membership, and the existing seven rights are\n'
+    printf '            unchanged. A historical round records a public Foundation\n'
+    printf '            outcome replayed and attested by synthetic demo parties; no\n'
+    printf '            member votes on it.\n'
+    printf '            It does NOT enable replay. Replay needs an explicit proposal\n'
+    printf '            list (BABYCDF_HISTORICAL_PROPOSALS) which is still pending\n'
+    printf '            user review, so nothing is replayed by this flag.\n'
     printf '  up --full also run the one-shot Intake FULL catalogue lifecycle first.\n'
     printf '            NOT part of the default up: a cold FULL is about 3500 requests\n'
     printf '            and can exceed the startup bound. INCREMENTAL bootstraps its\n'

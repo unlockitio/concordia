@@ -136,7 +136,14 @@ class IntakePackaging(unittest.TestCase):
         agents_full=runner.split('start_agents() {',1)[1].split('\n}',1)[0]
         self.assertIn('if [ "${UP_INTAKE_FULL:-0}" = 1 ]; then',agents_full)
         self.assertLess(agents_full.index('UP_INTAKE_FULL'),agents_full.index('intake-full'))
-        self.assertIn('only --full is accepted',runner)
+        self.assertIn('only --full and --historical-decider are accepted',runner)
+        # Historical provisioning is opt-in on the same footing as FULL, and it
+        # sits after delegation setup and before the agents bring-up.
+        self.assertIn('if [ "${UP_HISTORICAL_DECIDER:-0}" = 1 ]; then',runner)
+        self.assertLess(runner.index('up_stage delegation-publication'),
+                        runner.index('up_stage historical-decider-setup'))
+        self.assertLess(runner.index('up_stage historical-decider-setup'),
+                        runner.index('    start_agents'))
         compose=(HERE/'compose/compose.yaml').read_text().split('  intake:\n')[1].split('  reviewer:\n')[0]
         for required in ['intake-journal:/journal','read_only: true','cap_drop: [ALL]','no-new-privileges:true','restart: "no"','network_mode: "service:canton"']:
             self.assertIn(required,compose)

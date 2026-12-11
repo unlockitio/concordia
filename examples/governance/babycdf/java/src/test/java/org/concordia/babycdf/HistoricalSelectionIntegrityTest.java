@@ -38,6 +38,11 @@ class HistoricalSelectionIntegrityTest {
     static final String PKG = "a".repeat(64);
     static final Instant NOW = Instant.parse("2026-11-23T00:00:00Z");
     static final long PROPOSAL = 197L;
+    /**
+     * The externally approved opening allowlist for this fixture. Opening is gated on it in
+     * addition to classifier eligibility, so the subject under test is declared approved here.
+     */
+    static final java.util.Set<Long> APPROVED = java.util.Set.of(PROPOSAL);
     static final String SHA = "a".repeat(40);
     static final List<String> PRIMARIES =
             List.of("primary-a", "primary-b", "primary-c", "primary-d", "primary-e");
@@ -311,6 +316,8 @@ class HistoricalSelectionIntegrityTest {
             queue = new SourceOpenerQueue(root.toRealPath(), ledger, Duration.ofDays(21),
                     Clock.fixed(NOW, ZoneOffset.UTC));
             collector.historicalCutoff(HistoricalDecisionReplay.APPROVED_CUTOFF);
+            // Opening is gated on the externally approved list as well as eligibility.
+            collector.historicalAllowlist(APPROVED);
             scheduler = new SourceOpenerScheduler(collector, ledger, queue,
                     Clock.fixed(NOW, ZoneOffset.UTC), SourceOpenerScheduler.Scope.GENERIC, m -> {})
                     .historicalSelection(selection);
@@ -328,7 +335,7 @@ class HistoricalSelectionIntegrityTest {
     /** The collector's own selection seam, so A and B come from the same scripted transport. */
     HistoricalPolicySelection selectionOver(SourceEvidenceCollector collector) {
         return new HistoricalPolicySelection(collector.historicalSource(),
-                HistoricalDecisionReplay.APPROVED_CUTOFF);
+                HistoricalDecisionReplay.APPROVED_CUTOFF, APPROVED);
     }
 
     /** One real automaticCycle over the scripted GitHub and the ledger double. */
@@ -341,10 +348,12 @@ class HistoricalSelectionIntegrityTest {
                         Clock.fixed(NOW, ZoneOffset.UTC))) {
             ledger.historicalIdentity(new HistoricalOpeningConfig(DECIDER, CREDENTIAL,
                     HistoricalDecisionInputs.DECIDER_GITHUB_ID));
+            collector.historicalCutoff(HistoricalDecisionReplay.APPROVED_CUTOFF);
+            collector.historicalAllowlist(APPROVED);
             var scheduler = new SourceOpenerScheduler(collector, ledger, queue,
                     Clock.fixed(NOW, ZoneOffset.UTC), SourceOpenerScheduler.Scope.GENERIC, m -> {})
                     .historicalSelection(new HistoricalPolicySelection(collector.historicalSource(),
-                            HistoricalDecisionReplay.APPROVED_CUTOFF));
+                            HistoricalDecisionReplay.APPROVED_CUTOFF, APPROVED));
             return scheduler.automaticCycle(null);
         }
     }
@@ -548,7 +557,7 @@ class HistoricalSelectionIntegrityTest {
             shifted.mergedAt = "2026-04-26T00:00:00Z";
             return new HistoricalDecisionInputs.Capture(JSON.readTree(shifted.pull()),
                     JSON.readTree(shifted.events()), JSON.readTree(shifted.comments()), true);
-        }, HistoricalDecisionReplay.APPROVED_CUTOFF);
+        }, HistoricalDecisionReplay.APPROVED_CUTOFF, APPROVED);
         try (var harness = new Harness(collector, divergent)) {
             harness.run();
         }

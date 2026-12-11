@@ -21,7 +21,8 @@ import java.util.Set;
  * at configuration time as well as being excluded by the template's own
  * {@code deciderParty /= opener} ensure clause.
  */
-record HistoricalOpeningConfig(String deciderParty, String credentialCid, long deciderGithubId) {
+record HistoricalOpeningConfig(String deciderParty, String credentialCid, long deciderGithubId,
+        Set<Long> allowlist) {
 
     static final String ENABLED = "BABYCDF_HISTORICAL_OPENING_ENABLED";
     static final String DECIDER_PARTY = "BABYCDF_HISTORICAL_DECIDER_PARTY";
@@ -31,11 +32,25 @@ record HistoricalOpeningConfig(String deciderParty, String credentialCid, long d
         if (deciderParty == null || deciderParty.isBlank() || credentialCid == null || credentialCid.isBlank()
                 || deciderGithubId != HistoricalDecisionInputs.DECIDER_GITHUB_ID)
             throw new IllegalArgumentException("BLOCKED: explicit approved historical decider identity required");
+        allowlist = allowlist == null ? Set.of() : Set.copyOf(allowlist);
+    }
+
+    /** Provisioned identity with no approved selection: nothing is historical. */
+    HistoricalOpeningConfig(String deciderParty, String credentialCid, long deciderGithubId) {
+        this(deciderParty, credentialCid, deciderGithubId, Set.of());
     }
 
     /**
      * Parsed configuration, or null when historical opening is not enabled. Null is the ordinary
      * ballot path; it is never an error, so every existing deployment is unaffected.
+     *
+     * <p>Enabling the feature provisions the IDENTITY only. Which proposals may be opened
+     * historically is a SEPARATE, externally approved decision carried by
+     * {@value HistoricalDecisionReplay#PROPOSALS}, read here through the existing unchanged parser
+     * so one list governs opening and replay alike. An absent or empty list yields an EMPTY
+     * allowlist, which means no proposal is historical: no champion exemption, no historical round,
+     * and the ordinary catalogue and ballot path entirely unchanged. Nothing here approves a list,
+     * widens one, or infers one from a range.
      */
     static HistoricalOpeningConfig configured(Map<String, String> environment) throws IOException {
         if (environment == null || !"true".equals(environment.get(ENABLED))) return null;
@@ -45,10 +60,21 @@ record HistoricalOpeningConfig(String deciderParty, String credentialCid, long d
             throw new IOException("BLOCKED: historical opening requires an explicit decider party and credential");
         try {
             return new HistoricalOpeningConfig(party.strip(), credential.strip(),
-                    HistoricalDecisionInputs.DECIDER_GITHUB_ID);
+                    HistoricalDecisionInputs.DECIDER_GITHUB_ID, configuredAllowlist(environment));
         } catch (IllegalArgumentException invalid) {
             throw new IOException("BLOCKED: historical opening identity rejected");
         }
+    }
+
+    /**
+     * The approved opening allowlist: empty when unset or blank, otherwise the existing bounded
+     * parser's result. A malformed list is a reason-carrying refusal, never a silent empty set,
+     * because an operator who supplied a list must not have it quietly ignored.
+     */
+    static Set<Long> configuredAllowlist(Map<String, String> environment) throws IOException {
+        String configured = environment == null ? null : environment.get(HistoricalDecisionReplay.PROPOSALS);
+        if (configured == null || configured.isBlank()) return Set.of();
+        return Set.copyOf(HistoricalDecisionReplay.proposals(configured));
     }
 
     /**

@@ -34,6 +34,8 @@ class HistoricalQueueLivenessTest {
     static final Instant NOW = Instant.parse("2026-11-23T00:00:00Z");
     static final long FIRST = 196L;
     static final long SECOND = 197L;
+    /** Approved opening allowlist for this fixture; opening is gated on it as well as eligibility. */
+    static final java.util.Set<Long> APPROVED = java.util.Set.of(FIRST, SECOND);
     /**
      * Three proposals that fail, plus one LATER one, for the evidence-stop boundary.
      *
@@ -101,6 +103,8 @@ class HistoricalQueueLivenessTest {
                         body.getBytes(java.nio.charset.StandardCharsets.UTF_8), "", "", Map.of());
             }, Clock.fixed(NOW, ZoneOffset.UTC)));
             collector.historicalCutoff(HistoricalDecisionReplay.APPROVED_CUTOFF);
+        // Opening is gated on the externally approved list as well as eligibility.
+        collector.historicalAllowlist(APPROVED);
             return collector;
         }
     }
@@ -240,7 +244,7 @@ class HistoricalQueueLivenessTest {
                     Clock.fixed(NOW, ZoneOffset.UTC), SourceOpenerScheduler.Scope.GENERIC,
                     diagnostics::add)
                     .historicalSelection(new HistoricalPolicySelection(collector.historicalSource(),
-                            HistoricalDecisionReplay.APPROVED_CUTOFF));
+                            HistoricalDecisionReplay.APPROVED_CUTOFF, APPROVED));
         }
 
         Exception cycle() {
@@ -399,7 +403,7 @@ class HistoricalQueueLivenessTest {
                     Clock.fixed(NOW, ZoneOffset.UTC), SourceOpenerScheduler.Scope.GENERIC,
                     diagnostics::add)
                     .historicalSelection(new HistoricalPolicySelection(collector.historicalSource(),
-                            HistoricalDecisionReplay.APPROVED_CUTOFF));
+                            HistoricalDecisionReplay.APPROVED_CUTOFF, APPROVED));
             scheduler.automaticCycle(null);
 
             // The stop was ARMED, and the cycle says so in its own aggregate diagnostic.

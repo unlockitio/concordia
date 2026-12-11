@@ -38,6 +38,70 @@ class HistoricalOpeningProductionWiringTest {
         return env;
     }
 
+    /**
+     * Enabling the feature provisions the IDENTITY; it approves no proposal. The opening allowlist
+     * is a separate, externally approved decision, so a deployment that has not configured one
+     * opens nothing historically even though the identity is present.
+     */
+    @Test void enablingTheFeatureApprovesNoProposalByItself() throws Exception {
+        var config = HistoricalOpeningConfig.configured(enabled());
+        assertNotNull(config);
+        assertTrue(config.allowlist().isEmpty(),
+                "the bootstrap flag must not approve any proposal; the list is reviewed separately");
+        // And the selection the production path builds from it approves nothing either.
+        var selection = new HistoricalPolicySelection(offlineCollector().historicalSource(),
+                HistoricalDecisionReplay.configuredCutoff(enabled()), config.allowlist());
+        assertTrue(selection.allowlist().isEmpty());
+        assertFalse(selection.allowlisted(197L), "no proposal is approved by default");
+    }
+
+    @Test void theApprovedAllowlistIsReadThroughTheExistingParser() throws Exception {
+        var env = enabled();
+        env.put(HistoricalDecisionReplay.PROPOSALS, "49, 67,107");
+        var config = HistoricalOpeningConfig.configured(env);
+        assertNotNull(config);
+        assertEquals(Set.of(49L, 67L, 107L), config.allowlist(),
+                "the approved list must come from the existing bounded parser");
+        var selection = new HistoricalPolicySelection(offlineCollector().historicalSource(),
+                HistoricalDecisionReplay.configuredCutoff(env), config.allowlist());
+        assertTrue(selection.allowlisted(67L));
+        assertFalse(selection.allowlisted(198L),
+                "a number outside the approved list is never historical");
+    }
+
+    @Test void anEmptyOrBlankAllowlistApprovesNothingRatherThanEverything() throws Exception {
+        for (String blank : new String[] {"", "   "}) {
+            var env = enabled();
+            env.put(HistoricalDecisionReplay.PROPOSALS, blank);
+            var config = HistoricalOpeningConfig.configured(env);
+            assertNotNull(config);
+            assertTrue(config.allowlist().isEmpty(),
+                    "a blank list must approve nothing, never every eligible proposal");
+        }
+    }
+
+    @Test void aMalformedAllowlistFailsClosedInsteadOfBeingIgnored() throws Exception {
+        for (String malformed : new String[] {"abc", "49,,67", "-1", "0", "49,49", "1e3"}) {
+            var env = enabled();
+            env.put(HistoricalDecisionReplay.PROPOSALS, malformed);
+            assertThrows(IOException.class, () -> HistoricalOpeningConfig.configured(env),
+                    "a supplied but malformed list must be refused, not silently emptied: " + malformed);
+        }
+    }
+
+    /** The opening allowlist and the replay list are ONE configured value, so they cannot diverge. */
+    @Test void openingAndReplayShareTheSameApprovedList() throws Exception {
+        var env = enabled();
+        env.put(HistoricalDecisionReplay.PROPOSALS, "49,67");
+        var opening = HistoricalOpeningConfig.configured(env);
+        assertNotNull(opening);
+        assertEquals(Set.copyOf(HistoricalDecisionReplay.proposals(env.get(HistoricalDecisionReplay.PROPOSALS))),
+                opening.allowlist(), "opening must be constrained by the same approved list as replay");
+        // Opening being configured never enables replay.
+        assertFalse("true".equals(env.get(HistoricalDecisionReplay.ENABLED)),
+                "configuring the opening allowlist must not enable replay");
+    }
+
     @Test void theFeatureIsOffWhenUnconfigured() throws Exception {
         assertNull(HistoricalOpeningConfig.configured(Map.of()),
                 "an unconfigured deployment must keep the ballot policy and the champion rule");
@@ -97,7 +161,7 @@ class HistoricalOpeningProductionWiringTest {
         // Exactly the two arguments Intake.liveAdapters passes.
         var collector = offlineCollector();
         var selection = new HistoricalPolicySelection(collector.historicalSource(),
-                HistoricalDecisionReplay.configuredCutoff(Map.of()));
+                HistoricalDecisionReplay.configuredCutoff(Map.of()), Set.of(197L));
         assertNotNull(selection, "the production selection must be constructible from the real seams");
         // A milestone is refused without any capture, which proves the instance is usable and that
         // the grant-only rule holds on the production-shaped instance.
@@ -140,7 +204,7 @@ class HistoricalOpeningProductionWiringTest {
         assertNotNull(config);
         var collector = offlineCollector();
         var selection = new HistoricalPolicySelection(collector.historicalSource(),
-                HistoricalDecisionReplay.configuredCutoff(enabled()));
+                HistoricalDecisionReplay.configuredCutoff(enabled()), Set.of(197L));
         assertNotNull(selection);
         // And the scheduler accepts it, which is the call Intake.liveAdapters makes.
         assertNotNull(new SourceOpenerScheduler(collector, null, null, java.time.Clock.systemUTC(),

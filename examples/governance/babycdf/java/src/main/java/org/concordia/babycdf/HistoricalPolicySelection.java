@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import java.io.IOException;
 import java.time.Instant;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * Which outcome policy a round must be opened under, decided BEFORE the champion gate and before
@@ -85,12 +86,39 @@ final class HistoricalPolicySelection {
 
     private final HistoricalDecisionInputs.Source source;
     private final Instant cutoff;
+    private final Set<Long> allowlist;
 
+    /**
+     * Selection with NO approved allowlist: nothing is historical.
+     *
+     * <p>Retained so existing callers keep compiling, and deliberately the safe default: an empty
+     * allowlist means every proposal is ordinary.
+     */
     HistoricalPolicySelection(HistoricalDecisionInputs.Source source, Instant cutoff) {
+        this(source, cutoff, Set.of());
+    }
+
+    HistoricalPolicySelection(HistoricalDecisionInputs.Source source, Instant cutoff,
+            Set<Long> allowlist) {
         if (source == null || cutoff == null)
             throw new IllegalArgumentException("BLOCKED: explicit historical selection inputs required");
         this.source = source; this.cutoff = cutoff;
+        this.allowlist = allowlist == null ? Set.of() : Set.copyOf(allowlist);
     }
+
+    /**
+     * True when this proposal is on the externally approved opening allowlist.
+     *
+     * <p>Classifier eligibility is NECESSARY but not SUFFICIENT. Which public outcomes the demo may
+     * replay is a human decision taken outside this repository, so an eligible proposal that nobody
+     * approved stays ordinary. An EMPTY allowlist therefore means no proposal is historical, which
+     * is the state until a list is configured. This gate never grows the list, never infers one from
+     * a range, and never special-cases a number.
+     */
+    boolean allowlisted(long number) { return allowlist.contains(number); }
+
+    /** The approved allowlist, for logging and for the wiring assertions. */
+    Set<Long> allowlist() { return allowlist; }
 
     /**
      * Selects the policy for one proposal, returning a proof bound to the capture that decided it.
@@ -136,8 +164,16 @@ final class HistoricalPolicySelection {
         catch (IOException | RuntimeException unavailable) { return null; }
     }
 
-    /** One classification plus its bound proof; the classifier itself is untouched. */
+    /**
+     * One classification plus its bound proof; the classifier itself is untouched.
+     *
+     * <p>The approved allowlist is checked FIRST, before the classifier, so an unapproved proposal
+     * is ordinary for a stated reason and no capture is even interpreted as a replay. Gating here
+     * rather than in {@link #select} covers {@link #reclassify} by construction, so the TOCTUO
+     * re-check cannot restore a historical verdict the allowlist withholds.
+     */
     private Selection classify(long number, HistoricalDecisionInputs.Capture capture, Instant observedAt) {
+        if (!allowlisted(number)) return new Selection(BALLOT, "historical_selection_not_approved");
         var result = HistoricalDecisionInputs.classify(capture, cutoff, observedAt);
         if (result.skipped().isPresent())
             return new Selection(BALLOT, result.skipped().get().reason());

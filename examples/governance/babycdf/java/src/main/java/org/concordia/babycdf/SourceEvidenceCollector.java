@@ -290,7 +290,9 @@ public final class SourceEvidenceCollector {
    var comments=array("/issues/"+number+"/comments?per_page=100");
    if(!events.complete()||!comments.complete())return null;
    var capture=new HistoricalDecisionInputs.Capture(bound.data(),events.data(),comments.data(),true);
-   var selection=new HistoricalPolicySelection(ignored->capture,cutoff);
+   // The SAME approved allowlist the scheduler's selection uses. Without it this re-check would
+   // be a second, ungated selector and could restore a historical verdict the allowlist withholds.
+   var selection=new HistoricalPolicySelection(ignored->capture,cutoff,historicalAllowlist);
    var decided=selection.select(number,"proposal",asOf);
    if(!decided.historical())return null;
    return decided.proof();
@@ -300,6 +302,15 @@ public final class SourceEvidenceCollector {
  private Instant historicalCutoff;
  /** Installs the effective historical cutoff, which may only ever be narrower than approved. */
  public void historicalCutoff(Instant cutoff){this.historicalCutoff=cutoff;}
+ /**
+  * The externally approved opening allowlist used by the bound-snapshot re-check. Empty by
+  * default, so an unconfigured or unapproved deployment treats every proposal as ordinary.
+  */
+ private Set<Long> historicalAllowlist=Set.of();
+ /** Installs the approved allowlist; it is never derived, widened or inferred here. */
+ public void historicalAllowlist(Set<Long> approved){
+  this.historicalAllowlist=approved==null?Set.of():Set.copyOf(approved);
+ }
  public static final String REPO="canton-foundation/canton-dev-fund";
  private static final String ROOT="https://api.github.com/repos/"+REPO;
  private final SourceEvidenceFetch fetch;

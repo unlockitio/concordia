@@ -54,6 +54,25 @@ services:
       INTAKE_VOTING_WINDOW: ${INTAKE_VOTING_WINDOW:-21d}
       INTAKE_POLL_ATTEMPTS: ${INTAKE_POLL_ATTEMPTS:-86400}
       INTAKE_POLL_MILLIS: ${INTAKE_POLL_MILLIS:-1000}
+      # Historical opening and replay are BOTH OFF unless explicitly switched on.
+      # Forwarded with an empty default, never "true": the Java side treats
+      # anything but the exact string "true" as disabled, so an ordinary up
+      # opens exactly the rounds it opened before. The identity values are empty
+      # too, so a half-configured run fails closed with a reason rather than
+      # defaulting to an identity nobody chose.
+      #
+      # Opening is provisioned by `up --historical-decider`, which exports the
+      # party and credential it actually created. Replay stays separate and is
+      # NOT enabled by that flag: it needs an explicit, user-reviewed proposal
+      # list, and an empty BABYCDF_HISTORICAL_PROPOSALS replays nothing.
+      BABYCDF_HISTORICAL_OPENING_ENABLED: ${BABYCDF_HISTORICAL_OPENING_ENABLED:-}
+      BABYCDF_HISTORICAL_DECIDER_PARTY: ${BABYCDF_HISTORICAL_DECIDER_PARTY:-}
+      BABYCDF_HISTORICAL_DECIDER_CREDENTIAL_CID: ${BABYCDF_HISTORICAL_DECIDER_CREDENTIAL_CID:-}
+      BABYCDF_HISTORICAL_REPLAY_ENABLED: ${BABYCDF_HISTORICAL_REPLAY_ENABLED:-}
+      BABYCDF_HISTORICAL_AUTHORIZATION_CID: ${BABYCDF_HISTORICAL_AUTHORIZATION_CID:-}
+      BABYCDF_HISTORICAL_AUTHORIZED_DELEGATE: ${BABYCDF_HISTORICAL_AUTHORIZED_DELEGATE:-}
+      BABYCDF_HISTORICAL_PROPOSALS: ${BABYCDF_HISTORICAL_PROPOSALS:-}
+      BABYCDF_HISTORICAL_CUTOFF: ${BABYCDF_HISTORICAL_CUTOFF:-}
       JAVA_TOOL_OPTIONS: "-Xmx256m"
     mem_limit: 512m
     read_only: true

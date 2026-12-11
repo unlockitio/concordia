@@ -972,6 +972,34 @@ A withdrawn replay is reported as `historical_evidence_changed`, a reasoned with
 skipped reason, so a batch containing one still exits 0: the evidence was read and found not to
 support a replay, which is not an infrastructure failure.
 
+**Journal v5 ordering and an older binary.** The v5 document is written only when some row is
+`historical_only`, so a deployment that never enables historical opening keeps writing the version
+it wrote before. v2, v3 and v4 journals still load. A v5 journal is **not** readable by an older
+binary: it fails closed, exactly as it does for every other journal version. That is the intended
+ordering constraint, not a migration path, so a rollback to an older binary must happen against a
+journal that binary can read.
+
+**Provisioning the demo decider is opt-in.** The historical variables are forwarded to Intake with
+an empty default, never `"true"`, so an ordinary `up` leaves every one of them unset in effect and
+opens exactly the rounds it always opened. `./run-demo.sh up --historical-decider` provisions the
+synthetic decider IDENTITY; see [DEMO.md](DEMO.md) for what it does and does not grant.
+
+**Eligibility is necessary, approval is required.** Opening is gated on an externally approved
+proposal allowlist (`BABYCDF_HISTORICAL_PROPOSALS`) in ADDITION to the classifier. The gate sits
+inside the selection's own classification, so `select` and the bound-snapshot `reclassify` are both
+covered and the TOCTOU re-check cannot restore a verdict the allowlist withholds; the collector's
+re-check uses the same list rather than its own. An eligible proposal that is not on the list is
+ordinary with reason `historical_selection_not_approved` and keeps its champion requirement. An
+absent or blank list yields an EMPTY allowlist, so nothing is historical and no historical round
+opens, while ordinary collection and ballots are untouched. A supplied but malformed list fails
+closed with a reason rather than being silently ignored. One configured list governs opening and
+replay alike, so they cannot diverge; enabling opening never enables replay.
+
+**The selection list is not settled.** No proposal list is shipped, defaulted or implied here. The
+corpus is still under user review, and the research establishing it is incomplete, so this document
+states no expected count of replayed outcomes. A proposal number appearing anywhere in this
+repository, in a fixture or in a test, is an example of a shape, never an approved selection.
+
 **Amendments.** An amending PR without a champion opens nothing, and in particular never opens as
 a plain proposal: a plain binding carries an empty `amendmentOriginal`, so a later cycle binding
 the same `roundId` with the amendment lineage would collide on `RoundEvidenceConflict` and leave
