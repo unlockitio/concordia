@@ -502,6 +502,22 @@ public final class Intake {
             var scheduler=new SourceOpenerScheduler(collector,opener,queue,config.clock(),SourceOpenerScheduler.callerScope(config.caller()));
             if (IntakeLifecycle.configured(config.environment())==IntakeLifecycle.INCREMENTAL)
                 scheduler.admit(IntakeIncrementalAdmit.configured(config.environment()));
+            // HISTORICAL OPENING, explicitly opted in. Unconfigured returns null, which leaves the
+            // ballot policy and the champion requirement in force everywhere, so an existing
+            // deployment is unaffected. When configured, the selection is installed on the scheduler
+            // (which consults it BEFORE the collector's champion gate) and the approved decider
+            // identity on the opener (which binds it before ProposeAgenda). Both halves are
+            // installed together: a selection without an identity would fail closed at opening.
+            var historical=HistoricalOpeningConfig.configured(config.environment());
+            if (historical!=null) {
+                opener.historicalIdentity(historical);
+                var cutoff=HistoricalDecisionReplay.configuredCutoff(config.environment());
+                // The collector re-establishes eligibility on the snapshot it actually pins, so it
+                // needs the same cutoff the selection uses. One value, installed in one place.
+                collector.historicalCutoff(cutoff);
+                scheduler.historicalSelection(new HistoricalPolicySelection(
+                        collector.historicalSource(),cutoff));
+            }
             return adapters(config,sources,opener,queue,ingestion,scheduler);
         } catch (IOException | RuntimeException failure) {
             closeQuietly(queue); closeQuietly(opener); closeQuietly(sources);

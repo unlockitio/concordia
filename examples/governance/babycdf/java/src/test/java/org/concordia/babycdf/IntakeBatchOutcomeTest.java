@@ -103,6 +103,7 @@ class IntakeBatchOutcomeTest {
             + " skipped_no_complete_ready_pin=0 skipped_invalid_pin_schema=1 skipped_unsafe_pin_path=0 skipped_pin_too_large=0"
             + " skipped_no_recognized_milestone_vote_comment=0 skipped_round_evidence_conflict=0"
             + " skipped_amendment_outside_chunk=0 skipped_amendment_side_not_ready=0"
+            + " skipped_historical_evidence_changed=0"
             + " skipped_outside_curated_demo_scope=0 skipped_unreadable_pin=0"
             + " skipped_incremental_admit_disabled=0"
             + " skipped_no_champion=0"

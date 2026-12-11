@@ -75,6 +75,19 @@ public enum IntakeBatchOutcome {
          * does not exist in those lifecycles.
          */
         AMENDMENT_SIDE_NOT_READY,
+        /**
+         * A proposal whose historical selection was withdrawn because the snapshot the round would
+         * bind no longer supports the replay: an assignee appeared, a reopen or trusted closure
+         * landed, or the bound document is not the classified one.
+         *
+         * <p>A DELIBERATE, reasoned withhold, not an infrastructure failure. Nothing was
+         * unreachable: the evidence was read and found not to support a replay, so the capability
+         * was refused. It is therefore a SKIPPED reason and leaves the batch exit code unchanged,
+         * exactly like every other reasoned skip here. Reporting it as
+         * {@code EVIDENCE_FETCH_FAILED} would turn a correct refusal into a failed batch and claim
+         * a transport problem that did not occur.
+         */
+        HISTORICAL_EVIDENCE_CHANGED,
         OUTSIDE_CURATED_DEMO_SCOPE,
         UNREADABLE_PIN,
         /**

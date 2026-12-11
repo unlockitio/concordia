@@ -231,6 +231,22 @@ public final class SourceOpenerScheduler {
   * Only an INCREMENTAL run configured with {@code none} or {@code new} withholds admission.
   */
  private IntakeIncrementalAdmit admit=IntakeIncrementalAdmit.ALL;
+ /**
+  * Historical policy selection, or null when no historical opening is configured. Null is the
+  * default and the ordinary ballot path, so every existing caller behaves exactly as before.
+  */
+ private HistoricalPolicySelection historicalSelection;
+ /**
+  * Proposals currently selected as historical, each mapped to the PROOF its selection was bound to.
+  *
+  * <p>A map, not a number set: the proof is what the final re-check compares against, and dropping
+  * the entry is how a failed or newly-ordinary cycle loses its exemption instead of inheriting one.
+  */
+ private final Map<Long,HistoricalPolicySelection.Proof> historicalNumbers=new HashMap<>();
+ /** Installs the historical selection; absent configuration leaves the ballot policy everywhere. */
+ public SourceOpenerScheduler historicalSelection(HistoricalPolicySelection selection) {
+  this.historicalSelection=selection;return this;
+ }
  /** Selects the INCREMENTAL admission mode for this scheduler. */
  public SourceOpenerScheduler admit(IntakeIncrementalAdmit mode){this.admit=Objects.requireNonNull(mode,"admit mode");return this;}
  /**
@@ -609,7 +625,17 @@ public final class SourceOpenerScheduler {
   // Per-SOURCE attribution is separate and does use the admit reason, because for an individual
   // source the actionable fact is the admission mode, not the manifest.
   if(amendmentsOutsideChunk>0)skipped(proposalSkips,"amendment_outside_chunk");
-  var needsValidation=queue.snapshot().stream().filter(row->row.state()==SourceOpenerQueue.State.queued||row.state()==SourceOpenerQueue.State.submission_uncertain).map(row->row.binding().number()).collect(java.util.stream.Collectors.toSet());
+  // A row held ONLY for want of current historical evidence must be re-collected, or the hold
+  // would never be revisited and the row would be stuck for good. This is the liveness half of the
+  // safe resume: re-collection produces a genuinely new capability, and the queue still decides
+  // whether that capability carries authority. Every other blocked reason stays terminal and is
+  // deliberately NOT re-collected here.
+  var needsValidation=queue.snapshot().stream()
+    .filter(row->row.state()==SourceOpenerQueue.State.queued
+      ||row.state()==SourceOpenerQueue.State.submission_uncertain
+      ||(row.state()==SourceOpenerQueue.State.blocked
+        &&row.reason().startsWith(SourceOpenerQueue.HISTORICAL_EVIDENCE_REQUIRED)))
+    .map(row->row.binding().number()).collect(java.util.stream.Collectors.toSet());
   // Every withheld source is still REPORTED, per-source and in the aggregate, so a cycle that
   // opens nothing new is honest about what it declined rather than silently narrow.
   for(long number:withheldSources) {
@@ -641,8 +667,55 @@ public final class SourceOpenerScheduler {
   // cycle, so the catalogue_single_writer and INCREMENTAL fatal/deferral semantics are untouched.
   var evidenceFailures=new EvidenceFailures(evidenceFailureBound,log,this::evidenceStop);
   int seenProposals=0;
+  // Historical state is process-lived, so it must be invalidated for EVERY proposal this cycle
+  // considers, including the ones the watermark skips below. Without this a proposal selected by an
+  // earlier cycle keeps its exemption while being skipped as unchanged, and a later cycle that does
+  // collect it would inherit a verdict nothing re-established. Selection re-grants it immediately
+  // after, from fresh evidence, so a genuinely historical proposal is unaffected.
+  if(historicalSelection!=null) {
+   for(long number:proposals) {
+    collector.withdrawHistorical(number);
+    historicalNumbers.remove(number);
+   }
+   // ROUND-level intent is cleared too, for every round this process has queued. The proposal-level
+   // withdrawal above cannot reach it: ledger intent is keyed by round id and the later code only
+   // clears the round it is about to bind, so a cycle that produces NO capability for a proposal
+   // would otherwise leave the previous cycle's round intent in place. Selection re-grants it from
+   // fresh evidence, so a still-historical round is unaffected.
+   for(var row:queue.snapshot())ledger.withdrawHistorical(row.binding().roundId());
+  }
   for(long number:proposals){if(unchanged.contains(number))continue;
    collected++;
+   // HISTORICAL POLICY SELECTION, before collection and therefore before the champion gate.
+   //
+   // Order is the whole point: the champion gate inside readyProposal refuses an unassigned
+   // proposal before a pin exists, and a Foundation-era proposal has no assignee, so eligibility
+   // must be settled first or the approved replay could never open. Selection is grounded in the
+   // unchanged classifier; an ordinary proposal is untouched and keeps its champion requirement.
+   //
+   // Null selection means no historical opening is configured, which is the default and leaves
+   // this loop exactly as it was.
+   // The evidence stop governs the SELECTION request too. Selection runs before the collection
+   // fetch, and it issues its own capture, so without this check an armed stop would still spend
+   // three requests per remaining proposal: the stop exists precisely to stop spending them. The
+   // source is recorded unreached, exactly as fetchEvidence records it, so no watermark advances.
+   if(evidenceFailures.stopped()){evidenceFailures.unreached(number);collected--;continue;}
+   if(historicalSelection!=null) {
+    // State from any earlier cycle is dropped FIRST, so a proposal that no longer classifies
+    // historical cannot keep an exemption granted by a cycle whose collection or opening failed.
+    collector.withdrawHistorical(number);
+    historicalNumbers.remove(number);
+    var chosen=historicalSelection.select(number,"proposal",clock.instant());
+    if(chosen.historical()) {
+     collector.exemptHistorical(number,chosen.proof());
+     historicalNumbers.put(number,chosen.proof());
+     log.accept(SourceOpenerQueue.oneLine("[Intake] historical policy selected subject=#"+number
+       +" policy="+chosen.policy()+"; champion requirement exempt for this replay only"));
+    }
+    else if(!chosen.reason().equals("not_a_grant"))
+     log.accept(SourceOpenerQueue.oneLine("[Intake] historical policy not selected subject=#"+number
+       +" reason="+chosen.reason()+"; ordinary ballot and champion requirement apply"));
+   }
    // The stop, the bound, the reset and the failure reason all live in fetchEvidence. Only the
    // GitHub fetch goes through it: retainEvidence below is a journal write and stays fatal,
    // because a durability failure is not a per-source condition.
@@ -651,7 +724,13 @@ public final class SourceOpenerScheduler {
    if(fetched.isEmpty()){collected--;continue;}
    Optional<SourceEvidenceCollector.Ready> result=fetched.get();
    var batch=collector.lastProposalBatch(number);if(batch!=null)queue.retainEvidence(batch);if(result.isPresent()){var r=result.get();ready.put(number,r);var json=new com.fasterxml.jackson.databind.ObjectMapper().readTree(r.pinJson());var files=new ArrayList<SourceEvidence.FilePin>();for(var f:json.get(1))files.add(new SourceEvidence.FilePin(f.get(0).asText(),f.get(1).asText(),f.get(2).asText(),f.get(3).asText()));pins.put(number,new SourceEvidence.Proposal(number,json.get(0).asText(),files,true,"ready"));}
-   else {String reason=collector.proposalRejection(number);skipped(proposalSkips,reason);recordReason(perSource,number,skipReason(reason));if(reason.equals("pin_too_large")||reason.equals("unsafe_pin_path"))log.accept("[Intake] skipped round="+SourceEvidenceCollector.REPO+"/pull/"+number+" subject="+number+" reason="+reason+" rule="+(reason.equals("pin_too_large")?"pin.max_length_131072":"proposal.file_path"));}
+   else {
+    // No capability was produced, so no snapshot was pinned and nothing re-established this
+    // proposal's eligibility. Any exemption granted earlier in this cycle is revoked here: leaving
+    // it would let a later cycle, or a later stage, act on a verdict no bound snapshot supports.
+    collector.withdrawHistorical(number);
+    historicalNumbers.remove(number);
+    String reason=collector.proposalRejection(number);skipped(proposalSkips,reason);recordReason(perSource,number,skipReason(reason));if(reason.equals("pin_too_large")||reason.equals("unsafe_pin_path"))log.accept("[Intake] skipped round="+SourceEvidenceCollector.REPO+"/pull/"+number+" subject="+number+" reason="+reason+" rule="+(reason.equals("pin_too_large")?"pin.max_length_131072":"proposal.file_path"));}
    if(++seenProposals%INVENTORY_CHUNK==0||seenProposals==proposals.size())log.accept("[Intake] catalogue "+seenProposals+"/"+proposals.size()+" proposals");}
   List<VerifiedAmendment> amendments=List.of();
   // CHAMPION + AMENDMENTS: VerifiedAmendment.parse requires a ready pin for BOTH sides of every
@@ -766,6 +845,46 @@ public final class SourceOpenerScheduler {
     continue;
    }
    var proposalBinding=ledger.bind(r);
+   // TOCTOU / ABA CLOSE, decided from the capability the collector minted.
+   //
+   // The proof on the Ready was derived from the snapshot the executable pin was actually built
+   // from, so it binds B rather than a third capture that might merely equal the initial one. The
+   // earlier selection proof is still required to match, so the verdict cannot have been swapped
+   // between selection and collection either.
+   ledger.withdrawHistorical(proposalBinding.roundId());
+   var intent=historicalNumbers.get(r.number());
+   if(r.championed()&&intent!=null) {
+    // The BOUND snapshot has a champion, so this round needs no exemption and must not replay: the
+    // historical verdict came from an earlier snapshot that no longer describes what is pinned.
+    // Dropped before the historical branch, so a stale intent can never outrank the bound evidence.
+    collector.withdrawHistorical(r.number());
+    historicalNumbers.remove(r.number());
+    intent=null;
+    log.accept(SourceOpenerQueue.oneLine("[Intake] historical selection withdrawn subject=#"+r.number()
+      +" round="+proposalBinding.roundId()
+      +" reason=bound_snapshot_championed; opening under the ordinary ballot policy"));
+   }
+   if(r.historicalOnly()) {
+    // This capability exists ONLY because the champion gate was waived. It is therefore openable
+    // only as a historical replay: if the bound snapshot's own proof is absent or disagrees with
+    // the selection proof, the capability is REFUSED. It must never fall through and be enqueued
+    // as an ordinary ballot round, which would open an unchampioned proposal.
+    var bound=r.historicalProof();
+    if(intent==null||bound==null||!intent.matches(bound)) {
+     collector.withdrawHistorical(r.number());
+     historicalNumbers.remove(r.number());
+     skipped(proposalSkips,"historical_evidence_changed");
+     // A reasoned withhold, so the batch exit semantics are unchanged: the evidence was read and
+     // found not to support a replay. EVIDENCE_FETCH_FAILED would claim a transport failure.
+     recordReason(perSource,r.number(),IntakeBatchOutcome.SkipReason.HISTORICAL_EVIDENCE_CHANGED);
+     log.accept(SourceOpenerQueue.oneLine("[Intake] historical capability refused subject=#"+r.number()
+       +" round="+proposalBinding.roundId()
+       +" reason=bound_snapshot_unsupported; nothing opens for this proposal this cycle"
+       +" and the champion requirement applies again"));
+     continue;
+    }
+    ledger.selectHistorical(proposalBinding.roundId(),bound);
+   }
    // Admission withheld: this round is neither known nor new, so opening it is a batch's job. The
    // evidence stays collected and the source is reported, never silently dropped.
    if(withheld&&!admissibleRound(r.number(),proposalBinding.roundId(),knownRounds)){

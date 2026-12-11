@@ -20,7 +20,21 @@ public final class SourceOpenerQueue implements AutoCloseable {
   if(!commitment.repo().equals(SourceEvidenceCollector.REPO)||commitment.original()==commitment.amending()||commitment.evidenceId()<1||commitment.originalRound().isBlank()||!commitment.manifestDigest().matches("[0-9a-f]{64}"))throw new IOException("invalid amendment commitment");
   var old=amendmentCommitments.putIfAbsent(round,commitment);if(old!=null&&!old.equals(commitment))throw new IOException("persisted amendment commitment changed");persist();
  }
- public record Row(Binding binding,State state,String reason) {}
+ /**
+  * How this row's capability was obtained, persisted with the row.
+  *
+  * <p>{@code ordinary} is a championed capability, openable under the ballot policy.
+  * {@code historical_only} is a capability minted ONLY because the champion gate was waived, so the
+  * row may open as a historical replay or not at all. A missing value in an older journal loads as
+  * {@code ordinary}, which is the pre-existing behaviour and never a historical fallback.
+  */
+ /** Reason prefix for the liveness hold a historical-only row takes without current evidence. */
+ static final String HISTORICAL_EVIDENCE_REQUIRED="historical_evidence_required";
+ public enum Origin { ordinary,historical_only }
+ public record Row(Binding binding,State state,String reason,Origin origin) {
+  public Row(Binding binding,State state,String reason){this(binding,state,reason,Origin.ordinary);}
+  public Row {origin=origin==null?Origin.ordinary:origin;}
+ }
  public record Proof(String roundId,String bindingDigest,boolean completed,String proposalCid,String closesAt) {
   public Proof(String roundId,String bindingDigest,boolean completed){this(roundId,bindingDigest,completed,"","");}
  }
@@ -42,6 +56,13 @@ public final class SourceOpenerQueue implements AutoCloseable {
   /** Exact active registered credential and predecessor/head checks, never silently substitute. */
   void validate(Binding binding)throws IOException;
    default void validateWindow(Binding binding,Instant deadline)throws IOException {}
+   /**
+    * Whether the caller currently holds re-established historical intent for this round.
+    *
+    * <p>Default false, so a generic Ledger implementation can never make a historical-only row
+    * openable by omission. Origin metadata is not authorization: the intent must be held now.
+    */
+   default boolean historicalIntentHeld(String roundId){return false;}
   default Binding prepare(Binding binding)throws IOException{return binding;}
   /** Exactly one submission; caller durably latched uncertainty before invoking. */
   void open(Binding binding,int windowSeconds)throws IOException;
@@ -75,7 +96,7 @@ public final class SourceOpenerQueue implements AutoCloseable {
   }
   State next=proof.completed()?State.completed:State.proven_open;
   boolean transition=row.state()!=next;
-  if(transition)rows.put(row.binding().roundId(),new Row(row.binding(),next,adopted?"adopted_existing_receipt":row.reason()));
+  if(transition)rows.put(row.binding().roundId(),new Row(row.binding(),next,adopted?"adopted_existing_receipt":row.reason(),row.origin()));
   if(transition||recovered)persist();
   if(transition&&adopted)log.accept("[Intake] ALREADY OPEN round="+row.binding().roundId()+" subject="+row.binding().number()+" (adopted existing receipt; not submitted by this process)");
   else if(transition&&!proof.completed()&&!proof.proposalCid().isEmpty()&&!proof.closesAt().isEmpty())
@@ -170,8 +191,18 @@ public final class SourceOpenerQueue implements AutoCloseable {
   Path file=root.resolve("source-opener-v1.json");if(!Files.exists(file,LinkOption.NOFOLLOW_LINKS))return;
   if(Files.isSymbolicLink(file)||Files.size(file)>4_000_000)throw new IOException("unsafe opener journal");
   JsonNode document=JSON.readTree(Files.readAllBytes(file));
-  boolean v4=document.isArray()&&document.size()==5&&document.get(0).asText().equals("babycdf-opener/v4");
+  boolean v5=document.isArray()&&document.size()==6&&document.get(0).asText().equals("babycdf-opener/v5");
+  boolean v4=v5||(document.isArray()&&document.size()==5&&document.get(0).asText().equals("babycdf-opener/v4"));
   boolean v3=v4||(document.isArray()&&document.size()==4&&document.get(0).asText().equals("babycdf-opener/v3"));
+  var loadedOrigins=new HashMap<String,Origin>();
+  if(v5) {
+   if(!document.get(5).isObject())throw new IOException("invalid capability origin schema");
+   var entries=document.get(5).fields();
+   while(entries.hasNext()){var e=entries.next();
+    if(!e.getValue().isTextual())throw new IOException("invalid capability origin");
+    try{loadedOrigins.put(e.getKey(),Origin.valueOf(e.getValue().textValue()));}
+    catch(IllegalArgumentException unknown){throw new IOException("unknown capability origin");}}
+  }
   if(v4){
    if(!document.get(4).isObject())throw new IOException("invalid head retry schema");
    var retries=document.get(4).fields();while(retries.hasNext()){var e=retries.next();if(!e.getValue().isIntegralNumber()||e.getValue().asInt()<0||e.getValue().asInt()>3)throw new IOException("invalid head retry count");headRetries.put(e.getKey(),e.getValue().asInt());}
@@ -190,7 +221,11 @@ public final class SourceOpenerQueue implements AutoCloseable {
   var entries=document.get(2).fields();while(entries.hasNext()){var e=entries.next();var c=e.getValue();if(!c.isArray()||c.size()!=8)throw new IOException("invalid amendment commitment");for(int i:new int[]{0,3,4,5,6})if(!c.get(i).isTextual())throw new IOException("invalid amendment commitment text");for(int i:new int[]{1,2,7})if(!c.get(i).isIntegralNumber()||!c.get(i).canConvertToLong()||c.get(i).longValue()<1)throw new IOException("invalid amendment commitment integer");if(!c.get(0).asText().equals(SourceEvidenceCollector.REPO)||c.get(1).asLong()==c.get(2).asLong()||c.get(3).asText().isBlank()||!c.get(6).asText().matches("[0-9a-f]{64}")||c.get(4).asText().length()>131072||c.get(5).asText().length()>131072)throw new IOException("invalid amendment commitment identity");amendmentCommitments.put(e.getKey(),new AmendmentCommitment(c.get(0).asText(),c.get(1).asLong(),c.get(2).asLong(),c.get(3).asText(),c.get(4).asText(),c.get(5).asText(),c.get(6).asText(),c.get(7).asLong()));}
   if(document.get(1).size()>1000)throw new IOException("opener queue bound");
   for(var row:document.get(1)){if(!row.isArray()||row.size()!=4||!row.get(1).isTextual()||!row.get(2).isTextual()||!row.get(3).isTextual())throw new IOException("invalid opener row");var b=decode(row.get(0));
-   try{var value=new Row(b,State.valueOf(row.get(1).textValue()),row.get(2).textValue());if(!digest(b).equals(row.get(3).asText())||rows.put(b.roundId(),value)!=null)throw new IOException("conflicting opener journal");}
+   // The capability ORIGIN is restored with the row. An older journal carries none, which loads as
+   // ordinary: the pre-existing behaviour, and never a silent historical fallback.
+   try{var value=new Row(b,State.valueOf(row.get(1).textValue()),row.get(2).textValue(),
+     loadedOrigins.getOrDefault(b.roundId(),Origin.ordinary));
+    if(!digest(b).equals(row.get(3).asText())||rows.put(b.roundId(),value)!=null)throw new IOException("conflicting opener journal");}
    catch(IllegalArgumentException bad){throw new IOException("invalid opener state");}}
   if(!rows.keySet().containsAll(deadlines.keySet()))throw new IOException("dangling persisted deadline");
  }
@@ -200,7 +235,15 @@ public final class SourceOpenerQueue implements AutoCloseable {
   var deadlineValues=new TreeMap<String,String>();deadlines.forEach((round,deadline)->deadlineValues.put(round,deadline.toString()));
   // Preserve v3 for ordinary single-Intake journals; v4 adds durable contention retries.
   // Older binaries reject new states (and v4) fail-closed. v2/v3 still load here.
-  byte[] bytes=JSON.writeValueAsBytes(headRetries.isEmpty()?List.of("babycdf-opener/v3",values,commitments,deadlineValues):List.of("babycdf-opener/v4",values,commitments,deadlineValues,new TreeMap<>(headRetries)));if(bytes.length>4_000_000)throw new IOException("opener journal bound");
+  // v5 adds per-row capability ORIGIN. It is written only when some row is historical-only, so an
+  // ordinary deployment keeps writing the exact v3/v4 document it wrote before. A v5 journal cannot
+  // be downgraded silently: the origin travels with the row it authorises.
+  var origins=new TreeMap<String,String>();
+  for(var row:ordered())if(row.origin()==Origin.historical_only)origins.put(row.binding().roundId(),row.origin().name());
+  byte[] bytes=JSON.writeValueAsBytes(!origins.isEmpty()
+    ?List.of("babycdf-opener/v5",values,commitments,deadlineValues,new TreeMap<>(headRetries),origins)
+    :headRetries.isEmpty()?List.of("babycdf-opener/v3",values,commitments,deadlineValues)
+    :List.of("babycdf-opener/v4",values,commitments,deadlineValues,new TreeMap<>(headRetries)));if(bytes.length>4_000_000)throw new IOException("opener journal bound");
   Path temporary=Files.createTempFile(root,"opener-pending-",".json",java.nio.file.attribute.PosixFilePermissions.asFileAttribute(java.nio.file.attribute.PosixFilePermissions.fromString("rw-------")));
   try(var channel=FileChannel.open(temporary,StandardOpenOption.WRITE)){var buffer=java.nio.ByteBuffer.wrap(bytes);while(buffer.hasRemaining())channel.write(buffer);channel.force(true);}
   Path target=root.resolve("source-opener-v1.json");if(Files.isSymbolicLink(target))throw new IOException("unsafe opener journal target");
@@ -252,6 +295,30 @@ public final class SourceOpenerQueue implements AutoCloseable {
  public synchronized void enqueue(SourceEvidenceCollector.Ready ready,Binding binding)throws IOException {
   valid(binding);if(!ready.matches(binding))throw new IOException("collector capability/binding mismatch");verifiedThisProcess.add(binding.roundId());
   var old=rows.get(binding.roundId());if(old!=null){
+    // SAFE RESUME of a row blocked solely for want of current historical evidence.
+    //
+    // That block is a liveness hold, not a verdict: nothing was submitted and the evidence simply
+    // was not re-established in that cycle. A row may therefore be re-admitted, but ONLY on a
+    // genuinely new capability for the EXACT same binding, and only when the capability carries
+    // authority NOW: either current held historical intent, or an independently bound CHAMPIONED
+    // capability, which needs no exemption at all. The origin may transition
+    // historical_only -> ordinary only on that freshly bound championed proof, and the transition
+    // happens here, before any submission.
+    //
+    // Nothing else resumes. Every other blocked reason stays terminal, a changed binding is never
+    // requeued, and no stale hint or boolean is trusted: the capability and the ledger are asked
+    // afresh. Origin metadata records what a row REQUIRES, never what it is permitted.
+    if(old.state()==State.blocked&&old.reason().startsWith(HISTORICAL_EVIDENCE_REQUIRED)) {
+     if(!old.binding().equals(binding))return;
+     boolean championed=ready.championed()&&!ready.historicalOnly();
+     boolean historical=ready.historicalOnly()&&ledger.historicalIntentHeld(binding.roundId());
+     if(championed||historical) {
+      rows.put(binding.roundId(),new Row(binding,State.queued,"",
+        championed?Origin.ordinary:Origin.historical_only));persist();return;
+     }
+     // No current authority: the hold stands, unchanged, and nothing is submitted.
+     return;
+    }
     if(old.state()==State.blocked&&binding.kind().equals("milestone")&&!deadlines.containsKey(binding.roundId())&&Set.of("blocked_pin","unresolved","incomplete").contains(old.reason())&&old.binding().repo().equals(binding.repo())&&old.binding().number()==binding.number()&&old.binding().sourceId()==binding.sourceId()&&old.binding().eventAt().equals(binding.eventAt())&&old.binding().amendmentOriginal().equals(binding.amendmentOriginal())){
      var policy=JSON.readTree(binding.pinJson());
      if(policy.isObject()&&policy.path("version").asInt()==1&&policy.path("constructor").asText().equals("BlockedPin")){
@@ -267,7 +334,11 @@ public final class SourceOpenerQueue implements AutoCloseable {
     if(!old.binding().equals(binding)&&!(binding.kind().equals("milestone")&&sameEvidence(old.binding(),binding)))
      throw new RoundEvidenceConflict("round evidence conflict: round="+binding.roundId()+" fields="+differingFields(old.binding(),binding));
     return;}
-  if(rows.size()>=1000)throw new IOException("opener queue bound");rows.put(binding.roundId(),new Row(binding,State.queued,""));persist();
+  if(rows.size()>=1000)throw new IOException("opener queue bound");
+  // The capability ORIGIN travels with the row. A historical-only capability must stay marked so a
+  // later cycle, or a restart, cannot open it under the ballot policy once the intent is gone.
+  rows.put(binding.roundId(),new Row(binding,State.queued,"",
+    ready.historicalOnly()?Origin.historical_only:Origin.ordinary));persist();
  }
  public synchronized void retainEvidence(SourceEvidenceCollector.Batch batch)throws IOException {
   byte[] bytes=batch.manifest();if(bytes.length>2_000_000)throw new IOException("informational evidence bound");
@@ -292,13 +363,13 @@ public final class SourceOpenerQueue implements AutoCloseable {
   if(!row.binding().kind().equals("milestone"))return false;
   Binding prepared;
   try{prepared=ledger.prepare(row.binding());}
-  catch(LineageMismatch mismatch){rows.put(row.binding().roundId(),new Row(row.binding(),State.blocked,"milestone_lineage_mismatch"));persist();return true;}
+  catch(LineageMismatch mismatch){rows.put(row.binding().roundId(),new Row(row.binding(),State.blocked,"milestone_lineage_mismatch",row.origin()));persist();return true;}
   if(prepared.equals(row.binding()))return false;
   if(!sameEvidence(prepared,row.binding()))throw new IOException("prepare altered immutable evidence");
   int count=headRetries.getOrDefault(prepared.roundId(),0);
-  if(count>=3){rows.put(prepared.roundId(),new Row(row.binding(),State.blocked,"milestone_head_contention"));persist();return true;}
+  if(count>=3){rows.put(prepared.roundId(),new Row(row.binding(),State.blocked,"milestone_head_contention",row.origin()));persist();return true;}
   headRetries.put(prepared.roundId(),count+1);
-  rows.put(prepared.roundId(),new Row(prepared,State.queued,""));persist();return true;
+  rows.put(prepared.roundId(),new Row(prepared,State.queued,"",row.origin()));persist();return true;
  }
  private boolean reconcile(Row row)throws IOException {
   var result=ledger.classify(row.binding(),Optional.ofNullable(deadlines.get(row.binding().roundId())));
@@ -313,12 +384,12 @@ public final class SourceOpenerQueue implements AutoCloseable {
     proven(row,proof.get());
    }
    case identity_mismatch -> {
-    rows.put(row.binding().roundId(),new Row(row.binding(),State.blocked,"identity_mismatch"));persist();
+    rows.put(row.binding().roundId(),new Row(row.binding(),State.blocked,"identity_mismatch",row.origin()));persist();
     log.accept("[Intake] IDENTITY MISMATCH round="+row.binding().roundId()+" subject="+row.binding().number()+" fields="+found.identityFields()+" expectedPin="+oneLine(found.expectedPin())+" receiptPin="+oneLine(found.receiptPin()));
    }
    case opened_elsewhere,diverged -> {
     State next=found.kind()==ReceiptKind.diverged?State.opened_elsewhere_diverged:State.opened_elsewhere;
-    rows.put(row.binding().roundId(),new Row(row.binding(),next,found.reason()));persist();
+    rows.put(row.binding().roundId(),new Row(row.binding(),next,found.reason(),row.origin()));persist();
     log.accept("[Intake] "+next+" round="+row.binding().roundId()+" reason="+oneLine(found.reason())+" expectedPin="+oneLine(found.expectedPin())+" receiptPin="+oneLine(found.receiptPin()));
    }
   }
@@ -366,7 +437,7 @@ public final class SourceOpenerQueue implements AutoCloseable {
     // Never submitted: this row cannot be opened from this evidence, so block it and move on.
     // Already submitted: the submission may have landed, so uncertainty and the no-replay
     // protection are KEPT; only the whole-tick abort is dropped so sibling rows still progress.
-    if(row.state()==State.queued){rows.put(row.binding().roundId(),new Row(row.binding(),State.blocked,"malformed ledger evidence: "+malformed.getMessage()));persist();}
+    if(row.state()==State.queued){rows.put(row.binding().roundId(),new Row(row.binding(),State.blocked,"malformed ledger evidence: "+malformed.getMessage(),row.origin()));persist();}
     continue;
    }
    if(reconciled)continue;
@@ -399,16 +470,26 @@ public final class SourceOpenerQueue implements AutoCloseable {
    }
    Binding prepared;
    try{prepared=ledger.prepare(row.binding());}
-   catch(LineageMismatch mismatch){rows.put(row.binding().roundId(),new Row(row.binding(),State.blocked,"milestone_lineage_mismatch"));persist();continue;}
-   if(!prepared.equals(row.binding())){if(!prepared.kind().equals("milestone")||!sameEvidence(prepared,row.binding()))throw new IOException("prepare altered immutable evidence");rows.put(prepared.roundId(),new Row(prepared,State.queued,""));persist();row=new Row(prepared,State.queued,"");}
+   catch(LineageMismatch mismatch){rows.put(row.binding().roundId(),new Row(row.binding(),State.blocked,"milestone_lineage_mismatch",row.origin()));persist();continue;}
+   if(!prepared.equals(row.binding())){if(!prepared.kind().equals("milestone")||!sameEvidence(prepared,row.binding()))throw new IOException("prepare altered immutable evidence");rows.put(prepared.roundId(),new Row(prepared,State.queued,"",row.origin()));persist();row=new Row(prepared,State.queued,"",row.origin());}
    // Pre-submit: nothing has been sent for this row, so a failure here is NOT uncertainty.
   // It is blocked, which is the existing vocabulary for "a real opening failure needing
   // remediation", and it terminates this row instead of being retried into the budget.
-  try{ledger.validate(row.binding());}catch(IOException invalid){rows.put(row.binding().roundId(),new Row(row.binding(),State.blocked,"exact credential/pin/head validation failed"));persist();return "blocked";}
+  // A historical-only row may NEVER open under the ballot policy: its capability exists only
+  // because the champion gate was waived. When the process holds no current historical intent for
+  // this round, nothing has re-established its eligibility, so the row is BLOCKED here, BEFORE any
+  // submission, and waits for a cycle that re-grants the intent from fresh evidence. Blocking
+  // pre-submit keeps it out of submission_uncertain, because nothing was sent. Origin metadata is
+  // not authorization: it only records that this row requires a current proof.
+  if(row.origin()==Origin.historical_only&&!ledger.historicalIntentHeld(row.binding().roundId())) {
+   rows.put(row.binding().roundId(),new Row(row.binding(),State.blocked,
+     HISTORICAL_EVIDENCE_REQUIRED+": no current proof for this historical-only round",
+     row.origin()));persist();return "blocked";}
+  try{ledger.validate(row.binding());}catch(IOException invalid){rows.put(row.binding().roundId(),new Row(row.binding(),State.blocked,"exact credential/pin/head validation failed",row.origin()));persist();return "blocked";}
    Instant deadline=deadlines.computeIfAbsent(row.binding().roundId(),ignored->clock.instant().truncatedTo(java.time.temporal.ChronoUnit.MICROS).plus(votingWindow));
-    if(!clock.instant().isBefore(deadline)){rows.put(row.binding().roundId(),new Row(row.binding(),State.blocked,"persisted deadline expired; no extension"));persist();return "blocked";}
-    try{ledger.validateWindow(row.binding(),deadline);}catch(IOException invalid){rows.put(row.binding().roundId(),new Row(row.binding(),State.blocked,"renewal_required: primary credentials must cover the persisted closing deadline"));persist();return "blocked";}
-     rows.put(row.binding().roundId(),new Row(row.binding(),State.submission_uncertain,""));persist();
+    if(!clock.instant().isBefore(deadline)){rows.put(row.binding().roundId(),new Row(row.binding(),State.blocked,"persisted deadline expired; no extension",row.origin()));persist();return "blocked";}
+    try{ledger.validateWindow(row.binding(),deadline);}catch(IOException invalid){rows.put(row.binding().roundId(),new Row(row.binding(),State.blocked,"renewal_required: primary credentials must cover the persisted closing deadline",row.origin()));persist();return "blocked";}
+     rows.put(row.binding().roundId(),new Row(row.binding(),State.submission_uncertain,"",row.origin()));persist();
    try{ledger.openAt(row.binding(),deadline);}catch(IOException failure){
     if(reconcile(rows.get(row.binding().roundId())))throw failure;
     if(retryHead(rows.get(row.binding().roundId())))return "head-retry";

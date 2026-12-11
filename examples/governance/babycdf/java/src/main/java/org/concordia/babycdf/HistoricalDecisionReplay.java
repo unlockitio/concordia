@@ -87,16 +87,7 @@ public final class HistoricalDecisionReplay {
         if (authorization == null || authorization.isBlank() || delegate == null || delegate.isBlank())
             throw new IOException("BLOCKED: historical replay requires an explicit authorization contract and delegate");
         var numbers = proposals(env.get(PROPOSALS));
-        Instant cutoff = APPROVED_CUTOFF;
-        String configured = env.get(CUTOFF);
-        if (configured != null && !configured.isBlank()) {
-            try { cutoff = Instant.parse(configured); }
-            catch (RuntimeException malformed) { throw new IOException("BLOCKED: malformed historical cutoff"); }
-            // A later cutoff would widen the approved historical window, so only a narrower one is
-            // accepted. The approved boundary is a ceiling, never a default to be raised.
-            if (cutoff.isAfter(APPROVED_CUTOFF))
-                throw new IOException("BLOCKED: historical cutoff exceeds the approved boundary");
-        }
+        Instant cutoff = configuredCutoff(env);
         return new HistoricalDecisionReplay(collector.historicalSource(),
                 new HistoricalDecisionLedger(rpc, opener, impl, authorization, delegate, members),
                 pins, numbers, cutoff, clock, log);
@@ -112,6 +103,24 @@ public final class HistoricalDecisionReplay {
      * proposal pinned by MORE THAN ONE round fails closed: ambiguity is not a pin, and there is no
      * version-1 fallback for a round that is known to pin a successor.
      */
+    /**
+     * The effective historical cutoff: the approved boundary, or a narrower configured one.
+     *
+     * <p>Extracted so replay and historical OPENING share one ceiling rule rather than each parsing
+     * the value. A later cutoff would widen the approved historical window, so only a narrower one
+     * is accepted; the approved boundary is a ceiling, never a default to be raised.
+     */
+    static Instant configuredCutoff(Map<String, String> env) throws IOException {
+        String configured = env == null ? null : env.get(CUTOFF);
+        if (configured == null || configured.isBlank()) return APPROVED_CUTOFF;
+        Instant cutoff;
+        try { cutoff = Instant.parse(configured); }
+        catch (RuntimeException malformed) { throw new IOException("BLOCKED: malformed historical cutoff"); }
+        if (cutoff.isAfter(APPROVED_CUTOFF))
+            throw new IOException("BLOCKED: historical cutoff exceeds the approved boundary");
+        return cutoff;
+    }
+
     static Pins ledgerPins(ServiceLedgerRpc rpc, String opener) {
         return number -> {
             ValueOuterClass.Record found = null;

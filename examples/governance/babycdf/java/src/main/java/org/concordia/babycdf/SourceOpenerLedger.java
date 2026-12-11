@@ -54,6 +54,61 @@ public final class SourceOpenerLedger implements SourceOpenerQueue.Ledger,AutoCl
  }
  static ValueOuterClass.Value source(SourceOpenerQueue.Binding b)throws IOException {return record("credentialCid",ValueOuterClass.Value.newBuilder().setContractId(b.credentialCid()).build(),"expectedFingerprint",text(b.fingerprint()),"expectedVersion",integer(b.version()),"pin",pin(b),"originalProposal",integer(b.kind().equals("milestone")?Long.parseLong(b.amendmentOriginal()):b.number()),"previousRound",optionalText(b.previousRound()));}
  static ValueOuterClass.Value agenda(SourceOpenerQueue.Binding b){return ValueOuterClass.Value.newBuilder().setVariant(ValueOuterClass.Variant.newBuilder().setConstructor(b.kind().equals("proposal")?"Grant":"Milestone").setValue(record("kind",text(b.kind()),"url",text("https://github.com/"+b.repo()+(b.kind().equals("proposal")?"/pull/":"/issues/")+b.number()),"contentVersion",text(b.fingerprint())))).build();}
+ /**
+  * Rounds this process selected as historical, by round id. Populated by the scheduler from
+  * {@link HistoricalPolicySelection} BEFORE the champion gate, so the opening path only consults a
+  * decision already made and never classifies anything itself.
+  */
+ private final Map<String,HistoricalPolicySelection.Proof> historicalRounds=new HashMap<>();
+ /** Null unless an explicit approved decider identity is configured; null means ballot-only. */
+ private HistoricalRoundBindingLedger bindings;
+ /**
+  * Marks a round historical, bound to the PROOF its selection was made from.
+  *
+  * <p>Not a boolean set: a round whose opening failed would otherwise stay marked and reopen later
+  * under a policy its current evidence no longer supports. {@link #withdrawHistorical} clears the
+  * intent whenever the proposal classifies ordinary, so a retry carries the same evidence identity
+  * or none at all.
+  */
+ public void selectHistorical(String roundId,HistoricalPolicySelection.Proof proof) {
+  if(roundId!=null&&!roundId.isBlank()&&proof!=null)historicalRounds.put(roundId,proof);
+ }
+ /** Clears any historical intent for this round. */
+ public void withdrawHistorical(String roundId){if(roundId!=null)historicalRounds.remove(roundId);}
+ /** True when this round currently carries historical intent; test and diagnostic seam. */
+ boolean historicalSelected(String roundId){return historicalRounds.containsKey(roundId);}
+ /** The proof this round's historical intent is bound to, or null. */
+ HistoricalPolicySelection.Proof historicalProof(String roundId){return historicalRounds.get(roundId);}
+ /** Current historical intent for this round; the queue refuses to open a historical-only row without it. */
+ public boolean historicalIntentHeld(String roundId){return historicalRounds.containsKey(roundId);}
+ /** Installs the configured historical decider identity; absent configuration leaves ballot-only. */
+ public void historicalIdentity(HistoricalOpeningConfig identity) {
+  bindings=identity==null?null:new HistoricalRoundBindingLedger(rpc,party,impl,user,identity);
+ }
+ /**
+  * The pinned governor's permanent-plus-alternate electorate, read from the ledger rather than
+  * configured, so the disjointness check cannot be satisfied by a narrower supplied set.
+  */
+ private Set<String> electorate()throws IOException {
+  var rows=rpc.active(RULE,"AgendaGovernor").stream().filter(e->e.getContractId().equals(governor)).toList();
+  if(rows.size()!=1)throw new IOException("BLOCKED: pinned governor missing or ambiguous");
+  var arguments=rows.getFirst().getCreateArguments();
+  // STRICT decode of BOTH member sets through the existing canonical party reader. An earlier
+  // version caught IOException per set, which meant a malformed governor silently produced a
+  // smaller or empty electorate and the decider could hide inside the set that failed to decode.
+  // Both sets must now decode or this fails closed, before any binding or proposal is submitted.
+  var permanent=ServiceLedgerValues.parties(arguments,"permanent");
+  var alternates=ServiceLedgerValues.parties(arguments,"alternates");
+  if(permanent.size()!=5)throw new IOException("BLOCKED: pinned governor permanent electorate must be five");
+  if(alternates.size()!=2)throw new IOException("BLOCKED: pinned governor alternates must be two");
+  var members=new HashSet<String>(permanent);
+  // Disjoint sets: a party counted twice would shrink the electorate the decider is checked
+  // against, so an overlap is a malformed governor rather than a merge to be absorbed.
+  for(String alternate:alternates)
+   if(!members.add(alternate))throw new IOException("BLOCKED: pinned governor member sets overlap");
+  if(members.size()!=7)throw new IOException("BLOCKED: pinned governor electorate must be seven");
+  return Set.copyOf(members);
+ }
  private final Map<String,VerifiedAmendment> amendments=new HashMap<>();
  private final Map<String,SourceOpenerQueue.AmendmentCommitment> commitments=new HashMap<>();
  public SourceOpenerQueue.AmendmentCommitment commitment(String round)throws IOException {var c=commitments.get(round);if(c==null)throw new IOException("amendment commitment unavailable");return c;}
@@ -505,7 +560,26 @@ public final class SourceOpenerLedger implements SourceOpenerQueue.Ledger,AutoCl
   var governors=rpc.active("Cap.Examples.BabyCdf.RuleVote","AgendaGovernor").stream().filter(e->e.getContractId().equals(governor)).toList();
   if(governors.size()!=1)throw new IOException("BLOCKED: governor unavailable for primary credential coverage");
   var primaryRights=PrimaryRights.references(governors.getFirst(),rpc.active("Cap.Examples.BabyCdf.Rights","RegisteredVotingRight"),party,rpc.now(),deadline);
-  var args=record("primaryRights",primaryRights,"proposer",ValueOuterClass.Value.newBuilder().setParty(party).build(),"roundId",text(b.roundId()),"agenda",agenda(b),"baseVersion",integer(0),"closesAt",timestamp(deadline),"source",ValueOuterClass.Value.newBuilder().setOptional(ValueOuterClass.Optional.newBuilder().setValue(source(b))).build(),"policy",ValueOuterClass.Value.newBuilder().setEnum(ValueOuterClass.Enum.newBuilder().setConstructor("BallotQuorumV1")).build());
+  // The round's pinned outcome policy. Ballot unless this round was SELECTED as historical before
+  // the champion gate ran; the selection itself is never made here. A historical round needs its
+  // HistoricalRoundBinding committed first, because ProposeAgenda fetches it by (opener, roundId).
+  String policy=HistoricalPolicySelection.BALLOT;
+  if(historicalRounds.containsKey(b.roundId())) {
+   if(bindings==null)throw new IOException("BLOCKED: historical round selected without a configured decider identity");
+   if(!b.kind().equals("proposal"))throw new IOException("BLOCKED: only a grant proposal may replay a historical decision");
+   // The intent must still be bound to the evidence identity the round is being opened for. A
+   // proposal number that no longer matches the recorded proof is a stale intent, not a replay.
+   var intent=historicalRounds.get(b.roundId());
+   if(intent.number()!=b.number())
+    throw new IOException("BLOCKED: historical intent does not match this round's proposal");
+   // Created or reused BEFORE the opening submission. This is two transactions, not one: the Daml
+   // template exposes no choice that creates the binding and opens the round together, so the
+   // intermediate state is a committed binding with no round, which the key-scoped reuse above
+   // reconciles exactly rather than duplicating.
+   bindings.ensure(b.roundId(),electorate());
+   policy=HistoricalPolicySelection.HISTORICAL;
+  }
+  var args=record("primaryRights",primaryRights,"proposer",ValueOuterClass.Value.newBuilder().setParty(party).build(),"roundId",text(b.roundId()),"agenda",agenda(b),"baseVersion",integer(0),"closesAt",timestamp(deadline),"source",ValueOuterClass.Value.newBuilder().setOptional(ValueOuterClass.Optional.newBuilder().setValue(source(b))).build(),"policy",ValueOuterClass.Value.newBuilder().setEnum(ValueOuterClass.Enum.newBuilder().setConstructor(policy)).build());
   String choice="ProposeAgenda";
   if(b.kind().equals("proposal")&&!b.amendmentOriginal().isEmpty()) {
    var verified=amendments.get(b.roundId());if(verified==null)throw new IOException("verified amendment must be restored, never journal assertion");

@@ -918,6 +918,60 @@ the round does **not** open: a proposal unchampioned at the moment its evidence 
 opened. The opposite race is harmless, because a proposal that gains an assignee simply opens on a
 later cycle.
 
+**One exemption, historical replay only.** A Foundation-era proposal already decided before the
+approved cutoff has no assignee and never will, so the champion rule would make the approved replay
+unopenable. Such a proposal is therefore exempt from the champion requirement, and from that alone.
+
+The exemption is not a judgement this gate makes. Eligibility is decided by the unchanged classifier
+(`HistoricalDecisionInputs.classify`) **before** collection, so the decision is already settled when
+the gate runs; the gate only consults it. Anything the classifier skips, including `gitvote_closure`,
+`incomplete_capture`, `after_cutoff` and `decided_by_other`, stays an **ordinary** proposal and still
+needs its champion. An unreachable capture is ordinary too: a transport failure can never turn a live
+proposal into a replay.
+
+It is off unless configured. With `BABYCDF_HISTORICAL_OPENING_ENABLED` unset, no proposal is exempt
+and this section changes nothing. When enabled, `BABYCDF_HISTORICAL_DECIDER_PARTY` and
+`BABYCDF_HISTORICAL_DECIDER_CREDENTIAL_CID` must both be supplied; a missing or conflicting value
+fails closed with a reason rather than defaulting to an identity nobody chose.
+
+**It exempts the assignee requirement and nothing else.** It is not a membership right and grants no
+vote. The decider party must be disjoint from the opener and the electorate, so opening a historical
+round cannot introduce a voting right; the primary-rights checks, the milestone parent gate and every
+ordinary ballot rule are unchanged. Milestones are never historical.
+
+**No attestation is needed to open.** A historical round is opened under `HistoricalDeciderV1` against
+a precreated opener-signed `HistoricalRoundBinding` keyed by `(opener, roundId)`; replay follows
+opening, never precedes it. A round opened with no recorded attestation closes as `Undecided` and
+executes nothing.
+
+**The queue records how a row was admitted, and journal v5.** A row admitted only because the
+champion gate was waived is recorded as `historical_only`; every other row is `ordinary`. That
+origin is persisted, so the opener journal gains version `babycdf-opener/v5`, written **only** when
+some row is `historical_only`. An ordinary deployment keeps writing the v3 or v4 document it wrote
+before, and v2, v3 and v4 journals still load. A journal with no origin map loads every row as
+`ordinary`: absence is never read as historical, so the restriction can only be present explicitly,
+never inferred. A v5 journal is not readable by an older binary, which fails closed as it does for
+every other journal version.
+
+The origin records what a row **requires**, not what it is permitted. It is not authorization.
+
+**A held row resumes safely, and only on current authority.** Historical intent is re-established
+per cycle from fresh evidence, while queue rows are durable. A `historical_only` row whose round has
+no current intent is **blocked before any submission**, with reason `historical_evidence_required`,
+so nothing is sent and the row never becomes uncertain. That hold is a liveness state, not a
+verdict: the row is re-collected on later cycles, and it is re-admitted only on a genuinely new
+capability for the **exact same binding** plus either current held historical intent, or an
+independently bound **championed** capability that needs no exemption at all. In the second case the
+origin transitions `historical_only` to `ordinary` on that fresh proof, before any submission, and
+the round opens as an ordinary ballot round. A changed binding never resumes a held row, and no
+stale hint is trusted. Every other blocked reason stays terminal, and rows that are already open,
+proven, or uncertain after a lost acknowledgement are untouched: they keep the existing
+reconciliation and no-resubmission rules.
+
+A withdrawn replay is reported as `historical_evidence_changed`, a reasoned withhold. It is a
+skipped reason, so a batch containing one still exits 0: the evidence was read and found not to
+support a replay, which is not an infrastructure failure.
+
 **Amendments.** An amending PR without a champion opens nothing, and in particular never opens as
 a plain proposal: a plain binding carries an empty `amendmentOriginal`, so a later cycle binding
 the same `roundId` with the amendment lineage would collide on `RoundEvidenceConflict` and leave
