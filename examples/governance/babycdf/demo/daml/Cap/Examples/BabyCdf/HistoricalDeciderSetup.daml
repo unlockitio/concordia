@@ -261,7 +261,7 @@ ensureAuthorization opener decider delegate credentialCid credential now = do
             opener; deciderParty = decider; authorizedDelegate = delegate
             credentialCid; consortiumId = credential.consortiumId
             deciderGithubId = credential.deciderGithubId
-            validFrom = now; expiresAt = credential.expiresAt
+            validFrom = credential.issuedAt; expiresAt = credential.expiresAt
             historicalBound = credential.historicalBound
       cid <- submitMulti [opener, decider] [] $ createCmd authorization
       submit delegate $ exerciseCmd cid CheckHistoricalDeciderAuthorization

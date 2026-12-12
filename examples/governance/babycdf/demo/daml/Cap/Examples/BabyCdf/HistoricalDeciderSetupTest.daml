@@ -476,3 +476,22 @@ historicalBoundIsStrict = script do
 -- Helper: completes the digest the template requires over the given evidence.
 signedEvidence : HistoricalDecisionEvidence -> HistoricalDecisionEvidence
 signedEvidence evidence = evidence with decisionDigest = decisionDigestOf evidence
+
+
+staleBootstrapClockUsesCredentialIssuedAt : Script ()
+staleBootstrapClockUsesCredentialIssuedAt = script do
+  (state, t0) <- baseline
+  decider <- allocateParty "stale-clock-decider"
+  setTime (addRelTime t0 (seconds 1))
+  credentialResult <- ensureCredential state.opener decider 51727488 "stale-clock-consortium" approvedBound t0 (addRelTime t0 (hours 24))
+  case credentialResult of
+    Resolved (Ensured credentialCid credential _) -> do
+      assert (credential.issuedAt > t0)
+      authorizationResult <- ensureAuthorization state.opener decider state.opener credentialCid credential t0
+      case authorizationResult of
+        Resolved (Ensured authorizationCid authorization _) -> do
+          authorization.validFrom === credential.issuedAt
+          submit state.opener do
+            exerciseCmd authorizationCid CheckHistoricalDeciderAuthorization
+        _ -> abort "Expected a historical decider authorization"
+    _ -> abort "Expected a historical decider credential"
