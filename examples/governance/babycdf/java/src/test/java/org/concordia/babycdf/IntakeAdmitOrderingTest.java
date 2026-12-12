@@ -77,6 +77,20 @@ class IntakeAdmitOrderingTest {
      * the try-with-resources block would therefore terminate the JVM before {@code close()} ran,
      * leaving the opener journal lock and the ledger channel behind.
      */
+    @Test void replayEnabledNormalEntrypointStillDispatchesBatch() throws Exception {
+        var environment=new java.util.HashMap<>(batchEnv());
+        environment.put(HistoricalDecisionReplay.ENABLED,"true");
+        environment.put(HistoricalDecisionReplay.AUTHORIZATION_CID,"authorization");
+        environment.put(HistoricalDecisionReplay.DELEGATE,"opener");
+        var arguments=args();
+        assertFalse(Intake.historicalReplay(arguments,environment));
+        var order=new ArrayList<String>();
+        assertTrue(Intake.explicitLifecycle(arguments,environment,
+                config->new OrderingAdapters(order,summary(IntakeBatchOutcome.OPENED),null),
+                millis->fail("batch must not pause"),status->order.add("exit:"+status)));
+        assertEquals(List.of("batch","close","exit:0"),order);
+    }
+
     @Test void adaptersCloseBeforeTheExitSeamIsInvoked() throws Exception {
         var order = new ArrayList<String>();
         assertTrue(Intake.explicitLifecycle(args(), batchEnv(),

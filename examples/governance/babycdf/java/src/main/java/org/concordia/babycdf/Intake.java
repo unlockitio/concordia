@@ -515,17 +515,34 @@ public final class Intake {
                 // The collector re-establishes eligibility on the snapshot it actually pins, so it
                 // needs the same cutoff the selection uses. One value, installed in one place.
                 collector.historicalCutoff(cutoff);
-                // The externally approved opening allowlist. Enabling the feature provisions the
-                // identity; it does NOT approve any proposal. An empty list means no proposal is
-                // historical, so no champion exemption is granted and no historical round opens,
-                // while the ordinary catalogue and ballot path runs unchanged.
+                // Share the optional candidate filter with the final evidence re-check.
+                // Eligibility remains evidence-bound; an explicit empty filter selects nothing.
                 collector.historicalAllowlist(historical.allowlist());
                 scheduler.historicalSelection(new HistoricalPolicySelection(
                         collector.historicalSource(),cutoff,historical.allowlist()));
-                if (historical.allowlist().isEmpty())
+                if (historical.allowlist()!=null && historical.allowlist().isEmpty())
                     System.out.println("[Intake] historical opening configured with an EMPTY approved"
                             +" proposal list; no proposal is historical and no historical round opens");
             }
+            final var catalogueSources=sources;
+            final var catalogueQueue=queue;
+            final var catalogueOpener=opener;
+            scheduler.catalogueRouting(collector::historicalCapture,(number,captured) -> {
+                var stored=catalogueSources.items(java.util.Set.of(number)).get(number);
+                if(stored==null || !stored.observation().state().equals("closed")) return null;
+                boolean existing=catalogueOpener.hasRoundOrHistoricalDecision(number)
+                        || catalogueQueue.snapshot().stream().anyMatch(row->row.binding().number()==number);
+                var observedAt=config.clock().instant();
+                var reason=CatalogueLifecycle.route(number,stored.observation(),captured,
+                        HistoricalDecisionReplay.configuredCutoff(config.environment()),observedAt,existing,
+                        catalogueSources::recordClosedWithoutVote);
+                var disposition=CatalogueLifecycle.classify(captured,
+                        HistoricalDecisionReplay.configuredCutoff(config.environment()),observedAt,existing);
+                System.out.println("[Intake] subject=#"+number+" lifecycle="+disposition.route()
+                        +" reason="+(reason==IntakeBatchOutcome.SkipReason.LIFECYCLE_PENDING
+                                ?"pending_catalogue_or_history_reconciliation":disposition.reason()));
+                return reason;
+            });
             return adapters(config,sources,opener,queue,ingestion,scheduler);
         } catch (IOException | RuntimeException failure) {
             closeQuietly(queue); closeQuietly(opener); closeQuietly(sources);
@@ -604,6 +621,22 @@ public final class Intake {
             public List<SourceOpenerQueue.Row> identityMismatches() { return queue.identityMismatches(); }
         };
         IntakeBatchDriver.Votes votes=members->{
+            if(!batchConfig.milestones() && "true".equals(config.environment().get(HistoricalDecisionReplay.ENABLED))) {
+                try(var rpc=new ServiceLedgerRpc(config.port(),config.party(),config.impl())) {
+                    var governors=rpc.active("AgendaGovernor").stream()
+                            .filter(event->event.getContractId().equals(config.governor())).toList();
+                    if(governors.size()!=1) throw new IOException("historical batch governor missing or ambiguous");
+                    var electorate=ServiceLedgerValues.parties(governors.getFirst().getCreateArguments(),"permanent");
+                    var replay=HistoricalDecisionReplay.configured(config.environment(),rpc,config.party(),config.impl(),
+                            electorate,SourceEvidenceCollector.configured(config.environment(),config.clock()),
+                            config.clock(),System.out::println,HistoricalDecisionReplay.ledgerPins(rpc,config.party()));
+                    String filter=config.environment().get(HistoricalDecisionReplay.PROPOSALS);
+                    var allowed=filter==null?null:filter.isBlank()?java.util.Set.<Long>of()
+                            :java.util.Set.copyOf(HistoricalDecisionReplay.proposals(filter));
+                    var selected=members.stream().filter(number->allowed==null||allowed.contains(number)).sorted().toList();
+                    historicalReplaySelected(replay,selected);
+                }
+            }
             // Round-to-source mapping comes from the queue's persisted bindings, never from parsing
             // the round identifier, so a changed round-ID convention cannot silently change scope.
             var scope=chunkScope(queue,members);
@@ -772,8 +805,10 @@ public final class Intake {
      * it opens no round and assigns no decider identity.
      */
     static boolean historicalReplay(String[] args,java.util.Map<String,String> environment) throws Exception {
-        if(!"true".equals(environment.get(HistoricalDecisionReplay.ENABLED)))return false;
-        if(args.length<8||!args[0].equals("--historical-replay"))
+        if(args.length==0 || !args[0].equals("--historical-replay"))return false;
+        if(!"true".equals(environment.get(HistoricalDecisionReplay.ENABLED)))
+            throw new IOException("BLOCKED: historical replay is not enabled");
+        if(args.length<8)
             throw new IllegalArgumentException("usage: --historical-replay PORT PARTY IMPL DEMO GOVERNOR USER JOURNAL"
                     +" (requires "+HistoricalDecisionReplay.AUTHORIZATION_CID+", "
                     +HistoricalDecisionReplay.DELEGATE+" and "+HistoricalDecisionReplay.PROPOSALS+")");
@@ -792,9 +827,22 @@ public final class Intake {
             var replay=HistoricalDecisionReplay.configured(environment,rpc,party,impl,members,collector,
                     clock,System.out::println,HistoricalDecisionReplay.ledgerPins(rpc,party));
             if(replay==null)return false;
-            System.out.println("Historical replay: recorded "+replay.step()+" attestation(s); no round opened");
+            List<Long> candidates=List.of();
+            if(!environment.containsKey(HistoricalDecisionReplay.PROPOSALS)) {
+                try(var catalogue=new SourceCatalogueLedger(port,party,impl,args[4],user,
+                        Path.of(args[7]).resolveSibling("historical-catalogue-journal"))) {
+                    candidates=catalogue.replayCandidates();
+                }
+            }
+            var selected=HistoricalDecisionReplay.selectedChunk(environment,candidates);
+            System.out.println("Historical replay: selected "+selected+"; recorded "+historicalReplaySelected(replay,selected)
+                    +" attestation(s); no round opened; advance INTAKE_BATCH_INDEX for the next chunk");
         }
         return true;
+    }
+
+    static int historicalReplaySelected(HistoricalDecisionReplay replay,List<Long> selected)throws IOException {
+        return replay.selectedStep(selected);
     }
 
     public static void main(String[] args) throws Exception {

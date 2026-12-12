@@ -652,7 +652,7 @@ run_opt_step() {
 # other `run --rm` in this script already passes.
 BATCH_OVERLAY="$HERE/compose/intake-batch.yaml"
 BATCH_AUTH_OVERLAY="$HERE/compose/intake-batch-auth.yaml"
-BATCH_DEFAULT_SIZE=50
+BATCH_DEFAULT_SIZE=1
 BATCH_MAX_SIZE=1000
 
 # Same project, profile pinning and credential handling as compose(), with the
@@ -1288,9 +1288,9 @@ PY
       BABYCDF_HISTORICAL_DECIDER_CREDENTIAL_CID=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["credentialCid"])' "$STATE/historical-decider.json")
       export BABYCDF_HISTORICAL_OPENING_ENABLED BABYCDF_HISTORICAL_DECIDER_PARTY \
         BABYCDF_HISTORICAL_DECIDER_CREDENTIAL_CID
-      printf '[INIT] historical decider PROVISIONED (identity only); the approved proposal list is\n'
-      printf '[INIT] pending review, so historical selection is DISABLED until BABYCDF_HISTORICAL_PROPOSALS\n'
-      printf '[INIT] is configured. No historical round opens and replay stays off; ordinary rounds unchanged.\n'
+      printf '[INIT] historical decider PROVISIONED; eligible catalogue candidates use historical opening.\n'
+      printf '[INIT] BABYCDF_HISTORICAL_PROPOSALS is an optional filter; explicit empty selects none.\n'
+      printf '[INIT] Replay remains separately configured and off; ordinary eligibility rules remain.\n'
     fi
     up_inspect_demo() {
       dpm inspect-dar "$HERE/.daml/dist/cap-example-babycdf-demo-0.1.0.dar" --json > "$STATE/demo-inspect.json"
@@ -1586,9 +1586,9 @@ PY
     printf '            unchanged. A historical round records a public Foundation\n'
     printf '            outcome replayed and attested by synthetic demo parties; no\n'
     printf '            member votes on it.\n'
-    printf '            It does NOT enable replay. Replay needs an explicit proposal\n'
-    printf '            list (BABYCDF_HISTORICAL_PROPOSALS) which is still pending\n'
-    printf '            user review, so nothing is replayed by this flag.\n'
+    printf '            It does NOT enable replay. Replay requires explicit authority;\n'
+    printf '            BABYCDF_HISTORICAL_PROPOSALS is an optional target filter:\n'
+    printf '            absent discovers candidates; explicit empty selects none.\n'
     printf '  up --full also run the one-shot Intake FULL catalogue lifecycle first.\n'
     printf '            NOT part of the default up: a cold FULL is about 3500 requests\n'
     printf '            and can exceed the startup bound. INCREMENTAL bootstraps its\n'

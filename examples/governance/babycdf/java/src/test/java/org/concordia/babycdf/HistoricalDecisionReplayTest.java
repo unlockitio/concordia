@@ -59,6 +59,40 @@ final class HistoricalDecisionReplayTest {
                 "the approved strict cutoff is unchanged");
     }
 
+    @Test void selectedMembershipOverFiftyReachesLaterCandidates() throws Exception {
+        var ledger=new HistoricalDecisionLedgerTest.Ledger();
+        var adapter=new HistoricalDecisionLedger(ledger,HistoricalDecisionLedgerTest.OPENER,
+                HistoricalDecisionLedgerTest.PKG,"authorization-1",HistoricalDecisionLedgerTest.OPENER,
+                HistoricalDecisionLedgerTest.MEMBERS);
+        var reached=new ArrayList<Long>();
+        var replay=new HistoricalDecisionReplay(number->{reached.add(number);throw new IOException("unavailable");},
+                adapter,number->null,List.of(),HistoricalDecisionReplay.APPROVED_CUTOFF,CLOCK,ignored->{});
+        var selected=java.util.stream.LongStream.rangeClosed(1,101).boxed().toList();
+        assertEquals(0,Intake.historicalReplaySelected(replay,selected));
+        assertEquals(selected,reached);
+        assertTrue(ledger.sent.isEmpty());
+    }
+
+    @Test void selectedChunksResumeAndReuseLedgerAttestations() throws Exception {
+        var ledger = new HistoricalDecisionLedgerTest.Ledger();
+        var adapter = new HistoricalDecisionLedger(ledger, HistoricalDecisionLedgerTest.OPENER,
+                HistoricalDecisionLedgerTest.PKG, "authorization-1",
+                HistoricalDecisionLedgerTest.OPENER, HistoricalDecisionLedgerTest.MEMBERS);
+        var replay = new HistoricalDecisionReplay(number -> {
+            if (number != 184) throw new IOException("offline");
+            return HistoricalDecisionLedgerTest.mergedCapture(number);
+        }, adapter, pins(Lineage.INITIAL), List.of(), HistoricalDecisionReplay.APPROVED_CUTOFF,
+                CLOCK, ignored -> { });
+        assertEquals(0, replay.step(List.of(183L)));
+        assertEquals(1, replay.step(List.of(184L)));
+        assertEquals(1, ledger.sent.size());
+        var restarted = new HistoricalDecisionReplay(HistoricalDecisionLedgerTest::mergedCapture,
+                adapter, pins(Lineage.INITIAL), List.of(), HistoricalDecisionReplay.APPROVED_CUTOFF,
+                CLOCK, ignored -> { });
+        assertEquals(1, restarted.step(List.of(184L)));
+        assertEquals(1, ledger.sent.size());
+    }
+
     @Test void theEntrypointDrivesCaptureClassifyAndRecordAndNarratesBothOutcomes() throws Exception {
         var ledger = new HistoricalDecisionLedgerTest.Ledger();
         var adapter = new HistoricalDecisionLedger(ledger, HistoricalDecisionLedgerTest.OPENER,

@@ -90,6 +90,29 @@ class SourceCatalogueHundredsTest {
                 var numbers=new TreeSet<Long>();for(long n=start;n<start+50;n++)numbers.add(n);
                 confirmed.putAll(ledger.items(numbers));
             }
+            var reached=new ArrayList<Long>();
+            var candidates=ledger.replayCandidates();
+            assertEquals(150,candidates.size());
+            for(int index=1;index<=150;index++) {
+                var environment=Map.of(IntakeBatchConfig.INDEX,Integer.toString(index));
+                var chunk=HistoricalDecisionReplay.selectedChunk(environment,candidates);
+                assertEquals(1,chunk.size());
+                reached.addAll(chunk);
+                long number=chunk.getFirst();
+                var proposal=new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode();
+                proposal.put("number",number).put("state","closed").putNull("merged_at");
+                proposal.put("created_at","2026-04-29T00:00:00Z");proposal.putArray("assignees");
+                var mapper=new com.fasterxml.jackson.databind.ObjectMapper();
+                var capture=new HistoricalDecisionInputs.Capture(proposal,
+                        mapper.readTree("[{\"id\":1,\"event\":\"closed\",\"actor\":{\"id\":2},\"created_at\":\"2026-04-30T00:00:00Z\"}]"),
+                        mapper.readTree("[]"),number%3!=0);
+                var disposition=CatalogueLifecycle.classify(capture,HistoricalDecisionReplay.APPROVED_CUTOFF,
+                        java.time.Instant.parse("2026-05-01T00:00:00Z"),number%3==1);
+                assertEquals(number%3==2?CatalogueLifecycle.Route.CLOSED_WITHOUT_VOTE:CatalogueLifecycle.Route.WAIT,
+                        disposition.route(),"skip/pending candidates must not prevent traversal to "+number);
+            }
+            assertEquals(candidates,reached,"all pages must be reached, including candidates earlier chunks skip");
+            assertEquals(150,new HashSet<>(reached).size());
             assertEquals(300,confirmed.size());
             assertEquals(150,confirmed.values().stream().filter(s->s.observation().kind()==SourceObservation.Kind.PROPOSAL).count());
             assertEquals(150,confirmed.values().stream().filter(s->s.observation().kind()==SourceObservation.Kind.MILESTONE).count());

@@ -32,25 +32,22 @@ record HistoricalOpeningConfig(String deciderParty, String credentialCid, long d
         if (deciderParty == null || deciderParty.isBlank() || credentialCid == null || credentialCid.isBlank()
                 || deciderGithubId != HistoricalDecisionInputs.DECIDER_GITHUB_ID)
             throw new IllegalArgumentException("BLOCKED: explicit approved historical decider identity required");
-        allowlist = allowlist == null ? Set.of() : Set.copyOf(allowlist);
+        allowlist = allowlist == null ? null : Set.copyOf(allowlist);
     }
 
-    /** Provisioned identity with no approved selection: nothing is historical. */
+    /** Provisioned identity with automatic catalogue candidate selection. */
     HistoricalOpeningConfig(String deciderParty, String credentialCid, long deciderGithubId) {
-        this(deciderParty, credentialCid, deciderGithubId, Set.of());
+        this(deciderParty, credentialCid, deciderGithubId, null);
     }
 
     /**
      * Parsed configuration, or null when historical opening is not enabled. Null is the ordinary
      * ballot path; it is never an error, so every existing deployment is unaffected.
      *
-     * <p>Enabling the feature provisions the IDENTITY only. Which proposals may be opened
-     * historically is a SEPARATE, externally approved decision carried by
-     * {@value HistoricalDecisionReplay#PROPOSALS}, read here through the existing unchanged parser
-     * so one list governs opening and replay alike. An absent or empty list yields an EMPTY
-     * allowlist, which means no proposal is historical: no champion exemption, no historical round,
-     * and the ordinary catalogue and ballot path entirely unchanged. Nothing here approves a list,
-     * widens one, or infers one from a range.
+     * <p>The identity remains explicit. An absent {@value HistoricalDecisionReplay#PROPOSALS}
+     * filter admits catalogue candidates to the existing evidence classifier; it does not make
+     * them eligible. A supplied filter restricts candidates, and an explicitly empty filter
+     * selects nothing.
      */
     static HistoricalOpeningConfig configured(Map<String, String> environment) throws IOException {
         if (environment == null || !"true".equals(environment.get(ENABLED))) return null;
@@ -67,13 +64,13 @@ record HistoricalOpeningConfig(String deciderParty, String credentialCid, long d
     }
 
     /**
-     * The approved opening allowlist: empty when unset or blank, otherwise the existing bounded
-     * parser's result. A malformed list is a reason-carrying refusal, never a silent empty set,
-     * because an operator who supplied a list must not have it quietly ignored.
+     * Null denotes automatic catalogue candidates; an explicitly blank value selects nothing.
+     * Supplied nonempty filters use the existing bounded parser and malformed filters fail closed.
      */
     static Set<Long> configuredAllowlist(Map<String, String> environment) throws IOException {
         String configured = environment == null ? null : environment.get(HistoricalDecisionReplay.PROPOSALS);
-        if (configured == null || configured.isBlank()) return Set.of();
+        if (configured == null) return null;
+        if (configured.isBlank()) return Set.of();
         return Set.copyOf(HistoricalDecisionReplay.proposals(configured));
     }
 

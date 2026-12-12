@@ -301,6 +301,8 @@ public final class IntakeBatchDriver {
                 // its sources a success. BLOCKED is the existing reason for "a real opening
                 // failure, needs remediation, retryable", which is exactly this case, and it keeps
                 // the documented exit 3 for a partially failed batch.
+                if (reason == IntakeBatchOutcome.SkipReason.CLOSED_WITHOUT_VOTE)
+                    return IntakeBatchOutcome.SourceOutcome.of(IntakeBatchOutcome.CLOSED_WITHOUT_VOTE);
                 if (reason == IntakeBatchOutcome.SkipReason.EVIDENCE_FETCH_FAILED)
                     return IntakeBatchOutcome.SourceOutcome.of(IntakeBatchOutcome.BLOCKED);
                 var parent = PARENT_OUTCOMES.get(reason);

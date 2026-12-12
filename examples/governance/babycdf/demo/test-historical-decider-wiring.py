@@ -69,7 +69,7 @@ assert intake["BABYCDF_HISTORICAL_OPENING_ENABLED"] == ""
 assert intake["BABYCDF_HISTORICAL_REPLAY_ENABLED"] == ""
 # No corpus is selected by default: an empty list replays nothing, and the
 # selection list is still pending user review.
-assert intake["BABYCDF_HISTORICAL_PROPOSALS"] == ""
+assert intake["BABYCDF_HISTORICAL_PROPOSALS"] == "__BABYCDF_FILTER_UNSET__"
 # The cutoff is not widened here; empty means the approved boundary applies.
 assert intake["BABYCDF_HISTORICAL_CUTOFF"] == ""
 
@@ -83,7 +83,7 @@ assert opted["BABYCDF_HISTORICAL_OPENING_ENABLED"] == "true"
 assert opted["BABYCDF_HISTORICAL_DECIDER_PARTY"] == "historical-decider::1220aa"
 assert opted["BABYCDF_HISTORICAL_DECIDER_CREDENTIAL_CID"] == "00aabb"
 assert opted["BABYCDF_HISTORICAL_REPLAY_ENABLED"] != "true"
-assert opted["BABYCDF_HISTORICAL_PROPOSALS"] == ""
+assert opted["BABYCDF_HISTORICAL_PROPOSALS"] == "__BABYCDF_FILTER_UNSET__"
 print("Compose forwards every historical variable to Intake only, off by default")
 
 run_demo = (demo / "run-demo.sh").read_text()
@@ -149,8 +149,8 @@ assert "51727488" in run_demo, "the approved decider GitHub id must be checked"
 #     and the Java gate must refuse to treat anything as historical without one.
 assert "BABYCDF_HISTORICAL_PROPOSALS=" not in run_demo, \
     "the bootstrap flag must never populate the approved proposal list"
-assert "PROVISIONED" in run_demo and "DISABLED" in run_demo, \
-    "the INIT message must say the identity is provisioned and selection is disabled"
+assert "PROVISIONED" in run_demo and "optional filter" in run_demo, \
+    "the INIT message must describe provisioned identity and optional filtering"
 opening_java = (java / "HistoricalOpeningConfig.java").read_text()
 selection_java = (java / "HistoricalPolicySelection.java").read_text()
 collector_java = (java / "SourceEvidenceCollector.java").read_text()
@@ -158,11 +158,13 @@ intake_java = (java / "Intake.java").read_text()
 # The allowlist is read through the EXISTING parser, not a new one.
 assert "HistoricalDecisionReplay.proposals(" in opening_java, \
     "the approved list must reuse the existing bounded parser"
-assert "allowlist" in opening_java and "Set.of()" in opening_java, \
-    "an absent list must yield an empty allowlist"
+assert "if (configured == null) return null;" in opening_java, \
+    "an absent filter must preserve automatic catalogue discovery"
+assert "if (configured.isBlank()) return Set.of();" in opening_java, \
+    "an explicitly blank filter must select nothing"
 # The gate sits in classify(), so select() AND reclassify() are both covered.
 assert "historical_selection_not_approved" in selection_java, \
-    "an unapproved proposal must be ordinary with its own stated reason"
+    "an excluded candidate must be ordinary with its own stated reason"
 gate = selection_java.index("if (!allowlisted(number))")
 classify = selection_java.index("private Selection classify(")
 assert classify < gate, "the allowlist gate must live inside classify()"

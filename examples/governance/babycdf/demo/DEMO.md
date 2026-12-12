@@ -342,7 +342,7 @@ namespace with `--no-deps` and so cannot start or wait for it. The index is
 1-based with **no leading zeros**: `01` is refused rather than rewritten,
 because the index is interpolated into the chunk's journal volume name, so `01`
 and `1` would be two journals for one chunk and the exclusive opener lock could
-not prevent a duplicate run. `--size` is 1..1000 and defaults to 50.
+not prevent a duplicate run. `--size` is 1..1000 and defaults to 1.
 
 The command **returns the container's exit code unchanged**: 0 complete,
 2 uncertain, 3 failed, 4 incomplete, 5 receipt identity mismatch.
@@ -1638,6 +1638,24 @@ states the rule in full, including the amendment and watermark reasoning.
 When a proposal opens, Intake logs one `[Intake] LINEAGE` line, and the Reviewer adds one sentence, naming any **other proposal rounds that also pinned a file path this proposal touches**; the relation is symmetric, because nothing on either side establishes which round opened first, so two rounds open at once are each reported against the other. It is informational only, costs no extra GitHub requests, is not the amendment mechanism, and changes nothing about how the round opens or is voted on. [INTAKE.md](INTAKE.md#proposal-lineage-informational) states the rule, the edge cases and the cap.
 
 A milestone round also only ever **opens** once its parent proposal is approved on the demo ledger, so step 4 finds milestone rounds only for approved parents. The approval must be an `ApprovedGrantProposal` the Executor created from a resolved affirmative round; a merged or approved pull request on GitHub is never an approval here and is never consulted. The parent is the proposal number the milestone's catalogue credential records as `parentPR`, matched exactly, so an approval for a different proposal does not unlock the milestone. A parent round that is open with no resolution yet counts as `parent_pending` and a milestone with no parent round at all counts as `parent_absent`: both are retried on later cycles and cost **zero GitHub requests**, because the gate is checked from the ledger before any evidence collection and the parent number is already catalogued. A parent resolved no, lapsed or undecided counts as `parent_rejected` and is skipped permanently. Because approval happens on the ledger, a milestone's GitHub `updated_at` does not change when its parent is approved, so pending and absent milestones keep their collection watermarks and are re-evaluated every cycle; rejected ones may advance and stop being re-read. The catalogue summary reports the three counts, change-only, with no line per milestone per cycle. An approved amendment does not unlock milestones of a rejected original, because an amendment is its own proposal and its approval records the amending number, not the original's; a milestone pointing at the rejected original stays skipped. A parent that loses its champion after approval is a known unhandled edge case: its milestones stay eligible, and revisiting a granted approval is follow-up work. [INTAKE.md](INTAKE.md) states the gate in full, including why the four ledger reads run in lifecycle order and why a malformed approval is held absent rather than aborting the cycle.
+
+### Whole-catalogue gradual processing
+
+Keep FULL explicit and run it to a completed catalogue generation before batches. Advance
+`INTAKE_BATCH_INDEX` through every proposal chunk, not only chunk 1; retain gradual proposal
+and milestone chunk sizes and the configured wait. Skipped sources still belong to their
+chunk, so advance rather than retrying an ineligible first source forever. Subsequent
+catalogue passes pick up new or updated sources; INCREMENTAL remains the single catalogue
+writer and retains its existing new-source admission boundary.
+
+Historical mode and authority remain explicit. An absent `BABYCDF_HISTORICAL_PROPOSALS`
+selects catalogue candidates automatically, an explicitly blank value selects none, and a
+supplied list is only an optional restriction. Actual eligibility and the strict historical
+cutoff are unchanged. Batch historical attestations use the selected chunk and ledger pins.
+A sufficiently captured closed-never-voted source is catalogue-only `closed without vote`:
+no round, ballot, voting rejection, or grant approval. Existing outcomes are preserved;
+unknown history stays pending. This administrative status is not the zero-reaction GitVote
+verdict used by synthetic voting steps.
 
 ### What does not change
 

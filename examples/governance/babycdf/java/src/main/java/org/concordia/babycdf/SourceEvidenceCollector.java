@@ -290,8 +290,7 @@ public final class SourceEvidenceCollector {
    var comments=array("/issues/"+number+"/comments?per_page=100");
    if(!events.complete()||!comments.complete())return null;
    var capture=new HistoricalDecisionInputs.Capture(bound.data(),events.data(),comments.data(),true);
-   // The SAME approved allowlist the scheduler's selection uses. Without it this re-check would
-   // be a second, ungated selector and could restore a historical verdict the allowlist withholds.
+   // Preserve the scheduler's optional filter on the final evidence-bound re-check.
    var selection=new HistoricalPolicySelection(ignored->capture,cutoff,historicalAllowlist);
    var decided=selection.select(number,"proposal",asOf);
    if(!decided.historical())return null;
@@ -309,7 +308,7 @@ public final class SourceEvidenceCollector {
  private Set<Long> historicalAllowlist=Set.of();
  /** Installs the approved allowlist; it is never derived, widened or inferred here. */
  public void historicalAllowlist(Set<Long> approved){
-  this.historicalAllowlist=approved==null?Set.of():Set.copyOf(approved);
+  this.historicalAllowlist=approved==null?null:Set.copyOf(approved);
  }
  public static final String REPO="canton-foundation/canton-dev-fund";
  private static final String ROOT="https://api.github.com/repos/"+REPO;

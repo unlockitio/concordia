@@ -13,6 +13,8 @@ import java.util.Set;
 public enum IntakeBatchOutcome {
     /** Opened successfully; terminal. */
     OPENED(false, false),
+    /** Administrative catalogue annotation, never a voting outcome. */
+    CLOSED_WITHOUT_VOTE(false, false),
     /** Previously opened with matching evidence; terminal. */
     ALREADY_OPEN(false, false),
     /** Another opener opened matching evidence; terminal. */
@@ -49,6 +51,8 @@ public enum IntakeBatchOutcome {
     /** Bounded source-skip vocabulary; reasons never contain raw source content. */
     public enum SkipReason {
         NO_COMPLETE_READY_PIN,
+        CLOSED_WITHOUT_VOTE,
+        LIFECYCLE_PENDING,
         INVALID_PIN_SCHEMA,
         UNSAFE_PIN_PATH,
         PIN_TOO_LARGE,

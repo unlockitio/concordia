@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 module Cap.Examples.BabyCdf.SourceCatalogue
-  (module Cap.Examples.BabyCdf.SourceObservationCredential, ScanPhase(..), SourceCheckpoint(..), CommitBatch(..)) where
+  (module Cap.Examples.BabyCdf.SourceObservationCredential, ScanPhase(..), SourceCheckpoint(..), CommitBatch(..), CatalogueDisposition(..), RecordClosedWithoutVote(..)) where
 
 import Cap.Examples.BabyCdf.SourceObservationCredential
 
@@ -8,6 +8,23 @@ import qualified DA.Text as Text
 import qualified DA.Set as Set
 
 data ScanPhase = FullSweep | OverlapSweep deriving (Eq, Show)
+
+template CatalogueDisposition
+  with
+    opener : Party
+    repo : Text
+    number : Int
+    sourceFingerprint : Text
+    evidenceDigest : Text
+    disposition : Text
+  where
+    signatory opener
+    observer opener
+    ensure repo == repository && number > 0
+      && Text.length sourceFingerprint == 64 && Text.length evidenceDigest == 64
+      && disposition == "closed without vote"
+    key (opener, repo, number, sourceFingerprint) : (Party, Text, Int, Text)
+    maintainer key._1
 
 -- Full sweeps are mandatory initially and after at most three overlap sweeps.
 -- Tokens are opaque, bounded adapter observations, not proof of remote coverage.
@@ -34,6 +51,31 @@ template SourceCheckpoint
       && Text.length pageToken <= 512 && Text.length scanFingerprint <= 64
     key (opener, repo) : (Party, Text)
     maintainer key._1
+
+    nonconsuming choice RecordClosedWithoutVote : ContractId CatalogueDisposition
+      with
+        number : Int
+        sourceFingerprint : Text
+        evidenceDigest : Text
+      controller opener
+      do
+        assertMsg "catalogue incomplete" (completedFullGeneration > 0 && not inProgress)
+        sourceCid <- lookupByKey @SourceObservationCredential (opener, repo, number)
+        case sourceCid of
+          None -> abort "catalogue source missing"
+          Some cid -> do
+            source <- fetch cid
+            assertMsg "catalogue source not closed or fingerprint mismatch"
+              (source.observation.state == SourceClosed && source.fingerprint == sourceFingerprint)
+        existing <- lookupByKey @CatalogueDisposition (opener, repo, number, sourceFingerprint)
+        case existing of
+          Some cid -> do
+            recorded <- fetch cid
+            assertMsg "catalogue disposition evidence conflict" (recorded.evidenceDigest == evidenceDigest)
+            pure cid
+          None -> create CatalogueDisposition with
+            opener; repo; number; sourceFingerprint; evidenceDigest
+            disposition = "closed without vote"
 
     choice CommitBatch : ContractId SourceCheckpoint
       with

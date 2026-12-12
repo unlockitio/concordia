@@ -30,6 +30,30 @@ sample now number kind = Observation with
   state = SourceOpen; updatedAt = now; observedAt = now
   verification = ObservedUnverified; parentPR = None; linkEvidence = ""
 
+catalogueClosedWithoutVote : Script ()
+catalogueClosedWithoutVote = script do
+  opener <- allocateParty "administrative-catalogue-opener"
+  now <- getTime
+  let source = (sample now 198 SourceProposal) with state = SourceClosed
+      digest = Text.sha256 "complete captured proposal events comments"
+  initialCid <- submit opener $ createCmd (initial opener)
+  checkpoint <- submit opener $ exerciseCmd initialCid CommitBatch with
+    items = [source]; scanPhase = FullSweep; nextToken = ""; complete = True
+  first <- submit opener $ exerciseCmd checkpoint RecordClosedWithoutVote with
+    number = 198; sourceFingerprint = contentDigest source; evidenceDigest = digest
+  second <- submit opener $ exerciseCmd checkpoint RecordClosedWithoutVote with
+    number = 198; sourceFingerprint = contentDigest source; evidenceDigest = digest
+  first === second
+  rows <- query @CatalogueDisposition opener
+  length rows === 1
+  let [(_,recorded)] = rows
+  recorded.disposition === "closed without vote"
+  agendas <- query @AgendaProposal opener
+  actions <- query @AgendaAction opener
+  topics <- queryInterface @VoteTopic opener
+  votes <- queryInterface @VoteRecord opener
+  assert (null agendas && null actions && null topics && null votes)
+
 catalogueVotingCounts : Script ()
 catalogueVotingCounts = script do
   opener <- allocateParty "count-opener"

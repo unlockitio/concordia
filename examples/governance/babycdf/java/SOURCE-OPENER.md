@@ -152,12 +152,30 @@ delegate is the opener, matching what the service transport actually accepts:
 `actAs=[opener]` with an EMPTY `readAs` and nothing else (`ServiceLedgerRpc.submit`). A
 distinct delegate party is refused with a reason rather than emulated.
 
-The flag provisions the identity ONLY. It enables no historical selection by itself:
-both opening and replay are additionally constrained to an explicitly configured
-proposal allowlist that is approved outside this repository. An empty or absent
-allowlist means no proposal is historical, no champion exemption applies and no
-historical round is ever opened, while the ordinary catalogue and ballot path runs
-exactly as before.
+The flag provisions the identity only; opening and replay still require their explicit
+enable switches. When `BABYCDF_HISTORICAL_PROPOSALS` is absent, candidates come from the
+catalogue and the existing complete-capture classifier decides eligibility. An explicitly
+blank value selects nothing. A supplied comma-separated list restricts candidates;
+malformed or duplicate entries fail closed. No manually curated list is required.
+
+Replay discovery requires a completed FULL catalogue generation with no active sweep.
+`INTAKE_BATCH_INDEX` selects the next 1-based chunk and `INTAKE_BATCH_SIZE` defaults to 1
+for the replay command. Advance the index through every chunk, including chunks whose
+sources are skipped; rerun a chunk after interruption. Existing ledger attestations are
+reused. A fresh catalogue pass admits new or updated sources; a partial sweep is not a
+completed catalogue. Normal proposal batches retain their existing partition and opening
+rules; this does not automatically invoke FULL on every command.
+
+A completely captured closed, unmerged source with no assignment or voting history and
+no existing ledger round/decision is recorded as catalogue-only `closed without vote`.
+The keyed catalogue annotation is separate from `SourceClosed` and creates no round,
+ballot, rejection, or grant approval. Incomplete history remains pending with a reason;
+historical decisions and trusted completed GitVote evidence take precedence. A `vote`
+label (including removal), edited/deleted comments, or unknown comment timestamps keep
+the source pending. Administrative proof hashes the catalogue fingerprint and relevant
+closure/history semantics, not unrelated mutable response metadata; restart reuses the
+matching authoritative annotation. Changed relevant history is reclassified before any
+write and never overwrites an earlier voting decision.
 
 A historical round records a public Foundation outcome replayed and attested by synthetic
 demo parties. It is not a vote, and no ballot is issued or cast for it.

@@ -694,7 +694,7 @@ What it validates before anything starts:
   and the message names the canonical form. This is deliberate: the journal volume name interpolates
   the index, so `01` and `1` would be two volumes for one chunk and the exclusive opener lock could
   not prevent a duplicate run of it. Refusing also surfaces a scripted typo instead of hiding it.
-- **Size** must be 1..1000, default 50.
+- **Size** must be 1..1000, default 1 for the supported demo command.
 - **The stack must be up**, with `canton` running. The overlay uses `--no-deps` and
   `network_mode: service:canton`, so a batch can neither start Canton nor wait for it; a stopped
   stack is a clear refusal rather than a container that hangs.
@@ -1334,6 +1334,17 @@ Matching durable ballot/evidence state is reused across passes and service resta
 This revised user-authorized specification supersedes the published run-scoped Stage-1 proposal where inconsistent. The Java path below is now **implemented, wired into both supported Intake entry points, and unit-tested against a loopback transport**: `IntakeComposition` (invoked by `--integrated-demo` and `--automatic-source`), `IntakeActions`, `DelegatedVoteScanner`, `DelegatedVoteTopics`, `DelegatedVoteEvidence`, `DelegatedVoteCommand`, `DelegatedVoteJournal`, `DelegatedVoteRpc` and `DelegatedIdentityFile`. No Daml, DAR or packaging change accompanies it, and no live run has been performed: participant acceptance and full-flow integration remain pending, and Stage 8 Brani/KB alignment is a separate pending obligation before feature acceptance. See `../java/SOURCE-OPENER.md` for the exact wiring and its stated limits.
 
 **Action 1: catalogue and open.** The opener discovers and ingests proposals and milestones and opens eligible vote topics under existing conditions. This action is independent of delegation: missing collective consent or expired credentials must not gate cataloguing or topic opening. No fixed or curated list limits needed discovery; pinned `proposal-184`, `milestone-540` and demo subject blobs describe the existing static demo only.
+
+**Catalogue lifecycle correction.** Historical opening/replay keep their explicit enable and
+authority settings. An absent `BABYCDF_HISTORICAL_PROPOSALS` discovers candidates from the
+completed catalogue; an explicitly blank filter selects none, and malformed filters fail
+closed. Process every 1-based `INTAKE_BATCH_INDEX`, including skipped chunks, with gradual
+chunk sizes. Batch replay uses that batch's actual selected membership and authoritative
+round pins; existing attestations are reused on restart. A complete closed-unmerged source
+with no assignment/voting history and no prior ledger round or decision is persisted as
+catalogue-only `closed without vote`. It creates no round, ballots, voting rejection, or
+approval. Incomplete history stays reasoned pending. This is separate from the pending
+GitVote zero-reaction verdict described below. See `../java/SOURCE-OPENER.md` for limits.
 
 **Action 2: register delegated votes.** The same opener microservice independently scans EXISTING OPEN topics and each open round's actual GitHub vote evidence. With valid delegation it casts missing delegated ledger votes and records evidence. Closed topics receive no casts. The submitter acts only as itself (the BabyCDF opener); stakeholders only self-accept delegation through their own propose/accept flow and do not run Intake or cast these ledger submissions.
 

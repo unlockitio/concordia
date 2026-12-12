@@ -65,7 +65,7 @@ public final class HistoricalDecisionReplay {
 
     HistoricalDecisionReplay(HistoricalDecisionInputs.Source source, HistoricalDecisionLedger ledger,
             Pins pins, List<Long> proposals, Instant cutoff, java.time.Clock clock, Consumer<String> log) {
-        if (source == null || ledger == null || pins == null || proposals == null || proposals.isEmpty()
+        if (source == null || ledger == null || pins == null || proposals == null
                 || cutoff == null || clock == null || log == null)
             throw new IllegalArgumentException("BLOCKED: explicit historical replay configuration required");
         this.source = source; this.ledger = ledger; this.pins = pins; this.cutoff = cutoff;
@@ -86,7 +86,8 @@ public final class HistoricalDecisionReplay {
         String delegate = env.get(DELEGATE);
         if (authorization == null || authorization.isBlank() || delegate == null || delegate.isBlank())
             throw new IOException("BLOCKED: historical replay requires an explicit authorization contract and delegate");
-        var numbers = proposals(env.get(PROPOSALS));
+        var filter = env.get(PROPOSALS);
+        var numbers = filter == null || filter.isBlank() ? List.<Long>of() : proposals(filter);
         Instant cutoff = configuredCutoff(env);
         return new HistoricalDecisionReplay(collector.historicalSource(),
                 new HistoricalDecisionLedger(rpc, opener, impl, authorization, delegate, members),
@@ -244,7 +245,7 @@ public final class HistoricalDecisionReplay {
                 && captured.linkEvidence().equals(pinned.linkEvidence());
     }
 
-    /** Explicit, bounded proposal list. Never discovered and never inferred from a range. */
+    /** Explicit optional target filter; malformed supplied filters fail closed. */
     static List<Long> proposals(String configured) throws IOException {
         if (configured == null || configured.isBlank())
             throw new IOException("BLOCKED: historical replay requires an explicit proposal list");
@@ -268,9 +269,43 @@ public final class HistoricalDecisionReplay {
      * that exist for the configured proposals after this cycle, newly created or already recorded.
      */
     public int step() throws IOException {
+        int recorded = 0;
+        for (int offset = 0; offset < proposals.size(); offset += 50)
+            recorded += step(proposals.subList(offset, Math.min(offset + 50, proposals.size())));
+        return recorded;
+    }
+
+    static List<Long> selectedChunk(Map<String,String> environment, List<Long> catalogue) throws IOException {
+        String filter = environment.get(PROPOSALS);
+        var selected = filter == null ? List.copyOf(catalogue)
+                : filter.isBlank() ? List.<Long>of() : proposals(filter).stream().sorted().toList();
+        var batch = new IntakeBatchConfig("proposals",
+                Integer.parseInt(environment.getOrDefault(IntakeBatchConfig.INDEX,"1")),
+                Integer.parseInt(environment.getOrDefault(IntakeBatchConfig.SIZE,"1")));
+        if (selected.isEmpty()) return List.of();
+        long offset = (long)(batch.index()-1)*batch.size();
+        if (offset >= selected.size()) throw new IOException("historical batch index outside catalogue partition");
+        return List.copyOf(selected.subList((int)offset,Math.min((int)offset+batch.size(),selected.size())));
+    }
+
+    /** Both CLI and batch callback use the same bounded subchunk execution. */
+    public int selectedStep(List<Long> selected) throws IOException {
+        if(selected==null || selected.size()>1000 || selected.stream().distinct().count()!=selected.size())
+            throw new IOException("BLOCKED: invalid historical selected membership");
+        int recorded=0;
+        for(int offset=0;offset<selected.size();offset+=50)
+            recorded+=step(selected.subList(offset,Math.min(offset+50,selected.size())));
+        return recorded;
+    }
+
+    /** Processes only the caller's selected catalogue chunk, never an implicit full sweep. */
+    public int step(List<Long> selected) throws IOException {
+        if (selected == null || selected.size() > 50 || selected.stream().distinct().count() != selected.size()
+                || selected.stream().anyMatch(number -> number == null || number < 1))
+            throw new IOException("BLOCKED: invalid historical replay chunk");
         var observedAt = clock.instant();
         var bound = new ArrayList<HistoricalDecisionEvidence>();
-        for (long number : proposals) {
+        for (long number : selected) {
             // EXACTLY ONE capture per proposal per cycle. The same capture feeds the
             // unchanged classifier AND the pin comparison, so there is no window in which a second
             // read could legitimize a decision the first read does not support.

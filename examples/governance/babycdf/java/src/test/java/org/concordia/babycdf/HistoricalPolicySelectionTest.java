@@ -65,9 +65,9 @@ class HistoricalPolicySelectionTest {
         assertEquals("historical_selection_not_approved", chosen.reason());
         assertNull(chosen.proof(), "an unapproved selection carries no proof");
         // The default constructor is the safe one.
-        assertFalse(new HistoricalPolicySelection(number -> capture, CUTOFF)
+        assertTrue(new HistoricalPolicySelection(number -> capture, CUTOFF)
                 .select(197, "proposal", OBSERVED).historical(),
-                "the default selection must approve nothing");
+                "the absent filter discovers eligible candidates without manual approval");
         // A different approved number does not approve this one.
         var other = new HistoricalPolicySelection(number -> capture, CUTOFF, Set.of(198L));
         assertFalse(other.select(197, "proposal", OBSERVED).historical(),

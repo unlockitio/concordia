@@ -274,6 +274,52 @@ public final class SourceCatalogueLedger implements JavaSourceIngestion.Ledger, 
         }
         return result;
     }
+    public synchronized void recordClosedWithoutVote(long number, String evidenceDigest) throws IOException {
+        if (completedHighWater().isEmpty()) throw new IOException("catalogue disposition requires complete catalogue");
+        var item=items(Set.of(number)).get(number);
+        if (item==null || !item.observation().state().equals("closed") || !evidenceDigest.matches("[0-9a-f]{64}"))
+            throw new IOException("invalid closed catalogue disposition");
+        var state=checkpoint(active(end(),"SourceCheckpoint")).orElseThrow();
+        var argument=record("number",integer(number),"sourceFingerprint",text(item.fingerprint()),
+                "evidenceDigest",text(evidenceDigest));
+        var action=CommandsOuterClass.Command.newBuilder().setExercise(CommandsOuterClass.ExerciseCommand.newBuilder()
+                .setTemplateId(id("SourceCheckpoint")).setContractId(state.cid())
+                .setChoice("RecordClosedWithoutVote").setChoiceArgument(argument)).build();
+        if (closedDispositionExists(number,item.fingerprint(),evidenceDigest)) return;
+        try { rpc.submit(request(commands("babycdf-catalogue-closed-"+number+"-"+evidenceDigest,action))); }
+        catch (IOException uncertain) {
+            if (!closedDispositionExists(number,item.fingerprint(),evidenceDigest))
+                throw new IOException("catalogue disposition uncertain; reconcile before retry",uncertain);
+        }
+        if (!closedDispositionExists(number,item.fingerprint(),evidenceDigest))
+            throw new IOException("catalogue disposition lacks authoritative proof");
+    }
+
+    private boolean closedDispositionExists(long number,String fingerprint,String evidence) throws IOException {
+        boolean found=false;
+        for(var event:active(end(),"CatalogueDisposition")) {
+            var record=event.getCreateArguments();
+            if(IntakeLedger.number(record,"number")!=number
+                    || !IntakeLedger.text(record,"sourceFingerprint").equals(fingerprint)) continue;
+            if(found || !IntakeLedger.text(record,"evidenceDigest").equals(evidence)
+                    || !IntakeLedger.text(record,"disposition").equals("closed without vote"))
+                throw new IOException("catalogue disposition evidence conflict");
+            found=true;
+        }
+        return found;
+    }
+
+    public synchronized List<Long> replayCandidates() throws IOException {
+        if (completedHighWater().isEmpty())
+            throw new IOException("BLOCKED: historical discovery requires a completed full catalogue with no active sweep");
+        var all = stored(active(end(),"SourceObservationCredential"));
+        if (all.size() > 10000) throw new IOException("historical catalogue inventory bound exceeded");
+        return all.values().stream().map(JavaSourceIngestion.Stored::observation)
+                .filter(observation -> observation.kind() == SourceObservation.Kind.PROPOSAL)
+                .sorted(Comparator.comparing(SourceObservation::updatedAt).thenComparingLong(SourceObservation::number))
+                .map(SourceObservation::number).toList();
+    }
+
     public Map<Long,JavaSourceIngestion.Stored> items(Set<Long> numbers) throws IOException {
         if(numbers.size()>50) throw new IOException("source lookup exceeds batch bound");
         var all=stored(active(end(),"SourceObservationCredential"));all.keySet().retainAll(numbers);return Map.copyOf(all);

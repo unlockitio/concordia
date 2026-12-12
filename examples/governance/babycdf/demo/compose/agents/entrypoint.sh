@@ -68,6 +68,9 @@ case "${1:-}" in
     executable_package=$(LC_ALL=C awk 'NR != 1 || $0 !~ /^[0123456789abcdef]+$/ || length($0) != 64 {bad=1} END {if(bad || NR != 1) exit 1; print $0}' "$META") || fail 'invalid Executable package metadata'
     exec java -cp '/app/classes:/app/lib/*' org.concordia.babycdf.Executor "${1##*-}" 6865 "$party" "$package" "$governor" "$user" "$JOURNAL" "$executable_package" "${SERVICE_POLL_ATTEMPTS:-86400}" "${SERVICE_POLL_MILLIS:-1000}" ;;
   intake)
+    if [ "${BABYCDF_HISTORICAL_PROPOSALS-}" = __BABYCDF_FILTER_UNSET__ ]; then
+      unset BABYCDF_HISTORICAL_PROPOSALS
+    fi
     META=${INTAKE_PACKAGE_FILE:-/state/intake-demo-package}
     [ -r "$META" ] && [ ! -L "$META" ] || fail 'Intake demo package metadata unavailable'
     demo_package=$(LC_ALL=C awk 'NR != 1 || $0 !~ /^[0123456789abcdef]+$/ || length($0) != 64 {bad=1} END {if(bad || NR != 1) exit 1; print $0}' "$META") || fail 'invalid Intake demo package metadata'

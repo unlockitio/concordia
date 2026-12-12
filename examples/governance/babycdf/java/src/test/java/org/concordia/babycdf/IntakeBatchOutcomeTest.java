@@ -73,7 +73,7 @@ class IntakeBatchOutcomeTest {
     @Test void classificationAndExitTableCoverEveryConstant() {
         var retryable = EnumSet.of(SUBMISSION_UNCERTAIN, BLOCKED, PARENT_PENDING, PARENT_ABSENT, SKIPPED);
         var failed = EnumSet.of(BLOCKED, IDENTITY_MISMATCH);
-        assertEquals(11, values().length);
+        assertEquals(12, values().length);
         for (var outcome : values()) {
             assertEquals(retryable.contains(outcome), outcome.retryable(), outcome.name());
             assertEquals(!retryable.contains(outcome), outcome.terminal(), outcome.name());
@@ -98,9 +98,9 @@ class IntakeBatchOutcomeTest {
         summary.addVotes(5, 2, 1);
         summary.addVoteSkips(VoteSkipReason.UNMAPPED, 2);
         String expected = "[Intake] batch kind=proposal index=1/2 size=2 digest=45d6ba6d5c500c2c13672bbea765b5b0e15bcc3d86d77fb8f3107a4de4d70003"
-            + " opened=1 already_open=0 opened_elsewhere=0 opened_elsewhere_diverged=0 identity_mismatch=0 submission_uncertain=0 blocked=0"
+            + " opened=1 closed_without_vote=0 already_open=0 opened_elsewhere=0 opened_elsewhere_diverged=0 identity_mismatch=0 submission_uncertain=0 blocked=0"
             + " parent_pending=0 parent_rejected=0 parent_absent=0 skipped=1"
-            + " skipped_no_complete_ready_pin=0 skipped_invalid_pin_schema=1 skipped_unsafe_pin_path=0 skipped_pin_too_large=0"
+            + " skipped_no_complete_ready_pin=0 skipped_closed_without_vote=0 skipped_lifecycle_pending=0 skipped_invalid_pin_schema=1 skipped_unsafe_pin_path=0 skipped_pin_too_large=0"
             + " skipped_no_recognized_milestone_vote_comment=0 skipped_round_evidence_conflict=0"
             + " skipped_amendment_outside_chunk=0 skipped_amendment_side_not_ready=0"
             + " skipped_historical_evidence_changed=0"
@@ -122,6 +122,10 @@ class IntakeBatchOutcomeTest {
         String collector = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/org/concordia/babycdf/SourceEvidenceCollector.java"));
         for (var reason : SkipReason.values()) {
             String key = reason.key();
+            if (reason == SkipReason.CLOSED_WITHOUT_VOTE || reason == SkipReason.LIFECYCLE_PENDING) {
+                assertTrue(scheduler.contains("recordReason(perSource,number,catalogueReason)"));
+                continue;
+            }
             assertTrue(scheduler.contains("\"" + key + "\"") || collector.contains("\"" + key + "\""), key);
         }
         assertTrue(scheduler.contains("reason=round_evidence_conflict "));

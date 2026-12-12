@@ -322,7 +322,23 @@ public final class SourceOpenerLedger implements SourceOpenerQueue.Ledger,AutoCl
     :resolved.contains(parent)?ParentState.REJECTED:ParentState.ABSENT);
   return Map.copyOf(states);
  }
- public Map<Long,Instant> sourceUpdates()throws IOException {
+ public boolean hasRoundOrHistoricalDecision(long number)throws IOException {
+   for(var event:rpc.active(RULE,"AgendaRoundReceipt")) {
+    var snapshot=IntakeLedger.field(event.getCreateArguments(),"sourceSnapshot");
+    if(snapshot.hasOptional()&&snapshot.getOptional().hasValue()) {
+     var value=snapshot.getOptional().getValue();
+     if(!value.hasRecord()) throw new IOException("malformed existing round snapshot");
+     var observation=ServiceLedgerValues.record(value.getRecord(),"observation");
+     if(IntakeLedger.number(observation,"number")==number)return true;
+    }
+   }
+   for(var event:rpc.active(HistoricalDecisionLedger.HISTORICAL_MODULE,HistoricalDecisionLedger.ATTESTATION)) {
+    var evidence=ServiceLedgerValues.record(event.getCreateArguments(),"evidence");
+    if(IntakeLedger.number(evidence,"number")==number)return true;
+   }
+   return parentState(number)!=ParentState.ABSENT;
+  }
+  public Map<Long,Instant> sourceUpdates()throws IOException {
   var updates=new HashMap<Long,Instant>();long bytes=0;int seen=0;
   for(var event:rpc.active(CREDENTIAL,"SourceObservationCredential")){
    bytes+=event.getSerializedSize();if(++seen>10000||bytes>20_000_000)throw new IOException("bounded opener ACS unavailable");

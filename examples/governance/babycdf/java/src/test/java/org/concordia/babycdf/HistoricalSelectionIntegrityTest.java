@@ -298,6 +298,119 @@ class HistoricalSelectionIntegrityTest {
      * A harness holding ONE ledger, queue and scheduler, so several cycles run against the SAME
      * process-lived historical state. A fresh instance per cycle would not test the maps at all.
      */
+    @Test void catalogueOnlyRoutingBypassesRealOpeningAndQueueCommands() throws Exception {
+        var github=new Github();
+        github.assignees=1;
+        github.mergedAt=null;
+        var collector=github.collector();
+        try(var harness=new Harness(collector,null)) {
+            harness.scheduler.catalogueRouting(number->IntakeBatchOutcome.SkipReason.CLOSED_WITHOUT_VOTE);
+            harness.run();
+            assertTrue(harness.queue.snapshot().isEmpty());
+            assertTrue(sent.isEmpty(),"catalogue-only routing must submit no ProposeAgenda, CastVote or Resolve command");
+        }
+    }
+
+    @Test void realBatchDriverRoutesMixedSnapshotsWithoutOpeningAdministrativeOrPendingSources() throws Exception {
+        var scenarios=List.of("ordinary","waiting","historical","gitvote","administrative","existing","incomplete");
+        var base=root;
+        for(String scenario:scenarios) {
+            root=java.nio.file.Files.createDirectory(base.resolve(scenario));
+            rows.clear();sent.clear();
+            var github=new Github();
+            github.assignees=scenario.equals("ordinary")?1:0;
+            if(!scenario.equals("historical")) github.mergedAt=null;
+            if(scenario.equals("gitvote")) github.extraComment="{\"id\":7,\"body\":\"## Vote closed\\n\\nresult\",\"user\":{\"login\":\"git-vote[bot]\",\"type\":\"Bot\",\"id\":106591916}}";
+            var collector=github.collector();
+            if(scenario.equals("gitvote")) assertEquals(CatalogueLifecycle.Route.GITVOTE,
+                    CatalogueLifecycle.classify(collector.historicalCapture(PROPOSAL),
+                            HistoricalDecisionReplay.APPROVED_CUTOFF,NOW,false).route());
+            try(var harness=new Harness(collector,scenario.equals("historical")?selectionOver(collector):null)) {
+                if(Set.of("administrative","existing","incomplete").contains(scenario)) {
+                    var proposal=(com.fasterxml.jackson.databind.node.ObjectNode)JSON.readTree(github.pull());
+                    proposal.put("merged_at",(String)null);
+                    var events=JSON.readTree("[{\"id\":1,\"event\":\"closed\",\"actor\":{\"id\":2},\"created_at\":\"2026-05-01T00:00:00Z\"}]");
+                    var capture=new HistoricalDecisionInputs.Capture(proposal,events,JSON.readTree("[]"),!scenario.equals("incomplete"));
+                    var stored=SourceObservation.parse(proposal,true,NOW);
+                    var annotations=new ArrayList<String>();
+                    harness.scheduler.catalogueRouting(number->CatalogueLifecycle.route(number,stored,capture,
+                            HistoricalDecisionReplay.APPROVED_CUTOFF,NOW,scenario.equals("existing"),
+                            (n,digest)->annotations.add(digest)));
+                }
+                var catalogue=new IntakeBatchDriver.Catalogue() {
+                    public List<Long> inventory(String kind){return List.of(PROPOSAL);}
+                    public Map<Long,Instant> sourceUpdates(){return Map.of(PROPOSAL,NOW);}
+                    public Map<Long,Long> milestoneParents(){return Map.of();}
+                    public Map<Long,SourceOpenerLedger.ParentState> parentStates(Set<Long> parents){return Map.of();}
+                };
+                var queueView=new IntakeBatchDriver.Queue() {
+                    public List<SourceOpenerQueue.Row> snapshot(){return harness.queue.snapshot();}
+                    public String tick(Set<String> scope)throws java.io.IOException{return harness.queue.tickScoped(scope);}
+                };
+                var driver=new IntakeBatchDriver(new IntakeBatchConfig("proposals",1,1),catalogue,
+                        numbers->harness.scheduler.batchCycleOfKind(numbers,null,false).skips(),queueView,
+                        numbers->new DelegatedVoteScanner.Result(List.of()),ignored->{});
+                var result=driver.run();
+                assertTrue(result.complete(),scenario);
+                if(scenario.equals("ordinary")||scenario.equals("historical")) {
+                    assertEquals(1,result.count(IntakeBatchOutcome.OPENED),scenario);
+                    int before=sent.size();
+                    driver.run();
+                    assertEquals(before,sent.size(),"same chunk must reconcile without duplicate opening: "+scenario);
+                } else {
+                    assertTrue(sent.isEmpty(),"no opening/vote/resolve commands for "+scenario);
+                    assertTrue(harness.queue.snapshot().isEmpty(),scenario);
+                }
+                if(scenario.equals("administrative"))assertEquals(1,result.count(IntakeBatchOutcome.CLOSED_WITHOUT_VOTE));
+                if(scenario.equals("historical")) {
+                    var historicalLedger=new HistoricalDecisionLedgerTest.Ledger();
+                    var adapter=new HistoricalDecisionLedger(historicalLedger,HistoricalDecisionLedgerTest.OPENER,
+                            HistoricalDecisionLedgerTest.PKG,"authorization-1",HistoricalDecisionLedgerTest.OPENER,
+                            HistoricalDecisionLedgerTest.MEMBERS);
+                    var captured=HistoricalDecisionLedgerTest.mergedCapture(PROPOSAL);
+                    var pinned=SourceObservation.parse(captured.proposal(),true,NOW);
+                    var replay=new HistoricalDecisionReplay(number->captured,adapter,
+                            number->new HistoricalDecisionReplay.Pin(1,null,pinned.fingerprint(),pinned),List.of(),
+                            HistoricalDecisionReplay.APPROVED_CUTOFF,Clock.fixed(NOW,ZoneOffset.UTC),ignored->{});
+                    assertEquals(1,replay.step(List.of(PROPOSAL)));
+                    assertEquals(1,replay.step(List.of(PROPOSAL)));
+                    assertEquals(1,historicalLedger.sent.size());
+                }
+                if(scenario.equals("gitvote")) {
+                    var votes=new DelegatedVoteCompositionTest();
+                    votes.root=java.nio.file.Files.createDirectory(root.resolve("votes"));
+                    var wire=votes.wire("proposal",PROPOSAL);
+                    var rpc=votes.transport(wire,votes.round("proposal",PROPOSAL));
+                    try(var composition=IntakeComposition.configured(votes.environment(),"opener","package","g","user",
+                            votes.root.toRealPath(),()->"batch",()->rpc,()->votes.collector(PROPOSAL,false,false),
+                            Clock.fixed(DelegatedVoteCompositionTest.AT,ZoneOffset.UTC))) {
+                        var cycle=composition.cycle();
+                        assertFalse(cycle.votesFailed(),cycle.votesFailure());
+                        assertEquals("votes recorded=1",cycle.votes());
+                        assertEquals(1,wire.submissions);
+                        assertEquals("votes already_recorded=1",composition.cycle().votes());
+                        assertEquals(1,wire.submissions);
+                    }
+                }
+            }
+        }
+        root=base;
+    }
+
+    @Test void catalogueCaptureFailureIsIsolatedButLedgerFailureRemainsFatal() throws Exception {
+        var github=new Github();github.assignees=1;github.mergedAt=null;
+        var collector=github.collector();
+        try(var harness=new Harness(collector,null)) {
+            harness.scheduler.catalogueRouting(number->{throw new java.io.IOException("capture unavailable");},
+                    (number,capture)->{throw new AssertionError("failed capture must not reach ledger routing");});
+            assertNull(harness.run());
+            assertTrue(sent.isEmpty());
+            harness.scheduler.catalogueRouting(number->new HistoricalDecisionInputs.Capture(null,null,null,false),
+                    (number,capture)->{throw new java.io.IOException("ledger unavailable");});
+            assertNotNull(harness.run(),"ledger failure must not become a benign evidence skip");
+        }
+    }
+
     final class Harness implements AutoCloseable {
         final SourceOpenerLedger ledger;
         final SourceOpenerQueue queue;

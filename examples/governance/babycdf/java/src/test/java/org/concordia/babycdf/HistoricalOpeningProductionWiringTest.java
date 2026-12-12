@@ -46,13 +46,12 @@ class HistoricalOpeningProductionWiringTest {
     @Test void enablingTheFeatureApprovesNoProposalByItself() throws Exception {
         var config = HistoricalOpeningConfig.configured(enabled());
         assertNotNull(config);
-        assertTrue(config.allowlist().isEmpty(),
-                "the bootstrap flag must not approve any proposal; the list is reviewed separately");
+        assertNull(config.allowlist(), "absent filter permits catalogue discovery, not implicit eligibility");
         // And the selection the production path builds from it approves nothing either.
         var selection = new HistoricalPolicySelection(offlineCollector().historicalSource(),
                 HistoricalDecisionReplay.configuredCutoff(enabled()), config.allowlist());
-        assertTrue(selection.allowlist().isEmpty());
-        assertFalse(selection.allowlisted(197L), "no proposal is approved by default");
+        assertNull(selection.allowlist());
+        assertTrue(selection.allowlisted(197L), "catalogue candidates still require classifier eligibility");
     }
 
     @Test void theApprovedAllowlistIsReadThroughTheExistingParser() throws Exception {

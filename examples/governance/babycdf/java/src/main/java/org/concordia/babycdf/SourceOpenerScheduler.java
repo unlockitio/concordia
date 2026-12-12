@@ -5,6 +5,14 @@ import java.time.*;import java.util.*;import java.io.IOException;
 public final class SourceOpenerScheduler {
  private final SourceEvidenceCollector collector;private final SourceOpenerLedger ledger;private final SourceOpenerQueue queue;private final Clock clock;
  public enum Scope { GENERIC,STATIC_DEMO }
+ @FunctionalInterface interface CatalogueRouting { IntakeBatchOutcome.SkipReason catalogueOnly(long number)throws IOException; }
+ @FunctionalInterface interface CatalogueCapture { HistoricalDecisionInputs.Capture capture(long number)throws IOException; }
+ @FunctionalInterface interface CapturedCatalogueRouting { IntakeBatchOutcome.SkipReason route(long number,HistoricalDecisionInputs.Capture capture)throws IOException; }
+ private CatalogueCapture catalogueCapture;
+ private CapturedCatalogueRouting capturedCatalogueRouting;
+ void catalogueRouting(CatalogueCapture capture,CapturedCatalogueRouting routing){catalogueCapture=Objects.requireNonNull(capture);capturedCatalogueRouting=Objects.requireNonNull(routing);}
+ private CatalogueRouting catalogueRouting=number->null;
+ void catalogueRouting(CatalogueRouting routing){this.catalogueRouting=Objects.requireNonNull(routing);}
  private final Scope scope;
  private java.util.function.Consumer<String> log=System.out::println;
  SourceOpenerScheduler(SourceEvidenceCollector collector,SourceOpenerLedger ledger,SourceOpenerQueue queue,Clock clock,java.util.function.Consumer<String> log){this(collector,ledger,queue,clock);this.log=Objects.requireNonNull(log);}
@@ -719,7 +727,21 @@ public final class SourceOpenerScheduler {
    // The stop, the bound, the reset and the failure reason all live in fetchEvidence. Only the
    // GitHub fetch goes through it: retainEvidence below is a journal write and stays fatal,
    // because a durability failure is not a per-source condition.
-   var fetched=fetchEvidence(number,evidenceFailures,perSource,proposalSkips,
+   IntakeBatchOutcome.SkipReason catalogueReason=null;
+    if(!historicalNumbers.containsKey(number)) {
+     if(catalogueCapture!=null) {
+      var captured=fetchEvidence(number,evidenceFailures,perSource,proposalSkips,()->catalogueCapture.capture(number));
+      if(captured.isEmpty()){collected--;continue;}
+      // Ledger reads and writes deliberately remain outside fetchEvidence: failures stay fatal.
+      catalogueReason=capturedCatalogueRouting.route(number,captured.get());
+     } else catalogueReason=catalogueRouting.catalogueOnly(number);
+    }
+    if(catalogueReason!=null) {
+     recordReason(perSource,number,catalogueReason);
+     log.accept("[Intake] subject=#"+number+" catalogue lifecycle handled; no new round");
+     collected--;continue;
+    }
+    var fetched=fetchEvidence(number,evidenceFailures,perSource,proposalSkips,
      ()->collector.readyProposal(number,clock.instant()));
    if(fetched.isEmpty()){collected--;continue;}
    Optional<SourceEvidenceCollector.Ready> result=fetched.get();

@@ -63,15 +63,15 @@ services:
       #
       # Opening is provisioned by `up --historical-decider`, which exports the
       # party and credential it actually created. Replay stays separate and is
-      # NOT enabled by that flag: it needs an explicit, user-reviewed proposal
-      # list, and an empty BABYCDF_HISTORICAL_PROPOSALS replays nothing.
+      # NOT enabled by that flag. The optional target filter preserves unset
+      # separately from explicit empty; the entrypoint removes only the unset marker.
       BABYCDF_HISTORICAL_OPENING_ENABLED: ${BABYCDF_HISTORICAL_OPENING_ENABLED:-}
       BABYCDF_HISTORICAL_DECIDER_PARTY: ${BABYCDF_HISTORICAL_DECIDER_PARTY:-}
       BABYCDF_HISTORICAL_DECIDER_CREDENTIAL_CID: ${BABYCDF_HISTORICAL_DECIDER_CREDENTIAL_CID:-}
       BABYCDF_HISTORICAL_REPLAY_ENABLED: ${BABYCDF_HISTORICAL_REPLAY_ENABLED:-}
       BABYCDF_HISTORICAL_AUTHORIZATION_CID: ${BABYCDF_HISTORICAL_AUTHORIZATION_CID:-}
       BABYCDF_HISTORICAL_AUTHORIZED_DELEGATE: ${BABYCDF_HISTORICAL_AUTHORIZED_DELEGATE:-}
-      BABYCDF_HISTORICAL_PROPOSALS: ${BABYCDF_HISTORICAL_PROPOSALS:-}
+      BABYCDF_HISTORICAL_PROPOSALS: ${BABYCDF_HISTORICAL_PROPOSALS-__BABYCDF_FILTER_UNSET__}
       BABYCDF_HISTORICAL_CUTOFF: ${BABYCDF_HISTORICAL_CUTOFF:-}
       JAVA_TOOL_OPTIONS: "-Xmx256m"
     mem_limit: 512m

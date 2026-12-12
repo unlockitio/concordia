@@ -128,6 +128,24 @@ class IntakeBatchDriverTest {
         return new IntakeBatchConfig(kind, index, size);
     }
 
+    @Test void administrativeClosedChunkCreatesNoQueueSubmissionAndDoesNotStarveNextChunk() throws Exception {
+        var catalogue = new Catalogue().proposal(100, 10).proposal(200, 20);
+        var queue = new Queue();
+        var chunk = new Chunk(queue);
+        chunk.skips.put(100L,IntakeBatchOutcome.SkipReason.CLOSED_WITHOUT_VOTE);
+        var log = new ArrayList<String>();
+        var first=driver(config("proposals",1,1),catalogue,queue,chunk,noVotes(),log).run();
+        assertEquals(1,first.size());
+        assertEquals(1,first.count(IntakeBatchOutcome.CLOSED_WITHOUT_VOTE));
+        assertEquals(0,first.count(IntakeBatchOutcome.OPENED));
+        assertEquals(0,first.exitCode());
+        assertTrue(queue.rows.isEmpty());
+        assertEquals(0,queue.submissions);
+        driver(config("proposals",2,1),catalogue,queue,chunk,noVotes(),log).run();
+        assertEquals(List.of(100L,200L),chunk.collected);
+        assertEquals(1,queue.submissions);
+    }
+
     @Test void partitionUsesLedgerDataOnlyAndOrdersOldestFirst() throws Exception {
         var catalogue = new Catalogue().proposal(300, 30).proposal(100, 10).proposal(200, 20);
         var queue = new Queue();

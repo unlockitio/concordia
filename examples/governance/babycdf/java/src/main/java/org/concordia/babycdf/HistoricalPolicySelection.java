@@ -89,13 +89,11 @@ final class HistoricalPolicySelection {
     private final Set<Long> allowlist;
 
     /**
-     * Selection with NO approved allowlist: nothing is historical.
-     *
-     * <p>Retained so existing callers keep compiling, and deliberately the safe default: an empty
-     * allowlist means every proposal is ordinary.
+     * Selection with an absent filter discovers candidates automatically. Eligibility still
+     * requires complete evidence under the unchanged classifier; an explicit empty filter selects none.
      */
     HistoricalPolicySelection(HistoricalDecisionInputs.Source source, Instant cutoff) {
-        this(source, cutoff, Set.of());
+        this(source, cutoff, null);
     }
 
     HistoricalPolicySelection(HistoricalDecisionInputs.Source source, Instant cutoff,
@@ -103,19 +101,14 @@ final class HistoricalPolicySelection {
         if (source == null || cutoff == null)
             throw new IllegalArgumentException("BLOCKED: explicit historical selection inputs required");
         this.source = source; this.cutoff = cutoff;
-        this.allowlist = allowlist == null ? Set.of() : Set.copyOf(allowlist);
+        this.allowlist = allowlist == null ? null : Set.copyOf(allowlist);
     }
 
     /**
-     * True when this proposal is on the externally approved opening allowlist.
-     *
-     * <p>Classifier eligibility is NECESSARY but not SUFFICIENT. Which public outcomes the demo may
-     * replay is a human decision taken outside this repository, so an eligible proposal that nobody
-     * approved stays ordinary. An EMPTY allowlist therefore means no proposal is historical, which
-     * is the state until a list is configured. This gate never grows the list, never infers one from
-     * a range, and never special-cases a number.
+     * Candidate selection only: absent filters permit catalogue discovery, while an explicit
+     * filter restricts it. The unchanged evidence classifier still decides historical eligibility.
      */
-    boolean allowlisted(long number) { return allowlist.contains(number); }
+    boolean allowlisted(long number) { return allowlist == null || allowlist.contains(number); }
 
     /** The approved allowlist, for logging and for the wiring assertions. */
     Set<Long> allowlist() { return allowlist; }
@@ -167,10 +160,8 @@ final class HistoricalPolicySelection {
     /**
      * One classification plus its bound proof; the classifier itself is untouched.
      *
-     * <p>The approved allowlist is checked FIRST, before the classifier, so an unapproved proposal
-     * is ordinary for a stated reason and no capture is even interpreted as a replay. Gating here
-     * rather than in {@link #select} covers {@link #reclassify} by construction, so the TOCTUO
-     * re-check cannot restore a historical verdict the allowlist withholds.
+     * <p>A supplied candidate filter is checked first. Keeping this check here covers both
+     * selection and final reclassification without replacing evidence-based eligibility.
      */
     private Selection classify(long number, HistoricalDecisionInputs.Capture capture, Instant observedAt) {
         if (!allowlisted(number)) return new Selection(BALLOT, "historical_selection_not_approved");
