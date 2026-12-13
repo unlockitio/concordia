@@ -149,7 +149,7 @@
 <rect x="22" y="1566" width="26" height="16" rx="4" fill="#fdf0ef" stroke="#c4302b" stroke-width="1.6"/><text x="56" y="1578" font-size="12.5" fill="#17202c">The ledger rejects the transaction, so none of its steps take effect.</text>
 <rect x="22" y="1590" width="26" height="16" rx="4" fill="#f4f5f7" stroke="#8a93a0" stroke-width="1.6" stroke-dasharray="4 3"/><text x="56" y="1602" font-size="12.5" fill="#17202c">Off the ledger.</text>
 <path d="M28,1615 L42,1629 M42,1615 L28,1629" stroke="#c4302b" stroke-width="2.4"/><text x="56" y="1626" font-size="12.5" fill="#17202c">Archived.</text>
-<rect x="22" y="1643" width="26" height="18" rx="5" fill="#c9e8c5" stroke="#17202c" stroke-width="1.2"/><text x="56" y="1656" font-size="12.5" fill="#17202c">Name registry app</text>
-<rect x="201.0" y="1643" width="26" height="18" rx="5" fill="#ffffff" stroke="#17202c" stroke-width="1.2"/><text x="235.0" y="1656" font-size="12.5" fill="#17202c">Party</text>
-<rect x="296.0" y="1643" width="26" height="18" rx="5" fill="#e4e7ec" stroke="#17202c" stroke-width="1.2"/><text x="330.0" y="1656" font-size="12.5" fill="#17202c">Off-ledger component</text>
+<rect x="22" y="1643" width="26" height="18" rx="5" fill="#c9e8c5" stroke="#17202c" stroke-width="1.2"/><text x="56" y="1656" font-size="12.5" fill="#17202c">App contract</text>
+<rect x="166.0" y="1643" width="26" height="18" rx="5" fill="#ffffff" stroke="#17202c" stroke-width="1.2"/><text x="200.0" y="1656" font-size="12.5" fill="#17202c">Party</text>
+<rect x="261.0" y="1643" width="26" height="18" rx="5" fill="#e4e7ec" stroke="#17202c" stroke-width="1.2"/><text x="295.0" y="1656" font-size="12.5" fill="#17202c">Off-ledger component</text>
 </svg>

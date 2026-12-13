@@ -27,7 +27,7 @@ data TradeProposalView = TradeProposalView
 
 data TradeProposal_AcceptResult = TradeProposal_AcceptResult
   with
-    trade : AnyContractId -- should be auction and optional ?
+    auction : AnyContractId
     meta : Metadata
   deriving (Eq, Show)
 
@@ -68,10 +68,11 @@ interface TradeProposal where
     with
       actors : [Party]
       allocations : Map Admin AllocationForAccount
-      -- ^ The principal's account under each admin the auction trades, and
-      -- its allocation if created before settlement: required under an admin
-      -- it sends. Under an admin without one, the auction creates the
-      -- receiving allocation with the principal's authority.
+      -- ^ The principal's account under each admin of the instruments the auction trades, and
+      -- its allocation if created before settlement. The principal SHOULD allocate the sending side. 
+      -- 
+      -- If allocation is None, the auction can create the
+      -- receiving allocation at settlement.
       extraArgs : ExtraArgs
     controller actors
     do tradeProposal_acceptImpl this self arg
@@ -98,6 +99,7 @@ interface TradeProposal where
   -- (validTradeProposalExpiry).
   choice TradeProposal_Expire : TradeProposal_ExpireResult
     with
-      actor : Party
-    controller actor
+      actors : [Party]
+      extraArgs : ExtraArgs
+    controller actors
     do tradeProposal_expireImpl this self arg

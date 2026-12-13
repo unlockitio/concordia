@@ -83,7 +83,8 @@ template TestBid
       singleLotQuotesBid_quoteImpl _ arg = do
         now <- getTime
         requireMet (validBidQuote (view (toInterface @Bid this)) arg.actors now)
-        toInterfaceContractId <$> create this with quotes = arg.quotes
+        bid <- toInterfaceContractId <$> create this with quotes = arg.quotes
+        pure SingleLotQuotesBid_QuoteResult with bid; meta = emptyMetadata
 
 instance HasSingleLotQuotes TestBid where
   singleLotQuotesOf bid = bid.quotes

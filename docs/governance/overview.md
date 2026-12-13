@@ -22,7 +22,7 @@ This document has four sections:
 - [Section 4](#4-what-do-we-need-to-worry-about-with-governance-in-the-canton-ledger-model-)
   lists some guarantees a governance flow must provide.
 
-[rationale.md](rationale.md) explains the design decisions.
+[governance-rationale.md](../archive/governance-rationale.md) explains the design decisions.
 
 ## 1. Governance in the canton network
 

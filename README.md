@@ -190,23 +190,32 @@ concordia/
 │   ├── auctions/dutch-single-lot/     # Dutch single-lot auction, {templates, demo}
 │   └── governance/private-majority-vote/  # one vote record per voter, {templates, demo}
 ├── docs/
-│   ├── governance/                    # intro, rationale, execution, considerations
-│   ├── auctions/                      # overview, intro, trust, considerations
-│   ├── dec-operator/                  # on-ledger and off-ledger design, onboarding
-│   └── decisions/                     # decision records and their index
+│   ├── README.md                      # page map
+│   ├── examples.md                    # what each example shows and how to run it
+│   ├── overview/                      # introduction, architecture, packages, versioning and upgrades
+│   ├── get-started/                   # build and test, tutorials
+│   ├── core/                          # identity and authorization, checks, time windows
+│   ├── governance/                    # how cap-governance works, how to implement it, interface rules
+│   ├── auctions/                      # how cap-auctions works, how to build a format, interface rules
+│   ├── dec-operator/                  # how a decentralized operator works, how to implement it, interface rules
+│   ├── integration/                   # reading CAP contracts from a client, automation
+│   ├── contributing/                  # design process, testing, documentation, releasing
+│   ├── archive/                       # superseded pages, kept as sources until the new pages are written
+│   └── decisions/                     # decision records and their index (private for now, not in the repository)
 ├── api/                               # Java reader of the CAP interface views through PQS
 ├── lib/                               # vendored Token Standard DARs (prebuilt)
 ├── scripts/sandbox-test.sh            # runs every demo DAR on a Canton sandbox
 ├── .github/workflows/ci.yml           # build and test on push and pull request to dev
 ├── multi-package.yaml                 # dpm workspace (build order)
-├── GLOSSARY.md
+├── GLOSSARY.md                        # not fully up to date
 ├── NAMING.md
 ├── CHANGELOG.md
+├── CONTRIBUTING.md
 ├── LICENSE                            # Apache-2.0
 └── README.md
 ```
 
-[`docs/governance/intro.md`](docs/governance/intro.md),
+[`docs/governance/overview.md`](docs/governance/overview.md),
 [`docs/auctions/overview.md`](docs/auctions/overview.md) and
 [`docs/decisions/README.md`](docs/decisions/README.md) carry the design.
 

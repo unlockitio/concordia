@@ -60,7 +60,7 @@ template SingleLotTradeProposal
         auctionCid <- create SingleLotAuction with
           principal; auctionInfo; terms; schedule
           principalAllocations = arg.allocations
-        pure TradeProposal_AcceptResult with trade = coerceContractId auctionCid; meta = emptyMetadata
+        pure TradeProposal_AcceptResult with auction = coerceContractId auctionCid; meta = emptyMetadata
 
       tradeProposal_rejectImpl _ arg = do
         requireMet (validTradeProposalReject (view (toInterface @TradeProposal this)) arg.actors)

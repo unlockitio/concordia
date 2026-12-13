@@ -1,0 +1,119 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 1158" width="1200" height="1158" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" role="img" aria-label="A sealed-bid auction of one lot that settles at the close. The principal and the bidders allocate what they send before the outcome. The close awards the lot, creates the receipts of the winners and of the principal, and settles. Each step names the helper of cap-auctions-utils that it calls.">
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#17202c"/></marker></defs>
+<rect width="1200" height="1158" fill="#ffffff"/>
+<rect x="22" y="102" width="1156" height="270" rx="14" fill="#f8f9fb" stroke="#d3d8df" stroke-width="2"/><text x="40" y="128" font-size="15" font-weight="700" fill="#17202c">Setup</text><text x="1160" y="128" font-size="12.5" fill="#5b6573" text-anchor="end">before bidding opens</text>
+<rect x="22" y="390" width="1156" height="286" rx="14" fill="#f8f9fb" stroke="#d3d8df" stroke-width="2"/><text x="40" y="416" font-size="15" font-weight="700" fill="#17202c">Bidding</text><text x="1160" y="416" font-size="12.5" fill="#5b6573" text-anchor="end">while bidding is open</text>
+<rect x="22" y="694" width="1156" height="370" rx="14" fill="#f8f9fb" stroke="#d3d8df" stroke-width="2"/><text x="40" y="720" font-size="15" font-weight="700" fill="#17202c">Close</text><text x="1160" y="720" font-size="12.5" fill="#5b6573" text-anchor="end">after bidding closes</text>
+<line x1="110.0" y1="76" x2="110.0" y2="102" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="110.0" y1="140" x2="110.0" y2="390" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="110.0" y1="428" x2="110.0" y2="694" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="110.0" y1="732" x2="110.0" y2="1072" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="306.0" y1="76" x2="306.0" y2="102" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="306.0" y1="140" x2="306.0" y2="390" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="306.0" y1="428" x2="306.0" y2="694" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="306.0" y1="732" x2="306.0" y2="1072" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="502.0" y1="76" x2="502.0" y2="102" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="502.0" y1="140" x2="502.0" y2="390" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="502.0" y1="428" x2="502.0" y2="694" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="502.0" y1="732" x2="502.0" y2="1072" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="698.0" y1="76" x2="698.0" y2="102" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="698.0" y1="140" x2="698.0" y2="390" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="698.0" y1="428" x2="698.0" y2="694" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="698.0" y1="732" x2="698.0" y2="1072" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="894.0" y1="76" x2="894.0" y2="102" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="894.0" y1="140" x2="894.0" y2="390" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="894.0" y1="428" x2="894.0" y2="694" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="894.0" y1="732" x2="894.0" y2="1072" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="76" x2="1090.0" y2="102" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="140" x2="1090.0" y2="390" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="428" x2="1090.0" y2="694" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="732" x2="1090.0" y2="1072" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<rect x="24.0" y="18" width="172.0" height="58" rx="10" fill="#ffffff" stroke="#17202c" stroke-width="1.3"/><text x="110.0" y="43" font-size="14" font-weight="700" fill="#17202c" text-anchor="middle">Authorities</text><text x="110.0" y="62" font-size="12" fill="#5b6573" text-anchor="middle">resolve; executors settle</text>
+<rect x="220.0" y="18" width="172.0" height="58" rx="10" fill="#ffffff" stroke="#17202c" stroke-width="1.3"/><text x="306.0" y="43" font-size="14" font-weight="700" fill="#17202c" text-anchor="middle">Principal</text><text x="306.0" y="62" font-size="12" fill="#5b6573" text-anchor="middle">sells the lot</text>
+<rect x="416.0" y="18" width="172.0" height="58" rx="10" fill="#ffffff" stroke="#17202c" stroke-width="1.3"/><text x="502.0" y="43" font-size="14" font-weight="700" fill="#17202c" text-anchor="middle">Bidder</text><text x="502.0" y="62" font-size="12" fill="#5b6573" text-anchor="middle">Alice, Bob, Carol</text>
+<rect x="612.0" y="18" width="172.0" height="58" rx="10" fill="#c9e8c5" stroke="#17202c" stroke-width="1.3"/><text x="698.0" y="43" font-size="14" font-weight="700" fill="#17202c" text-anchor="middle">Auction</text><text x="698.0" y="62" font-size="12" fill="#5b6573" text-anchor="middle">proposal, then auction</text>
+<rect x="808.0" y="18" width="172.0" height="58" rx="10" fill="#c9e8c5" stroke="#17202c" stroke-width="1.3"/><text x="894.0" y="43" font-size="14" font-weight="700" fill="#17202c" text-anchor="middle">Bid</text><text x="894.0" y="62" font-size="12" fill="#5b6573" text-anchor="middle">proposal, then bid</text>
+<rect x="1004.0" y="18" width="172.0" height="58" rx="10" fill="#cfe0fb" stroke="#17202c" stroke-width="1.3"/><text x="1090.0" y="43" font-size="14" font-weight="700" fill="#17202c" text-anchor="middle">Token registries</text><text x="1090.0" y="62" font-size="12" fill="#5b6573" text-anchor="middle">LOT and USD</text>
+<line x1="312.0" y1="164" x2="1082.0" y2="164" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="633.5" y="144.0" width="129.0" height="18" fill="#f8f9fb"/>
+<text x="698.0" y="156.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">reserve the lot</text>
+<rect x="544.2" y="171.0" width="307.7" height="17" fill="#f8f9fb"/>
+<text x="698.0" y="182.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">a committed allocation with no transfers yet</text>
+<line x1="116.0" y1="216" x2="690.0" y2="216" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="323.9" y="196.0" width="160.2" height="18" fill="#f8f9fb"/>
+<text x="404.0" y="208.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">propose the auction</text>
+<rect x="270.3" y="223.0" width="267.4" height="17" fill="#f8f9fb"/>
+<text x="404.0" y="234.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">the terms, the schedule, the mechanism</text>
+<line x1="312.0" y1="268" x2="690.0" y2="268" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="472.6" y="248.0" width="58.8" height="18" fill="#f8f9fb"/>
+<text x="502.0" y="260.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">accept</text>
+<rect x="368.3" y="275.0" width="267.4" height="17" fill="#f8f9fb"/>
+<text x="502.0" y="286.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">the lot&#x27;s allocation and a USD account</text>
+<rect x="333.4" y="291.0" width="337.2" height="17" fill="#f8f9fb"/>
+<text x="502.0" y="302.0" font-size="12" font-weight="400" fill="#9a4a00" text-anchor="middle" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace">fetchAllocations · validPrincipalAllocations</text>
+<line x1="116.0" y1="336" x2="886.0" y2="336" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="425.8" y="316.0" width="152.4" height="18" fill="#f8f9fb"/>
+<text x="502.0" y="328.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">invite the bidders</text>
+<rect x="449.0" y="343.0" width="106.1" height="17" fill="#f8f9fb"/>
+<text x="502.0" y="354.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">a bid proposal</text>
+<line x1="508.0" y1="452" x2="886.0" y2="452" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="602.3" y="432.0" width="191.4" height="18" fill="#f8f9fb"/>
+<text x="698.0" y="444.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">accept: creates the bid</text>
+<rect x="610.7" y="459.0" width="174.6" height="17" fill="#f8f9fb"/>
+<text x="698.0" y="470.0" font-size="12" font-weight="400" fill="#9a4a00" text-anchor="middle" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace">validBidProposalAccept</text>
+<line x1="508.0" y1="504" x2="1082.0" y2="504" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="715.9" y="484.0" width="160.2" height="18" fill="#f8f9fb"/>
+<text x="796.0" y="496.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">reserve the payment</text>
+<rect x="716.1" y="511.0" width="159.8" height="17" fill="#f8f9fb"/>
+<text x="796.0" y="522.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">enough for every quote</text>
+<line x1="508.0" y1="556" x2="886.0" y2="556" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="594.5" y="536.0" width="207.0" height="18" fill="#f8f9fb"/>
+<text x="698.0" y="548.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">set the bid&#x27;s allocations</text>
+<rect x="564.3" y="563.0" width="267.4" height="17" fill="#f8f9fb"/>
+<text x="698.0" y="574.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">the USD allocation, an account for LOT</text>
+<rect x="470.2" y="579.0" width="455.5" height="17" fill="#f8f9fb"/>
+<text x="698.0" y="590.0" font-size="12" font-weight="400" fill="#9a4a00" text-anchor="middle" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace">validateSentAllocation · validateReceivedAllocationOrAccount</text>
+<line x1="508.0" y1="624" x2="886.0" y2="624" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="672.5" y="604.0" width="51.0" height="18" fill="#f8f9fb"/>
+<text x="698.0" y="616.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">quote</text>
+<rect x="604.6" y="631.0" width="186.7" height="17" fill="#f8f9fb"/>
+<text x="698.0" y="642.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">amounts and prices, sealed</text>
+<rect x="496.1" y="647.0" width="403.8" height="17" fill="#f8f9fb"/>
+<text x="698.0" y="658.0" font-size="12" font-weight="400" fill="#9a4a00" text-anchor="middle" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace">validSingleLotQuotes · validateAllocationCoversQuotes</text>
+<line x1="116.0" y1="756" x2="690.0" y2="756" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="320.0" y="736.0" width="168.0" height="18" fill="#f8f9fb"/>
+<text x="404.0" y="748.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">close with every bid</text>
+<rect x="276.0" y="763.0" width="255.9" height="17" fill="#f8f9fb"/>
+<text x="404.0" y="774.0" font-size="12" font-weight="400" fill="#9a4a00" text-anchor="middle" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace">fetchBids · ignoreConflictingBids</text>
+<path d="M704.0,794 h30 v24 h-22" fill="none" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="740.0" y="793.0" width="321.1" height="17" fill="#f8f9fb"/>
+<text x="744.0" y="804.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">award the lot, build the trades and their legs</text>
+<rect x="740.0" y="809.0" width="315.1" height="17" fill="#f8f9fb"/>
+<text x="744.0" y="820.0" font-size="12" font-weight="400" fill="#9a4a00" text-anchor="start" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace">awardSingleLot · tradeOfAward · tradeLegs</text>
+<line x1="704.0" y1="856" x2="886.0" y2="856" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="735.4" y="836.0" width="121.2" height="18" fill="#f8f9fb"/>
+<text x="796.0" y="848.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">close each bid</text>
+<rect x="697.6" y="863.0" width="196.8" height="17" fill="#f8f9fb"/>
+<text x="796.0" y="874.0" font-size="12" font-weight="400" fill="#9a4a00" text-anchor="middle" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace">closeBidAndExpectReceipts</text>
+<line x1="900.0" y1="908" x2="1082.0" y2="908" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="892.4" y="888.0" width="199.2" height="18" fill="#f8f9fb"/>
+<text x="992.0" y="900.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">the winner&#x27;s LOT receipt</text>
+<rect x="915.8" y="915.0" width="152.4" height="17" fill="#f8f9fb"/>
+<text x="992.0" y="926.0" font-size="12" font-weight="400" fill="#9a4a00" text-anchor="middle" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace">allocateBidReceipts</text>
+<line x1="704.0" y1="960" x2="1082.0" y2="960" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="747.6" y="940.0" width="292.8" height="18" fill="#f8f9fb"/>
+<text x="894.0" y="952.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">allocate the principal&#x27;s USD receipt</text>
+<rect x="795.6" y="967.0" width="196.8" height="17" fill="#f8f9fb"/>
+<text x="894.0" y="978.0" font-size="12" font-weight="400" fill="#9a4a00" text-anchor="middle" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace">allocatePrincipalReceipts</text>
+<line x1="704.0" y1="1012" x2="1082.0" y2="1012" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="774.9" y="992.0" width="238.2" height="18" fill="#f8f9fb"/>
+<text x="894.0" y="1004.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">settle one batch per registry</text>
+<rect x="767.0" y="1019.0" width="253.9" height="17" fill="#f8f9fb"/>
+<text x="894.0" y="1030.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">cancel the allocations no trade uses</text>
+<rect x="840.0" y="1035.0" width="108.1" height="17" fill="#f8f9fb"/>
+<text x="894.0" y="1046.0" font-size="12" font-weight="400" fill="#9a4a00" text-anchor="middle" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace">settleAtClose</text>
+<text x="22" y="1104" font-size="12.5" fill="#9a4a00" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace">helper</text><text x="84" y="1104" font-size="12.5" fill="#17202c">A helper of cap-auctions-utils that the step calls.</text>
+<rect x="22" y="1121" width="26" height="18" rx="5" fill="#c9e8c5" stroke="#17202c" stroke-width="1.2"/><text x="56" y="1134" font-size="12.5" fill="#17202c">App contract</text>
+<rect x="166.0" y="1121" width="26" height="18" rx="5" fill="#cfe0fb" stroke="#17202c" stroke-width="1.2"/><text x="200.0" y="1134" font-size="12.5" fill="#17202c">Token Standard</text>
+<rect x="324.0" y="1121" width="26" height="18" rx="5" fill="#ffffff" stroke="#17202c" stroke-width="1.2"/><text x="358.0" y="1134" font-size="12.5" fill="#17202c">Party</text>
+</svg>

@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- Helpers to manage authorization from real world identities. 
--- Identities have a real world name (Text) and acting parties. 
+-- | Helpers to manage authorization from real world identities.
+-- Identities have a real world name (Text) and acting parties.
 -- An identity with no name outside the ledger can use the partyToText of its
 -- party.
 module Cap.Core.Identity

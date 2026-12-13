@@ -128,5 +128,7 @@ data PriceClock = PriceClock
     -- much longer than that skew, so a submitter cannot pick a better price by
     -- shifting the ledger time, and much longer than the time a bidder needs to
     -- submit, so network latency does not move a quote into the next tick.
-    -- The longer the tickInterval the longer the auction will be depending on the priceStep
+    -- The price moves by one priceStep each tickInterval, so a longer
+    -- tickInterval or a smaller priceStep makes the clock take longer to reach
+    -- the reserve price (validDutchClockDeadline).
   deriving (Eq, Show)

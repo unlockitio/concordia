@@ -9,7 +9,6 @@ module Cap.Examples.Auctions.DutchSingleLot.Demo where
 
 import DA.Action (foldlA)
 import DA.Assert ((===))
-import DA.Foldable (forA_)
 import qualified DA.Map as Map
 import DA.Time (addRelTime, hours)
 import Daml.Script
@@ -57,7 +56,7 @@ dutchSingleLotPayAsBid = do
       allocations = Map.fromList
         [(env.lotAdmin, principalLot), (env.paymentAdmin, receivingBasicAccount env.principal)]
       extraArgs = emptyExtraArgs
-  let auction = coerceContractId accepted.trade : ContractId DutchAuction
+  let auction = coerceContractId accepted.auction : ContractId DutchAuction
 
   -- Claims: each bidder collects its USD holdings, and discloses the auction,
   -- the principal's allocation of the lot and the registries' factories. It
@@ -93,5 +92,9 @@ dutchSingleLotPayAsBid = do
   checkBalance env.alice env.paymentInstrumentId 952.0
   checkBalance env.bob env.lotInstrumentId 104.0
   checkBalance env.bob env.paymentInstrumentId 972.0
-  forA_ [env.principal, env.alice, env.bob] $ \party ->
-    listAllocationsV2 (basicAccount party) party >>= (=== [])
+  principalAllocations <- listAllocationsV2 (basicAccount env.principal) env.principal
+  principalAllocations === []
+  aliceAllocations <- listAllocationsV2 (basicAccount env.alice) env.alice
+  aliceAllocations === []
+  bobAllocations <- listAllocationsV2 (basicAccount env.bob) env.bob
+  bobAllocations === []

@@ -6,7 +6,7 @@ In some auctions the principal and the bidders must trust the executors with
 their assets. This depends on how their allocations are specified. This
 document describes what an allocation lets the executors do, and how that
 trust can be reduced. It uses the terms defined in
-[intro.md](intro.md#11-terms).
+[overview.md](overview.md#11-terms).
 
 ## 1. Background: what an allocation lets the executors do
 
@@ -81,7 +81,7 @@ The operators agree on what the party does through a governance flow. Each
 operator submits its input, for example its approval of the outcome, and the
 settlement runs with the party's authority once enough of them agree.
 cap-governance provides the parts of such a flow. An auction can use it to
-coordinate a decentralized executor. See [cap-governance](../governance/intro.md).
+coordinate a decentralized executor. See [cap-governance](../governance/overview.md).
 
 This does not remove the trust. It replaces the trust in one executor with
 trust that fewer than k operators collude. Every hosting node sees every

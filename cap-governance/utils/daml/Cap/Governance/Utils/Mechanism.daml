@@ -1,8 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 
-
--- Each mechanism is a module under Cap.Governance.Mechanisms, built from the
--- codecs, the vote checks and the thresholds of this module. 
+-- | Each mechanism is a module under Cap.Governance.Mechanisms, built from the
+-- codecs, the vote checks and the thresholds of this module.
 module Cap.Governance.Utils.Mechanism
   ( -- * Mechanisms
     VoteMechanism (..)

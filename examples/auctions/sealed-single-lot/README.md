@@ -2,33 +2,62 @@
 
 # Sealed single-lot auction
 
-A sealed-bid auction of one lot on cap-auctions, with the uniform-price, pay-as-bid or Vickrey rule
+A sealed-bid auction of one lot that settles every trade at the close
 
-The principal sells or buys one lot. Each invited bidder sets its allocations and quotes once, and no bidder can read another bidder's bid. After `biddingClosesAt`, the authorities present every bid to `SingleLotAuction_Close`. In one transaction it clears the lot, closes the bids, creates the receiving allocations, settles the trades through the Token Standard, and cancels the allocations that no batch settles.
+The principal sells or buys one lot. Each invited bidder sets its allocations and quotes while bidding is open, and no bidder can read another bidder's bid. After `biddingClosesAt`, the authorities present every bid to `SingleLotAuction_Close`. In one transaction it awards the lot, closes the bids, creates the receiving allocations, settles the trades and cancels the allocations that no trade uses.
+
+Each party locks in advance only what it sends: the principal the lot, each bidder its payment. Such an allocation reserves an amount and has no transfer legs: the close adds the legs, and the registry returns what they do not use. A party receives into an account that it names in advance, and the close creates the receiving allocation once it knows the trade.
+
+## Pricing rules
+
+`auctionInfo.mechanism` names the rule, from `capPricingRules` (`Cap.Auctions.Mechanisms.SingleLot`):
+
+| Mechanism | What a winner pays |
+| --- | --- |
+| `cap-auctions/single-lot/pay-as-bid` | The price of each of its awarded quotes. |
+| `cap-auctions/single-lot/uniform-price` | The price of the worst awarded quote: the lowest in a forward auction, the highest in a reverse auction. |
+| `cap-auctions/single-lot/vickrey` | What the other bids lose because it wins: their awards without it, minus their awards with it, with unawarded supply counted at the reserve price. |
+
+The lot goes to the best quotes first. Every quote is at or above the reserve price in a forward auction, and at or below it in a reverse auction.
 
 ## Contracts
 
-| Template | Implements | Signatories | Created by |
-| --- | --- | --- | --- |
-| `SingleLotTradeProposal` | `TradeProposal` | authorities | the authorities |
-| `SingleLotAuction` | none, it is the resolver | authorities, principal | `TradeProposal_Accept` |
-| `SingleLotBidProposal` | `BidProposal` | authorities | the authorities |
-| `SingleLotBid` | `Bid`, `SingleLotQuotesBid` | authorities, bidder | `BidProposal_Accept` |
+| Template | Signatories | Choices |
+| --- | --- | --- |
+| `SingleLotTradeProposal` | authorities | the `TradeProposal` interface |
+| `SingleLotAuction` | authorities, principal | `SingleLotAuction_Close` by the authorities |
+| `SingleLotBidProposal` | authorities | the `BidProposal` interface |
+| `SingleLotBid` | authorities, bidder | the `Bid` and `SingleLotQuotesBid` interfaces |
 
-- **The authorities** are `auctionInfo.resolverId.authorities`. They are also the executors of the auction's Token Standard settlement, `auctionInfo.settlement`.
-- **Each party locks in advance only what it sends.** Every allocation created before settlement is committed, has no transfer legs, enables iterated settlement and has the deadline `settleBefore`. The principal allocates what it sends; each bidder allocates what it pays.
-- **A party receives with an allocation created before settlement or a receiving account.** A receiving account is an `AllocationForAccount` without an allocation (`allocationCid = None`). The closing passes each registry's allocation factory with its context (`AllocateContext`, see [trust.md](../../../docs/auctions/trust.md#4-trust-in-the-token-registries-factories)), and creates the receiving allocation once it knows the trade: `Bid_Close` creates a bidder's (`allocateBidReceipts`), and the auction creates the principal's, because the principal signs it.
-- **Accepting the trade proposal** requires every account to be the principal's (`validateAccountsSignedBy`) and the allocations to pass `validPrincipalAllocations`.
-- **Every change to a bid** runs `validSealedBid`, which the example composes from the library's checks: when the bidder sets its allocations, and when it quotes. A bid without allocations cannot quote. The closing therefore runs only `ignoreConflictingBids`.
-- **No `Settlement` contract.** The closing settles in its own transaction, and requires every receiving allocation to complete. The authorities give an allocate context and a settle context for each admin, and a cancel context for each allocation that no batch settles.
-- **Ignored bids.** A bid that uses one of the principal's accounts, or shares an account with another bid, is ignored. The close does not close it or cancel its allocations, which stay locked until their settlement deadline. `Bid_Expire` archives the bid once it expires.
-- **The close ends every kept bid.** `Bid_Close` creates the receiving allocations of a bid with receiver sides and archives it. A bid without receiver sides is only archived, and its allocations created before settlement are settled or cancelled in the same transaction.
+- **The authorities** are `auctionInfo.resolverId.authorities`. They propose the auction, invite the bidders and close it. They are also the executors of `auctionInfo.settlement`.
+- **The trade proposal** carries the terms and the schedule. Accepting it with the principal's allocation of the lot and an account for the payment creates the auction. It requires every account to be the principal's (`validateAccountsSignedBy`) and the allocations to pass `validPrincipalAllocations`.
+- **The bid proposal** invites a list of bidders. Each accepts it once and gets an empty `SingleLotBid`, which only the bidder and the authorities see.
+- **Every change to a bid runs `validSealedBid`.** The example composes it from the library's checks, when the bidder sets its allocations and when it quotes. A bid without allocations cannot quote. The close therefore runs only `ignoreConflictingBids`.
+- **The close ignores conflicting bids.** A bid that uses one of the principal's accounts, or shares an account with another bid, is ignored. Its allocations stay locked until their settlement deadline, and `Bid_Expire` archives it once it expires.
+- **The close ends every kept bid.** `Bid_Close` creates the receiving allocation of a winner and archives the bid. The close creates the principal's receiving allocation, because the principal signs the auction. `settleAtClose` settles one batch per admin and cancels the allocations that no batch settles.
+- **The close settles or aborts.** There is no `Settlement` contract, so every receiving allocation must complete in the close. The authorities pass an allocate context and a settle context for each admin, and a cancel context for each allocation that no batch settles ([considerations.md](../../../docs/auctions/considerations.md#choice-contexts-are-fetched-before-the-legs-exist)).
+
+## What a bidder does
+
+1. **Accept the bid proposal.** Exercise `BidProposal_Accept` while bidding is open. You get an empty bid.
+2. **Allocate what you send.** Create a committed allocation for `auctionInfo.settlement` with no transfer legs, iterated settlement enabled (`nextIterationFunding` set) and a deadline no earlier than `settleBefore`. It must reserve what your quotes can need: the price times the amount of every quote in a forward auction.
+3. **Set the bid's allocations.** Exercise `Bid_SetAllocations` with that allocation, and with an account for what you receive, or an allocation of it.
+4. **Quote.** Exercise `SingleLotQuotesBid_Quote` with one or more quotes, each an amount and a price.
+
+You do not take part in the close. If you win, the close creates your receiving allocation and settles. If you lose, the close cancels your allocation, which returns what it reserved.
+
+## Limits
+
+- **Allocations are released only by the close or at `settleBefore`.** `SingleLotAuction` has no expiry choice, and `Bid_Withdraw` archives a bid without cancelling its allocations. If the authorities never close the auction, or a bidder withdraws, the committed allocations stay locked until `settleBefore`, and their owners then withdraw them.
+- **One receiving context per admin.** All receiving allocations under an admin share one allocate context. A registry whose context depends on the receiving account can make the close abort ([considerations.md](../../../docs/auctions/considerations.md#choice-contexts-are-fetched-before-the-legs-exist)).
+- **The authorities see every bid.** The bids are sealed from the other bidders, not from the authorities.
 
 ## Packages
 
 ```
 examples/auctions/sealed-single-lot/
 ├── README.md
+├── diagrams/sealed-bid.svg
 ├── templates/        cap-example-auctions-sealed-single-lot-templates
 │   └── daml/Cap/Examples/Auctions/SealedSingleLot/
 │       ├── TradeProposal.daml
@@ -45,111 +74,10 @@ dpm build --all
 dpm test --package-root examples/auctions/sealed-single-lot/demo
 ```
 
-## Happy path
+`sealedSingleLotUniformPrice` sells 10 LOT at a reserve price of 5 USD under the uniform-price rule. The operator is the only authority. Alice quotes 6 at 8, Bob 6 at 7 and Carol 3 at 5.5. Alice is awarded 6 and Bob the 4 that remain, and both pay 7, the price of the worst awarded quote: 42 and 28 USD. Carol is not awarded, and her allocation is cancelled. Alice and Carol receive LOT into an account. Bob allocates 0 LOT in advance, to show both ways.
 
-`sealedSingleLotUniformPrice` runs a forward auction of 10 LOT at a reserve price of 5 USD, in steps of 1, under the uniform-price rule. The operator is the only authority. Alice quotes 6 at 8, Bob 6 at 7 and Carol 3 at 5.5. Alice is filled for 6 and Bob for the 4 that remain. Both pay 7, the price of the worst winning quote. Carol is not filled.
+## Sequence
 
-Each party locks in advance only what it sends: the principal 10 LOT, each bidder its payment. Such an allocation reserves an amount and has no transfer legs. The closing adds the legs, and the registry returns what the legs do not use. The principal receives USD, and Alice and Carol receive LOT, into receiving accounts. Bob receives LOT with an allocation of 0 created before settlement, to show both ways.
+![A sealed-bid auction: setup, bidding and the close, with the helper of cap-auctions-utils that each step calls](diagrams/sealed-bid.svg)
 
-### Short version
-
-```mermaid
-sequenceDiagram
-    participant P as Principal
-    participant O as Operator
-    participant A as Alice
-    participant B as Bob
-    participant C as Carol
-    participant AU as SingleLotAuction
-
-    Note over P,AU: Setup
-    P->>P: allocates 10 LOT, executors [O]
-    O->>P: SingleLotTradeProposal (uniform price, supply 10, reserve 5)
-    P->>AU: TradeProposal_Accept with the LOT allocation and a USD receiving account
-    O->>O: SingleLotBidProposal, invited A, B, C
-
-    Note over P,AU: Bidding, between biddingOpensAt and biddingClosesAt
-    A->>A: BidProposal_Accept, empty SingleLotBid
-    A->>A: allocates 48 USD, Bid_SetAllocations with a LOT receiving account
-    A->>A: SingleLotQuotesBid_Quote, 6 at 8
-    B->>B: allocates 42 USD and 0 LOT, quotes 6 at 7
-    C->>C: as Alice, reserves 16.5, quotes 3 at 5.5
-
-    Note over P,AU: Close, from biddingClosesAt
-    O->>O: BidProposal_Withdraw
-    O->>AU: SingleLotAuction_Close with the three bids
-    AU->>AU: clear: A 6, B 4, C 0, clearing price 7
-    AU->>AU: Bid_Close on every kept bid, A's creates its LOT receiving allocation
-    AU->>AU: creates P's USD receiving allocation
-    AU->>P: settle: 42 from A, 28 from B
-    AU->>A: settle: 6 LOT, 6 USD returned
-    AU->>B: settle: 4 LOT, 14 USD returned
-    AU-->>C: USD allocation cancelled, 16.5 USD returned
-```
-
-### Long version
-
-```mermaid
-sequenceDiagram
-    box Parties
-        participant O as Operator
-        participant P as Principal
-        participant A as Alice
-        participant B as Bob
-        participant C as Carol
-    end
-    box Contracts
-        participant TP as SingleLotTradeProposal
-        participant AU as SingleLotAuction
-        participant BP as SingleLotBidProposal
-        participant BID as SingleLotBid
-        participant AF as USD factory
-        participant WF as LOT factory
-    end
-
-    Note over O,WF: Setup
-    O->>TP: create: auctionInfo (uniform price), terms, schedule, acceptBefore
-    TP->>TP: ensure: one lot, a supported mechanism, valid auction info, terms and schedule
-    P->>P: allocate 10 LOT for auctionInfo.settlement, executors [O]
-    P->>TP: TradeProposal_Accept with the LOT allocation and a USD receiving account
-    TP->>TP: validTradeProposalAccept: P is entitled, before acceptBefore
-    TP->>TP: validateAccountsSignedBy: every account is P's
-    TP->>TP: validPrincipalAllocations: allocation terms, empty legs, 10 LOT reserved, USD received
-    TP->>AU: create SingleLotAuction, signed by O and P
-    O->>BP: create, invited [A, B, C]
-
-    Note over O,WF: Bidding, between biddingOpensAt and biddingClosesAt
-    A->>BP: BidProposal_Accept (nonconsuming)
-    BP->>BP: A is invited and the bidding window is open
-    BP->>BID: create SingleLotBid: bidder A, no allocations, no quotes
-    A->>A: allocate 48 USD, executors [O]
-    A->>BID: Bid_SetAllocations with the USD allocation and a LOT receiving account
-    BID->>BID: validSealedBid: the auction, A signed, allocation terms, empty legs
-    BID->>BID: archive and re-create with the allocations
-    A->>BID: SingleLotQuotesBid_Quote, 6 at 8
-    BID->>BID: validSealedBid: valid quotes, 48 covers them
-    BID->>BID: archive and re-create with the quotes
-    B->>BID: the same, reserves 42 USD and allocates 0 LOT, quotes 6 at 7
-    C->>BID: as Alice, reserves 16.5 USD, quotes 3 at 5.5
-
-    Note over O,WF: Close, from biddingClosesAt
-    O->>BP: BidProposal_Withdraw
-    O->>AU: SingleLotAuction_Close: bidCids, allocateContexts, settleBatchContexts, cancelContexts
-    AU->>AU: the bidding window is closed, expectSingleLot
-    AU->>BID: fetchBids: the auction names this resolver, distinct bids of this auction
-    AU->>AU: ignoreConflictingBids: no principal account, no shared account
-    AU->>AU: awardSingleLot uniformPrice: A 6, B 4, C 0, at 7
-    AU->>AU: tradeOfAward and tradeLegs: the legs of each trade
-    AU->>BID: Bid_Close on A with its LOT receiver side, on B and C with none
-    BID->>WF: AllocationFactory_Allocate as A: receive 6 LOT
-    BID->>BID: archive
-    AU->>AF: allocatePrincipalReceipts: AllocationFactory_Allocate as P, receive 42 and 28 USD
-    AU->>AU: settleAtClose: one batch per admin
-    AU->>AF: SettlementFactory_SettleBatch: 42 A to P, 28 B to P, last iteration
-    AF-->>A: 6 USD unused, returned
-    AF-->>B: 14 USD unused, returned
-    AU->>WF: SettlementFactory_SettleBatch: 6 P to A, 4 P to B
-    AU->>AU: settleAtClose cancels C's USD allocation
-    AU-->>C: 16.5 USD returned
-    AU-->>O: CloseResult: settled, cancelled, ignoredBids []
-```
+The close runs in one transaction: if a receiving allocation does not complete or a batch fails, no trade settles. The registry returns to each bidder what its trade does not use: 6 USD to Alice, 14 USD to Bob and Carol's 16.5 USD.

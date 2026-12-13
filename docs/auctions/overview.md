@@ -10,19 +10,6 @@ written against them work with any auction format that implements them.
 
 Canton has no auction library today, only proposals and early designs.
 
-This document has five sections:
-
-- [Section 1](#1-auctions) describes what an auction is, defines the terms
-  used in the rest of the document, and lists the types of auctions.
-- [Section 2](#2-token-standard-v2) describes why an auction
-  needs the Token Standard V2 and what it brings.
-- [Section 3](#3-when-the-parties-allocate) describes when each party can
-  authorize its transfers, and why this differs between auctions.
-- [Section 4](#4-how-cap-auctions-handles-the-differences) describes how
-  cap-auctions handles these differences.
-- [Section 5](#5-example-a-sealed-bid-auction) shows one auction from start
-  to settlement.
-
 [trust.md](trust.md) explains why the principal and the bidders trust the
 executors, and how that trust can be reduced.
 
@@ -81,105 +68,81 @@ Auctions differ along several dimensions:
 - Reserve price. Quotes below the reserve price (above it, in a reverse
   auction) do not win.
 
-## 2. Token Standard V2
+## 2. How cap-auctions authorizes the transfers
 
-The Canton Network Token Standard V2 (CIP-0112) provides the interfaces for the allocation and
-settlement logic, so an auction works with any token that implements the
-standard. The lot and the payment are
-tokens held at token registries, often at different ones. 
+The lot and the payment are tokens at Token Standard V2 (CIP-0112)
+registries, often at different ones. Every transfer of the outcome needs
+the approval of its sender and of its receiver. The standard gives two ways
+to give it:
 
-An allocation reserves a party's assets for one settlement. The party
-approves the reservation before the outcome is known, and the executors decide
-at settlement which transfers it covers, up to the reserved amount. A
-settlement moves the assets of several allocations in one transaction, even
-across registries, and releases what the transfers do not use.
+- **Allocation.** A party approves in advance that it sends or receives in
+  one settlement. A sending allocation locks the assets it needs. The
+  executors settle the allocations of each registry together, and the
+  settlements of several registries can run in one transaction, so every
+  transfer takes effect or none does.
+- **Transfer.** The sender moves its assets to the receiver directly. The
+  receiver approves it in advance or accepts it later.
 
+A principal that issues the lot itself, as in a name registry, creates the
+winner's holding and needs neither.
 
-## 3. When the parties allocate
+When a party can approve depends on three factors:
 
-Each transfer of the outcome has two sides: the sender sends and the receiver
-receives. The settlement moves the assets only if an allocation authorizes
-every side of every transfer. A party can authorize its sides at two times:
+- **When the outcome is fixed.** In a sealed-bid, English or uniform-price
+  auction, the authorities fix it at the close, after bidding ends. In a
+  pay-as-bid Dutch auction or a buy-now offer, the first bidder to claim the
+  price fixes it in its own transaction.
+- **Whether the party sends or receives.** A party that does not submit the
+  transaction that fixes the outcome must lock what it sends in advance.
+  Otherwise it could spend the assets first. A receiver locks nothing, so it
+  can approve in advance or in that transaction, if its authority is there.
+- **The registry.** Some registries complete an approval in one step. Others
+  need a second step, such as an approval by the account's provider.
 
-- **Before the outcome.** The allocation reserves an amount, and the
-  executors choose at settlement which transfers it covers. The party does
-  not need to take part in the settlement.
-- **At settlement.** The allocation covers exactly the party's transfers of
-  the outcome. The party must act in the transaction that settles, or have
-  signed a contract that acts in it for the party.
+cap-auctions does not fix one sequence of steps. Its interfaces record each
+party's approval under each registry in one form: an allocation made in
+advance, or only the account, which the settlement approves with the
+party's authority. The library gives one helper for each kind of step, and a
+format combines the helpers that its timing and its registries allow. The
+library supports three cases:
 
-Which time a party can use depends on three things:
+- **Settlement at the close.** Every sender allocates before bidding ends.
+  Each receiver allocates in advance or at the close. All trades settle in
+  the closing transaction, and the allocations that no trade uses are
+  released.
+- **Settlement at each claim.** The principal allocates the lot in advance.
+  The claiming bidder approves everything it sends and receives in its
+  claim. Each claim settles one trade, and the rest of the lot remains for
+  the next claim.
+- **A registry that needs a second step.** At the close, a receiver at such
+  a registry allocates in advance, so the second step happens before the
+  outcome. A claim either settles or fails, so every approval made in a
+  claim must complete in one step.
 
-- **Whether it sends or receives.** What a party sends must be reserved
-  before the outcome, unless the party settles itself. A party that receives
-  reserves nothing, so it can authorize at either time.
-- **Whether it is in the settling transaction.** The principal signs the
-  auction, so the auction can authorize the principal's sides at settlement.
-  A bidder's sides can be authorized at settlement when the bidder settles,
-  or when the settlement acts on a contract the bidder signed.
-- **The token registry.** Some registries create an allocation in one step.
-  Others need further steps, such as an approval. An allocation that cannot
-  be created in one step must exist before the settlement starts.
+[settlement.md](settlement.md) describes each case, the registries and the
+helpers in detail.
 
-The formats differ as a result. In a sealed-bid auction, each party reserves
-before bidding closes what it may have to send, and the winners receive at
-the resolution. In a Dutch auction, a bidder does not know in advance that it
-wins. The first bidder to accept the price authorizes all its sides when it
-accepts, and the auction settles in the same transaction.
+## 3. Example: a sealed-bid auction
 
-## 4. How cap-auctions handles the differences
+The [sealed single-lot example](../../examples/auctions/sealed-single-lot/)
+settles at the close:
 
-cap-auctions does not fix when a party allocates. It fixes what every
-auction has in common, and lets the format decide the rest.
+1. The authorities propose the auction to the principal.
+2. The principal accepts and allocates the lot.
+3. Each bidder submits its quotes, an allocation of its payment, and the
+   account that receives the lot if it wins.
+4. After bidding ends, the authorities close the auction. The mechanism
+   picks the winner and the price.
+5. In the same transaction, the close approves the winner's receipt of the
+   lot and the principal's receipt of the payment, settles both transfers,
+   and releases the allocations of the bidders that lost.
 
-- **One description of a party's sides.** For each token registry, a party
-  gives either an allocation made before the outcome or an account to
-  receive into at settlement. The principal and the bidders use the same
-  description, so wallets read every format the same way.
-- **The format chooses what it accepts.** A format can accept both kinds, or
-  require every allocation before the outcome. Receiving at settlement runs
-  the receiver's registry inside the settling transaction. If that
-  allocation cannot be created, the whole settlement fails. A format that
-  must not depend on this requires allocations made before the outcome.
-- **One settlement for both kinds.** The settlement groups the transfers by
-  token registry and requires one authorization for each side. An
-  allocation made before the outcome is given the sides it covers at
-  settlement. An allocation made at settlement already has them.
-- **One settlement for each time of settling.** A format settles every trade
-  at the resolution, or one trade each time a bidder accepts, with the
-  principal's reservation carried to the next trade.
+The authorities run the auction. The executors settle it: every allocation
+of the auction names them, and only they can settle or release it. The same
+parties can hold both roles.
 
-## 5. Example: a sealed-bid auction
+![A sealed-bid auction: setup, bidding and the close](diagrams/sealed-bid.svg)
 
-This example is one instance of the choices in section 4. The principal and
-the bidders reserve before bidding closes what they may have to send. The
-winners receive into the accounts they gave in their bids, at the
-resolution.
-
-The authorities run the auction: they propose it, invite the bidders, see the
-bids and resolve the auction. The executors settle it: every allocation of the
-auction names them, and only they can settle or cancel it. The two roles can
-be held by the same parties or by different ones.
-
-```mermaid
-sequenceDiagram
-  participant A as Authorities
-  participant E as Executors
-  participant P as Principal
-  participant B as Bidder
-  participant R as Token registries
-  A->>P: propose the auction
-  P->>R: reserve the lot
-  P->>A: accept
-  A->>B: invite
-  B->>A: accept, creates the bid
-  B->>R: reserve the payment
-  B->>A: set the bid's allocation and receiving account
-  B->>A: quote
-  Note over A: bidding closes
-  A->>R: resolve: the winners and the principal allocate what they receive
-  A->>E: the outcome
-  E->>R: settle, cancel the unused reservations
-```
-
-The resolution and the settlement happen in one transaction.
+If any approval or settlement fails, the close aborts and no trade settles.
+For a format that settles at each claim, see the
+[Dutch single-lot example](../../examples/auctions/dutch-single-lot/).

@@ -1,0 +1,238 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 2328" width="1200" height="2328" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" role="img" aria-label="dutchSingleLotPayAsBid. The principal allocates 10 LOT and accepts the operator&#x27;s trade proposal, which creates the DutchAuction. Alice claims 6 LOT at 8 and Bob claims 4 at 7. Each claim is one transaction: it allocates the bidder&#x27;s sides and the principal&#x27;s USD receipt, settles one batch under each admin, and creates the auction again with what remains. An allocation that does not complete aborts the whole claim.">
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#17202c"/></marker></defs>
+<rect width="1200" height="2328" fill="#ffffff"/>
+<rect x="22" y="102" width="1156" height="258" rx="14" fill="#f4f5f7" stroke="#8a93a0" stroke-width="1.6" stroke-dasharray="7 6"/><text x="40" y="128" font-size="15" font-weight="700" fill="#8a93a0">Principal&#x27;s wallet</text><text x="1160" y="128" font-size="12.5" fill="#5b6573" text-anchor="end">before bidding opens</text>
+<rect x="38" y="196" width="1124" height="150" rx="11" fill="#eaf1ff" stroke="#2f62d8" stroke-width="2"/><text x="56" y="222" font-size="15" font-weight="700" fill="#17202c">Allocate the lot</text><rect x="214.0" y="207" width="183.6" height="22" rx="11" fill="#2f62d8"/><text x="305.8" y="222" font-size="12" font-weight="600" fill="#ffffff" text-anchor="middle">atomic: one transaction</text><text x="1144" y="222" font-size="12.5" fill="#5b6573" text-anchor="end">the principal</text>
+<rect x="22" y="378" width="1156" height="142" rx="14" fill="#eaf1ff" stroke="#2f62d8" stroke-width="2"/><text x="40" y="404" font-size="15" font-weight="700" fill="#17202c">Propose</text><rect x="118.0" y="389" width="183.6" height="22" rx="11" fill="#2f62d8"/><text x="209.8" y="404" font-size="12" font-weight="600" fill="#ffffff" text-anchor="middle">atomic: one transaction</text><text x="1160" y="404" font-size="12.5" fill="#5b6573" text-anchor="end">the operator</text>
+<rect x="22" y="538" width="1156" height="194" rx="14" fill="#eaf1ff" stroke="#2f62d8" stroke-width="2"/><text x="40" y="564" font-size="15" font-weight="700" fill="#17202c">Accept</text><rect x="118.0" y="549" width="183.6" height="22" rx="11" fill="#2f62d8"/><text x="209.8" y="564" font-size="12" font-weight="600" fill="#ffffff" text-anchor="middle">atomic: one transaction</text><text x="1160" y="564" font-size="12.5" fill="#5b6573" text-anchor="end">the principal, before biddingOpensAt</text>
+<rect x="22" y="750" width="1156" height="194" rx="14" fill="#f4f5f7" stroke="#8a93a0" stroke-width="1.6" stroke-dasharray="7 6"/><text x="40" y="776" font-size="15" font-weight="700" fill="#8a93a0">Alice prepares</text><text x="1160" y="776" font-size="12.5" fill="#5b6573" text-anchor="end">two hours after bidding opens: the price is 8</text>
+<rect x="22" y="962" width="1156" height="502" rx="14" fill="#eaf1ff" stroke="#2f62d8" stroke-width="2"/><text x="40" y="988" font-size="15" font-weight="700" fill="#17202c">Claim</text><rect x="118.0" y="973" width="183.6" height="22" rx="11" fill="#2f62d8"/><text x="209.8" y="988" font-size="12" font-weight="600" fill="#ffffff" text-anchor="middle">atomic: one transaction</text><text x="1160" y="988" font-size="12.5" fill="#5b6573" text-anchor="end">Alice, 6 LOT</text>
+<rect x="22" y="1482" width="1156" height="150" rx="14" fill="#f4f5f7" stroke="#8a93a0" stroke-width="1.6" stroke-dasharray="7 6"/><text x="40" y="1508" font-size="15" font-weight="700" fill="#8a93a0">Bob prepares</text><text x="1160" y="1508" font-size="12.5" fill="#5b6573" text-anchor="end">three hours after bidding opens: the price is 7</text>
+<rect x="22" y="1650" width="1156" height="394" rx="14" fill="#eaf1ff" stroke="#2f62d8" stroke-width="2"/><text x="40" y="1676" font-size="15" font-weight="700" fill="#17202c">Claim</text><rect x="118.0" y="1661" width="183.6" height="22" rx="11" fill="#2f62d8"/><text x="209.8" y="1676" font-size="12" font-weight="600" fill="#ffffff" text-anchor="middle">atomic: one transaction</text><text x="1160" y="1676" font-size="12.5" fill="#5b6573" text-anchor="end">Bob, the last 4 LOT</text>
+<rect x="22" y="2062" width="1156" height="124" rx="14" fill="#f4f5f7" stroke="#8a93a0" stroke-width="1.6" stroke-dasharray="7 6"/><text x="40" y="2088" font-size="15" font-weight="700" fill="#8a93a0">Result</text><text x="1160" y="2088" font-size="12.5" fill="#5b6573" text-anchor="end">the lot is sold</text>
+<line x1="110.0" y1="76" x2="110.0" y2="102" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="110.0" y1="140" x2="110.0" y2="196" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="110.0" y1="234" x2="110.0" y2="378" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="110.0" y1="416" x2="110.0" y2="538" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="110.0" y1="576" x2="110.0" y2="750" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="110.0" y1="788" x2="110.0" y2="962" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="110.0" y1="1000" x2="110.0" y2="1482" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="110.0" y1="1520" x2="110.0" y2="1650" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="110.0" y1="1688" x2="110.0" y2="2062" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="110.0" y1="2100" x2="110.0" y2="2194" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="273.3" y1="76" x2="273.3" y2="102" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="273.3" y1="140" x2="273.3" y2="196" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="273.3" y1="234" x2="273.3" y2="378" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="273.3" y1="416" x2="273.3" y2="538" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="273.3" y1="576" x2="273.3" y2="750" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="273.3" y1="788" x2="273.3" y2="962" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="273.3" y1="1000" x2="273.3" y2="1482" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="273.3" y1="1520" x2="273.3" y2="1650" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="273.3" y1="1688" x2="273.3" y2="2062" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="273.3" y1="2100" x2="273.3" y2="2194" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="436.7" y1="76" x2="436.7" y2="102" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="436.7" y1="140" x2="436.7" y2="196" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="436.7" y1="234" x2="436.7" y2="378" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="436.7" y1="416" x2="436.7" y2="538" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="436.7" y1="576" x2="436.7" y2="750" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="436.7" y1="788" x2="436.7" y2="962" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="436.7" y1="1000" x2="436.7" y2="1482" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="436.7" y1="1520" x2="436.7" y2="1650" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="436.7" y1="1688" x2="436.7" y2="2062" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="436.7" y1="2100" x2="436.7" y2="2194" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="600.0" y1="76" x2="600.0" y2="102" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="600.0" y1="140" x2="600.0" y2="196" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="600.0" y1="234" x2="600.0" y2="378" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="600.0" y1="416" x2="600.0" y2="538" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="600.0" y1="576" x2="600.0" y2="750" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="600.0" y1="788" x2="600.0" y2="962" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="600.0" y1="1000" x2="600.0" y2="1482" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="600.0" y1="1520" x2="600.0" y2="1650" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="600.0" y1="1688" x2="600.0" y2="2062" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="600.0" y1="2100" x2="600.0" y2="2194" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="763.3" y1="76" x2="763.3" y2="102" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="763.3" y1="140" x2="763.3" y2="196" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="763.3" y1="234" x2="763.3" y2="378" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="763.3" y1="416" x2="763.3" y2="538" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="763.3" y1="576" x2="763.3" y2="750" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="763.3" y1="788" x2="763.3" y2="962" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="763.3" y1="1000" x2="763.3" y2="1482" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="763.3" y1="1520" x2="763.3" y2="1650" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="763.3" y1="1688" x2="763.3" y2="2062" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="763.3" y1="2100" x2="763.3" y2="2194" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="926.7" y1="76" x2="926.7" y2="102" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="926.7" y1="140" x2="926.7" y2="196" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="926.7" y1="234" x2="926.7" y2="378" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="926.7" y1="416" x2="926.7" y2="538" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="926.7" y1="576" x2="926.7" y2="750" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="926.7" y1="788" x2="926.7" y2="962" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="926.7" y1="1000" x2="926.7" y2="1482" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="926.7" y1="1520" x2="926.7" y2="1650" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="926.7" y1="1688" x2="926.7" y2="2062" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="926.7" y1="2100" x2="926.7" y2="2194" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="76" x2="1090.0" y2="102" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="140" x2="1090.0" y2="196" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="234" x2="1090.0" y2="378" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="416" x2="1090.0" y2="538" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="576" x2="1090.0" y2="750" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="788" x2="1090.0" y2="962" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="1000" x2="1090.0" y2="1482" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="1520" x2="1090.0" y2="1650" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="1688" x2="1090.0" y2="2062" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="2100" x2="1090.0" y2="2194" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<rect x="36.3" y="18" width="147.3" height="58" rx="10" fill="#ffffff" stroke="#17202c" stroke-width="1.3"/><text x="110.0" y="43" font-size="14" font-weight="700" fill="#17202c" text-anchor="middle">Principal</text><text x="110.0" y="62" font-size="12" fill="#5b6573" text-anchor="middle">sells 10 LOT</text>
+<rect x="199.7" y="18" width="147.3" height="58" rx="10" fill="#ffffff" stroke="#17202c" stroke-width="1.3"/><text x="273.3" y="43" font-size="14" font-weight="700" fill="#17202c" text-anchor="middle">Operator</text><text x="273.3" y="62" font-size="12" fill="#5b6573" text-anchor="middle">authority, executor</text>
+<rect x="363.0" y="18" width="147.3" height="58" rx="10" fill="#c9e8c5" stroke="#17202c" stroke-width="1.3"/><text x="436.7" y="43" font-size="14" font-weight="700" fill="#17202c" text-anchor="middle">TradeProposal</text><text x="436.7" y="62" font-size="12" fill="#5b6573" text-anchor="middle">DutchTradeProposal</text>
+<rect x="526.3" y="18" width="147.3" height="58" rx="10" fill="#c9e8c5" stroke="#17202c" stroke-width="1.3"/><text x="600.0" y="43" font-size="14" font-weight="700" fill="#17202c" text-anchor="middle">DutchAuction</text><text x="600.0" y="62" font-size="12" fill="#5b6573" text-anchor="middle">authorities, principal</text>
+<rect x="689.7" y="18" width="147.3" height="58" rx="10" fill="#ffffff" stroke="#17202c" stroke-width="1.3"/><text x="763.3" y="43" font-size="14" font-weight="700" fill="#17202c" text-anchor="middle">Bidders</text><text x="763.3" y="62" font-size="12" fill="#5b6573" text-anchor="middle">Alice, then Bob</text>
+<rect x="853.0" y="18" width="147.3" height="58" rx="10" fill="#cfe0fb" stroke="#17202c" stroke-width="1.3"/><text x="926.7" y="43" font-size="14" font-weight="700" fill="#17202c" text-anchor="middle">LOT registry</text><text x="926.7" y="62" font-size="12" fill="#5b6573" text-anchor="middle">the lot admin</text>
+<rect x="1016.3" y="18" width="147.3" height="58" rx="10" fill="#cfe0fb" stroke="#17202c" stroke-width="1.3"/><text x="1090.0" y="43" font-size="14" font-weight="700" fill="#17202c" text-anchor="middle">USD registry</text><text x="1090.0" y="62" font-size="12" fill="#5b6573" text-anchor="middle">the payment admin</text>
+<line x1="920.7" y1="164" x2="118.0" y2="164" stroke="#17202c" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<rect x="465.5" y="144.0" width="105.6" height="18" fill="#f4f5f7"/>
+<text x="518.3" y="156.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">registry API</text>
+<rect x="411.5" y="171.0" width="213.6" height="17" fill="#f4f5f7"/>
+<text x="518.3" y="182.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">allocation factory and context</text>
+<line x1="116.0" y1="258" x2="918.7" y2="258" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="410.9" y="238.0" width="214.8" height="18" fill="#eaf1ff"/>
+<text x="518.3" y="250.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">AllocationFactory_Allocate</text>
+<rect x="304.0" y="265.0" width="428.6" height="17" fill="#eaf1ff"/>
+<text x="518.3" y="276.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">10 LOT for the auction&#x27;s settlement, kept for later iterations</text>
+<line x1="920.7" y1="310" x2="118.0" y2="310" stroke="#17202c" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<rect x="368.0" y="290.0" width="300.6" height="18" fill="#eaf1ff"/>
+<text x="518.3" y="302.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">AllocationInstructionResult_Completed</text>
+<rect x="411.5" y="317.0" width="213.6" height="17" fill="#eaf1ff"/>
+<text x="518.3" y="328.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">the principal&#x27;s LOT allocation</text>
+<line x1="279.3" y1="440" x2="428.7" y2="440" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="251.5" y="420.0" width="207.0" height="18" fill="#eaf1ff"/>
+<text x="355.0" y="432.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">create DutchTradeProposal</text>
+<rect x="164.2" y="447.0" width="381.6" height="17" fill="#eaf1ff"/>
+<text x="355.0" y="458.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">pay-as-bid, reserve 5, clock from 10 falling 1 per hour</text>
+<path d="M442.7,478 h30 v24 h-22" fill="none" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="478.7" y="477.0" width="166.6" height="17" fill="#eaf1ff"/>
+<text x="482.7" y="488.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">observer: the principal</text>
+<line x1="116.0" y1="600" x2="428.7" y2="600" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="189.3" y="580.0" width="168.0" height="18" fill="#eaf1ff"/>
+<text x="273.3" y="592.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">TradeProposal_Accept</text>
+<rect x="112.8" y="607.0" width="321.1" height="17" fill="#eaf1ff"/>
+<text x="273.3" y="618.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">the LOT allocation and a USD receiving account</text>
+<path d="M429.7,593 L443.7,607 M443.7,593 L429.7,607" stroke="#c4302b" stroke-width="2.4"/>
+<path d="M442.7,638 h30 v24 h-22" fill="none" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="478.7" y="637.0" width="233.8" height="17" fill="#eaf1ff"/>
+<text x="482.7" y="648.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">fetches and checks the allocation</text>
+<line x1="442.7" y1="696" x2="592.0" y2="696" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="438.2" y="676.0" width="160.2" height="18" fill="#eaf1ff"/>
+<text x="518.3" y="688.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">create DutchAuction</text>
+<rect x="472.0" y="703.0" width="92.6" height="17" fill="#eaf1ff"/>
+<text x="518.3" y="714.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">remaining 10</text>
+<line x1="279.3" y1="812" x2="755.3" y2="812" stroke="#17202c" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<rect x="438.2" y="792.0" width="160.2" height="18" fill="#f4f5f7"/>
+<text x="518.3" y="804.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">the operator&#x27;s node</text>
+<rect x="317.5" y="819.0" width="401.8" height="17" fill="#f4f5f7"/>
+<text x="518.3" y="830.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">DutchAuction and the LOT allocation as disclosed contracts</text>
+<path d="M769.3,850 h30 v24 h-22" fill="none" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="805.3" y="849.0" width="186.7" height="17" fill="#f4f5f7"/>
+<text x="809.3" y="860.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">lists Alice&#x27;s USD holdings</text>
+<line x1="1084.0" y1="908" x2="771.3" y2="908" stroke="#17202c" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<rect x="823.2" y="888.0" width="207.0" height="18" fill="#f4f5f7"/>
+<text x="926.7" y="900.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">LOT and USD registry APIs</text>
+<rect x="735.9" y="915.0" width="381.6" height="17" fill="#f4f5f7"/>
+<text x="926.7" y="926.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">allocation and settlement factories with their contexts</text>
+<line x1="757.3" y1="1024" x2="608.0" y2="1024" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="605.5" y="1004.0" width="152.4" height="18" fill="#eaf1ff"/>
+<text x="681.7" y="1016.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">DutchAuction_Claim</text>
+<rect x="584.9" y="1031.0" width="193.4" height="17" fill="#eaf1ff"/>
+<text x="681.7" y="1042.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">6 LOT, Alice&#x27;s USD holdings</text>
+<path d="M593.0,1017 L607.0,1031 M607.0,1017 L593.0,1031" stroke="#c4302b" stroke-width="2.4"/>
+<path d="M606.0,1062 h30 v24 h-22" fill="none" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="642.0" y="1061.0" width="233.8" height="17" fill="#eaf1ff"/>
+<text x="646.0" y="1072.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">clock price at the ledger time: 8</text>
+<rect x="642.0" y="1077.0" width="166.6" height="17" fill="#eaf1ff"/>
+<text x="646.0" y="1088.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">payment: 6 × 8 = 48 USD</text>
+<line x1="606.0" y1="1124" x2="1082.0" y2="1124" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="737.6" y="1104.0" width="214.8" height="18" fill="#eaf1ff"/>
+<text x="845.0" y="1116.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">AllocationFactory_Allocate</text>
+<rect x="778.5" y="1131.0" width="133.0" height="17" fill="#eaf1ff"/>
+<text x="845.0" y="1142.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">Alice sends 48 USD</text>
+<line x1="606.0" y1="1176" x2="918.7" y2="1176" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="655.9" y="1156.0" width="214.8" height="18" fill="#eaf1ff"/>
+<text x="763.3" y="1168.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">AllocationFactory_Allocate</text>
+<rect x="690.1" y="1183.0" width="146.4" height="17" fill="#eaf1ff"/>
+<text x="763.3" y="1194.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">Alice receives 6 LOT</text>
+<line x1="606.0" y1="1228" x2="1082.0" y2="1228" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="737.6" y="1208.0" width="214.8" height="18" fill="#eaf1ff"/>
+<text x="845.0" y="1220.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">AllocationFactory_Allocate</text>
+<rect x="741.6" y="1235.0" width="206.9" height="17" fill="#eaf1ff"/>
+<text x="845.0" y="1246.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">the principal receives 48 USD</text>
+<path d="M606.0,1266 h30 v24 h-22" fill="none" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="642.0" y="1265.0" width="240.5" height="17" fill="#eaf1ff"/>
+<text x="646.0" y="1276.0" font-size="12" font-weight="400" fill="#c4302b" text-anchor="start">each allocation must be Completed,</text>
+<rect x="642.0" y="1281.0" width="139.7" height="17" fill="#eaf1ff"/>
+<text x="646.0" y="1292.0" font-size="12" font-weight="400" fill="#c4302b" text-anchor="start">or the claim aborts</text>
+<line x1="606.0" y1="1328" x2="918.7" y2="1328" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="644.2" y="1308.0" width="238.2" height="18" fill="#eaf1ff"/>
+<text x="763.3" y="1320.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">SettlementFactory_SettleBatch</text>
+<rect x="565.8" y="1335.0" width="395.0" height="17" fill="#eaf1ff"/>
+<text x="763.3" y="1346.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">6 LOT to Alice; the principal&#x27;s allocation goes on with 4</text>
+<line x1="606.0" y1="1380" x2="1082.0" y2="1380" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="725.9" y="1360.0" width="238.2" height="18" fill="#eaf1ff"/>
+<text x="845.0" y="1372.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">SettlementFactory_SettleBatch</text>
+<rect x="761.7" y="1387.0" width="166.6" height="17" fill="#eaf1ff"/>
+<text x="845.0" y="1398.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">48 USD to the principal</text>
+<path d="M606.0,1418 h30 v24 h-22" fill="none" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="642.0" y="1417.0" width="274.1" height="17" fill="#eaf1ff"/>
+<text x="646.0" y="1428.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">create DutchAuction again: remaining 4,</text>
+<rect x="642.0" y="1433.0" width="200.2" height="17" fill="#eaf1ff"/>
+<text x="646.0" y="1444.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">with the next LOT allocation</text>
+<line x1="279.3" y1="1544" x2="755.3" y2="1544" stroke="#17202c" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<rect x="438.2" y="1524.0" width="160.2" height="18" fill="#f4f5f7"/>
+<text x="518.3" y="1536.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">the operator&#x27;s node</text>
+<rect x="381.3" y="1551.0" width="274.1" height="17" fill="#f4f5f7"/>
+<text x="518.3" y="1562.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">the new DutchAuction and LOT allocation</text>
+<line x1="1084.0" y1="1596" x2="771.3" y2="1596" stroke="#17202c" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<rect x="823.2" y="1576.0" width="207.0" height="18" fill="#f4f5f7"/>
+<text x="926.7" y="1588.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">LOT and USD registry APIs</text>
+<rect x="846.7" y="1603.0" width="159.8" height="17" fill="#f4f5f7"/>
+<text x="926.7" y="1614.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">factories and contexts</text>
+<line x1="757.3" y1="1712" x2="608.0" y2="1712" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="605.5" y="1692.0" width="152.4" height="18" fill="#eaf1ff"/>
+<text x="681.7" y="1704.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">DutchAuction_Claim</text>
+<rect x="591.7" y="1719.0" width="180.0" height="17" fill="#eaf1ff"/>
+<text x="681.7" y="1730.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">4 LOT, Bob&#x27;s USD holdings</text>
+<path d="M593.0,1705 L607.0,1719 M607.0,1705 L593.0,1719" stroke="#c4302b" stroke-width="2.4"/>
+<path d="M606.0,1750 h30 v24 h-22" fill="none" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="642.0" y="1749.0" width="220.3" height="17" fill="#eaf1ff"/>
+<text x="646.0" y="1760.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">clock price: 7, payment: 28 USD</text>
+<line x1="606.0" y1="1808" x2="1082.0" y2="1808" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="725.9" y="1788.0" width="238.2" height="18" fill="#eaf1ff"/>
+<text x="845.0" y="1800.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">AllocationFactory_Allocate ×2</text>
+<rect x="694.5" y="1815.0" width="301.0" height="17" fill="#eaf1ff"/>
+<text x="845.0" y="1826.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">Bob sends 28 USD; the principal receives it</text>
+<line x1="606.0" y1="1860" x2="918.7" y2="1860" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="655.9" y="1840.0" width="214.8" height="18" fill="#eaf1ff"/>
+<text x="763.3" y="1852.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">AllocationFactory_Allocate</text>
+<rect x="696.9" y="1867.0" width="133.0" height="17" fill="#eaf1ff"/>
+<text x="763.3" y="1878.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">Bob receives 4 LOT</text>
+<line x1="606.0" y1="1912" x2="918.7" y2="1912" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="644.2" y="1892.0" width="238.2" height="18" fill="#eaf1ff"/>
+<text x="763.3" y="1904.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">SettlementFactory_SettleBatch</text>
+<rect x="606.1" y="1919.0" width="314.4" height="17" fill="#eaf1ff"/>
+<text x="763.3" y="1930.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">4 LOT to Bob: the allocation&#x27;s last iteration</text>
+<line x1="606.0" y1="1964" x2="1082.0" y2="1964" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="725.9" y="1944.0" width="238.2" height="18" fill="#eaf1ff"/>
+<text x="845.0" y="1956.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">SettlementFactory_SettleBatch</text>
+<rect x="761.7" y="1971.0" width="166.6" height="17" fill="#eaf1ff"/>
+<text x="845.0" y="1982.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">28 USD to the principal</text>
+<path d="M606.0,2002 h30 v24 h-22" fill="none" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="642.0" y="2001.0" width="240.5" height="17" fill="#eaf1ff"/>
+<text x="646.0" y="2012.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">remaining 0: no auction is created</text>
+<rect x="40.0" y="2106" width="1120.0" height="64" rx="8" fill="#ffffff" stroke="#aab2be"/>
+<text x="52.0" y="2127.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">The principal holds 90 LOT and 1076 USD, Alice 106 LOT and 952 USD, Bob 104 LOT and 972 USD.</text>
+<text x="52.0" y="2143.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">No allocation remains. Unsold, the principal or the operator would exercise DutchAuction_Expire</text>
+<text x="52.0" y="2159.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">after biddingClosesAt, which cancels the principal&#x27;s allocation and returns the lot.</text>
+<rect x="22" y="2214" width="26" height="16" rx="4" fill="#eaf1ff" stroke="#2f62d8" stroke-width="1.6"/><text x="56" y="2226" font-size="12.5" fill="#17202c">One transaction: every step in the frame commits, or none does.</text>
+<rect x="22" y="2238" width="26" height="16" rx="4" fill="#f4f5f7" stroke="#8a93a0" stroke-width="1.6" stroke-dasharray="4 3"/><text x="56" y="2250" font-size="12.5" fill="#17202c">Off the ledger.</text>
+<path d="M28,2263 L42,2277 M42,2263 L28,2277" stroke="#c4302b" stroke-width="2.4"/><text x="56" y="2274" font-size="12.5" fill="#17202c">Archived.</text>
+<rect x="22" y="2291" width="26" height="18" rx="5" fill="#c9e8c5" stroke="#17202c" stroke-width="1.2"/><text x="56" y="2304" font-size="12.5" fill="#17202c">App contract</text>
+<rect x="166.0" y="2291" width="26" height="18" rx="5" fill="#cfe0fb" stroke="#17202c" stroke-width="1.2"/><text x="200.0" y="2304" font-size="12.5" fill="#17202c">Token Standard</text>
+<rect x="324.0" y="2291" width="26" height="18" rx="5" fill="#ffffff" stroke="#17202c" stroke-width="1.2"/><text x="358.0" y="2304" font-size="12.5" fill="#17202c">Party</text>
+</svg>

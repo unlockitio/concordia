@@ -61,7 +61,7 @@ sealedSingleLotUniformPrice = do
       actors = [env.principal]
       allocations = principalAllocations
       extraArgs = emptyExtraArgs
-  let auction = coerceContractId accepted.trade : ContractId SingleLotAuction
+  let auction = coerceContractId accepted.auction : ContractId SingleLotAuction
   bidProposal <- submit operator $ createCmd SingleLotBidProposal with
     authorities = auctionInfo.resolverId.authorities
     auctionInfo
@@ -93,7 +93,7 @@ sealedSingleLotUniformPrice = do
           actors = [bidderP]
           quotes = [Quote with price; amount]
           extraArgs = emptyExtraArgs
-    pure (fromInterfaceContractId @SingleLotBid quoted, allocations)
+    pure (fromInterfaceContractId @SingleLotBid quoted.bid, allocations)
 
   -- The bids are sealed: no bidder reads another bidder's bid.
   [(aliceBid, _), (bobBid, _), (carolBid, carolAllocations)] <- pure bids

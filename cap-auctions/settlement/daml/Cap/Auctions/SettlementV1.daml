@@ -112,6 +112,7 @@ interface Settlement where
   -- (validSettlementExpiry).
   choice Settlement_Expire : Settlement_ExpireResult
     with
-      actor : Party
-    controller actor
+      actors : [Party]
+      extraArgs : ExtraArgs
+    controller actors
     do settlement_expireImpl this arg

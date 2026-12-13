@@ -139,7 +139,8 @@ template SingleLotBid
         singleLotTerms <- expectSingleLot terms
         fetchedAllocations <- fetchAllocations newBid.allocations
         requireMet (validSealedBid auctionInfo schedule singleLotTerms newBid fetchedAllocations)
-        toInterfaceContractId <$> create newBid
+        bid <- toInterfaceContractId <$> create newBid
+        pure SingleLotQuotesBid_QuoteResult with bid; meta = emptyMetadata
 
 -- | Requires the bid to pass every check that does not depend on other bids:
 -- it is for this auction, the signer of every account signed it, its quotes

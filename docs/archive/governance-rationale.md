@@ -241,7 +241,7 @@ what they share:
   record has none.
 
 The view carries no vote format: the mechanism name documents it (see "Vote
-encoding" in [considerations.md](considerations.md)), and the resolver checks
+encoding" in [considerations.md](../governance/considerations.md)), and the resolver checks
 every vote it counts.
 
 The cost is that the view is frozen, so every vote record has to fit it.

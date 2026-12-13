@@ -12,17 +12,23 @@ data SingleLotQuotesView = SingleLotQuotesView
     quotes : [Quote]
   deriving (Eq, Show)
 
+data SingleLotQuotesBid_QuoteResult = SingleLotQuotesBid_QuoteResult
+  with
+    bid : ContractId SingleLotQuotesBid
+    meta : Metadata
+  deriving (Eq, Show)
+
 interface SingleLotQuotesBid requires Bid where
   viewtype SingleLotQuotesView
 
   singleLotQuotesBid_quoteImpl
-    : ContractId SingleLotQuotesBid -> SingleLotQuotesBid_Quote -> Update (ContractId SingleLotQuotesBid)
+    : ContractId SingleLotQuotesBid -> SingleLotQuotesBid_Quote -> Update SingleLotQuotesBid_QuoteResult
 
   -- | Separate from Bid_SetAllocations because formats (e.g. English) might change
   -- the quotes several times and does not allocate each time.
   -- Implementations MUST require that the actors are entitled to BR_Quote
   -- and that the bidding window is open (validBidQuote).
-  choice SingleLotQuotesBid_Quote : ContractId SingleLotQuotesBid
+  choice SingleLotQuotesBid_Quote : SingleLotQuotesBid_QuoteResult
     with
       actors : [Party]
       quotes : [Quote]

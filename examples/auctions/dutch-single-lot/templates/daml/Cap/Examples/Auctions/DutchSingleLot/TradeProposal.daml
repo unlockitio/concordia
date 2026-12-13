@@ -77,7 +77,7 @@ template DutchTradeProposal
           principal; auctionInfo; terms; schedule; clock
           principalAllocations = arg.allocations
           remaining = singleLotTerms.lotTerms.supply
-        pure TradeProposal_AcceptResult with trade = coerceContractId auctionCid; meta = emptyMetadata
+        pure TradeProposal_AcceptResult with auction = coerceContractId auctionCid; meta = emptyMetadata
 
       tradeProposal_rejectImpl _ arg = do
         requireMet (validTradeProposalReject (view (toInterface @TradeProposal this)) arg.actors)

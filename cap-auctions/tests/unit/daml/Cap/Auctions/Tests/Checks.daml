@@ -20,7 +20,7 @@ import Splice.TokenStandard.Utils (basicAccount)
 import Cap.Auctions.AuctionV1
 import Cap.Auctions.BidV1 (BidProposalView (..), BidderAccess (..))
 import Cap.Auctions.SettlementV1
-import Cap.Auctions.TradeProposalV1
+import Cap.Auctions.TradeProposalV1 (TradeProposalRight (..), TradeProposalView (..))
 import Cap.Auctions.Utils
 
 import Cap.Auctions.Tests.Fixtures
