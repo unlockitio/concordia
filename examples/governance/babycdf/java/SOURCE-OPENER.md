@@ -2,11 +2,16 @@
 
 ## S5 two independent opener actions (Java wired; live acceptance pending)
 
-`IntakeComposition` is the production composition seam. BOTH supported entry
-points call it: `Intake --integrated-demo` and `Intake --automatic-source`. It
-builds the two actions from real configuration and real adapters, so the delegated
-vote path is actually constructed and invoked by the service rather than only
-being available to callers.
+Production composition is entered through explicit worker roles. Catalogue
+lifecycles use `Intake --worker-role cataloguer --integrated-demo ...` or the
+corresponding `--automatic-source` configuration. Fixed-scope consumers use
+`Intake --worker-role round-opener --cohort ...`,
+`Intake --worker-role vote-importer --cohort ...`, or
+`Intake --worker-role historical-attestor --cohort ...`. Bare
+`Intake --integrated-demo` and `Intake --automatic-source` are retired bundled
+entrypoints and are rejected. Each role constructs only its permitted action;
+the shared party/user provides application capability guards, not separate
+ledger ACL isolation. See [operator commands and migration](../demo/WORKERS.md).
 
 `IntakeActions` runs the opener's two actions in one bounded sequential cycle and
 isolates each failure. Action 1 is the existing catalogue/open path and is
@@ -92,12 +97,15 @@ durability. Host filesystems without directory-force support cannot run this que
 Writer locks are tested with an independent child JVM; failures close the channel.
 Canonical ordering uses proposal-before-milestone precedence as the evidence manifest.
 
-Explicit Intake CLI `--automatic-source PORT OPENER IMPL DEMO GOVERNOR USER EXISTING_JOURNAL AMENDMENT_MANIFEST_OR_DASH [ATTEMPTS INTERVAL_MILLIS]`
-discovers bounded source inventory from registered credential ACS, re-loads the
-strict amendment manifest through verifier+fresh collector pins on every restart,
-collects coherent source evidence, binds the active registered source credential,
-enqueues collector-private Ready capability and ticks the durable opener. Existing
-demo CLI is unchanged. No S4 ballots/S5 reviewer/S6 journey is added.
+The explicit cataloguer role discovers bounded source inventory and persists
+catalogue generations without ticking the opener or importing votes. Capture
+pins an immutable cohort; the separate round-opener consumes that cohort and
+its own durable journal. Vote import and historical attestation are separate
+role invocations, not automatic side effects of catalogue discovery. The former
+bare `--automatic-source` invocation is retired. Use the supported
+`run-demo.sh cataloguer`, `cohort` and `worker` commands in
+[WORKERS.md](../demo/WORKERS.md); offline composition evidence does not establish
+a live ledger journey.
 
 Only runtime collector-produced READY proposal capabilities can enqueue executable
 rows; public records/Capture payloads/deserialized status cannot manufacture Ready.
@@ -136,35 +144,54 @@ production CLI is wired but no live runtime/network/stack validation was perform
 
 ## Historical opening configuration (demo provisioning)
 
-Historical opening and replay are configured, never defaulted. Both are off unless the
-respective enabled variable is exactly `"true"`, so an unconfigured deployment opens
-exactly the rounds it opened before. The demo Compose file forwards every
-`BABYCDF_HISTORICAL_*` variable to Intake only, with an empty default; no other service
-receives them. A deployment that enables opening without supplying the decider party and
+Historical opening and replay are explicit opt-ins. Successful
+`up --historical-decider` validates provisioning JSON, derives the actual party,
+credential, authorization CID and delegate, and sets both enable switches to `true`.
+Without that flag or the validated standalone handoff, ordinary mode leaves them
+disabled. Compose passes opening identity only to round-opener and historical-attestor;
+authorization CID/delegate reach only historical-attestor. Cataloguer, capture,
+vote-importer, reviewer, resolver and executor receive no historical authority. A deployment that enables opening without supplying the decider party and
 credential fails closed with a reason rather than defaulting to an identity nobody chose,
 and a malformed cutoff or one later than the approved boundary is refused.
 
-`./run-demo.sh up --historical-decider` provisions the synthetic decider offline and
-exports the party and credential contract id it actually created. That provisioning grants
+`./run-demo.sh up --historical-decider` provisions the synthetic decider during
+operator-owned startup and exports identifiers from its validated output. Offline
+validation exercises provisioning against the simulated script ledger only. That provisioning grants
 attestation authority only: the party is disjoint from the opener and the electorate and
 holds no voting right, so opening a historical round cannot introduce one. The authorized
 delegate is the opener, matching what the service transport actually accepts:
 `actAs=[opener]` with an EMPTY `readAs` and nothing else (`ServiceLedgerRpc.submit`). A
 distinct delegate party is refused with a reason rather than emulated.
 
-The flag provisions the identity only; opening and replay still require their explicit
-enable switches. When `BABYCDF_HISTORICAL_PROPOSALS` is absent, candidates come from the
+The flagged startup enables both opening and replay in its own child process;
+those exports do not persist in the caller's shell. Before a later standalone
+worker command, follow the JSON-validated identifier exports in
+[WORKERS.md](../demo/WORKERS.md#explicit-historical-handoff-for-a-later-shell-command).
+Do not source an environment artifact or evaluate generated shell text. When `BABYCDF_HISTORICAL_PROPOSALS` is absent, candidates come from the
 catalogue and the existing complete-capture classifier decides eligibility. An explicitly
 blank value selects nothing. A supplied comma-separated list restricts candidates;
 malformed or duplicate entries fail closed. No manually curated list is required.
 
-Replay discovery requires a completed FULL catalogue generation with no active sweep.
-`INTAKE_BATCH_INDEX` selects the next 1-based chunk and `INTAKE_BATCH_SIZE` defaults to 1
-for the replay command. Advance the index through every chunk, including chunks whose
-sources are skipped; rerun a chunk after interruption. Existing ledger attestations are
-reused. A fresh catalogue pass admits new or updated sources; a partial sweep is not a
-completed catalogue. Normal proposal batches retain their existing partition and opening
-rules; this does not automatically invoke FULL on every command.
+Consumers require a completed catalogue generation from optional FULL or the
+initial INCREMENTAL bootstrap; FULL is not mandatory and a partial sweep returns
+WAIT. Use the one-based public commands, not raw internal environment indexes:
+
+```sh
+./run-demo.sh cohort capture proposals 1
+./run-demo.sh cohort status proposals 1
+./run-demo.sh worker round-opener proposals 1
+./run-demo.sh worker historical-attestor proposals 1
+./run-demo.sh batch proposals 2 --size 1
+```
+
+The standalone historical commands require the validated parent-shell handoff
+linked above. Capture and consumers retain the same immutable cohort identity.
+Advance manual batch indexes sequentially with the same fixed size and persisted
+generation seed, including skipped sources; retry interrupted work using the
+same identity. Internal zero-based cohort indexes are not an operator interface.
+Existing exact bindings and attestations are reconciled rather than blindly
+resubmitted. These instructions neither run FULL automatically nor authorize a
+live rollout.
 
 A completely captured closed, unmerged source with no assignment or voting history and
 no existing ledger round/decision is recorded as catalogue-only `closed without vote`.

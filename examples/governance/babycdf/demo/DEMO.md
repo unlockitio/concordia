@@ -17,31 +17,37 @@ approval/run/round bindings remain unchanged; no live acceptance is claimed.
 
 ### Startup sequencing
 
+For the explicit role/container map, independent cohort commands, clean-install
+CAP prerequisites and state-preserving upgrade procedure, see
+[WORKERS.md](WORKERS.md). `intake-full` and `intake` are compatibility service
+names for catalogue-only FULL and INCREMENTAL, never the retired bundled intake.
+Capture, status, opener, importer and historical attestor are separate one-shots;
+resolver, executor and reviewer retain their existing long-lived roles. Historical
+attestation requires `--historical-decider`; normal opening and real GitVote
+import do not. These are shared-party application guards, not ledger ACL
+separation. Old live containers require an explicit operator-owned rollout,
+not an automatic agent `up`/`down`.
+
 `up` runs bootstrap, delegation setup and checked publication. **Intake FULL is
 opt-in and does NOT run on the default `up`**: select it with `./run-demo.sh up --full`.
 `up` accepts exactly two options, `--full` and `--historical-decider`, each at most
 once; see [Historical decider provisioning](#historical-decider-provisioning-opt-in)
 for the second. A cold FULL is about 3500 requests and can exceed the
 startup bound, and nothing requires it any more: INCREMENTAL bootstraps its own
-checkpoint, and a completed catalogue sweep (INCREMENTAL's own, or a batch's) lets
-INCREMENTAL establish its `admit=new` admission boundary, which it records in its own
-journal. The `intake-full` service stays in the `agents`
+completed INITIAL generation. Capture waits for a stable completed generation;
+batches consume its fixed cohort rather than running a new catalogue sweep. The `intake-full` service stays in the `agents`
 Compose profile, so `down`'s writer stop and journal gate are unaffected.
-When selected, FULL is a one-shot live catalogue run: it collects evidence once per source,
-then drains queued openings without recollecting. Opening progress is logged as
-`[Intake] opening N/total`; only newly proven-open rounds count as opened.
-Uncertain or blocked openings stop FULL without a checkpoint. It must exit zero
-after writing the ledger-bound checkpoint. INCREMENTAL reports `collected=N
-unchanged_skipped=M` and skips unchanged catalogue `updated_at` values only for
-settled rounds and skipped sources. Rounds waiting to open are always revalidated;
-queued and submission-uncertain sources are never skipped. Delegated vote evidence
-has its own durable collection watermark: new vote comments change `updated_at`
-and trigger collection on the next cycle, without synthesizing absent votes.
-Watermarks advance only after a complete collection, a changed amendment-manifest
-digest recollects proposals. Proposals referenced by a non-empty manifest are
-always collected. Gated rounds that have an observation and verdict refresh
-conditionally with source-interval and capture-budget margin, bounded per cycle
-and deferred while pacing; an insufficient margin refreshes every cycle.
+When selected, FULL is a one-shot catalogue-only run. It publishes a completed
+ledger-bound catalogue generation and exits without opening rounds or importing
+votes. INCREMENTAL is also catalogue-only and bootstraps INITIAL discovery when
+needed. Capture selects a completed immutable cohort; round-opener, vote-importer
+and optional historical-attestor then process that cohort independently with
+separate journals. Opening and vote progress belong to those roles, not either
+catalogue lifecycle. Partial or changing catalogue generations return WAIT.
+Consumer evidence watermarks advance only after complete collection. A changed
+amendment-manifest digest invalidates the relevant consumer evidence. Catalogue
+publication, opening progress and vote evidence are separate checkpoints; none
+implies completion of another role.
 The cache ceilings are 16,000 entries and 64 MiB including metadata. INCREMENTAL
 still performs the catalogue list sweep every cycle (about 35 list pages), so
 zero requests in skip reports means zero evidence requests only.
@@ -58,12 +64,11 @@ Each service clears its readiness marker on process startup before its first cyc
 Reviewer and Intake INCREMENTAL start together next, side by side. INCREMENTAL does
 not require a FULL checkpoint: with FULL opt-in the ordinary `up` journal has none and
 it bootstraps instead, and when `up --full` ran FULL it consumes that checkpoint.
-`INTAKE_INCREMENTAL_ADMIT` (set to `new` for the demo) decides whether it opens new
-rounds at all: `new` opens
-proposals created after a durable PR-number admission boundary, including an amendment
-PR as a plain proposal, and additionally opens any milestone whose parent proposal is
-`APPROVED` on the ledger, capped at ten per cycle, while the rest of the pre-existing
-catalogue stays the batches' work and costs no requests. It never requires a Reviewer pass.
+INCREMENTAL never opens proposals or milestones and never imports votes. The
+retired bundled admission setting is not an automatic opening loop. Explicit
+fixed-cohort consumers do that work and do not require a Reviewer pass. A late
+parent approval requires an explicit milestone batch; it is not picked up for
+opening by the catalogue worker.
 After that bring-up, `up` runs TWO batch chunks, both index 1: proposal chunk 1,
 then, after a bounded wait for an approval to exist, milestone chunk 1. Chunk 1 is
 the oldest chunk, so the default `up` does a bounded, predictable amount of opening
@@ -72,15 +77,16 @@ delegated votes; FULL stays
 catalogue-only. They run after readiness so a cold catalogue sweep cannot consume
 the `BABYCDF_STARTUP_TIMEOUT` bound, each chunk's summary line and exit code are
 narrated, and a non-zero batch is reported rather than failing `up`. An empty
-partition is narrated as "no batches to run", not as a failure. Batch journals
-live for one live network: `down` clears them behind the same unresolved-intent
-gate as the other writer journals, and `up` refuses to start while a stale one
-exists. See [INTAKE.md](INTAKE.md#the-default-up-batches).
+partition is narrated as "no batches to run", not as a failure. Batch journals retain their ledger-bound progress. `down` checks current and
+legacy workers and refuses unreconciled progress while retaining volumes; `up`
+refuses incompatible stale state. Do not clear journals as a migration strategy. See [INTAKE.md](INTAKE.md#the-default-up-batches).
 There is no wait for Reviewer's first v1 pass and no per-round review gate:
 a round can resolve before Reviewer sees it. Reviewer only reviews rounds without
 a conclusive ledger decision. This order does not claim live acceptance.
 
-Current runtime: four separate Java processes, Intake, Reviewer, Resolver and Executor, alongside Canton.
+Current long-lived runtime: catalogue INCREMENTAL, Reviewer, Resolver and Executor,
+alongside Canton. Capture/status, round-opener, vote-importer and historical-attestor
+are separate explicit one-shot processes.
 Reviewer retains CanReadAs opener only. Intake, Resolver and Executor each have a dedicated
 CanActAs opener user and separate persistent journal. Resolver never casts or executes;
 Executor never resolves, casts or allocates coupons. Both discover Architecture rules rounds
@@ -155,7 +161,7 @@ milestone was approved, and it never moves value to anyone. The coupon step
 allocates a `DevelopmentFundCoupon` in a sandbox-local Amulet configuration
 whose DSO and fund manager are parties this demo created seconds earlier.
 
-Presentation: [`docs/babycdf-pitch.html`](../docs/babycdf-pitch.html) is a self-contained slide deck; open it in a browser and navigate with the left and right arrow keys, or press `N` for presenter notes. The attestation storage model remains planned. The running Java agents support opt-in real LLM-assisted supplemental assessments; deterministic evidence checks and ledger rules retain authority. Intake now submits as opener through OpenAgenda, while Reviewer remain read-only.
+Presentation: [`docs/babycdf-pitch.html`](../docs/babycdf-pitch.html) is a self-contained slide deck; open it in a browser and navigate with the left and right arrow keys, or press `N` for presenter notes. The attestation storage model remains planned. The running Java agents support opt-in real LLM-assisted supplemental assessments; deterministic evidence checks and ledger rules retain authority. The explicit round-opener submits as opener through OpenAgenda; catalogue lifecycles submit no opening commands and Reviewer remains read-only.
 
 ## Compose service and network naming
 
@@ -241,15 +247,18 @@ Do not restart a live validation just to apply these renames.
 the flag nothing is provisioned, no decider exists, and the demo behaves exactly as it
 does today.
 
-**The flag provisions an identity; it opens nothing.** Which public outcomes the demo may
-replay is a separate decision, approved outside this repository and supplied as
-`BABYCDF_HISTORICAL_PROPOSALS`. Both opening and replay are constrained to that list.
-Until it is configured the list is **empty**, which means no proposal is historical, no
-champion exemption applies and no historical round is ever opened. The ordinary catalogue
-collection and ballot path run exactly as before; nothing is skipped. Classifier
-eligibility is necessary but never sufficient: an eligible proposal nobody approved stays
-ordinary, with the stated reason `historical_selection_not_approved`. A list that is
-supplied but malformed is refused with a reason rather than silently ignored.
+**The flag validates provisioning JSON and enables historical opening and replay.**
+It derives the decider identity, credential CID, authorization CID and delegate
+from the checked output. An absent `BABYCDF_HISTORICAL_PROPOSALS` filter selects
+automatic eligible catalogue candidates; explicitly blank selects none; a
+nonempty numeric filter optionally narrows selection and malformed values refuse.
+No externally approved proposal list is required. Eligibility, strict historical
+cutoff and actual authority checks still apply. Opening identity reaches only
+round-opener and historical-attestor; authorization CID/delegate reach only the
+attestor. Ordinary cataloguers and vote-importer receive no historical authority.
+For later standalone commands, use the explicit validated shell handoff in
+[WORKERS.md](WORKERS.md#explicit-historical-handoff-for-a-later-shell-command):
+exports made by `up` do not persist in its parent shell.
 
 **What a historical round shows.** A public Foundation outcome replayed and attested
 by synthetic demo parties. That is the whole claim. The members did not vote on it:
@@ -287,18 +296,13 @@ history it already attested.
 **Setup is repeatable.** A live matching credential and authorization are reused rather
 than duplicated, and the dedicated party is allocated once and found again afterwards.
 
-**Replay is NOT enabled by this flag.** Opening and replay are separate switches that
-share one approved list. Replay additionally needs
-`BABYCDF_HISTORICAL_REPLAY_ENABLED`, an authorization contract and a delegate. Enabling
-opening never enables replay, and an empty list means neither does anything.
-
-**The corpus is not approved yet.** No proposal selection is shipped, defaulted or
-implied. The research establishing which public outcomes belong in the demo is
-incomplete and the list is pending user review, so this document deliberately states
-**no** expected number of replayed outcomes and no fixed Yes/No split. Any proposal
-number appearing in this repository, a fixture or a test is an illustration of a
-shape, not an approved selection or a whitelist. Treat any count you may have seen
-elsewhere as unverified until the selection is reviewed.
+**Both enable switches are set by successful flagged startup.** The opener uses
+checked opening identity; replay additionally requires the checked authorization
+contract and delegate scoped to historical-attestor. Without the startup flag or
+an explicit validated standalone handoff, ordinary mode leaves these disabled.
+Automatic selection is eligibility-driven, not a promise of a fixed count or
+Yes/No split. Synthetic attestations do not represent committee votes, official
+Foundation authority or Foundation parties on this ledger.
 
 **Status: offline validation only.** Provisioning was exercised against the in-memory
 script ledger under static time past the approved bound. No live network run, no
@@ -347,14 +351,15 @@ not prevent a duplicate run. `--size` is 1..1000 and defaults to 1.
 The command **returns the container's exit code unchanged**: 0 complete,
 2 uncertain, 3 failed, 4 incomplete, 5 receipt identity mismatch.
 
-Different chunks have different journals, so several run concurrently, each in
-its own shell, coordinating through the ledger rather than a shared file:
+Different chunks have separate progress journals, but the host lifetime lock
+serializes synchronous one-shots. A competing launch refuses; retry only after
+the current command finishes. Run sequentially with the same size and advancing
+one-based indexes, preserving the persisted generation seed:
 
 ```sh
-./run-demo.sh batch proposals 1 &
-./run-demo.sh batch proposals 37 &
-./run-demo.sh batch milestones 1 &
-wait
+./run-demo.sh batch proposals 1 --size 1
+./run-demo.sh batch proposals 2 --size 1
+./run-demo.sh batch milestones 1 --size 1
 ```
 
 A second run of the **same** chunk is refused before anything starts, naming the
@@ -367,16 +372,18 @@ is already approved on the ledger, which is why `up` waits for an approval
 first; `BABYCDF_BATCH_APPROVAL_TIMEOUT` (default 300 s) bounds that wait, and a
 timeout, an unreadable approval count or a misconfigured bound each skip the
 milestone chunk with their own message instead of failing. A parent approved
-after that wait has timed out no longer needs an operator: under `admit=new`
-INCREMENTAL also admits a milestone whose parent is `APPROVED` on the ledger, so
-it opens such a milestone on its next cycle even when the number is at or below
-its boundary; detection costs no GitHub request, each newly admitted milestone
-costs 3 requests once, and at most 10 are admitted per cycle, oldest first. The
-explicit `batch milestones <index>` run remains available. Full detail is in
+after that wait has timed out requires an explicit milestone batch by the
+operator. INCREMENTAL only updates the catalogue; it does not open that milestone
+on a later cycle. Use `./run-demo.sh batch milestones INDEX --size N` with the
+same fixed size and the intended one-based index. Full detail is in
 [INTAKE.md](INTAKE.md#run-demosh-batch-the-supported-entry-point).
 
-`down` **clears** the per-chunk batch journals, together with the Intake,
-Resolver and Executor journals and behind the same unresolved-intent gate: an
+The following journal-clearing description is retired deployment history, not
+current migration guidance. Current `down` conservatively checks all worker
+labels, refuses unreconciled progress and retains volumes.
+
+Historical behaviour: `down` cleared per-chunk batch journals behind an
+unresolved-intent gate: an
 uncertain delegated cast in a batch journal refuses the shutdown and retains
 every volume. There is no opt-out, because a batch journal carries no ledger
 identity, so one kept across `down` would make the next `up` report its rounds
@@ -1637,16 +1644,17 @@ states the rule in full, including the amendment and watermark reasoning.
 
 When a proposal opens, Intake logs one `[Intake] LINEAGE` line, and the Reviewer adds one sentence, naming any **other proposal rounds that also pinned a file path this proposal touches**; the relation is symmetric, because nothing on either side establishes which round opened first, so two rounds open at once are each reported against the other. It is informational only, costs no extra GitHub requests, is not the amendment mechanism, and changes nothing about how the round opens or is voted on. [INTAKE.md](INTAKE.md#proposal-lineage-informational) states the rule, the edge cases and the cap.
 
-A milestone round also only ever **opens** once its parent proposal is approved on the demo ledger, so step 4 finds milestone rounds only for approved parents. The approval must be an `ApprovedGrantProposal` the Executor created from a resolved affirmative round; a merged or approved pull request on GitHub is never an approval here and is never consulted. The parent is the proposal number the milestone's catalogue credential records as `parentPR`, matched exactly, so an approval for a different proposal does not unlock the milestone. A parent round that is open with no resolution yet counts as `parent_pending` and a milestone with no parent round at all counts as `parent_absent`: both are retried on later cycles and cost **zero GitHub requests**, because the gate is checked from the ledger before any evidence collection and the parent number is already catalogued. A parent resolved no, lapsed or undecided counts as `parent_rejected` and is skipped permanently. Because approval happens on the ledger, a milestone's GitHub `updated_at` does not change when its parent is approved, so pending and absent milestones keep their collection watermarks and are re-evaluated every cycle; rejected ones may advance and stop being re-read. The catalogue summary reports the three counts, change-only, with no line per milestone per cycle. An approved amendment does not unlock milestones of a rejected original, because an amendment is its own proposal and its approval records the amending number, not the original's; a milestone pointing at the rejected original stays skipped. A parent that loses its champion after approval is a known unhandled edge case: its milestones stay eligible, and revisiting a granted approval is follow-up work. [INTAKE.md](INTAKE.md) states the gate in full, including why the four ledger reads run in lifecycle order and why a malformed approval is held absent rather than aborting the cycle.
+A milestone round also only ever **opens** once its parent proposal is approved on the demo ledger, so step 4 finds milestone rounds only for approved parents. The approval must be an `ApprovedGrantProposal` the Executor created from a resolved affirmative round; a merged or approved pull request on GitHub is never an approval here and is never consulted. The parent is the proposal number the milestone's catalogue credential records as `parentPR`, matched exactly, so an approval for a different proposal does not unlock the milestone. A parent round that is open with no resolution yet counts as `parent_pending` and a milestone with no parent round at all counts as `parent_absent`: both are retried on later cycles and cost **zero GitHub requests**, because the gate is checked from the ledger before any evidence collection and the parent number is already catalogued. A parent resolved no, lapsed or undecided counts as `parent_rejected` and is skipped permanently. Because approval happens on the ledger, a milestone's GitHub `updated_at` does not change when its parent is approved. Pending and absent milestones retain their consumer progress, but late approval requires an explicit milestone batch; INCREMENTAL does not open them automatically. Rejected milestones remain skipped. The catalogue summary reports the three counts, change-only, with no line per milestone per cycle. An approved amendment does not unlock milestones of a rejected original, because an amendment is its own proposal and its approval records the amending number, not the original's; a milestone pointing at the rejected original stays skipped. A parent that loses its champion after approval is a known unhandled edge case: its milestones stay eligible, and revisiting a granted approval is follow-up work. [INTAKE.md](INTAKE.md) states the gate in full, including why the four ledger reads run in lifecycle order and why a malformed approval is held absent rather than aborting the cycle.
 
 ### Whole-catalogue gradual processing
 
-Keep FULL explicit and run it to a completed catalogue generation before batches. Advance
-`INTAKE_BATCH_INDEX` through every proposal chunk, not only chunk 1; retain gradual proposal
-and milestone chunk sizes and the configured wait. Skipped sources still belong to their
+Use a completed catalogue generation from optional FULL or initial INCREMENTAL
+bootstrap before capture; FULL is not mandatory. Advance the one-based public
+`batch proposals INDEX --size N` command sequentially through chunks, not only
+chunk 1; retain the same fixed size and persisted generation seed. Skipped sources still belong to their
 chunk, so advance rather than retrying an ineligible first source forever. Subsequent
-catalogue passes pick up new or updated sources; INCREMENTAL remains the single catalogue
-writer and retains its existing new-source admission boundary.
+catalogue passes pick up new or updated sources; INCREMENTAL remains a catalogue-only
+writer. New or newly eligible sources still require explicit cohort consumers.
 
 Historical mode and authority remain explicit. An absent `BABYCDF_HISTORICAL_PROPOSALS`
 selects catalogue candidates automatically, an explicitly blank value selects none, and a
@@ -1661,7 +1669,7 @@ verdict used by synthetic voting steps.
 
 The demos remain **synthetic**. The synthetic parties, the host scripts that submit as the synthetic opener and voters, and the scripted synthetic YES votes all stay exactly as documented above.
 
-**The aggregate demo command does not auto-vote.** `all` still stops at step 2; the explicit demo steps remain synthetic operator commands. This is not a blanket prohibition on the revised Intake action: the proposed opener microservice explicitly casts authorized delegated votes in its independent registration action. Stakeholders only self-accept delegation; they do not run Intake or cast its ledger submissions. Existing synthetic demo casting when no GitHub votes exist remains unchanged.
+**The aggregate demo command does not auto-vote.** `all` still stops at step 2; the explicit demo steps remain synthetic operator commands. The separate vote-importer explicitly registers authorized real delegated votes; the round-opener does not cast them, and catalogue lifecycles do neither. Stakeholders only self-accept delegation; they do not run Intake or cast its ledger submissions. Existing synthetic demo casting when no GitHub votes exist remains unchanged.
 
 Also unchanged: `all` still finishes at step 2, steps 3, 4 and 5 stay explicit operator commands, the agents still never publish, and the existing eligibility, `caster == owner`, ballot-binding, quorum and majority rules are untouched. A proposed authorization unanimously consented to by seven members (five permanent, two alternates) would authorize only this delegated path; it grants the alternates no extraordinary ballot votes and changes no primary ballot or quorum rule.
 
@@ -1683,7 +1691,13 @@ The default maximum age is `INTAKE_POLL_MILLIS` (default 1000 ms) plus 130 secon
 
 This user-authorized redesign supersedes the published run-scoped Stage-1 proposal where inconsistent; existing published stage outputs require revision. The partial Java preparation described in [the README](../README.md) is not implementation or acceptance of this redesign.
 
-Both independent Intake actions execute as the BabyCDF opener itself. Action 1 discovers/ingests proposals and milestones and opens eligible topics under existing conditions, without requiring delegation or limiting needed discovery to a pinned list. Action 1 opens a round for **every** catalogued source of `canton-foundation/canton-dev-fund` that passes the generic eligibility checks: a complete ready pin for proposals, and a recognized milestone vote comment for milestones. There is no curated list of proposal numbers and no milestone issue-number range **on the Intake opening path**; the repository identity, pin, lineage, capability and proof guards on that path are unchanged, and ineligible sources are skipped and counted per cycle. New bindings rejected by the durable pin schema are skipped as `invalid_pin_schema`, with one diagnostic per round naming the subject and schema rule; corrupt stored journal rows remain fatal. Proposal pins exceeding the retained 131072-character bound are rejected before enqueue and counted as `pin_too_large`. Each pinned path and rename source must satisfy the Daml `SourceAgenda.validPin` bound of 1024 `Text.length` code points and contain no unpaired surrogate, so that nothing admitted before the durable latch can be refused by the ledger after it; a violation is skipped before enqueue and counted as `unsafe_pin_path`. The Reviewer follows the same widened set: its agenda-snapshot path no longer applies a curated scope, so every round Intake opened is reviewed. That path still enforces the repository identity, generic pin validity with immutable head-tree membership and blob-digest verification, and, for a milestone, that the snapshot `originalProposal` equals the milestone's own `parentPR`, rather than a fixed proposal number. Reviewer checks the pin and immutable snapshot; it does not verify an actual proposal approval. The separate step-4 vote selector still requires that approval. The root-184 head/blob pin remains specific to the Architecture rules round and is not required of ordinary proposals. Each Reviewer cycle reports rounds seen, reviewed and held, with skips counted by reason (`foreign_repository`, `no_snapshot`, `lineage_mismatch`, `invalid_pin`, or a bounded fallback). Existing failure semantics remain: a malformed sole round fails that cycle after logging its skip, while per-round failures in a multi-round cycle are isolated; history-loading failures also remain fatal to that cycle. LLM assessment is off by default (`runtime_opt_in_required`); when enabled by the user, it assesses every reviewed round, so provider request volume grows with the inventory. The inventory is processed in bounded chunks with progress logging, within a hard safety bound aligned with the opener queue bound. The per-cycle summary distinguishes `accepted_for_opening` (rounds this cycle admitted to the queue) from `already_known` (identical rounds that were already queued) and from `opened`, which counts only the rounds newly opened in this cycle: proof-backed transitions made by this cycle's queue tick, excluding rounds already proven open in an earlier cycle. An accepted round is not yet an opened one, and a steady state reports `opened=0`. Action 2 scans EXISTING OPEN topics and their open rounds for actual GitHub votes and registers missing delegated votes with ledger evidence. Only votes from the seven committee members in the published delegated-identity mapping are reproduced; a GitHub vote from any other login is counted as `unmapped` and is never attributed, while the mapped votes on that same round still register. Absence is never turned into a vote. Closed topics receive no casts. Missing collective consent or expired credentials blocks action 2, never action 1. Microservice independence does not mean Intake is forbidden to cast.
+The following combined Action 1/Action 2 description is retired bundled-pipeline
+history, not current operator guidance. Current cataloguer discovers/ingests only;
+round-opener consumes an explicit immutable cohort, vote-importer registers real
+votes, and historical-attestor records authorized historical outcomes. These
+roles share the opener party under application guards, not separate ledger ACLs.
+Historical description: Action 1 discovered/ingested proposals and milestones and
+opened eligible topics under existing conditions. Action 1 opens a round for **every** catalogued source of `canton-foundation/canton-dev-fund` that passes the generic eligibility checks: a complete ready pin for proposals, and a recognized milestone vote comment for milestones. There is no curated list of proposal numbers and no milestone issue-number range **on the Intake opening path**; the repository identity, pin, lineage, capability and proof guards on that path are unchanged, and ineligible sources are skipped and counted per cycle. New bindings rejected by the durable pin schema are skipped as `invalid_pin_schema`, with one diagnostic per round naming the subject and schema rule; corrupt stored journal rows remain fatal. Proposal pins exceeding the retained 131072-character bound are rejected before enqueue and counted as `pin_too_large`. Each pinned path and rename source must satisfy the Daml `SourceAgenda.validPin` bound of 1024 `Text.length` code points and contain no unpaired surrogate, so that nothing admitted before the durable latch can be refused by the ledger after it; a violation is skipped before enqueue and counted as `unsafe_pin_path`. The Reviewer follows the same widened set: its agenda-snapshot path no longer applies a curated scope, so every round Intake opened is reviewed. That path still enforces the repository identity, generic pin validity with immutable head-tree membership and blob-digest verification, and, for a milestone, that the snapshot `originalProposal` equals the milestone's own `parentPR`, rather than a fixed proposal number. Reviewer checks the pin and immutable snapshot; it does not verify an actual proposal approval. The separate step-4 vote selector still requires that approval. The root-184 head/blob pin remains specific to the Architecture rules round and is not required of ordinary proposals. Each Reviewer cycle reports rounds seen, reviewed and held, with skips counted by reason (`foreign_repository`, `no_snapshot`, `lineage_mismatch`, `invalid_pin`, or a bounded fallback). Existing failure semantics remain: a malformed sole round fails that cycle after logging its skip, while per-round failures in a multi-round cycle are isolated; history-loading failures also remain fatal to that cycle. LLM assessment is off by default (`runtime_opt_in_required`); when enabled by the user, it assesses every reviewed round, so provider request volume grows with the inventory. The inventory is processed in bounded chunks with progress logging, within a hard safety bound aligned with the opener queue bound. The per-cycle summary distinguishes `accepted_for_opening` (rounds this cycle admitted to the queue) from `already_known` (identical rounds that were already queued) and from `opened`, which counts only the rounds newly opened in this cycle: proof-backed transitions made by this cycle's queue tick, excluding rounds already proven open in an earlier cycle. An accepted round is not yet an opened one, and a steady state reports `opened=0`. Action 2 scans EXISTING OPEN topics and their open rounds for actual GitHub votes and registers missing delegated votes with ledger evidence. Only votes from the seven committee members in the published delegated-identity mapping are reproduced; a GitHub vote from any other login is counted as `unmapped` and is never attributed, while the mapped votes on that same round still register. Absence is never turned into a vote. Closed topics receive no casts. Missing collective consent or expired credentials blocks action 2, never action 1. Microservice independence does not mean Intake is forbidden to cast.
 
 Each of seven stakeholders (five primary, two alternate) self-accepts an individual credential signed by that stakeholder and its delegate. A collective signed by all seven and the opener validates all seven credentials. Present the credential to the authorized choice; the submitter acts only as itself, with the represented caster fixed to the credential stakeholder, preserving `caster == owner`, eligibility and ballot matching. The generic choice may authorize another delegate only when credential and collective explicitly bind it; this BabyCDF example uses only the opener, without other stakeholders' keys. Unanimity is delegation consent, not seven ordinary ballot votes.
 

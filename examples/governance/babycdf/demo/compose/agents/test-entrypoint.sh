@@ -3,7 +3,9 @@
 set -eu
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 : "${BABYCDF_BUILD_ROOT:?Set approved temporary directory for test artifacts}"
-DIR=$(mktemp -d "$BABYCDF_BUILD_ROOT/entrypoint-test-XXXXXXXX")
+[ -d "$BABYCDF_BUILD_ROOT" ] && [ ! -L "$BABYCDF_BUILD_ROOT" ] || exit 2
+DIR=$BABYCDF_BUILD_ROOT/entrypoint-test-$$
+(umask 077; mkdir "$DIR") || exit 2
 PKG=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 # CASE_LOCALE empty means "run with the locale this script inherited", which is
 # the user's real environment. Any other value is exported for that case only.

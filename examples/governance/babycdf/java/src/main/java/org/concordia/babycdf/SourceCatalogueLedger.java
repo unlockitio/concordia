@@ -20,6 +20,11 @@ public final class SourceCatalogueLedger implements JavaSourceIngestion.Ledger, 
         Iterator<UpdateServiceOuterClass.GetUpdatesResponse> updates(UpdateServiceOuterClass.GetUpdatesRequest request) throws IOException;
     }
     private final String party,pkg,user;
+    TransactionOuterClass.Transaction submitScoped(
+            CommandServiceOuterClass.SubmitAndWaitForTransactionRequest request) throws IOException {
+        return rpc.submit(request);
+    }
+    Rpc workerRpc() { return rpc; }
     private String credentialPackage;
     public SourceCatalogueLedger(int port,String opener,String implPackage,String demoPackage,String user,Path journal) {
         this(opener,demoPackage,user,journal,connectExplicit(port,implPackage));
@@ -62,6 +67,12 @@ public final class SourceCatalogueLedger implements JavaSourceIngestion.Ledger, 
         },channel);
     }
     SourceCatalogueLedger(String party,String pkg,String user,Path journal,Rpc rpc) {this(party,pkg,user,journal,rpc,null);}
+    SourceCatalogueLedger(String party,String demoPackage,String implPackage,String user,Path journal,Rpc rpc) {
+        this(party,demoPackage,user,journal,rpc);
+        if(implPackage==null || !implPackage.matches("[0-9a-f]{64}"))
+            throw new IllegalArgumentException("explicit credential package required");
+        credentialPackage=implPackage;
+    }
     private SourceCatalogueLedger(String party,String pkg,String user,Path journal,Rpc rpc,ManagedChannel channel) {
         if(party==null || party.isBlank() || party.chars().anyMatch(Character::isWhitespace)
                 || pkg==null || !pkg.matches("[0-9a-f]{64}") || user==null || user.isBlank())
@@ -251,8 +262,8 @@ public final class SourceCatalogueLedger implements JavaSourceIngestion.Ledger, 
                     var original=CommandServiceOuterClass.SubmitAndWaitForTransactionRequest.parseFrom(Arrays.copyOfRange(bytes,8,bytes.length));
                     if(!original.equals(request)) throw new IOException("checkpoint creation intent changed; no RPC");
                     // Only keyed CREATE may resume identical bytes: uniqueness is the ledger concurrency guard.
-                    rpc.submit(original);
-                } else {intent(command,request,end());rpc.submit(request);}
+                    submitScoped(original);
+                } else {intent(command,request,end());submitScoped(request);}
             }
             catch(IOException | io.grpc.StatusRuntimeException failure) {
                 // A keyed creation race is reconciled only by authoritative source-key/CID readback.
@@ -286,7 +297,7 @@ public final class SourceCatalogueLedger implements JavaSourceIngestion.Ledger, 
                 .setTemplateId(id("SourceCheckpoint")).setContractId(state.cid())
                 .setChoice("RecordClosedWithoutVote").setChoiceArgument(argument)).build();
         if (closedDispositionExists(number,item.fingerprint(),evidenceDigest)) return;
-        try { rpc.submit(request(commands("babycdf-catalogue-closed-"+number+"-"+evidenceDigest,action))); }
+        try { submitScoped(request(commands("babycdf-catalogue-closed-"+number+"-"+evidenceDigest,action))); }
         catch (IOException uncertain) {
             if (!closedDispositionExists(number,item.fingerprint(),evidenceDigest))
                 throw new IOException("catalogue disposition uncertain; reconcile before retry",uncertain);
@@ -295,6 +306,20 @@ public final class SourceCatalogueLedger implements JavaSourceIngestion.Ledger, 
             throw new IOException("catalogue disposition lacks authoritative proof");
     }
 
+    synchronized boolean closedCohortDisposition(CatalogueGenerationView.Source source) throws IOException {
+        String evidence = null;
+        for (var event : active(end(), "CatalogueDisposition")) {
+            var record = event.getCreateArguments();
+            if (IntakeLedger.number(record, "number") != source.number()
+                    || !IntakeLedger.text(record, "sourceFingerprint").equals(source.fingerprint())) continue;
+            String digest = IntakeLedger.text(record, "evidenceDigest");
+            if (evidence != null || !digest.matches("[0-9a-f]{64}")
+                    || !IntakeLedger.text(record, "disposition").equals("closed without vote"))
+                throw new IOException("catalogue disposition evidence conflict");
+            evidence = digest;
+        }
+        return evidence != null;
+    }
     private boolean closedDispositionExists(long number,String fingerprint,String evidence) throws IOException {
         boolean found=false;
         for(var event:active(end(),"CatalogueDisposition")) {
@@ -307,6 +332,135 @@ public final class SourceCatalogueLedger implements JavaSourceIngestion.Ledger, 
             found=true;
         }
         return found;
+    }
+
+    void requireCohortContext(CatalogueCohortManifest.Context context) throws IOException {
+        if (!REPOSITORY.equals(context.repository()) || !party.equals(context.owner())
+                || !pkg.equals(context.demoPackage()) || !credentialPackage.equals(context.implementationPackage()))
+            throw new IOException("cohort context differs from catalogue owner/repository/package pins");
+    }
+
+    private CatalogueGenerationView.Checkpoint captureCheckpoint;
+    private List<CatalogueGenerationView.Source> captureInventory = List.of();
+    private int capturePosition;
+    private Path captureCursor() { return journal.resolve("catalogue-capture.cursor"); }
+    private void saveCapture() throws IOException {
+        String body = captureCheckpoint.cid() + "\n" + capturePosition + "\n";
+        Path next = Files.createTempFile(journal, "capture-cursor-", ".pending");
+        try (var output = java.nio.channels.FileChannel.open(next, StandardOpenOption.WRITE)) {
+            var bytes = StandardCharsets.UTF_8.encode(body + SourceObservation.hash(body) + "\n");
+            while (bytes.hasRemaining()) output.write(bytes);
+            output.force(true);
+        }
+        Files.move(next, captureCursor(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        try (var directory = java.nio.channels.FileChannel.open(journal, StandardOpenOption.READ)) { directory.force(true); }
+    }
+    private int restoredCapturePosition(String cid) throws IOException {
+        Path path = captureCursor();
+        if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return 0;
+        if (Files.isSymbolicLink(path) || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) || Files.size(path) > 65536)
+            throw new IOException("invalid capture cursor");
+        String[] parts = Files.readString(path).split("\n");
+        if (parts.length != 3 || !SourceObservation.hash(parts[0] + "\n" + parts[1] + "\n").equals(parts[2]))
+            throw new IOException("capture cursor integrity mismatch");
+        try {
+            int position = Integer.parseInt(parts[1]);
+            if (position < 0 || position > 10000) throw new NumberFormatException();
+            return parts[0].equals(cid) ? position : 0;
+        } catch (NumberFormatException invalid) { throw new IOException("invalid capture position", invalid); }
+    }
+    public synchronized Optional<CatalogueGenerationView.Cohort> captureCohort(int pageBudget) throws IOException {
+        if (pageBudget < 1 || pageBudget > 200) throw new IllegalArgumentException("cohort page budget must be 1..200");
+        var fresh = checkpoint(active(end(), "SourceCheckpoint"));
+        if (fresh.isEmpty() || fresh.get().progress() || fresh.get().full() < 1) {
+            captureCheckpoint = null;
+            captureInventory = List.of();
+            capturePosition = 0;
+            return Optional.empty();
+        }
+        var state = fresh.get();
+        var current = new CatalogueGenerationView.Checkpoint(state.cid(), state.generation(),
+                state.fingerprint(), state.progress(), true);
+        if (captureCheckpoint != null && !captureCheckpoint.equals(current)) {
+            captureCheckpoint = null;
+            captureInventory = List.of();
+            capturePosition = 0;
+        }
+        if (captureCheckpoint != null) {
+            capturePosition = Math.min(captureInventory.size(), capturePosition + pageBudget * 50);
+            if (capturePosition < captureInventory.size()) { saveCapture(); return Optional.empty(); }
+            var verified = checkpoint(active(end(), "SourceCheckpoint"));
+            if (verified.isEmpty() || !verified.get().cid().equals(captureCheckpoint.cid()) || verified.get().progress()) {
+                captureCheckpoint = null;
+                captureInventory = List.of();
+                capturePosition = 0;
+                return Optional.empty();
+            }
+            var complete = new CatalogueGenerationView.Cohort(captureCheckpoint, captureInventory);
+            captureCheckpoint = null;
+            captureInventory = List.of();
+            capturePosition = 0;
+            return Optional.of(complete);
+        }
+        final var inventory = new ArrayList<CatalogueGenerationView.Source>();
+        var reader = new CatalogueGenerationView.Reader() {
+            public CatalogueGenerationView.Checkpoint checkpoint() throws IOException {
+                var found = SourceCatalogueLedger.this.checkpoint(active(end(), "SourceCheckpoint"));
+                if (found.isEmpty()) throw new IOException("catalogue checkpoint missing");
+                var state = found.get();
+                return new CatalogueGenerationView.Checkpoint(state.cid(), state.generation(),
+                        state.fingerprint(), state.progress(), state.full() >= 1);
+            }
+            public CatalogueGenerationView.Page page(String token, int limit) throws IOException {
+                if (token.isEmpty()) {
+                    var rows = active(end(), "SourceObservationCredential");
+                    stored(rows); // Validate duplicate keys and canonical credential shape before capture.
+                    for (var event : rows) {
+                        var decoded = CanonicalSourceCredential.decode(event, party);
+                        inventory.add(new CatalogueGenerationView.Source(decoded.observation().number(),
+                                event.getContractId(), IntakeLedger.text(event.getCreateArguments(), "fingerprint")));
+                    }
+                    inventory.sort(Comparator.comparingLong(CatalogueGenerationView.Source::number));
+                }
+                int start;
+                try { start = token.isEmpty() ? 0 : Integer.parseInt(token); }
+                catch (NumberFormatException invalid) { throw new IOException("invalid cohort cursor", invalid); }
+                if (start < 0 || start > inventory.size()) throw new IOException("invalid cohort cursor");
+                int finish = Math.min(start + limit, inventory.size());
+                return new CatalogueGenerationView.Page(inventory.subList(start, finish),
+                        finish == inventory.size() ? "" : Integer.toString(finish));
+            }
+        };
+        var captured = CatalogueGenerationView.capture(reader, pageBudget);
+        if (captured.isEmpty() && !inventory.isEmpty()) {
+            var after = reader.checkpoint();
+            if (current.equals(after) && !after.inProgress()) {
+                captureCheckpoint = current;
+                captureInventory = List.copyOf(inventory);
+                capturePosition = Math.min(inventory.size(), restoredCapturePosition(current.cid()) + pageBudget * 50);
+                saveCapture();
+                if (capturePosition == inventory.size()) {
+                    var result = new CatalogueGenerationView.Cohort(current, captureInventory);
+                    captureCheckpoint = null;
+                    captureInventory = List.of();
+                    capturePosition = 0;
+                    return Optional.of(result);
+                }
+            }
+        }
+        return captured;
+    }
+
+    public synchronized boolean currentCohortSource(CatalogueGenerationView.Source source) throws IOException {
+        var rows = active(end(), "SourceObservationCredential");
+        stored(rows);
+        for (var event : rows) {
+            if (!event.getContractId().equals(source.contractId())) continue;
+            var decoded = CanonicalSourceCredential.decode(event, party);
+            return decoded.observation().number() == source.number()
+                    && IntakeLedger.text(event.getCreateArguments(), "fingerprint").equals(source.fingerprint());
+        }
+        return false;
     }
 
     public synchronized List<Long> replayCandidates() throws IOException {
@@ -352,7 +506,7 @@ public final class SourceCatalogueLedger implements JavaSourceIngestion.Ledger, 
             throw new JavaSourceIngestion.CatalogueUncertainException("source intent exists or persistence state uncertain; no RPC or replay",failure);
         } // Existing/partial marker never authorizes a second batch submit.
         try {
-            rpc.submit(request); // Response alone is never terminal proof.
+            submitScoped(request); // Response alone is never terminal proof.
         } catch(io.grpc.StatusRuntimeException e) {
             String code=e.getStatus().getCode().name();
             if(IntakeLedger.definite(code)) {

@@ -33,7 +33,7 @@ final class SourceOpenerRealProofFixture {
 
     SourceOpenerRealProofFixture(Path root) { this.root=root; }
 
-    private SourceOpenerLedger.Rpc rpc() {
+    SourceOpenerLedger.Rpc rpc() {
         return new SourceOpenerLedger.Rpc() {
             public Instant now() { return NOW; }
             public List<EventOuterClass.CreatedEvent> active(String module,String entity) {
@@ -102,11 +102,11 @@ final class SourceOpenerRealProofFixture {
     private SourceEvidenceCollector.Ready ready;
     private SourceEvidenceCollector collector;
 
-    private SourceEvidenceCollector.Ready ready() throws Exception {
+    SourceEvidenceCollector.Ready ready() throws Exception {
         if (ready!=null) return ready;
         String sha="b".repeat(40), blob="c".repeat(40);
         var fetch=new SourceEvidenceFetch((uri,etag)->{
-            String body=uri.getPath().endsWith("files")
+            String body=(uri.getPath().endsWith("events") || uri.getPath().endsWith("comments")) ? "[]" : uri.getPath().endsWith("files")
                     ? "[{\"filename\":\"proposals/p\",\"status\":\"added\",\"sha\":\""+blob+"\"}]"
                     : uri.getPath().contains("trees")
                     ? "{\"truncated\":false,\"tree\":[{\"type\":\"blob\",\"path\":\"proposals/p\",\"sha\":\""+blob+"\"}]}"
@@ -121,7 +121,12 @@ final class SourceOpenerRealProofFixture {
     /** Opens a round through the real queue, leaving an active proposal with a persisted deadline. */
     private void open() throws Exception {
         if (opened!=null) return;
+        initialize();
         var evidence=ready();
+        execute(evidence);
+    }
+    void initialize() throws Exception {
+        ready();
         // bind() copies evidenceDigest from the credential observation's bodySha256, and
         // Ready.matches() requires it to equal the collector's own body digest, so both must come
         // from the same fetched body ("body" in the fixture transport above).
@@ -139,13 +144,30 @@ final class SourceOpenerRealProofFixture {
                 "test-cdf",List.of("primary-a","primary-b","primary-c","primary-d","primary-e"))));
         rows.put("RegisteredVotingRight",PrimaryRightsFixtures.rights("opener","test-cdf",
                 List.of("primary-a","primary-b","primary-c","primary-d","primary-e"),NOW));
+    }
+    private void execute(SourceEvidenceCollector.Ready evidence) throws Exception {
         var rpc=rpc();
         var proofs=new IntakeLedger("opener",PKG,PKG,"gov","user",root,r->{},(p,m,e)->rows.getOrDefault(e,List.of()),false);
         try (var ledger=new SourceOpenerLedger("opener",PKG,"gov","user",rpc,proofs);
              var queue=new SourceOpenerQueue(root,ledger,WINDOW,Clock.fixed(NOW,ZoneOffset.UTC))) {
             var binding=ledger.bind(evidence);
             queue.enqueue(evidence,binding);
-            queue.tick();
+            var context=new CatalogueCohortManifest.Context(SourceEvidenceCollector.REPO,"gov","opener",
+                    PKG,PKG,"proposals",0,50,"ALL");
+            var checkpoint=new CatalogueGenerationView.Checkpoint("cp",1,"d".repeat(64),false,true);
+            var captured=CatalogueGenerationView.capture(new CatalogueGenerationView.Reader() {
+                public CatalogueGenerationView.Checkpoint checkpoint() { return checkpoint; }
+                public CatalogueGenerationView.Page page(String token,int limit) {
+                    return new CatalogueGenerationView.Page(List.of(new CatalogueGenerationView.Source(
+                            binding.number(),binding.credentialCid(),binding.fingerprint())),"");
+                }
+            },1).orElseThrow();
+            var manifest=CatalogueCohortManifest.create(context,captured);
+            CatalogueCohortManifest.persist(root.resolve("shared-cohort"),manifest);
+            try(var worker=new RoundOpenerWorker(root.resolve("real-opener.progress"),manifest,
+                    source->true,source->queue.enqueue(evidence,binding),queue,ledger,null)) {
+                worker.step(50);
+            }
             opened=queue.snapshot().getFirst().binding();
             persistedDeadline=queue.persistedDeadline(opened.roundId()).orElse(null);
         }
@@ -192,7 +214,7 @@ final class SourceOpenerRealProofFixture {
         var verified=VerifiedAmendment.parse(manifest.getBytes(java.nio.charset.StandardCharsets.UTF_8),
                 Map.of(184L,original,475L,amending),Set.of(123L)).getFirst();
         var fetch=new SourceEvidenceFetch((uri,etag)->{
-            String body=uri.getPath().endsWith("files")
+            String body=(uri.getPath().endsWith("events") || uri.getPath().endsWith("comments")) ? "[]" : uri.getPath().endsWith("files")
                     ? "[{\"filename\":\"proposals/p\",\"status\":\"added\",\"sha\":\""+blob+"\"}]"
                     : uri.getPath().contains("trees")
                     ? "{\"truncated\":false,\"tree\":[{\"type\":\"blob\",\"path\":\"proposals/p\",\"sha\":\""+blob+"\"}]}"
@@ -231,6 +253,15 @@ final class SourceOpenerRealProofFixture {
     }
 
     SourceOpenerQueue.Binding openedRound() { return opened; }
+    SourceEvidenceCollector collector() throws Exception { ready(); return collector; }
+    CatalogueCohortManifest.Manifest sharedManifest() throws Exception {
+        open();
+        return CatalogueCohortManifest.read(root.resolve("shared-cohort"), new CatalogueCohortManifest.Context(
+                SourceEvidenceCollector.REPO,"gov","opener",PKG,PKG,"proposals",0,50,"ALL"));
+    }
+    java.util.List<EventOuterClass.CreatedEvent> createdRows(String entity) {
+        return java.util.List.copyOf(rows.getOrDefault(entity, java.util.List.of()));
+    }
 
     Intake.CatalogueState restartedCatalogueState(boolean productionOrdering) throws Exception {
         var proofs=new IntakeLedger("opener",PKG,PKG,"gov","user",root,r->{

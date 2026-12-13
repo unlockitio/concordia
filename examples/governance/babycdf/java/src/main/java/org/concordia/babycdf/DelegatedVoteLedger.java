@@ -8,9 +8,19 @@ import static org.concordia.babycdf.IntakeLedger.*;
 
 /** Ledger API adapter using the existing atomic delegated choice, never voter actAs. */
 public final class DelegatedVoteLedger implements DelegatedVoteService.Ledger {
-    public interface Rpc {
+    public interface Rpc extends AutoCloseable {
+        @Override default void close() { }
         /** ACS must be queried with the configured delegate and already-authorized readAs visibility. */
         List<EventOuterClass.CreatedEvent> active(String module, String entity, String delegate, Set<String> authorizedReadAs) throws IOException;
+        default List<EventOuterClass.CreatedEvent> knownProposals(Set<String> rounds, String delegate,
+                Set<String> authorizedReadAs) throws IOException {
+            if (rounds.isEmpty()) return List.of();
+            throw new IOException("BLOCKED: cohort proposal lookup requires bounded history support; global open-topic scan is unavailable");
+        }
+        default List<EventOuterClass.CreatedEvent> proposal(String cid, String delegate, Set<String> readers) throws IOException {
+            return active(RULE, "AgendaProposal", delegate, readers).stream()
+                    .filter(event -> event.getContractId().equals(cid)).toList();
+        }
         void submit(CommandServiceOuterClass.SubmitAndWaitRequest request) throws IOException;
         /** Caller-supplied trusted ledger-time observation; Daml getTime independently enforces validity at cast. */
         Instant now();
@@ -51,7 +61,10 @@ public final class DelegatedVoteLedger implements DelegatedVoteService.Ledger {
         if (!event.getSignatoriesList().equals(List.of(opener))) throw new IOException("unexpected opener signatories");
     }
     private EventOuterClass.CreatedEvent one(String module, String entity, String cid) throws IOException {
-        var rows = active(module, entity).stream().filter(e -> e.getContractId().equals(cid)).toList();
+        var rows = (module.equals(RULE) && entity.equals("AgendaProposal")
+                ? rpc.proposal(cid, delegate, authorizedReadAs) : active(module, entity)).stream()
+                .filter(e -> e.getContractId().equals(cid)).toList();
+        for (var event : rows) verifyActiveEvent(event, id(impl, module, entity), opener);
         if (rows.size() != 1) throw new IOException("active " + entity + " missing or ambiguous");
         return rows.getFirst();
     }

@@ -50,7 +50,7 @@ class AuthWiring(unittest.TestCase):
         stop = text.index('    # Shared contract', start)
         guard = text[start:stop]
         self.assertLess(stop, text.index('babycdf_build_root "$HERE/.."', start))
-        for marker in ('up_stage cips', 'rm -f --', 'up_stage agents'):
+        for marker in ('up_stage cips', 'rm -f --', '    worker_lifetime_run start_agents'):
             self.assertLess(stop, text.index(marker, start))
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)

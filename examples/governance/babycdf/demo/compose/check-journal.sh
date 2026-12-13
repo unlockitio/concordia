@@ -11,6 +11,11 @@ while IFS= read -r name; do
   count=$((count + 1))
   [ "$count" -le 10000 ] || exit 2
   case "$name" in
+    *.progress|*.progress.owner)
+      echo 'Refused: independent worker progress requires explicit reconciliation; state retained.' >&2
+      exit 2 ;;
+  esac
+  case "$name" in
     babycdf-vote-v1-*|babycdf-resolve-v1-*|babycdf-execute-v1-*)
       [ ! -L "$journal/$name" ] || exit 2
       ;;

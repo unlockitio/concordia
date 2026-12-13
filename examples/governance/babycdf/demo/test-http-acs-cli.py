@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 """Real pagination subprocess with stub curl, no sockets or containers."""
-import pathlib,tempfile,subprocess,os,json,unittest
+import pathlib,tempfile,subprocess,os,json,unittest,shutil
 HERE=pathlib.Path(__file__).resolve().parent
 class Cli(unittest.TestCase):
  def testLedgerContractsSecondPage413HasNoStdoutOrHeading(self):
-  with tempfile.TemporaryDirectory() as tmp:
+  with tempfile.TemporaryDirectory(dir=pathlib.Path(os.environ['BABYCDF_BUILD_ROOT']).resolve(strict=True)) as tmp:
    root=pathlib.Path(tmp);log=root/'calls';docker=root/'docker'
+   demo=root/'demo';state=demo/'compose'/'state';state.mkdir(parents=True)
+   for name in ('ledger.sh','http-acs-pages.py'):
+    shutil.copyfile(HERE/name,demo/name)
+   (state/'bootstrap.json').write_text(json.dumps(dict(opener='synthetic-opener',member='synthetic-member',governor='synthetic-governor-cid',registry='synthetic-registry-cid',rule='synthetic-rule-cid')))
    docker.write_text('''#!/usr/bin/env python3
 import sys,json,pathlib,os
 a=sys.argv[1:]
@@ -18,14 +22,14 @@ if old and os.environ.get('NULL_SUCCESS')=='1':sys.stdout.write(json.dumps({'act
 elif old:sys.stdout.write('{"error":"limit"}\\n413')
 else:sys.stdout.write(json.dumps({'activeContracts':[],'activeAtOffset':99,'nextPageToken':'opaque'})+'\\n200')
 ''');docker.chmod(0o755)
-   p=subprocess.run(['sh',str(HERE/'ledger.sh'),'http','contracts'],text=True,capture_output=True,env=dict(os.environ,PATH=str(root)+os.pathsep+os.environ['PATH'],BABYCDF_HTTP_VIA='exec',REQUEST_LOG=str(log)))
+   p=subprocess.run(['sh',str(demo/'ledger.sh'),'http','contracts'],text=True,capture_output=True,env=dict(os.environ,PATH=str(root)+os.pathsep+os.environ['PATH'],BABYCDF_HTTP_VIA='exec',REQUEST_LOG=str(log)))
    self.assertNotEqual(0,p.returncode);self.assertEqual('',p.stdout);self.assertNotIn('Active contracts visible',p.stdout+p.stderr);self.assertIn('HTTP 413',p.stderr);self.assertEqual(2,len(log.read_text().splitlines()))
    success_log=root/'success-calls'
-   success=subprocess.run(['sh',str(HERE/'ledger.sh'),'http','contracts'],text=True,capture_output=True,env=dict(os.environ,PATH=str(root)+os.pathsep+os.environ['PATH'],BABYCDF_HTTP_VIA='exec',REQUEST_LOG=str(success_log),NULL_SUCCESS='1'))
+   success=subprocess.run(['sh',str(demo/'ledger.sh'),'http','contracts'],text=True,capture_output=True,env=dict(os.environ,PATH=str(root)+os.pathsep+os.environ['PATH'],BABYCDF_HTTP_VIA='exec',REQUEST_LOG=str(success_log),NULL_SUCCESS='1'))
    self.assertEqual(0,success.returncode,success.stderr);self.assertIn('Active contracts visible',success.stdout);self.assertEqual(2,len(success_log.read_text().splitlines()))
  def testOpaqueMultiPageAndSecond413Atomic(self):
   for fail in (False,True):
-   with tempfile.TemporaryDirectory() as tmp:
+   with tempfile.TemporaryDirectory(dir=pathlib.Path(os.environ['BABYCDF_BUILD_ROOT']).resolve(strict=True)) as tmp:
     root=pathlib.Path(tmp);stub=root/'curl';log=root/'requests'
     stub.write_text('''#!/usr/bin/env python3
 import sys,json,os,pathlib

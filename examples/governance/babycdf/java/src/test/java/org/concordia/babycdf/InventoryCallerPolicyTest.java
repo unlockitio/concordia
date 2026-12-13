@@ -26,7 +26,10 @@ class InventoryCallerPolicyTest {
   int derived=intake.split("SourceOpenerScheduler.callerScope\\(args\\[0\\]\\)",-1).length-1
           +intake.split("SourceOpenerScheduler.callerScope\\(config.caller\\(\\)\\)",-1).length-1;
   assertEquals(constructions,derived);
-  assertEquals(3,constructions);
+  assertEquals(1,constructions);
+  assertFalse(intake.contains("if(args.length==10 && args[0].equals(\"--integrated-demo\"))"));
+  assertFalse(intake.contains("if((args.length==9||args.length==11) && args[0].equals(\"--automatic-source\"))"));
+  assertThrows(IllegalArgumentException.class,()->Intake.main(new String[]{"--automatic-source"}));
   // The config field itself must come from the invocation, never a literal.
   assertTrue(intake.contains("Path.of(args[7]),manifest,args[0],environment"));
  }

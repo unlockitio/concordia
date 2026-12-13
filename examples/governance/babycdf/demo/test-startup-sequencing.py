@@ -196,7 +196,7 @@ printf 'ACCEPTED full=%s historical=%s\\n' "$UP_INTAKE_FULL" "$UP_HISTORICAL_DEC
         self.assertEqual('', full_calls, full_calls)
 
     def test_shutdown_covers_both_intake_lifecycles_before_journal_reads(self):
-        source = (HERE / 'run-demo.sh').read_text().split('  down)', 1)[1]
+        source = '\n. "$HERE/worker-lifetime.sh"\n' + (HERE / 'run-demo.sh').read_text().split('  down)', 1)[1]
         stop = source.index('compose stop intake-full intake resolver executor')
         confirm = source.index('for writer in intake-full intake resolver executor')
         check = source.index('journal-reader.yaml')
@@ -204,7 +204,7 @@ printf 'ACCEPTED full=%s historical=%s\\n' "$UP_INTAKE_FULL" "$UP_HISTORICAL_DEC
         self.assertLess(confirm, check)
 
     def run_down(self, state='', volumes='', inspect_failure=False):
-        source = (HERE / 'run-demo.sh').read_text().split('  down)', 1)[1].split('    compose down --volumes', 1)[0]
+        source = '\n. "$HERE/worker-lifetime.sh"\n' + (HERE / 'run-demo.sh').read_text().split('  down)', 1)[1].split('    compose down --volumes', 1)[0]
         with tempfile.TemporaryDirectory() as directory:
             log = Path(directory) / 'calls'
             script = '''set -eu
@@ -227,7 +227,7 @@ docker() {
 }
 '''+source+'\nprintf "down permitted\\n"\n'
             result = subprocess.run(['sh', '-c', script], text=True, capture_output=True,
-                env=dict(os.environ, LOG=str(log), HERE=str(HERE), WRITER_STATE=state,
+                env=dict(os.environ, LOG=str(log), HERE=str(HERE), STATE=directory, WRITER_STATE=state,
                          VOLUMES=volumes, INSPECT_FAILURE=str(int(inspect_failure))))
             return result, log.read_text()
 
@@ -363,7 +363,7 @@ wait_for_approved_parent() { return "$APPROVAL"; }
         """Batches must not consume the service-readiness bound."""
         source = (HERE / 'run-demo.sh').read_text()
         up = source.split('  up)', 1)[1].split('  batch)', 1)[0]
-        self.assertLess(up.index('    start_agents'), up.index('    start_batches'))
+        self.assertLess(up.index('    worker_lifetime_run start_agents'), up.index('    start_batches'))
         agents = self.function('start_agents')
         self.assertNotIn('run_batch', agents)
         self.assertNotIn('start_batches', agents)
@@ -503,7 +503,7 @@ COMPOSE=''' + str(root) + '''/compose/compose.yaml
 BATCH_OVERLAY=''' + str(root) + '''/compose/intake-batch.yaml
 BATCH_AUTH_OVERLAY=''' + str(root) + '''/compose/intake-batch-auth.yaml
 docker() { printf '%s\\n' "$*"; }
-''' + self.function('batch_compose') + '\nbatch_compose config\n'
+''' + self.function('batch_compose_unlocked') + self.function('batch_compose') + '\nbatch_compose config\n'
             env = dict(os.environ)
             env.pop('INTAKE_GITHUB_TOKEN_FILE', None)
             if token is not None:
@@ -534,10 +534,11 @@ docker() { printf '%s\\n' "$*"; }
         self.assertIn('export INTAKE_BATCH_KIND=', environment)
         self.assertIn('export INTAKE_BATCH_INDEX=', environment)
         self.assertIn('export INTAKE_BATCH_SIZE=', environment)
-        self.assertIn('batch_in_chunk_environment', run)
+        self.assertIn('run_cohort_workers', run)
         self.assertIn('batch_in_chunk_environment', self.function('batch_build_image'))
         self.assertNotIn('INTAKE_BATCH_KIND="$_bkind" INTAKE_BATCH_INDEX=', run)
-        self.assertIn('-T intake-batch < /dev/null', run)
+        self.assertIn('run_cohort_workers "$_bkind" "$_bindex" "$_bsize" < /dev/null', run)
+        self.assertIn('-T round-opener < /dev/null', self.function('run_cohort_workers'))
 
     def run_batch_argument(self, *arguments, holder='', running='running-canton'):
         """Real run_batch argument validation; docker/compose stubbed out."""
@@ -602,12 +603,12 @@ RAW_DIR=''' + directory + '''/raw
 compose() { echo running-canton; }
 docker() { return 0; }
 batch_compose() {
-  [ "$INTAKE_BATCH_KIND" = proposals ] && [ "$INTAKE_BATCH_INDEX" = 1 ] && [ "$INTAKE_BATCH_SIZE" = 50 ] || return 99
+  [ "$INTAKE_BATCH_KIND" = proposals ] && [ "$INTAKE_BATCH_SIZE" = 1 ] && [ "$OPERATOR_BATCH_INDEX" = 1 ] && [ -n "$COHORT_NAME" ] || return 99
   case "$1" in build) return 0 ;; run) printf '%s\\n' "$EXTRA"; return "$RC" ;; *) return 99 ;; esac
 }
 babycdf_build_root() { BABYCDF_BUILD_ROOT=$HERE; }
 ''' + self.function('batch_valid_index') + self.function('batch_journal_volume') \
-                + self.function('batch_in_chunk_environment') + self.function('batch_build_image') \
+                + self.function('batch_in_chunk_environment') + self.function('batch_build_image') + self.function('run_cohort_workers') \
                 + self.function('run_batch') + '''
 rc=0
 run_batch proposals 1 || rc=$?
@@ -676,7 +677,7 @@ docker() {
             act = Path(directory) / 'acts'
             act.touch()
             result = subprocess.run(['sh', '-c', script], text=True, capture_output=True,
-                                    env=dict(os.environ, ACT=str(act), VOLS='\n'.join(volumes),
+                                    env=dict(os.environ, STATE=directory, ACT=str(act), VOLS='\n'.join(volumes),
                                              LEFTOVERS=leftovers, RUNNING=running,
                                              GATE=str(gate), BABYCDF_JOURNAL_VOLUME=''))
             return result, act.read_text()
@@ -779,12 +780,12 @@ docker() {
   esac
   return 0
 }
-set -- ''' + '\n' + body
+set -- ''' + '\n. "$HERE/worker-lifetime.sh"\n' + body
         with tempfile.TemporaryDirectory() as directory:
             act = Path(directory) / 'acts'
             act.touch()
             result = subprocess.run(['sh', '-c', script], text=True, capture_output=True,
-                                    env=dict(os.environ, ACT=str(act), VOLS='\n'.join(volumes),
+                                    env=dict(os.environ, STATE=directory, ACT=str(act), VOLS='\n'.join(volumes),
                                              LEFTOVERS='', RUNNING=running,
                                              BABYCDF_JOURNAL_VOLUME=''))
             return result, act.read_text()
@@ -813,7 +814,9 @@ set -- ''' + '\n' + body
         self.assertLess(refusal, stop,
                         'the refusal must run before any writer is stopped')
         # Exactly one refusal block, so the old later copy is gone.
-        self.assertEqual(1, down.count('batch_running=$('))
+        self.assertEqual(1, down.count('worker_running=$('))
+        for role in ('cohort-capture','cohort-status','round-opener','vote-importer','historical-attestor'):
+            self.assertIn(role,down)
 
     def test_an_unrefused_down_still_stops_the_writers_first(self):
         """The reorder must not skip the stop when no batch is running."""

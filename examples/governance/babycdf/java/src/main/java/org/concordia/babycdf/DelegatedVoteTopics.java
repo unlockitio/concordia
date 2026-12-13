@@ -64,6 +64,56 @@ public final class DelegatedVoteTopics implements DelegatedVoteScanner.Topics {
             if(result.put(observation.number(),observation.updatedAt())!=null)throw new IOException("duplicate vote catalogue source");
         }return java.util.Map.copyOf(result);
     }
+    public DelegatedVoteScanner.Topics knownCohort(CatalogueCohortManifest.Manifest manifest) {
+        return knownSources(manifest.cohort().page(manifest.context().batchIndex(), manifest.context().batchSize()));
+    }
+
+    public DelegatedVoteScanner.Topics knownSources(List<CatalogueGenerationView.Source> members) {
+        members = List.copyOf(members);
+        if (members.size() > 50) throw new IllegalArgumentException("cohort source lookup exceeds 50");
+        final var selectedMembers = members;
+        return () -> {
+            var authorization = authorization();
+            if (authorization.isEmpty()) return List.of();
+            var wanted = new java.util.HashMap<Long, CatalogueGenerationView.Source>();
+            for (var member : selectedMembers) wanted.put(member.number(), member);
+            var rounds = new java.util.HashSet<String>();
+            int receiptCount = 0;
+            long receiptBytes = 0;
+            for (var event : rpc.active(DelegatedVoteLedger.RULE, "AgendaRoundReceipt", delegate, authorizedReadAs)) {
+                receiptBytes += event.getSerializedSize();
+                if (++receiptCount > 10000 || receiptBytes > 20000000)
+                    throw new IOException("bounded cohort receipt index exceeded");
+                var receipt = event.getCreateArguments();
+                var optional = ServiceLedgerValues.optionalValue(receipt, "sourceSnapshot");
+                if (!optional.getOptional().hasValue()) continue;
+                var snapshot = optional.getOptional().getValue().getRecord();
+                long number = IntakeLedger.number(ServiceLedgerValues.record(snapshot, "observation"), "number");
+                var member = wanted.get(number);
+                if (member == null) continue;
+                if (!IntakeLedger.field(snapshot, "sourceCid").getContractId().equals(member.contractId())
+                        || !IntakeLedger.text(snapshot, "fingerprint").equals(member.fingerprint())) continue;
+                ServiceSourceSnapshot.validate(opener, ServiceLedgerValues.value(receipt, "agenda"),
+                        optional, IntakeLedger.text(receipt, "roundId"));
+                if (!rounds.add(IntakeLedger.text(receipt, "roundId")))
+                    throw new IOException("duplicate cohort round receipt");
+            }
+            var decoder = new DelegatedVoteLedger(opener, delegate, authorizedReadAs, "unused", "unused", rpc);
+            var result = new ArrayList<DelegatedVoteScanner.Topic>();
+            for (var event : rpc.knownProposals(rounds, delegate, authorizedReadAs)) {
+                var args = event.getCreateArguments();
+                String round = IntakeLedger.text(args, "roundId");
+                if (!rounds.contains(round)) throw new IOException("out-of-cohort proposal lookup");
+                var closes = IntakeLedger.field(args, "closesAt");
+                long micros = closes.getTimestamp();
+                var deadline = java.time.Instant.ofEpochSecond(Math.floorDiv(micros, 1000000L), Math.floorMod(micros, 1000000L) * 1000L);
+                if (rpc.now().isBefore(deadline)) result.add(new DelegatedVoteScanner.Topic(event.getContractId(), round,
+                        authorization.get(), decoder.subjectOf(args)));
+            }
+            return List.copyOf(result);
+        };
+    }
+
     @Override public List<DelegatedVoteScanner.Topic> open() throws IOException {
         var authorization = authorization();
         if (authorization.isEmpty()) return List.of();

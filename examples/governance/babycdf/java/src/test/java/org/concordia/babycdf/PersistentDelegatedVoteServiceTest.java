@@ -53,6 +53,33 @@ class PersistentDelegatedVoteServiceTest {
         return new GitVoteTableInputs.RoundInputs("round", AttributedVoteInputs.prepare(SUBJECT, pass, CONFIG, true, true,
                 List.of(new AttributedVoteInputs.Observation("handle0", AttributedVoteInputs.Choice.YES, EVIDENCE))));
     }
+    @Test void cohortImporterUsesAuthoritativeVoteReceiptsAcrossRestart(@org.junit.jupiter.api.io.TempDir java.nio.file.Path root) throws Exception {
+        var ledger = new Fake();
+        var context = new CatalogueCohortManifest.Context("owner/repo", "governor", "opener",
+                "a".repeat(64), "b".repeat(64), "proposals", 0, 50, "ALL");
+        var manifest = CatalogueCohortManifest.create(context, new CatalogueGenerationView.Cohort(
+                new CatalogueGenerationView.Checkpoint("cp", 1, "c".repeat(64), false, true),
+                List.of(new CatalogueGenerationView.Source(1, "credential", "d".repeat(64)))));
+        for (int run = 0; run < 2; run++) {
+            var service = new DelegatedVoteService(ledger, new DelegatedVoteJournal(root));
+            try (var worker = new VoteImporterWorker(root.resolve("importer.progress"), manifest, source -> true,
+                    new VoteImporterWorker.Votes() {
+                public CatalogueWorkerProgress.Proof proof(CatalogueGenerationView.Source source) {
+                    return ledger.receipts.stream().anyMatch(receipt -> receipt.proposalCid().equals("proposal")
+                            && receipt.voter().equals("party0") && receipt.evidence().equals(EVIDENCE))
+                            ? CatalogueWorkerProgress.Proof.APPLIED : CatalogueWorkerProgress.Proof.NOT_APPLIED;
+                }
+                public void importVotes(CatalogueGenerationView.Source source) {
+                    assertEquals(1, source.number());
+                    assertEquals(DelegatedVoteService.Status.RECORDED,
+                            service.record("delegate", "grant", "proposal", CONFIG, input("cohort")).status());
+                }
+            })) { worker.step(50); }
+        }
+        assertEquals(1, ledger.casts);
+        assertEquals(1, ledger.receipts.size());
+    }
+
     @Test void configuredDelegateActsAsItselfAndGrantSurvivesPassAndServiceRestart() {
         var ledger = new Fake();
         assertEquals(DelegatedVoteService.Status.RECORDED, new DelegatedVoteService(ledger)

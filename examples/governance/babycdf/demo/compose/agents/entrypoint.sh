@@ -3,7 +3,8 @@
 set -eu
 fail() { echo "BLOCKED: $*" >&2; exit 2; }
 case "${1:-}" in
-  intake) READBACK_FILE=${READBACK_FILE:-/state/readback-intake} ;;
+  intake) fail 'bundled intake retired: use cataloguer, round-opener, vote-importer or historical-attestor with an explicit cohort' ;;
+  cataloguer|cohort-capture|cohort-status|round-opener|vote-importer|historical-attestor) READBACK_FILE=${READBACK_FILE:-/state/readback-intake} ;;
   resolver|resolver-health) READBACK_FILE=${READBACK_FILE:-/state/readback-resolver} ;;
   executor|executor-health) READBACK_FILE=${READBACK_FILE:-/state/readback-executor} ;;
   *) READBACK_FILE=${READBACK_FILE:-/state/readback} ;;
@@ -67,7 +68,8 @@ case "${1:-}" in
     [ -r "$META" ] && [ ! -L "$META" ] || fail 'Executable package metadata unavailable'
     executable_package=$(LC_ALL=C awk 'NR != 1 || $0 !~ /^[0123456789abcdef]+$/ || length($0) != 64 {bad=1} END {if(bad || NR != 1) exit 1; print $0}' "$META") || fail 'invalid Executable package metadata'
     exec java -cp '/app/classes:/app/lib/*' org.concordia.babycdf.Executor "${1##*-}" 6865 "$party" "$package" "$governor" "$user" "$JOURNAL" "$executable_package" "${SERVICE_POLL_ATTEMPTS:-86400}" "${SERVICE_POLL_MILLIS:-1000}" ;;
-  intake)
+  cataloguer|cohort-capture|cohort-status|round-opener|vote-importer|historical-attestor)
+    role=$1
     if [ "${BABYCDF_HISTORICAL_PROPOSALS-}" = __BABYCDF_FILTER_UNSET__ ]; then
       unset BABYCDF_HISTORICAL_PROPOSALS
     fi
@@ -75,9 +77,27 @@ case "${1:-}" in
     [ -r "$META" ] && [ ! -L "$META" ] || fail 'Intake demo package metadata unavailable'
     demo_package=$(LC_ALL=C awk 'NR != 1 || $0 !~ /^[0123456789abcdef]+$/ || length($0) != 64 {bad=1} END {if(bad || NR != 1) exit 1; print $0}' "$META") || fail 'invalid Intake demo package metadata'
     case "$user" in *-intake) ;; *) fail 'Intake requires dedicated intake user';; esac
-    JOURNAL=${INTAKE_JOURNAL:-/journal}
-    [ -d "$JOURNAL" ] && [ ! -L "$JOURNAL" ] && [ -w "$JOURNAL" ] || fail 'existing writable Intake journal required'
-    exec java -Djava.util.logging.config.file=/app/classes/logging.properties -cp '/app/classes:/app/lib/*' org.concordia.babycdf.Intake --integrated-demo 6865 "$party" "$package" "$demo_package" "$governor" "$user" "$JOURNAL" "${INTAKE_POLL_ATTEMPTS:-86400}" "${INTAKE_POLL_MILLIS:-1000}" ;;
+    JOURNAL=${WORKER_JOURNAL:-${INTAKE_JOURNAL:-/journal}}
+    [ -d "$JOURNAL" ] && [ ! -L "$JOURNAL" ] && [ -w "$JOURNAL" ] || fail 'existing writable worker journal required'
+    if [ "$role" = cataloguer ]; then
+      case "${INTAKE_LIFECYCLE:-}" in full|incremental) ;; *) fail 'cataloguer requires full or incremental lifecycle' ;; esac
+      exec java -Djava.util.logging.config.file=/app/classes/logging.properties -cp '/app/classes:/app/lib/*' org.concordia.babycdf.Intake --worker-role cataloguer --integrated-demo 6865 "$party" "$package" "$demo_package" "$governor" "$user" "$JOURNAL"
+    fi
+    MANIFEST=${COHORT_MANIFEST:-}
+    case "$role" in
+      cohort-capture|cohort-status) [ -n "$MANIFEST" ] || fail 'explicit cohort manifest path required' ;;
+      *) [ -n "$MANIFEST" ] && [ -r "$MANIFEST" ] && [ ! -L "$MANIFEST" ] && [ -f "$MANIFEST" ] || fail 'explicit readable cohort manifest required; capture once with the cataloguer before running consumers' ;;
+    esac
+    case "${INTAKE_BATCH_KIND:-}" in proposals|milestones) ;; *) fail 'explicit batch kind required' ;; esac
+    case "${INTAKE_BATCH_INDEX:-}" in ''|*[!0123456789]*) fail 'explicit nonnegative cohort batch index required' ;; esac
+    case "${INTAKE_BATCH_SIZE:-}" in ''|*[!0123456789]*) fail 'explicit cohort batch size required' ;; esac
+    [ "${#INTAKE_BATCH_INDEX}" -le 6 ] && [ "${#INTAKE_BATCH_SIZE}" -le 2 ] && [ "$INTAKE_BATCH_SIZE" -ge 1 ] && [ "$INTAKE_BATCH_SIZE" -le 50 ] || fail 'invalid cohort batch bounds; use subchunks of at most 50'
+    [ "${COHORT_FILTER_SCOPE:-}" = ALL ] || fail 'explicit ALL cohort filter scope required'
+    case "$role" in
+      cohort-capture|cohort-status)
+        exec java -cp '/app/classes:/app/lib/*' org.concordia.babycdf.CatalogueCohortCli "${role#cohort-}" 6865 "$party" "$package" "$demo_package" "$governor" "$user" "$JOURNAL" "$MANIFEST" "$INTAKE_BATCH_KIND" "$INTAKE_BATCH_INDEX" "$INTAKE_BATCH_SIZE" "$COHORT_FILTER_SCOPE" "${COHORT_SEED_MANIFEST:-$MANIFEST.seed}" ;;
+    esac
+    exec java -Djava.util.logging.config.file=/app/classes/logging.properties -cp '/app/classes:/app/lib/*' org.concordia.babycdf.Intake --worker-role "$role" --cohort 6865 "$party" "$package" "$demo_package" "$governor" "$user" "$JOURNAL" "$MANIFEST" "$INTAKE_BATCH_KIND" "$INTAKE_BATCH_INDEX" "$INTAKE_BATCH_SIZE" "$COHORT_FILTER_SCOPE" ;;
   reviewer)
     # shellcheck disable=SC2086  # DEMO_FLAGS is a script-controlled literal word list
     exec java -Djava.util.logging.config.file=/app/classes/logging.properties -cp '/app/classes:/app/lib/*' org.concordia.babycdf.Reviewer --local-sandbox 6865 "$party" "$package" $EVIDENCE_FLAGS --interval "$INTERVAL" $DEMO_FLAGS ;;

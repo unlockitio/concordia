@@ -845,63 +845,68 @@ public final class Intake {
         return replay.selectedStep(selected);
     }
 
+    @FunctionalInterface interface CatalogueWiring {
+        CatalogueWorker open(LifecycleConfig config) throws IOException;
+    }
+    static void cataloguer(String[] args, java.util.Map<String,String> environment) throws Exception {
+        cataloguer(args, environment, config -> {
+            var factory = new WorkerRoleFactory(WorkerRole.CATALOGUER, config.party(), java.util.Set.of(),
+                    java.util.Set.copyOf(java.util.List.of(config.impl(), config.demo())));
+            var pages = liveSourcePages(IntakeGitHub.configured(config.environment()).transport());
+            return factory.cataloguer(config.port(), config.party(), config.demo(), config.impl(), config.user(),
+                    config.journal(), pages, System.out::println);
+        }, Thread::sleep);
+    }
+    static void cataloguer(String[] args, java.util.Map<String,String> environment,
+            CatalogueWiring wiring, Pause pause) throws Exception {
+        var lifecycle = IntakeLifecycle.configured(environment);
+        if (lifecycle != IntakeLifecycle.FULL && lifecycle != IntakeLifecycle.INCREMENTAL)
+            throw new IllegalArgumentException("cataloguer requires INTAKE_LIFECYCLE=full or incremental");
+        if (args.length < 8 || !(args[0].equals("--integrated-demo") || args[0].equals("--automatic-source")))
+            throw new IllegalArgumentException("cataloguer requires existing --integrated-demo or --automatic-source configuration");
+        if (!discoveryMode(environment).equals("live"))
+            throw new IllegalArgumentException("cataloguer requires real source discovery");
+        int port = Integer.parseInt(args[1]);
+        String party = args[2], impl = args[3], demo = args[4], governor = args[5], user = args[6];
+        if (port < 1 || port > 65535 || party.isBlank() || governor.isBlank() || user.isBlank()
+                || !impl.matches("[0-9a-f]{64}") || !demo.matches("[0-9a-f]{64}"))
+            throw new IllegalArgumentException("explicit cataloguer owner/governor/package configuration required");
+        long interval = sourceInterval(environment);
+        Path journal = sourceJournal(Path.of(args[7]));
+        var config = new LifecycleConfig(port, party, impl, demo, governor, user, journal, null,
+                args[0], environment, java.time.Clock.systemUTC());
+        try (var worker = wiring.open(config)) {
+            worker.run(lifecycle, journal, interval, pause);
+        }
+    }
+
     public static void main(String[] args) throws Exception {
+        if (args.length > 0 && args[0].equals("--worker-role")) {
+            if (args.length < 2) throw new IllegalArgumentException("BLOCKED: --worker-role requires a named role");
+            var role = WorkerRole.parse(args[1]);
+            if (role == WorkerRole.VOTE_IMPORTER) {
+            VoteImporterCli.run(java.util.Arrays.copyOfRange(args, 2, args.length), System.getenv());
+            return;
+        }
+        if (role == WorkerRole.HISTORICAL_ATTESTOR) {
+            HistoricalAttestorCli.run(java.util.Arrays.copyOfRange(args, 2, args.length), System.getenv());
+            return;
+        }
+        if (role == WorkerRole.ROUND_OPENER) {
+            RoundOpenerCli.run(java.util.Arrays.copyOfRange(args, 2, args.length), System.getenv());
+            return;
+        }
+        if (role != WorkerRole.CATALOGUER) IntakeComposition.explicitWorker(role);
+            cataloguer(java.util.Arrays.copyOfRange(args, 2, args.length), System.getenv());
+            return;
+        }
+        if (System.getenv().containsKey("INTAKE_WORKER_ROLE"))
+            throw new IllegalArgumentException("BLOCKED: use --worker-role; legacy Intake cannot run with a worker role");
+        if (args.length > 0 && (args[0].equals("--integrated-demo") || args[0].equals("--automatic-source")))
+            throw new IllegalArgumentException("BLOCKED: bundled Intake retired; use --worker-role cataloguer for FULL/INCREMENTAL and explicit --cohort role workers");
+        // Legacy in-process APIs remain available for migration tests, not container composition.
         if (historicalReplay(args,System.getenv())) return;
         if (explicitLifecycle(args,System.getenv())) return;
-        if(args.length==10 && args[0].equals("--integrated-demo")) {
-            int port=Integer.parseInt(args[1]);String party=args[2],impl=args[3],demo=args[4],governor=args[5],user=args[6];Path journal=Path.of(args[7]);
-            int attempts=Integer.parseInt(args[8]);long interval=Long.parseLong(args[9]);if(attempts<1||attempts>86400||interval<1000||interval>60000)throw new IllegalArgumentException("bounded integrated polling required");
-            if(!discoveryMode(System.getenv()).equals("live"))throw new IllegalArgumentException("integrated demo requires live discovery; use explicit legacy offline CLI for fixtures");
-            var votingWindow=SourceOpenerQueue.votingWindow(System.getenv());
-             var pages=liveSourcePages();var collector=SourceEvidenceCollector.configured(System.getenv(),java.time.Clock.systemUTC());
-            try(var sources=new SourceCatalogueLedger(port,party,impl,demo,user,sourceJournal(journal));var opener=new SourceOpenerLedger(port,party,impl,demo,governor,user,journal);var queue=new SourceOpenerQueue(journal,opener,votingWindow,java.time.Clock.systemUTC());var executor=java.util.concurrent.Executors.newSingleThreadExecutor()) {
-                var sweep=new SourceSweepScheduler(new JavaSourceIngestion(sources,pages,System.out::println),System::nanoTime,sourceInterval(System.getenv()));var automatic=new SourceOpenerScheduler(collector,opener,queue,java.time.Clock.systemUTC(),SourceOpenerScheduler.callerScope(args[0]));
-                java.util.concurrent.Future<SourceSweepScheduler.TickOutcome> worker=null;
-                var automaticLog=new IntakeLogState();
-                // Both independent opener actions are composed here. A delegation problem withholds
-                // only Action 2; cataloguing and opening continue unchanged.
-                try(var composition=IntakeComposition.configured(System.getenv(),port,party,impl,governor,user,journal,automatic,null)) {
-                    System.out.println("Delegated vote registration: "+composition.voteStatus());
-                    var voteLog=new IntakeLogState();var voteVisibility=new IntakeLogState();
-                    for(int i=0;i<attempts;i++){
-                        if(worker==null||worker.isDone()) {if(worker!=null)try{worker.get();}catch(java.util.concurrent.ExecutionException failure){System.err.println("Catalogue paused: "+(failure.getCause() instanceof CredentialDecodeFailure decoded?"credential_decode_"+decoded.reason.name():"source_unavailable"));}worker=executor.submit(sweep::tick);}
-                        var cycle=composition.cycle();
-                        if(cycle.catalogueFailed())automaticLog.observed("Automatic source rounds paused: "+cycle.catalogueFailure(),System.err::println);
-                        else automaticLog.observed(cycle.catalogue(),System.out::println);
-                        voteLog.observed(cycle.votesFailed()?"Delegated vote registration paused: "+cycle.votesFailure():cycle.votes(),
-                                cycle.votesFailed()?System.err::println:System.out::println);
-                        if(cycle.votesVisibility()!=null)voteVisibility.observed(cycle.votesVisibility(),System.out::println);
-                        if(i+1<attempts)Thread.sleep(interval);
-                    }
-                }
-            }
-            return;
-        }
-        if((args.length==9||args.length==11) && args[0].equals("--automatic-source")) {
-            // Explicit production evidence+credential+queue pipeline; old demo CLI stays unchanged.
-            int port=Integer.parseInt(args[1]);String party=args[2],impl=args[3],demo=args[4],governor=args[5],user=args[6];
-            Path journal=Path.of(args[7]);Path amendmentManifest=args[8].equals("-")?null:Path.of(args[8]);
-             var votingWindow=SourceOpenerQueue.votingWindow(System.getenv());
-            var collector=SourceEvidenceCollector.configured(System.getenv(),java.time.Clock.systemUTC());
-            try(var opener=new SourceOpenerLedger(port,party,impl,demo,governor,user,journal)) {
-                try(var queue=new SourceOpenerQueue(journal,opener,votingWindow,java.time.Clock.systemUTC())) {
-                    var scheduler=new SourceOpenerScheduler(collector,opener,queue,java.time.Clock.systemUTC(),SourceOpenerScheduler.callerScope(args[0]));
-                    int attempts=args.length==11?Integer.parseInt(args[9]):1;long interval=args.length==11?Long.parseLong(args[10]):30000;
-                    if(attempts<1||attempts>10000||interval<30000||interval>3600000)throw new IllegalArgumentException("bounded automatic polling required");
-                    // Same composition seam as the integrated path; Action 2 stays optional.
-                    try(var composition=IntakeComposition.configured(System.getenv(),port,party,impl,governor,user,journal,scheduler,amendmentManifest)) {
-                        System.out.println("Delegated vote registration: "+composition.voteStatus());
-                        for(int i=0;i<attempts;i++){
-                            var cycle=composition.cycle();
-                            System.out.println(cycle.catalogueFailed()?"catalogue paused: "+cycle.catalogueFailure():cycle.catalogue());
-                            System.out.println(cycle.votesFailed()?"votes paused: "+cycle.votesFailure():cycle.votes());
-                            if(i+1<attempts)Thread.sleep(interval);
-                        }
-                    }
-                }
-            }
-            return;
-        }
         boolean polling=args.length==12 && args[9].equals("--poll");
         if ((!polling && args.length != 9 && !(args.length == 10 && args[9].equals("--retry-rejected"))) || !args[0].equals("--offline-fixture"))
             throw new IllegalArgumentException("usage: --offline-fixture grant-file port opener impl-package demo-package governor-cid user-id existing-journal-directory [--retry-rejected | --poll ATTEMPTS INTERVAL_MILLIS] (polling never enables rejected retry)");

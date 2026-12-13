@@ -4,11 +4,11 @@
 
 After bootstrap, synthetic delegation setup and publication, `up --full` runs Intake FULL
 once with live discovery. **The default `up` does NOT run FULL**; see
-[Intake FULL is opt-in](#intake-full-is-opt-in). FULL collects evidence once per source and drains all
-queued openings without recollection, logging `[Intake] opening N/total`.
-Only newly proven-open rounds count as opened; blocked or uncertain openings
-prevent checkpoint completion. FULL never votes; it exits zero only after completing
-the drain and writing its ledger-bound `full-catalogue-v1.receipt`.
+[Intake FULL is opt-in](#intake-full-is-opt-in). FULL is catalogue-only: it publishes
+a completed generation without opening rounds or importing votes. INCREMENTAL is
+also catalogue-only and bootstraps INITIAL discovery when needed. Explicit cohort
+capture, round-opener, vote-importer and optional historical-attestor own the
+separate consumer stages and independent journals.
 INCREMENTAL reports `collected=N unchanged_skipped=M`. Durable per-source
 catalogue `updated_at` watermarks skip unchanged settled rounds (`proven_open`,
 `completed`), blocked rounds and skipped sources. Rounds waiting to open are
@@ -53,10 +53,10 @@ after a bounded wait for an approval, milestone chunk 1. See
 [the default `up` batches](#the-default-up-batches). They run after readiness so a cold
 catalogue sweep cannot consume the startup bound, and a non-zero batch is reported
 rather than failing `up`.
-INCREMENTAL continuously catalogues and registers authorized delegated votes. It does not REQUIRE a
-FULL checkpoint: with FULL opt-in, the ordinary `up` journal has none, so INCREMENTAL bootstraps
-instead, and `INTAKE_INCREMENTAL_ADMIT` decides whether it opens new
-rounds at all. When `up --full` ran FULL, INCREMENTAL consumes the checkpoint that run just wrote. See [INCREMENTAL after batches](#incremental-after-batches). Both use the same image, Intake journal
+INCREMENTAL continuously catalogues only: no opening, vote registration or
+historical attestation. It does not require FULL; initial INCREMENTAL bootstraps
+a completed generation. Explicit consumers select fixed cohorts and own their
+opening, vote-import and attestation progress. When `up --full` ran FULL, INCREMENTAL consumes the checkpoint that run just wrote. See [INCREMENTAL after batches](#incremental-after-batches). Both use the same image, Intake journal
 and dedicated user, with `/state/delegated-identities.json` and
 `/state/delegated-governor` mounted read-only. Discovery remains live.
 
@@ -65,16 +65,34 @@ round; Reviewer only reviews rounds without a conclusive ledger decision.
 Startup fails closed on FULL failure or bounded service-readiness failure.
 No live acceptance has been performed.
 
-## Batch lifecycle
+## Explicit bounded batch orchestration
 
-`INTAKE_LIFECYCLE=batch` runs ONE self-contained chunk of the catalogue and exits. It is selected
-with three environment variables:
+The supported operator entrypoint is `./run-demo.sh batch KIND INDEX [--size N]`.
+`KIND` is `proposals` or `milestones`; the public `INDEX` is positive, 1-based
+and has no leading zeroes. Size defaults to 1 and is bounded to 1..1000. The
+wrapper derives internal zero-based one-source cohort indexes from a persisted
+batch generation seed. Capture, opener, importer and optional historical attestor
+run as separate one-shots, not a bundled `intake-batch` service. Keep the same
+size for successive manual indexes. See [WORKERS.md](WORKERS.md) for role
+commands, read-only cohort mounts, distinct progress journals and host lifetime
+serialization. The legacy environment and raw Compose examples below describe
+the retired bundled implementation, not supported commands; use the wrapper.
 
-- `INTAKE_BATCH_KIND`: `proposals` or `milestones`. Required. The singular inventory tokens
-  (`proposal`, `milestone`) are deliberately not accepted.
-- `INTAKE_BATCH_INDEX`: the 1-based chunk index. Required. An out-of-range index prints the valid
-  range and the batch count and runs nothing.
-- `INTAKE_BATCH_SIZE`: chunk size, default 50, bounded 1..1000.
+The host lifetime lock serializes synchronous one-shot commands, including
+commands for different cohorts. Do not follow older concurrent-launch examples.
+`down` checks current and legacy worker labels, refuses unreconciled progress
+and retains volumes; it does not clear journals as a migration strategy. Stale
+locks require explicit inspection and are never automatically broken. Existing
+v5 opener journals retain their volume mapping; importer and attestor journals
+are separate and must not be copied from or reset over the opener journal.
+
+### Historical batch implementation (retired)
+
+The retired bundled lifecycle used `INTAKE_LIFECYCLE=batch`. Current operators
+use the explicit wrapper above. Public size defaults to 1 (1..1000); public
+indexes are 1-based, while internal one-source cohort indexes are zero-based.
+The current role services require an immutable cohort manifest and use separate
+progress journals. Do not select the retired bundled lifecycle.
 
 All three are validated before any adapter opens, so a typo costs no connection, no ledger read and
 no GitHub request.
@@ -257,9 +275,14 @@ checkpoint; what changed is that INCREMENTAL no longer demands one. See
 
 ## INCREMENTAL after batches
 
-Batches open the catalogue that already existed; INCREMENTAL maintains those rounds and, under the
-demo's `admit=new`, additionally opens proposals created after its admission boundary. That split is
-what this section settles, and it replaces the open question the batch section used to end with.
+INCREMENTAL updates the catalogue only; it never maintains rounds, opens proposals
+or imports votes. Explicit fixed-cohort consumers perform those stages. A late
+parent approval requires an explicit milestone batch.
+
+The admission-mode discussion through the batch-container section below is
+retired bundled-pipeline history, not current configuration or operator guidance.
+The current bootstrap publishes completed generations, and incomplete/changing
+generations return WAIT to capture. See [WORKERS.md](WORKERS.md).
 
 **Bootstrap without a FULL checkpoint.** INCREMENTAL used to call `requireCompleted()` and refuse to
 start unless a FULL run had completed in the same journal. After batch runs that was unsatisfiable
@@ -608,7 +631,10 @@ involved.
 
 ## Running a batch container
 
-A batch is a separate, explicitly selected container, so several can run at once, ad hoc. It is
+The following raw-container notes describe the retired bundled deployment, not
+current operator commands. Current batches sequence separate cohort workers and
+are serialized by the host lifetime lock; use `./run-demo.sh batch`.
+The legacy deployment was
 behind the `batch` Compose profile and lives in its own overlay, `compose/intake-batch.yaml`, which
 no other command loads. It reuses the Intake image, build definition and hardening through
 `extends`, so there is no second copy of them. Two consequences are deliberate:
@@ -624,8 +650,10 @@ no other command loads. It reuses the Intake image, build definition and hardeni
   batch variable in `compose.yaml` would break `up`, `down` and `config` for everyone who is not
   running a batch.
 
-`INTAKE_BATCH_KIND` and `INTAKE_BATCH_INDEX` are required and fail at configuration time, before
-anything starts, naming the missing variable. `INTAKE_BATCH_SIZE` defaults to 50. One batch:
+The following commands are retained only as historical context for old journals.
+The removed `intake-batch` service must not be launched; current commands are in
+[WORKERS.md](WORKERS.md). The old environment default of 50 is not the supported
+wrapper default of 1. Retired invocation:
 
 ```sh
 cd examples/governance/babycdf/demo
@@ -656,9 +684,10 @@ chunks are distinct names by construction, so concurrent batches cannot contend;
 be `babycdf-live_intake-journal`, so a batch can never take the lock INCREMENTAL holds for its whole
 lifetime; and the same chunk always resolves to the SAME volume, which is what lets a re-run against
 the SAME LIVE network reuse its journal and finish leftover `queued` or `submission_uncertain` rows
-(`down` clears these volumes, so the reuse never spans two ledgers). Concurrent
-batches coordinate through the LEDGER, not through a shared file, which is what S3 reconciliation is
-for.
+(current `down` refuses unreconciled worker progress and retains volumes; it does
+not clear these journals). The host lifetime lock now serializes synchronous
+one-shots across chunks. Shared immutable cohort manifests are writable only by
+capture; consumers mount them read-only and own distinct progress directories.
 
 For a GitHub credential, add `-f compose/intake-batch-auth.yaml` and set `INTAKE_GITHUB_TOKEN_FILE`
 to an absolute host path. It is the same validated file secret Intake uses, mounted at
@@ -667,16 +696,16 @@ is separate from `intake-auth.yaml` on purpose, because `intake-auth.yaml` is lo
 that do not load the batch overlay, and naming an undefined service there would make Compose reject
 the whole project.
 
-Running INCREMENTAL alongside batches needs no extra flag: the `intake` service sets
-`INTAKE_INCREMENTAL_ADMIT=new` explicitly, so it maintains rounds, opens proposals created after its
-admission boundary, never re-collects the old catalogue, and keeps its own
-`babycdf-live_intake-journal`.
+INCREMENTAL alongside batches is catalogue-only. The compatibility `intake`
+service keeps `babycdf-live_intake-journal` and automatically bootstraps INITIAL
+discovery when needed; it never maintains rounds, opens proposals or imports
+votes. Those actions belong to their explicit fixed-cohort consumers.
 
 ### `run-demo.sh batch`, the supported entry point
 
-The raw compose invocations above remain correct and are what the runner performs. For ordinary use
-there is a subcommand that applies the validation, the stack check and the duplicate-run check the
-raw command cannot:
+The raw bundled Compose invocations above are retired. The supported wrapper
+validates scope, checks the stack and takes the host lifetime lock before
+sequencing capture, opener, importer and optional attestor:
 
 ```sh
 ./run-demo.sh batch <proposals|milestones> <index> [--size N]
@@ -699,8 +728,9 @@ What it validates before anything starts:
   `network_mode: service:canton`, so a batch can neither start Canton nor wait for it; a stopped
   stack is a clear refusal rather than a container that hangs.
 
-**Several at once.** Distinct chunks have distinct journals by construction, so concurrent runs are
-just several commands, each in its own shell:
+**Run sequentially.** Distinct chunks have distinct journals, but the host
+lifetime lock serializes synchronous launches. The old concurrent-shell examples
+below are historical, not current operator instructions:
 
 ```sh
 ./run-demo.sh batch proposals 1 &
@@ -729,8 +759,8 @@ unresolved-intent gate. See
 ./run-demo.sh up --full
 ```
 
-`--full` is the only option `up` accepts; anything else is refused by name with exit 2, exactly as
-`batch` refuses an unknown option. The `intake-full` service itself is unchanged and **stays in the
+`up` accepts `--full` and `--historical-decider`, each at most once; unknown
+options are refused by name with exit 2, as with `batch`. The `intake-full` service itself is unchanged and **stays in the
 `agents` Compose profile**, so `down`'s writer stop, its termination confirmation and the journal
 gate keep addressing it exactly as before.
 
@@ -749,7 +779,8 @@ depends on it any more:
   establish its boundary. INCREMENTAL is what RECORDS it, in its own journal, retrying after each
   completed sweep; a batch records nothing, because it never touches `IntakeLifecycleState`.
 
-FULL remains the way to drain the whole catalogue in one go when that is what you want.
+FULL publishes a completed catalogue generation only. It never drains openings;
+use explicit fixed-cohort consumers or sequential manual batches for that work.
 
 ## The default `up` batches
 
@@ -793,7 +824,11 @@ Each outcome is narrated for what it actually is, and all of them skip rather th
 
 The milestone chunks can always be run later with `./run-demo.sh batch milestones <index>`.
 
-**A parent approved after the wait times out.** INCREMENTAL opens its milestones on the next cycle.
+**A parent approved after the wait times out requires an explicit milestone batch.**
+INCREMENTAL never opens milestones. Use `./run-demo.sh batch milestones INDEX --size N`
+with the intended one-based index and the same fixed size.
+
+Retired bundled admission rationale (not current behaviour):
 The `up` wait runs once, but under `admit=new` a milestone is admitted either by being above the
 admission boundary OR by having an `APPROVED` parent, so an already-catalogued milestone is no
 longer stranded when its approval lands late. Detection costs zero GitHub requests, each newly
@@ -979,12 +1014,25 @@ binary: it fails closed, exactly as it does for every other journal version. Tha
 ordering constraint, not a migration path, so a rollback to an older binary must happen against a
 journal that binary can read.
 
-**Provisioning the demo decider is opt-in.** The historical variables are forwarded to Intake with
-an empty default, never `"true"`, so an ordinary `up` leaves every one of them unset in effect and
-opens exactly the rounds it always opened. `./run-demo.sh up --historical-decider` provisions the
-synthetic decider IDENTITY; see [DEMO.md](DEMO.md) for what it does and does not grant.
+**Provisioning the demo decider is opt-in.** Historical variables are scoped to
+round-opener and historical-attestor, not the catalogue services, with
+disabled defaults for ordinary mode; catalogue lifecycles open no rounds.
+Explicit historical startup validates authority and enables only the scoped
+opener/attestor settings. `./run-demo.sh up --historical-decider` provisions the
+synthetic decider, validates provisioning JSON and enables opening plus replay;
+see [DEMO.md](DEMO.md) for role-scoped authority and the explicit later-shell handoff.
 
-**Eligibility is necessary, approval is required.** Opening is gated on an externally approved
+Current selection: successful `up --historical-decider` validates JSON, derives
+identity and authority and enables opening plus replay. An absent
+`BABYCDF_HISTORICAL_PROPOSALS` selects automatic eligible catalogue candidates;
+explicitly blank selects none; a nonempty numeric filter optionally narrows
+selection. No externally approved list is required. Opening identity is scoped to
+opener/attestor; authorization CID/delegate only to attestor. For later standalone
+commands, use the validated parent-shell handoff in
+[WORKERS.md](WORKERS.md#explicit-historical-handoff-for-a-later-shell-command).
+
+The following external-approval allowlist design is retired, not current
+configuration or guidance. Historical design: opening was gated on an externally approved
 proposal allowlist (`BABYCDF_HISTORICAL_PROPOSALS`) in ADDITION to the classifier. The gate sits
 inside the selection's own classification, so `select` and the bound-snapshot `reclassify` are both
 covered and the TOCTOU re-check cannot restore a verdict the allowlist withholds; the collector's
@@ -1201,7 +1249,8 @@ and the cycle continues for every other milestone.
 
 ## Separate resolution and execution services
 
-Intake keeps its existing opening and delegated-cast actions. Resolver and Executor
+The cataloguer keeps only catalogue actions. Separate round-opener and
+vote-importer workers own opening and delegated casts respectively. Resolver and Executor
 run independently in separate containers, with dedicated opener users and journal
 volumes. Credential validity is checked at cast time by the protocol; Resolver does
 not require still-live voting rights at resolution. It counts exactly five distinct
@@ -1331,7 +1380,7 @@ Matching durable ballot/evidence state is reused across passes and service resta
 
 ## Delegated GitHub vote intake: independent opener actions (Java wired; live acceptance pending)
 
-This revised user-authorized specification supersedes the published run-scoped Stage-1 proposal where inconsistent. The Java path below is now **implemented, wired into both supported Intake entry points, and unit-tested against a loopback transport**: `IntakeComposition` (invoked by `--integrated-demo` and `--automatic-source`), `IntakeActions`, `DelegatedVoteScanner`, `DelegatedVoteTopics`, `DelegatedVoteEvidence`, `DelegatedVoteCommand`, `DelegatedVoteJournal`, `DelegatedVoteRpc` and `DelegatedIdentityFile`. No Daml, DAR or packaging change accompanies it, and no live run has been performed: participant acceptance and full-flow integration remain pending, and Stage 8 Brani/KB alignment is a separate pending obligation before feature acceptance. See `../java/SOURCE-OPENER.md` for the exact wiring and its stated limits.
+This revised user-authorized specification supersedes the published run-scoped Stage-1 proposal where inconsistent. The delegated-vote adapters below have offline unit and loopback-transport coverage: `IntakeActions`, `DelegatedVoteScanner`, `DelegatedVoteTopics`, `DelegatedVoteEvidence`, `DelegatedVoteCommand`, `DelegatedVoteJournal`, `DelegatedVoteRpc` and `DelegatedIdentityFile`. Current production composition selects explicit worker roles; vote import belongs to `--worker-role vote-importer --cohort ...`. Bare `--integrated-demo` and `--automatic-source` are retired bundled entrypoints and are rejected. Catalogue lifecycle flags do not enable vote import. See [WORKERS.md](WORKERS.md) for supported operator commands. No Daml, DAR or packaging change accompanies it, and no live run has been performed: participant acceptance and full-flow integration remain pending, and Stage 8 Brani/KB alignment is a separate pending obligation before feature acceptance. See `../java/SOURCE-OPENER.md` for the exact wiring and its stated limits.
 
 **Action 1: catalogue and open.** The opener discovers and ingests proposals and milestones and opens eligible vote topics under existing conditions. This action is independent of delegation: missing collective consent or expired credentials must not gate cataloguing or topic opening. No fixed or curated list limits needed discovery; pinned `proposal-184`, `milestone-540` and demo subject blobs describe the existing static demo only.
 

@@ -12,6 +12,7 @@ def clean_env(**overrides):
     env = os.environ.copy()
     for key in ('INTAKE_GITHUB_TOKEN_FILE', 'LLM_API_KEY_FILE', 'BABYCDF_LLM_ENABLED'):
         env.pop(key, None)
+    env.update(INTAKE_LIFECYCLE='full')
     env.update(overrides)
     return env
 
@@ -39,14 +40,14 @@ class IntakePackaging(unittest.TestCase):
             (root/'java').write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
             (root/'java').chmod(0o755)
             env=clean_env(PATH=str(root)+os.pathsep+os.environ['PATH'],READBACK_FILE=str(root/'readback-intake'),INTAKE_PACKAGE_FILE=str(root/'intake-demo-package'),INTAKE_JOURNAL=str(root/'journal'))
-            result=subprocess.run(['sh',str(HERE/'compose/agents/entrypoint.sh'),'intake'],env=env,text=True,capture_output=True)
+            result=subprocess.run(['sh',str(HERE/'compose/agents/entrypoint.sh'),'cataloguer'],env=env,text=True,capture_output=True)
             self.assertEqual(0,result.returncode,result.stderr)
             args=result.stdout.splitlines()
             self.assertEqual('-Djava.util.logging.config.file=/app/classes/logging.properties',args[0])
-            self.assertEqual(['org.concordia.babycdf.Intake','--integrated-demo','6865','opener','a'*64,'b'*64,'gov','babycdf-agent-intake',str(root/'journal'),'86400','1000'],args[3:])
+            self.assertEqual(['org.concordia.babycdf.Intake','--worker-role','cataloguer','--integrated-demo','6865','opener','a'*64,'b'*64,'gov','babycdf-agent-intake',str(root/'journal')],args[3:])
             self.assertNotIn('--retry-rejected',args)
             (root/'intake-demo-package').write_text('BAD\n')
-            bad=subprocess.run(['sh',str(HERE/'compose/agents/entrypoint.sh'),'intake'],env=env,text=True,capture_output=True)
+            bad=subprocess.run(['sh',str(HERE/'compose/agents/entrypoint.sh'),'cataloguer'],env=env,text=True,capture_output=True)
             self.assertEqual(2,bad.returncode); self.assertNotIn('org.concordia',bad.stdout)
     def test_entrypoint_negative_table_never_starts_java(self):
         cases=['missing-meta','symlink-meta','uppercase','short','two-lines','bad-shape','wrong-user','missing-journal','symlink-journal','unwritable-journal']
@@ -71,7 +72,7 @@ class IntakePackaging(unittest.TestCase):
                     journal.chmod(0o500)
                     self.assertFalse(os.access(journal,os.W_OK),'test requires non-root permission probe')
                 env=clean_env(PATH=str(root)+os.pathsep+os.environ['PATH'],READBACK_FILE=str(readback),INTAKE_PACKAGE_FILE=str(meta),INTAKE_JOURNAL=str(journal))
-                result=subprocess.run(['sh',str(HERE/'compose/agents/entrypoint.sh'),'intake'],env=env,text=True,capture_output=True)
+                result=subprocess.run(['sh',str(HERE/'compose/agents/entrypoint.sh'),'cataloguer'],env=env,text=True,capture_output=True)
                 self.assertEqual(2,result.returncode,result.stderr); self.assertEqual('',result.stdout)
                 if case=='unwritable-journal': journal.chmod(0o700)
     def test_invalid_demo_id_prevents_any_publication(self):
@@ -122,12 +123,12 @@ class IntakePackaging(unittest.TestCase):
             (root/'readback').write_text('41000 opener '+'a'*64+' gov babycdf-agent-intake\n')
             (root/'java').write_text('#!/bin/sh\nprintf "%s" "$INTAKE_DISCOVERY_MODE"\n'); (root/'java').chmod(0o755)
             env=clean_env(PATH=str(root)+os.pathsep+os.environ['PATH'],INTAKE_DISCOVERY_MODE='live',READBACK_FILE=str(root/'readback'),INTAKE_PACKAGE_FILE=str(root/'meta'),INTAKE_JOURNAL=str(root/'journal'))
-            result=subprocess.run(['sh',str(HERE/'compose/agents/entrypoint.sh'),'intake'],env=env,text=True,capture_output=True)
+            result=subprocess.run(['sh',str(HERE/'compose/agents/entrypoint.sh'),'cataloguer'],env=env,text=True,capture_output=True)
             self.assertEqual(0,result.returncode,result.stderr); self.assertEqual('live',result.stdout)
     def test_lifecycle_order_and_hardening_source(self):
         runner=(HERE/'run-demo.sh').read_text()
         self.assertLess(runner.index('up_stage impl-inspection'),runner.index('up_stage readback-publication'))
-        self.assertLess(runner.index('up_stage readback-publication'),runner.index('    start_agents'))
+        self.assertLess(runner.index('up_stage readback-publication'),runner.index('    worker_lifetime_run start_agents'))
         self.assertIn('--abort-on-container-exit --exit-code-from intake-full intake-full',runner)
         self.assertIn('resolver executor || return $?',runner)
         self.assertIn('--build reviewer intake\n',runner)
@@ -143,7 +144,7 @@ class IntakePackaging(unittest.TestCase):
         self.assertLess(runner.index('up_stage delegation-publication'),
                         runner.index('up_stage historical-decider-setup'))
         self.assertLess(runner.index('up_stage historical-decider-setup'),
-                        runner.index('    start_agents'))
+                        runner.index('    worker_lifetime_run start_agents'))
         compose=(HERE/'compose/compose.yaml').read_text().split('  intake:\n')[1].split('  reviewer:\n')[0]
         for required in ['intake-journal:/journal','read_only: true','cap_drop: [ALL]','no-new-privileges:true','restart: "no"','network_mode: "service:canton"']:
             self.assertIn(required,compose)
@@ -156,7 +157,7 @@ class IntakePackaging(unittest.TestCase):
         self.assertIn('"$STATE/readback-intake" "$STATE/intake-demo-package"',runner)
         self.assertNotIn('rm -rf',runner)
         dockerfile=(HERE/'../java/Dockerfile').read_text()
-        self.assertIn('chown 65532:65532 /journal',dockerfile)
+        self.assertIn('chown 65532:65532 /journal /cohorts',dockerfile)
         self.assertIn('chmod 700 /journal',dockerfile)
     def test_batch_overlay_is_explicit_and_never_shares_the_incremental_journal(self):
         overlay=(HERE/'compose/intake-batch.yaml').read_text()
@@ -167,10 +168,10 @@ class IntakePackaging(unittest.TestCase):
         # `extends` merges list fields, so the agents profile must be overridden away.
         self.assertIn('profiles: !override [batch]',overlay)
         self.assertIn('INTAKE_LIFECYCLE: batch',overlay)
-        self.assertIn('restart: "no"',overlay)
+        self.assertIn('restart: "no"',(HERE/'compose/compose.yaml').read_text())
         # Required kind and index, fail-fast at interpolation time, in the service
         # environment itself and not only in the derived journal name.
-        environment=overlay.split('    environment:\n')[1].split('    restart:')[0]
+        environment=overlay.split('x-batch-environment: &batch-environment\n')[1].split('services:')[0]
         for variable in ('INTAKE_BATCH_KIND','INTAKE_BATCH_INDEX'):
             self.assertIn(variable+':?',overlay)
             self.assertIn('${'+variable+':?',environment)
@@ -181,7 +182,7 @@ class IntakePackaging(unittest.TestCase):
         self.assertNotIn('- intake-journal:/journal',overlay)
         journal=overlay.split('  intake-batch-journal:\n')[1]
         self.assertIn('babycdf-live_intake-batch-',journal)
-        for keyed in ('${INTAKE_BATCH_KIND','${INTAKE_BATCH_INDEX'):
+        for keyed in ('${INTAKE_BATCH_KIND','${OPERATOR_BATCH_INDEX'):
             self.assertIn(keyed,journal)
         # The batch service must not exist in the always-loaded base project, and
         # must not be named by the overlays every other command loads.
@@ -199,7 +200,9 @@ class IntakePackaging(unittest.TestCase):
         # the batch overlay may be loaded only by the batch path, and never by
         # the agents compose() helper that up, down and the steps all use.
         runner=(HERE/'run-demo.sh').read_text()
-        self.assertIn('run --rm --no-deps -T intake-batch',runner)
+        for role in ('cohort-capture','round-opener','vote-importer','historical-attestor'):
+            self.assertIn('run --rm --no-deps -T '+role,runner)
+        self.assertNotIn('run --rm --no-deps -T intake-batch',runner)
         self.assertIn('--profile batch',runner)
         # The generic compose() helper must stay free of the batch overlay and
         # profile: otherwise up/down/step would select the batch service.
@@ -209,7 +212,8 @@ class IntakePackaging(unittest.TestCase):
         self.assertIn('--profile agents',helper)
         # Only the dedicated batch helper loads the two batch overlays, and the
         # auth overlay never precedes the overlay that defines the service.
-        batch_helper=runner.split('batch_compose() {',1)[1].split('\n}',1)[0]
+        batch_helper=runner.split('batch_compose_unlocked() {',1)[1].split('\n}',1)[0]
+        self.assertIn('worker_lifetime_run batch_compose_unlocked',runner)
         self.assertIn('--profile batch',batch_helper)
         self.assertIn('$BATCH_OVERLAY',batch_helper)
         self.assertLess(batch_helper.index('$BATCH_OVERLAY'),

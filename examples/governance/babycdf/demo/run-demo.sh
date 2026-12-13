@@ -4,6 +4,7 @@ set -eu
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 COMPOSE="$HERE/compose/compose.yaml"
 STATE="$HERE/compose/state"
+. "$HERE/worker-lifetime.sh"
 LEDGER_PORT=${LEDGER_PORT:-41000}
 export LEDGER_PORT
 . "$HERE/../build-root.sh"
@@ -31,7 +32,7 @@ compose() {
       /*) ;;
       *) echo 'INTAKE_GITHUB_TOKEN_FILE must be an absolute host path.' >&2; return 2 ;;
     esac
-    set -- -f "$HERE/compose/intake-auth.yaml" -f "$HERE/compose/agents-github-auth.yaml" "$@"
+    set -- -f "$HERE/compose/intake-auth.yaml" "$@"
   fi
   docker compose -p babycdf-live --profile agents -f "$COMPOSE" "$@"
 }
@@ -660,6 +661,13 @@ BATCH_MAX_SIZE=1000
 # that only intake-batch.yaml defines, so loading it first would make Compose
 # reject the whole project.
 batch_compose() {
+  case "${1:-}" in
+    run) worker_lifetime_run batch_compose_unlocked "$@" ;;
+    *) batch_compose_unlocked "$@" ;;
+  esac
+}
+
+batch_compose_unlocked() {
   if [ ! -f "$HERE/compose/.cips/8e36c20e5106014efb8348f749d9535afbc48921/cn-credentials-standard/demo/compose.yaml" ]; then
     printf 'Pinned Compose source missing; run sh %s/compose/prepare-cips.sh first.\n' "$HERE" >&2
     return 2
@@ -695,10 +703,36 @@ batch_compose() {
 # same secret wiring from the one wrapper; nothing here reads a token.
 batch_in_chunk_environment() {
   export INTAKE_BATCH_KIND="$1"
-  export INTAKE_BATCH_INDEX="$2"
-  export INTAKE_BATCH_SIZE="$3"
+  export OPERATOR_BATCH_INDEX="$2"
+  export OPERATOR_BATCH_SIZE="$3"
+  export INTAKE_BATCH_INDEX="$(( ($2 - 1) * $3 ))"
+  export INTAKE_BATCH_SIZE=1
+  export COHORT_NAME="$1-$2-size-$3"
   shift 3
   batch_compose "$@"
+}
+
+run_cohort_workers() {
+  _cohort_kind=$1; _cohort_index=$2; _cohort_size=$3
+  _cohort_offset=0
+  while [ "$_cohort_offset" -lt "$_cohort_size" ]; do
+    (
+      export INTAKE_BATCH_KIND="$_cohort_kind" OPERATOR_BATCH_INDEX="$_cohort_index"
+      export OPERATOR_BATCH_SIZE="$_cohort_size"
+      export INTAKE_BATCH_INDEX="$(( ($_cohort_index - 1) * $_cohort_size + _cohort_offset ))"
+      export INTAKE_BATCH_SIZE=1
+      export COHORT_NAME="$_cohort_kind-$_cohort_index-size-$_cohort_size-item-$_cohort_offset"
+      batch_compose run --rm --no-deps -T cohort-capture < /dev/null || exit $?
+      batch_compose run --rm --no-deps -T round-opener < /dev/null || exit $?
+      batch_compose run --rm --no-deps -T vote-importer < /dev/null || exit $?
+      if [ "${BABYCDF_HISTORICAL_REPLAY_ENABLED:-}" = true ]; then
+        batch_compose run --rm --no-deps -T historical-attestor < /dev/null || exit $?
+      else
+        echo '[batch] Historical attestor disabled: no explicit historical authority selected.'
+      fi
+    ) || return $?
+    _cohort_offset=$(( _cohort_offset + 1 ))
+  done
 }
 
 # The per-chunk journal volume the overlay derives from kind and index. Written
@@ -716,7 +750,7 @@ batch_journal_volume() {
 # exists, `run` reuses it, and a batch then runs whatever code was current when
 # that image was first built rather than the code on disk now.
 #
-# `build intake-batch` rather than `run --build`: nothing in this demo pins or
+# `build cohort-capture round-opener vote-importer historical-attestor` rather than `run --build`: nothing in this demo pins or
 # documents a Compose version, and `run --build` is a later Compose addition,
 # while `build` has been available throughout.
 #
@@ -729,7 +763,7 @@ batch_build_image() {
   _bbindex=$2
   _bbsize=$3
   # The SAME chunk-environment helper the run uses, so the two cannot drift.
-  ( batch_in_chunk_environment "$_bbkind" "$_bbindex" "$_bbsize" build intake-batch < /dev/null )
+  ( batch_in_chunk_environment "$_bbkind" "$_bbindex" "$_bbsize" build cohort-capture round-opener vote-importer historical-attestor < /dev/null )
 }
 
 # Normalizes nothing and REFUSES a non-canonical index, deliberately.
@@ -847,8 +881,7 @@ run_batch() {
   # container must never consume the runner's stdin.
   { { _binner=0
       (
-        batch_in_chunk_environment "$_bkind" "$_bindex" "$_bsize" \
-          run --rm --no-deps -T intake-batch < /dev/null 2>&1
+        run_cohort_workers "$_bkind" "$_bindex" "$_bsize" < /dev/null 2>&1
       ) || _binner=$?
       printf '%s\n' "$_binner" > "$_bstat"; } | tee "$_blog"; }
   _bstatus=$(cat "$_bstat" 2>/dev/null || echo 1)
@@ -969,8 +1002,8 @@ start_batches() {
   echo '[up] Batches open rounds and register delegated votes; FULL stays catalogue-only.'
   echo '[up] The default up runs ONE proposal chunk and ONE milestone chunk, both index 1.'
   echo '[up] Every other chunk is explicit: ./run-demo.sh batch <proposals|milestones> <index>'
-  echo '[up] Milestones whose parent is approved later are opened by INCREMENTAL itself,'
-  echo '[up] at most ten per cycle; the explicit milestone batch stays available.'
+  echo '[up] INCREMENTAL only updates the catalogue; it never opens milestones.'
+  echo '[up] After later parent approval, run an explicit milestone cohort batch.'
   echo '[up] Batch journals live for ONE live network: down clears them, behind the'
   echo '[up] same unresolved-intent gate as the other writer journals.'
   start_first_batch proposals
@@ -980,9 +1013,8 @@ start_batches() {
     0) start_first_batch milestones ;;
     2) echo '[up] Milestone batches SKIPPED: no approved parent proposal yet, so every' >&2
        echo '[up] milestone chunk would be empty. This is not a failure. Approve a' >&2
-       echo '[up] proposal and INCREMENTAL will open its milestones on a later cycle,' >&2
-       echo '[up] without a batch: under admit=new a milestone whose parent is APPROVED' >&2
-       echo '[up] is admitted even below the admission boundary, at most ten per cycle.' >&2
+       echo '[up] proposal, then explicitly run its milestone cohort workers.' >&2
+       echo '[up] Catalogue INCREMENTAL does not open rounds or register votes.' >&2
        echo '[up] To open a whole chunk at once instead, run it explicitly:' >&2
        echo '[up]   ./run-demo.sh batch milestones <index>' >&2 ;;
     3) echo '[up] Milestone batches SKIPPED: the approval count could not be read, so' >&2
@@ -1015,7 +1047,7 @@ start_agents() {
     up_stage intake-full 'Completing Intake FULL catalogue and checkpoint' compose up --no-deps --build --abort-on-container-exit --exit-code-from intake-full intake-full || return $?
   fi
   up_stage services 'Waiting for Resolver and Executor first-cycle readiness' compose up -d --no-deps --build --wait --wait-timeout "${BABYCDF_STARTUP_TIMEOUT:-600}" resolver executor || return $?
-  up_stage agents 'Starting Reviewer and Intake INCREMENTAL together (no per-round review gate)' compose up -d --no-deps --build reviewer intake
+  up_stage agents 'Starting Reviewer and catalogue-only INCREMENTAL (bounded cohort workers follow)' compose up -d --no-deps --build reviewer intake
 }
 
 case "${1:-help}" in
@@ -1030,6 +1062,9 @@ case "${1:-help}" in
     # from the operator.
     UP_INTAKE_FULL=0
     UP_HISTORICAL_DECIDER=0
+    unset BABYCDF_HISTORICAL_OPENING_ENABLED BABYCDF_HISTORICAL_REPLAY_ENABLED \
+      BABYCDF_HISTORICAL_AUTHORIZATION_CID BABYCDF_HISTORICAL_AUTHORIZED_DELEGATE \
+      BABYCDF_HISTORICAL_DECIDER_PARTY BABYCDF_HISTORICAL_DECIDER_CREDENTIAL_CID
     # Each option is allowlisted by name and may appear at most once, so a typo
     # or a duplicate is refused rather than ignored. Order does not matter.
     #
@@ -1139,7 +1174,7 @@ case "${1:-help}" in
     # ledger that never opened them, and open nothing. Refusing here keeps that
     # out of a fresh network instead of discovering it in the batch summary.
     stale_batch_journals=$(docker volume ls --format '{{.Name}}' 2>/dev/null \
-      | grep '^babycdf-live_intake-batch-.*-journal$' || :)
+      | grep -E '^babycdf-live_(intake-batch-.*-journal|vote-importer-.*-journal|historical-attestor-.*-journal|cohort-capture-journal|cohort-status-journal|cohorts)$' || :)
     if [ -n "$stale_batch_journals" ]; then
       echo 'Existing batch journal volume(s) from a previous network:' >&2
       printf '%s\n' "$stale_batch_journals" | while read -r stale_batch; do
@@ -1219,9 +1254,7 @@ PY
       --ledger-port "$LEDGER_PORT" --wall-clock-time --output-file "$STATE/delegation.json"
     up_stage delegation-publication 'Publishing checked delegation identities and governor pin' \
       python3 "$HERE/publish-delegation.py" "$STATE"
-    # Opt-in only. Without --historical-decider nothing below runs, no synthetic
-    # decider exists and Intake sees the historical variables empty, so the
-    # ordinary demo is bit-for-bit the one it was before.
+    # Opt-in only: ordinary startup provisions no historical decider authority.
     if [ "${UP_HISTORICAL_DECIDER:-0}" = 1 ]; then
       python3 - "$STATE" "$credential_validity_seconds" <<'PY'
 import json, sys
@@ -1277,12 +1310,13 @@ need(party != opener, 'the decider must not be the opener')
 # else, so the opener is the only delegate it can submit as.
 need(delegate == opener, 'the authorized delegate must be the opener')
 PY
-      # The identity is PROVISIONED; no historical selection is enabled by it.
-      # Opening is additionally gated on an explicitly configured proposal
-      # allowlist (BABYCDF_HISTORICAL_PROPOSALS), approved outside this
-      # repository. This flag never populates that list, so with the list empty
-      # no proposal is historical, no champion exemption applies and no
-      # historical round opens. Replay stays separately configured and off.
+      # Validated provisioning enables opening and attestation in separate workers.
+      # An absent filter selects eligible catalogue evidence automatically; an
+      # explicitly blank filter selects none. This flag never populates the filter.
+      BABYCDF_HISTORICAL_REPLAY_ENABLED=true
+      BABYCDF_HISTORICAL_AUTHORIZATION_CID=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["authorizationCid"])' "$STATE/historical-decider.json")
+      BABYCDF_HISTORICAL_AUTHORIZED_DELEGATE=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["authorizedDelegate"])' "$STATE/historical-decider.json")
+      export BABYCDF_HISTORICAL_REPLAY_ENABLED BABYCDF_HISTORICAL_AUTHORIZATION_CID BABYCDF_HISTORICAL_AUTHORIZED_DELEGATE
       BABYCDF_HISTORICAL_OPENING_ENABLED=true
       BABYCDF_HISTORICAL_DECIDER_PARTY=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["deciderParty"])' "$STATE/historical-decider.json")
       BABYCDF_HISTORICAL_DECIDER_CREDENTIAL_CID=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["credentialCid"])' "$STATE/historical-decider.json")
@@ -1290,7 +1324,7 @@ PY
         BABYCDF_HISTORICAL_DECIDER_CREDENTIAL_CID
       printf '[INIT] historical decider PROVISIONED; eligible catalogue candidates use historical opening.\n'
       printf '[INIT] BABYCDF_HISTORICAL_PROPOSALS is an optional filter; explicit empty selects none.\n'
-      printf '[INIT] Replay remains separately configured and off; ordinary eligibility rules remain.\n'
+      printf '[INIT] Historical attestor enabled with provisioned authorization; ordinary eligibility rules remain.\n'
     fi
     up_inspect_demo() {
       dpm inspect-dar "$HERE/.daml/dist/cap-example-babycdf-demo-0.1.0.dar" --json > "$STATE/demo-inspect.json"
@@ -1347,14 +1381,38 @@ if not isinstance(package,str) or not re.fullmatch('[0-9a-f]{64}',package):
     raise SystemExit('Invalid deployed Executable package')
 (state/'executable-package').write_text(package+'\n')
 PY
-    start_agents
+    worker_lifetime_run start_agents
     # Batches run after the bring-up is ready, so a cold catalogue sweep cannot
     # consume the service-readiness bound, and no batch exit code crashes `up`.
     start_batches
     ;;
+  cataloguer)
+    case "${2:-}" in
+      full) worker_lifetime_run compose up --no-deps --build --abort-on-container-exit --exit-code-from intake-full intake-full ;;
+      incremental) worker_lifetime_run compose up -d --no-deps --build intake ;;
+      *) echo 'Usage: ./run-demo.sh cataloguer <full|incremental>' >&2; exit 2 ;;
+    esac ;;
+  cohort|worker)
+    _operator_command=$1; shift
+    [ "$#" -eq 3 ] || { echo 'Expected ROLE KIND INDEX only' >&2; exit 2; }
+    _operator_role=${1:-}; _operator_kind=${2:-}; _operator_index=${3:-}
+    case "$_operator_command:$_operator_role" in
+      cohort:capture|cohort:status) _operator_service=cohort-$_operator_role ;;
+      worker:round-opener|worker:vote-importer|worker:historical-attestor) _operator_service=$_operator_role ;;
+      *) echo 'Usage: cohort <capture|status> KIND INDEX | worker <round-opener|vote-importer|historical-attestor> KIND INDEX' >&2; exit 2 ;;
+    esac
+    case "$_operator_kind" in proposals|milestones) ;; *) echo 'Explicit proposals or milestones kind required' >&2; exit 2 ;; esac
+    batch_valid_index "$_operator_index" || exit 2
+    export INTAKE_BATCH_KIND=$_operator_kind OPERATOR_BATCH_INDEX=$_operator_index
+    export INTAKE_BATCH_INDEX=$(( _operator_index - 1 )) INTAKE_BATCH_SIZE=1
+    export COHORT_NAME=$_operator_kind-$_operator_index-size-1-item-0
+    batch_compose run --rm --no-deps -T "$_operator_service" < /dev/null ;;
   batch) shift; run_batch "${1:-}" "${2:-}" "${3:-}" "${4:-}" ;;
   logs) compose logs -f --timestamps ;;
   down)
+    worker_lifetime_acquire || exit $?
+    trap 'worker_lifetime_release' EXIT
+    trap 'exit 2' HUP INT TERM
     # Batch journals are cleared together with the other writer journals.
     #
     # They are NOT retained. `down` destroys the ledger, and an opener-queue
@@ -1393,10 +1451,17 @@ PY
     # the operator had to bring the agents back by hand to reach the running
     # batch. Reading `docker ps` needs no writer stopped, so nothing is lost
     # by checking first.
-    batch_running=$(docker ps \
-      --filter 'label=com.docker.compose.project=babycdf-live' \
-      --filter 'label=com.docker.compose.service=intake-batch' \
-      --format '{{.ID}} {{.Names}}' 2>/dev/null || :)
+    batch_running=''
+    for worker_service in intake-batch cohort-capture cohort-status round-opener vote-importer historical-attestor; do
+      worker_running=$(docker ps \
+        --filter 'label=com.docker.compose.project=babycdf-live' \
+        --filter "label=com.docker.compose.service=$worker_service" \
+        --format '{{.ID}} {{.Names}}' 2>/dev/null) || exit 2
+      if [ -n "$worker_running" ]; then
+        batch_running="$batch_running
+$worker_running"
+      fi
+    done
     if [ -n "$batch_running" ]; then
       echo 'Refused down: a batch container is still running; all journals retained.' >&2
       printf '%s\n' "$batch_running" | while read -r running_batch; do
@@ -1485,7 +1550,7 @@ PY
     # unset, so an unset variable here would silently re-check Intake's journal
     # instead of the batch one.
     batch_journals=$(printf '%s\n' "$journal_volumes" \
-      | grep '^babycdf-live_intake-batch-.*-journal$' || :)
+      | grep -E '^babycdf-live_(intake-batch-.*-journal|vote-importer-.*-journal|historical-attestor-.*-journal|cohort-capture-journal|cohort-status-journal|cohorts)$' || :)
     if [ -n "$batch_journals" ]; then
       BABYCDF_JOURNAL_IMAGE=$(compose images -q intake) || exit 2
       case "$BABYCDF_JOURNAL_IMAGE" in
@@ -1601,7 +1666,7 @@ PY
     printf '            4 incomplete, 5 receipt identity mismatch. Needs the stack up.\n'
     printf '            The index is 1-based with no leading zeros (01 is refused, not\n'
     printf '            rewritten: it would name a second journal for one chunk).\n'
-    printf '            --size is 1..1000, default 50.\n'
+    printf '            --size is 1..1000, default 1; each source has an immutable cohort.\n'
     printf '            Several DIFFERENT chunks can run at once, each in its own\n'
     printf '            shell; each chunk has its own journal volume, so they never\n'
     printf '            contend and coordinate through the ledger instead:\n'

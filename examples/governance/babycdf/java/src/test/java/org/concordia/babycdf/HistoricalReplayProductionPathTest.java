@@ -197,6 +197,91 @@ final class HistoricalReplayProductionPathTest {
                 HistoricalDecisionReplay.APPROVED_CUTOFF, CLOCK, lines::add);
     }
 
+    @Test void cohortAttestorRecordsAndRestartUsesDurableAttestation(@org.junit.jupiter.api.io.TempDir java.nio.file.Path root) throws Exception {
+        var ledger = successorRound();
+        var governorEvent = ledger.acs.get("AgendaGovernor").getFirst();
+        ledger.acs.put("AgendaGovernor",List.of(governorEvent.toBuilder().setCreateArguments(governorEvent.getCreateArguments()
+                .toBuilder().addFields(IntakeLedger.f("alternates",PrimaryRightsFixtures.electorate(List.of())))).build()));
+        var pin = HistoricalDecisionReplay.ledgerPins(ledger, OPENER).pin(184);
+        var context = new CatalogueCohortManifest.Context(SourceEvidenceCollector.REPO, GOVERNOR, OPENER,
+                PKG, PKG, "proposals", 0, 50, "ALL");
+        var checkpoint = new CatalogueGenerationView.Checkpoint("cp", 1, "d".repeat(64), false, true);
+        var cohort = CatalogueGenerationView.capture(new CatalogueGenerationView.Reader() {
+            public CatalogueGenerationView.Checkpoint checkpoint() { return checkpoint; }
+            public CatalogueGenerationView.Page page(String token, int limit) {
+                return new CatalogueGenerationView.Page(List.of(new CatalogueGenerationView.Source(184, "source", pin.fingerprint())), "");
+            }
+        }, 1).orElseThrow();
+        var manifest = CatalogueCohortManifest.create(context, cohort);
+        CatalogueCohortManifest.persist(root.resolve("shared-historical-cohort"), manifest);
+        manifest = CatalogueCohortManifest.read(root.resolve("shared-historical-cohort"), context);
+        var identity = new HistoricalOpeningConfig(DECIDER, CREDENTIAL, HistoricalDecisionInputs.DECIDER_GITHUB_ID);
+        var progress = root.resolve("historical.progress");
+        for (int run = 0; run < 2; run++) {
+            try (var worker = new HistoricalAttestorWorker(progress, manifest, source -> true,
+                    replay(ledger, new ArrayList<>()),
+                    source -> HistoricalAttestorCli.historicalProof(ledger, source, OPENER, identity), null)) {
+                worker.step(50);
+            }
+        }
+        assertEquals(1, ledger.sent.size());
+        assertEquals(1, ledger.attestations.size());
+        var resolver = new ResolverLedger(ledger, OPENER, PKG, GOVERNOR, "resolver");
+        var command = CommandServiceOuterClass.SubmitAndWaitForTransactionRequest.parseFrom(
+                resolver.discover().getFirst().command());
+        var closure = IntakeLedger.field(command.getCommands().getCommands(0).getExercise()
+                .getChoiceArgument().getRecord(), "closure");
+        assertEquals("HistoricalClosure", closure.getVariant().getConstructor());
+        assertEquals(ledger.attestations.getFirst().getContractId(), IntakeLedger.field(
+                closure.getVariant().getValue().getRecord(), "attestationCid").getOptional().getValue().getContractId());
+    }
+
+    @Test void actualAttestorCliCreatesAttestationThroughProductionReplay(@org.junit.jupiter.api.io.TempDir java.nio.file.Path root) throws Exception {
+        var ledger = successorRound();
+        var governorEvent = ledger.acs.get("AgendaGovernor").getFirst();
+        ledger.acs.put("AgendaGovernor",List.of(governorEvent.toBuilder().setCreateArguments(governorEvent.getCreateArguments()
+                .toBuilder().addFields(IntakeLedger.f("alternates",PrimaryRightsFixtures.electorate(List.of())))).build()));
+        var pin = HistoricalDecisionReplay.ledgerPins(ledger, OPENER).pin(184);
+        var context = new CatalogueCohortManifest.Context(SourceEvidenceCollector.REPO,GOVERNOR,OPENER,PKG,PKG,"proposals",0,50,"ALL");
+        var manifest = CatalogueCohortManifest.create(context,new CatalogueGenerationView.Cohort(
+                new CatalogueGenerationView.Checkpoint("cp",1,"d".repeat(64),false,true),List.of(new CatalogueGenerationView.Source(184,"source",pin.fingerprint()))));
+        var file = root.resolve("cohort");
+        CatalogueCohortManifest.persist(file,manifest);
+        var server = new SourceCatalogueLedgerTest.Server() {
+            public java.util.Iterator<StateServiceOuterClass.GetActiveContractsResponse> active(StateServiceOuterClass.GetActiveContractsRequest request) {
+                assertEquals(Set.of(OPENER),request.getEventFormat().getFiltersByPartyMap().keySet());
+                return active.stream().map(event->StateServiceOuterClass.GetActiveContractsResponse.newBuilder().setActiveContract(
+                        StateServiceOuterClass.ActiveContract.newBuilder().setCreatedEvent(event)).build()).iterator();
+            }
+        };
+        var observation = SourceCatalogueCodec.observation(pin.observation());
+        server.active.add(EventOuterClass.CreatedEvent.newBuilder().setContractId("source")
+                .setTemplateId(IntakeLedger.id(PKG,SourceOpenerLedger.CREDENTIAL,"SourceObservationCredential"))
+                .addSignatories(OPENER).addWitnessParties(OPENER).setCreateArguments(record("opener",party(OPENER),"repo",text(SourceEvidenceCollector.REPO),
+                        "observation",observation,"version",integer(pin.version()),"fingerprint",text(pin.fingerprint()),"previousDigest",optional(text(pin.previousDigest()))).getRecord()).build());
+        String[] args = {"--cohort","6865",OPENER,PKG,PKG,GOVERNOR,"user",root.toRealPath().toString(),file.toString(),"proposals","0","50","ALL"};
+        var env = Map.of(HistoricalOpeningConfig.ENABLED,"true",HistoricalOpeningConfig.DECIDER_PARTY,DECIDER,
+                HistoricalOpeningConfig.CREDENTIAL_CID,CREDENTIAL,HistoricalDecisionReplay.ENABLED,"true",
+                HistoricalDecisionReplay.AUTHORIZATION_CID,AUTH,HistoricalDecisionReplay.DELEGATE,OPENER,"INTAKE_LIFECYCLE","batch");
+        HistoricalAttestorCli.run(args,env,new HistoricalAttestorCli.Connections() {
+            public Clock clock() { return CLOCK; }
+            public SourceCatalogueLedger catalogue(int p,String o,String i,String d,String u,java.nio.file.Path j) {
+                return new SourceCatalogueLedger(o,d,i,u,j,server);
+            }
+            public ServiceLedgerRpc service(WorkerRoleFactory factory,int p,String o,String i) { return ledger; }
+            public SourceEvidenceCollector collector(Map<String,String> environment,Clock clock) {
+                return new SourceEvidenceCollector(new SourceEvidenceFetch((uri,etag)->{
+                    var capture = HistoricalDecisionLedgerTest.mergedCapture(184);
+                    String body = uri.getPath().endsWith("events") ? capture.events().toString()
+                            : uri.getPath().endsWith("comments") ? "[]" : capture.proposal().toString();
+                    return new SourceEvidenceFetch.Response(200,body.getBytes(java.nio.charset.StandardCharsets.UTF_8),"","",Map.of());
+                },CLOCK));
+            }
+        });
+        assertEquals(1,ledger.sent.size());
+        assertEquals(1,ledger.attestations.size());
+    }
+
     @Test void productionPinsRecordASuccessorDecisionThatTheRealResolverThenSelects() throws Exception {
         var ledger = successorRound();
         var lines = new ArrayList<String>();

@@ -20,6 +20,11 @@ import java.util.Set;
  * is never blocked by a delegation problem.
  */
 public final class IntakeComposition implements AutoCloseable {
+    static void explicitWorker(WorkerRole role) throws IOException {
+        Objects.requireNonNull(role, "worker role required");
+        WorkerRoleFactory.unavailable(role);
+    }
+
     /** Set once at construction; non-final only so the vote action can capture this instance. */
     private IntakeActions actions;
     private final AutoCloseable rpc;
@@ -109,6 +114,8 @@ public final class IntakeComposition implements AutoCloseable {
     static IntakeComposition configured(Map<String, String> environment, String opener,
             String impl, String governorCid, String user, Path journal, IntakeActions.Catalogue catalogue,
             RpcFactory rpcFactory, CollectorFactory collectorFactory, Clock clock, TopicScope scope) {
+        if (environment.containsKey("INTAKE_WORKER_ROLE"))
+            throw new IllegalArgumentException("BLOCKED: explicit worker roles cannot use deprecated bundled composition");
         Objects.requireNonNull(catalogue, "catalogue action required");
         Objects.requireNonNull(scope, "topic scope required");
         if (IntakeLifecycle.configured(environment) == IntakeLifecycle.FULL) {

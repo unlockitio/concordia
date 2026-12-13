@@ -15,6 +15,13 @@ class ServiceLedgerRpc implements AutoCloseable {
     private final ManagedChannel channel;
     private final DelegatedVoteRpc inventory;
     private final String opener, impl;
+    private WorkerCapabilityPolicy capabilities;
+
+    ServiceLedgerRpc(int port, String opener, String impl, WorkerCapabilityPolicy capabilities) {
+        this(port, opener, impl);
+        this.capabilities = java.util.Objects.requireNonNull(capabilities, "worker capabilities required");
+        capabilities.requireActor(opener);
+    }
 
     ServiceLedgerRpc(int port, String opener, String impl) {
         if (port < 1 || port > 65535 || opener == null || opener.isBlank() || !impl.matches("[0-9a-f]{64}"))
@@ -39,6 +46,7 @@ class ServiceLedgerRpc implements AutoCloseable {
      * and grants no additional authority.
      */
     List<EventOuterClass.CreatedEvent> active(String module, String entity) throws IOException {
+        if (capabilities != null) capabilities.authorizeRead(opener, Set.of());
         var rows = inventory.active(module, entity, opener, Set.of());
         for (var row : rows) {
             IntakeLedger.verifyActiveEvent(row, IntakeLedger.id(impl, module, entity), opener);
@@ -55,6 +63,7 @@ class ServiceLedgerRpc implements AutoCloseable {
         var request = CommandServiceOuterClass.SubmitAndWaitRequest.parseFrom(command);
         if (!request.getCommands().getActAsList().equals(List.of(opener)) || request.getCommands().getReadAsCount() != 0)
             throw new IOException("BLOCKED: service authority differs from opener");
+        if (capabilities != null) capabilities.authorize(request.getCommands());
         inventory.submit(request);
     }
 

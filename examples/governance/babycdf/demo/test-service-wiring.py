@@ -92,8 +92,9 @@ STOPPED=0
             model=json.loads(subprocess.check_output(
                 ['docker','compose','--profile','batch','-f',str(compose),'-f',str(overlay),
                  'config','--format','json'],text=True,
-                env=dict(env,INTAKE_BATCH_KIND=kind,INTAKE_BATCH_INDEX=index)))
-            service=model['services']['intake-batch']
+                env=dict(env,INTAKE_BATCH_KIND=kind,INTAKE_BATCH_INDEX=str(int(index)-1),
+                         OPERATOR_BATCH_INDEX=index,COHORT_NAME=kind+'-'+index)))
+            service=model['services']['round-opener']
             self.assertNotIn('container_name',service)
             mounts=[v for v in service['volumes'] if v['target']=='/journal']
             self.assertEqual(1,len(mounts))
@@ -122,18 +123,22 @@ STOPPED=0
         self.assertIn('batch_build_image', run_batch,
                       'run_batch must build the batch image before running it')
         build_at = run_batch.index('batch_build_image')
-        run_at = run_batch.index('run --rm --no-deps -T intake-batch')
+        run_at = run_batch.index('run_cohort_workers')
         self.assertLess(build_at, run_at,
                         'the build must happen BEFORE the batch run, not after it')
         start = source.index('batch_build_image() {')
         builder = source[start:source.index('\n}', start)+2]
-        self.assertIn('build intake-batch', builder,
-                      'batch_build_image must build the intake-batch service')
+        self.assertIn('build cohort-capture round-opener vote-importer historical-attestor', builder,
+                      'batch_build_image must build every independently selected worker')
         # Both paths must share ONE chunk-environment helper: the overlay requires
         # those variables for `build` as much as for `run`, and a duplicated export
         # list already caused a refused batch once.
         self.assertIn('batch_in_chunk_environment', builder)
-        self.assertIn('batch_in_chunk_environment', run_batch)
+        self.assertIn('run_cohort_workers', run_batch)
+        worker_start = source.index('run_cohort_workers() {')
+        workers = source[worker_start:source.index('\n}', worker_start)+2]
+        for role in ('cohort-capture','round-opener','vote-importer','historical-attestor'):
+            self.assertIn('run --rm --no-deps -T '+role, workers)
         self.assertNotIn('export INTAKE_BATCH', builder)
         self.assertNotIn('export INTAKE_BATCH', run_batch)
         for forbidden in ('mkdir', 'rmdir', 'trap ', 'kill -0', 'pid-', 'batch-image-build.lock'):

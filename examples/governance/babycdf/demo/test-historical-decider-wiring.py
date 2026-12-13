@@ -24,8 +24,11 @@ for key in ("INTAKE_DISCOVERY_MODE", "INTAKE_SOURCE_INTERVAL_MILLIS",
 
 
 def config(env):
+    env = dict(env, INTAKE_BATCH_KIND='proposals', INTAKE_BATCH_INDEX='0',
+               OPERATOR_BATCH_INDEX='1', COHORT_NAME='historical-config-test')
     return json.loads(subprocess.check_output(
-        ["docker", "compose", "--profile", "agents", "-f", str(compose),
+        ["docker", "compose", "--profile", "agents", "--profile", "batch", "--profile", "historical",
+         "-f", str(compose), "-f", str(compose.parent / 'intake-batch.yaml'),
          "config", "--format", "json"], text=True, env=env))
 
 
@@ -49,15 +52,17 @@ model = config(environment)
 
 # 1. Every variable the Java side reads is forwarded to the service that reads
 #    it, so an enabled deployment is actually configurable through Compose.
-intake = model["services"]["intake"]["environment"]
+intake = model["services"]["historical-attestor"]["environment"]
 for name in OPENING + REPLAY:
     assert name in intake, "intake must forward " + name
-# intake-full extends intake, so it inherits the same wiring.
-full = model["services"]["intake-full"]["environment"]
-for name in OPENING + REPLAY:
-    assert name in full, "intake-full must forward " + name
-# And only Intake reads them: no other service gains historical configuration.
-for other in ("canton", "resolver", "executor", "reviewer"):
+# The opener receives identity/routing settings, never attestation authorization.
+full = model["services"]["round-opener"]["environment"]
+for name in OPENING:
+    assert name in full, "round-opener must forward " + name
+for name in REPLAY[:3]:
+    assert name not in full, "round-opener must not receive attestation authority " + name
+# Catalogue, ordinary importer and other services receive no historical authority.
+for other in ("canton", "resolver", "executor", "reviewer", "intake", "intake-full", "vote-importer", "cohort-capture"):
     present = [k for k in model["services"][other].get("environment", {}) if "HISTORICAL" in k]
     assert not present, other + " must not receive historical configuration: " + str(present)
 
@@ -67,8 +72,8 @@ for name in OPENING + REPLAY:
     assert intake[name] != "true", name + " must not default to true"
 assert intake["BABYCDF_HISTORICAL_OPENING_ENABLED"] == ""
 assert intake["BABYCDF_HISTORICAL_REPLAY_ENABLED"] == ""
-# No corpus is selected by default: an empty list replays nothing, and the
-# selection list is still pending user review.
+# Authority is disabled by default. When enabled, an absent filter discovers
+# eligible catalogue candidates automatically; an explicitly blank filter selects none.
 assert intake["BABYCDF_HISTORICAL_PROPOSALS"] == "__BABYCDF_FILTER_UNSET__"
 # The cutoff is not widened here; empty means the approved boundary applies.
 assert intake["BABYCDF_HISTORICAL_CUTOFF"] == ""
@@ -78,13 +83,13 @@ assert intake["BABYCDF_HISTORICAL_CUTOFF"] == ""
 opted = config(dict(environment,
                     BABYCDF_HISTORICAL_OPENING_ENABLED="true",
                     BABYCDF_HISTORICAL_DECIDER_PARTY="historical-decider::1220aa",
-                    BABYCDF_HISTORICAL_DECIDER_CREDENTIAL_CID="00aabb"))["services"]["intake"]["environment"]
+                    BABYCDF_HISTORICAL_DECIDER_CREDENTIAL_CID="00aabb"))["services"]["historical-attestor"]["environment"]
 assert opted["BABYCDF_HISTORICAL_OPENING_ENABLED"] == "true"
 assert opted["BABYCDF_HISTORICAL_DECIDER_PARTY"] == "historical-decider::1220aa"
 assert opted["BABYCDF_HISTORICAL_DECIDER_CREDENTIAL_CID"] == "00aabb"
 assert opted["BABYCDF_HISTORICAL_REPLAY_ENABLED"] != "true"
 assert opted["BABYCDF_HISTORICAL_PROPOSALS"] == "__BABYCDF_FILTER_UNSET__"
-print("Compose forwards every historical variable to Intake only, off by default")
+print("Compose separates historical opening and attestation authority, off by default")
 
 run_demo = (demo / "run-demo.sh").read_text()
 
@@ -119,8 +124,8 @@ assert 'historical-decider.env' not in run_demo, "the unused .env artifact must 
 for forbidden in ('eval ', '. "$STATE/historical', 'source "$STATE/historical'):
     assert forbidden not in run_demo, "the historical path must not eval or source state: " + forbidden
 
-# 5. The historical step is gated on the opt-in flag, and the flag enables
-#    OPENING only. Nothing in the script may export replay or a proposal list.
+# 5. The opt-in flag validates provisioning before enabling separate opening
+#    and attestation workers. It never populates the optional proposal filter.
 assert '--historical-decider' in run_demo, "the opt-in flag must exist"
 # The two flags are independent and compose in either order: separate variables,
 # separate gates, and neither default implies the other.
@@ -137,16 +142,16 @@ assert unknown_arm < count_arm, \
 assert '"${UP_HISTORICAL_DECIDER:-0}" = 1' in run_demo, "provisioning must be gated on the flag"
 assert "HistoricalDeciderSetup:provisionHistoricalDecider" in run_demo
 assert "export BABYCDF_HISTORICAL_OPENING_ENABLED" in run_demo
-for forbidden in ("BABYCDF_HISTORICAL_REPLAY_ENABLED=true",
-                  "export BABYCDF_HISTORICAL_PROPOSALS",
-                  "export BABYCDF_HISTORICAL_REPLAY_ENABLED"):
-    assert forbidden not in run_demo, "the demo must not enable replay: " + forbidden
+assert 'BABYCDF_HISTORICAL_REPLAY_ENABLED=true' in run_demo
+assert 'export BABYCDF_HISTORICAL_PROPOSALS' not in run_demo
+for field in ('authorizationCid', 'authorizedDelegate'):
+    assert '["'+field+'"]' in run_demo, 'validated historical result must supply '+field
 # The approved pinned values are the ones used, not invented alternatives.
 assert "2026-04-28T00:00:00Z" in run_demo, "the approved cutoff must be the supplied bound"
 assert "51727488" in run_demo, "the approved decider GitHub id must be checked"
 
-# 5b. The flag PROVISIONS ONLY. It must not populate the approved proposal list,
-#     and the Java gate must refuse to treat anything as historical without one.
+# 5b. Provisioned authority does not invent a filter. The existing parser keeps
+#     absent automatic selection distinct from explicitly blank selection.
 assert "BABYCDF_HISTORICAL_PROPOSALS=" not in run_demo, \
     "the bootstrap flag must never populate the approved proposal list"
 assert "PROVISIONED" in run_demo and "optional filter" in run_demo, \
@@ -232,14 +237,16 @@ assert "no ballot is issued" in historical
 assert "members voted No instead of staying away" in docs["DEMO.md"], \
     "the existing ballot narration must be preserved"
 
-# 10. No fabricated corpus facts. The selection is pending review, so no document
-#     may promise a count or a Yes/No split of replayed outcomes.
+# 10. Automatic eligibility and optional filters do not establish corpus counts
+#     or a Yes/No split of replayed outcomes.
 for name, text in docs.items():
     lowered = text.lower()
     for fabricated in ("4 yes and 4 no", "four yes and four no", "4 yes / 4 no",
                        "eight historical outcomes", "53 proposals"):
         assert fabricated not in lowered, name + " must not assert an unverified corpus: " + fabricated
-assert "pending user review" in docs["DEMO.md"]
+assert "No externally approved proposal list is required" in docs["DEMO.md"]
+assert "explicitly blank selects none" in docs["DEMO.md"]
+assert "enables historical opening and replay" in docs["DEMO.md"]
 assert "no approved selection" in docs["fixtures/concordia/README.md"].lower() \
     or "not an approved historical selection" in docs["fixtures/concordia/README.md"]
 print("Narration states an attested public record, never a member vote, and claims no corpus")

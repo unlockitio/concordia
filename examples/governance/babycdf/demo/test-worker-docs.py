@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""Offline operator-documentation and synthetic historical handoff regressions."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+HERE = Path(__file__).resolve().parent
+
+
+class WorkerDocsTest(unittest.TestCase):
+    def test_historical_handoff_validates_before_export(self):
+        text = (HERE / 'WORKERS.md').read_text()
+        block = text.split('<!-- historical-handoff-start -->', 1)[1].split('<!-- historical-handoff-end -->', 1)[0]
+        shell = block.split('```sh\n', 1)[1].split('```', 1)[0]
+        self.assertNotIn('eval ', shell)
+        self.assertNotIn('source ', shell)
+        root = Path(os.environ['BABYCDF_BUILD_ROOT']).resolve(strict=True)
+        with tempfile.TemporaryDirectory(dir=root, prefix='worker-docs-') as name:
+            directory = Path(name)
+            state = directory / 'compose' / 'state'
+            state.mkdir(parents=True)
+            (state / 'bootstrap.json').write_text(json.dumps({'opener': 'fixture-opener'}))
+            value = dict(opener='fixture-opener', electorateSize=7, permanentSize=5,
+                         alternateSize=2, deciderInElectorate=False, deciderVotingRights=0,
+                         electorateVotingRights=7, deciderGithubId=51727488,
+                         historicalBound='2026-04-28T00:00:00Z', deciderParty='fixture-decider',
+                         credentialCid='fixture-credential', authorizationCid='fixture-authorization',
+                         authorizedDelegate='fixture-opener')
+            artifact = state / 'historical-decider.json'
+            output = "\nprintf '%s\\n' \"$BABYCDF_HISTORICAL_DECIDER_PARTY\" \"$BABYCDF_HISTORICAL_DECIDER_CREDENTIAL_CID\" \"$BABYCDF_HISTORICAL_AUTHORIZATION_CID\" \"$BABYCDF_HISTORICAL_AUTHORIZED_DELEGATE\" \"$BABYCDF_HISTORICAL_OPENING_ENABLED\" \"$BABYCDF_HISTORICAL_REPLAY_ENABLED\"\n"
+            def invoke():
+                return subprocess.run(['sh', '-c', shell + output], cwd=directory,
+                                      text=True, capture_output=True)
+            artifact.write_text(json.dumps(value))
+            result = invoke()
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertEqual(['fixture-decider', 'fixture-credential', 'fixture-authorization',
+                              'fixture-opener', 'true', 'true'], result.stdout.splitlines())
+            for key, bad in [('authorizationCid', None), ('authorizedDelegate', 'foreign'),
+                             ('deciderInElectorate', True), ('electorateSize', True),
+                             ('credentialCid', 'has whitespace')]:
+                with self.subTest(key=key):
+                    changed = dict(value)
+                    changed[key] = bad
+                    artifact.write_text(json.dumps(changed))
+                    result = invoke()
+                    self.assertNotEqual(0, result.returncode)
+                    self.assertEqual('', result.stdout)
+            artifact.write_text('{broken')
+            result = invoke()
+            self.assertNotEqual(0, result.returncode)
+            self.assertEqual('', result.stdout)
+            artifact.unlink()
+            result = invoke()
+            self.assertNotEqual(0, result.returncode)
+            self.assertEqual('', result.stdout)
+            target = directory / 'synthetic.json'
+            target.write_text(json.dumps(value))
+            artifact.symlink_to(target)
+            result = invoke()
+            self.assertNotEqual(0, result.returncode)
+            self.assertEqual('', result.stdout)
+
+    def test_supported_role_guidance(self):
+        workers = (HERE / 'WORKERS.md').read_text()
+        self.assertIn('exports do not persist in your parent shell', workers)
+        self.assertIn('explicitly blank selects none', workers)
+        self.assertIn('authorization\nCID/delegate only to attestor', workers)
+        demo = (HERE / 'DEMO.md').read_text()
+        self.assertIn('explicit milestone batch', demo)
+        self.assertIn('./run-demo.sh batch proposals 2 --size 1', demo)
+        self.assertIn('catalogue-only', demo)
+        self.assertNotIn('./run-demo.sh batch proposals 2 &', demo)
+        source = (HERE.parent / 'java' / 'SOURCE-OPENER.md').read_text()
+        self.assertIn('one-based public', source)
+        for obsolete in ('then drains queued openings without recollecting',
+                         'Replay is NOT enabled by this flag',
+                         'after that wait has timed out no longer needs an operator',
+                         'Different chunks have different journals, so several run concurrently'):
+            self.assertNotIn(obsolete, demo)
+        self.assertNotIn('flag provisions the identity only', source)
+        self.assertNotIn('Replay discovery requires a completed FULL', source)
+        intake = (HERE / 'INTAKE.md').read_text()
+        self.assertNotIn('FULL collects evidence once per source and drains all', intake)
+        self.assertNotIn('INCREMENTAL opens its milestones on the next cycle', intake)
+        self.assertNotIn('Intake keeps its existing opening and delegated-cast actions', intake)
+        self.assertIn('WORKERS.md#explicit-historical-handoff', source)
+
+
+if __name__ == '__main__':
+    unittest.main()

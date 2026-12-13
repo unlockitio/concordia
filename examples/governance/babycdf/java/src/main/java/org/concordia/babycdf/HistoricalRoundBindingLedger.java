@@ -59,7 +59,8 @@ final class HistoricalRoundBindingLedger {
         identity.requireDisjoint(party, members);
         var existing = existing(roundId);
         if (existing != null) return new Bound(existing, false);
-        rpc.submit(command(roundId));
+        var request = command(roundId);
+        rpc.submit(request);
         // Reconciled against committed state, not against the submission result.
         var created = existing(roundId);
         if (created == null)

@@ -113,12 +113,18 @@ Use `BABYCDF_HTTP_VIA=host ./ledger.sh http contracts` or `BABYCDF_HTTP_VIA=host
 ## Current startup and delegation
 
 `up` bootstraps, runs synthetic stakeholder delegation setup and publishes the
-checked identity mapping and governor pin. Intake FULL then catalogues once,
-writes its ledger-bound checkpoint and exits successfully. A failure stops startup.
-Resolver and Executor start next; bounded health checks require a durable first
-successful cycle in each service's own journal, including when there are no rounds.
-Reviewer and Intake INCREMENTAL start together next. Both Intake lifecycles use
-live discovery and the same image, dedicated user and persistent Intake journal.
+checked identity mapping and governor pin. FULL is opt-in with `up --full`;
+when selected, it catalogues once and exits before service startup. Default `up`
+does not run FULL. Resolver and Executor start next; bounded health checks require
+a durable first successful cycle in each service's own journal, including when
+there are no rounds. Reviewer and catalogue INCREMENTAL start together next.
+INCREMENTAL automatically bootstraps INITIAL discovery when needed. Both catalogue
+lifecycles use the same image, dedicated user and persistent catalogue journal;
+neither opens rounds or imports votes. Default startup then sequences the first
+bounded proposal cohort and, after its approval wait, the first milestone cohort.
+Further batches are manual. Capture, opener, importer and optional historical
+attestor are separate one-shots. See [WORKERS.md](demo/WORKERS.md) for verified
+commands, capability boundaries and nondestructive migration guidance.
 
 There is no per-round review gate. A round can resolve before Reviewer sees it;
 Reviewer only reviews rounds without a conclusive ledger decision. Resolver owns

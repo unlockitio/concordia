@@ -24,6 +24,12 @@ public final class DelegatedVoteRpc implements DelegatedVoteLedger.Rpc, AutoClos
     private final ManagedChannel channel;
     private final String impl;
     private final boolean ledgerClock;
+    private WorkerCapabilityPolicy capabilities;
+
+    public DelegatedVoteRpc(int port, String impl, WorkerCapabilityPolicy capabilities) {
+        this(port, impl);
+        this.capabilities = Objects.requireNonNull(capabilities, "worker capabilities required");
+    }
 
     public DelegatedVoteRpc(int port, String impl) { this(port, impl, true); }
 
@@ -41,6 +47,12 @@ public final class DelegatedVoteRpc implements DelegatedVoteLedger.Rpc, AutoClos
                 .maxInboundMessageSize(20_000_000).build();
     }
 
+    DelegatedVoteRpc(ManagedChannel channel, String impl, boolean ledgerClock, WorkerCapabilityPolicy capabilities) {
+        this(channel, impl, ledgerClock);
+        this.capabilities = Objects.requireNonNull(capabilities);
+        capabilities.requirePackage(impl);
+    }
+
     DelegatedVoteRpc(ManagedChannel channel, String impl, boolean ledgerClock) {
         this.channel = Objects.requireNonNull(channel);
         this.impl = impl;
@@ -53,6 +65,7 @@ public final class DelegatedVoteRpc implements DelegatedVoteLedger.Rpc, AutoClos
      */
     @Override public List<EventOuterClass.CreatedEvent> active(String module, String entity,
             String delegate, Set<String> authorizedReadAs) throws IOException {
+        if (capabilities != null) capabilities.authorizeRead(delegate, authorizedReadAs);
         try {
             var state = StateServiceGrpc.newBlockingStub(channel).withDeadlineAfter(15, TimeUnit.SECONDS);
             long offset = state.getLedgerEnd(StateServiceOuterClass.GetLedgerEndRequest.getDefaultInstance()).getOffset();
@@ -82,7 +95,95 @@ public final class DelegatedVoteRpc implements DelegatedVoteLedger.Rpc, AutoClos
         }
     }
 
+    private long cohortOffset;
+    private long cohortTarget;
+    private final java.util.Map<String, EventOuterClass.CreatedEvent> cohortProposals = new java.util.HashMap<>();
+    private long cohortBytes;
+    private Set<String> cohortRounds = Set.of();
+
+    @Override public synchronized List<EventOuterClass.CreatedEvent> knownProposals(Set<String> rounds,
+            String delegate, Set<String> authorizedReadAs) throws IOException {
+        if (capabilities != null) capabilities.authorizeRead(delegate, authorizedReadAs);
+        if (rounds.size() > 1000) throw new IOException("cohort round lookup bound exceeded");
+        if (rounds.isEmpty()) return List.of();
+        if (!cohortRounds.containsAll(rounds)) {
+            var combined = new java.util.HashSet<>(cohortRounds);
+            combined.addAll(rounds);
+            if (combined.size() > 1000) throw new IOException("cohort round cache bound exceeded");
+            cohortRounds = Set.copyOf(combined);
+            cohortOffset = 0;
+            cohortTarget = 0;
+            cohortBytes = 0;
+            cohortProposals.clear();
+        }
+        try {
+            var state = StateServiceGrpc.newBlockingStub(channel).withDeadlineAfter(15, TimeUnit.SECONDS);
+            long end = state.getLedgerEnd(StateServiceOuterClass.GetLedgerEndRequest.getDefaultInstance()).getOffset();
+            if (cohortOffset >= cohortTarget) cohortTarget = end;
+            long finish = Math.min(cohortTarget, cohortOffset + 1000);
+            if (finish > cohortOffset) {
+                var pendingProposals = new java.util.HashMap<>(cohortProposals);
+                long pendingBytes = cohortBytes;
+                var filters = TransactionFilterOuterClass.Filters.newBuilder().addCumulative(
+                        TransactionFilterOuterClass.CumulativeFilter.newBuilder().setTemplateFilter(
+                                TransactionFilterOuterClass.TemplateFilter.newBuilder().setTemplateId(
+                                        IntakeLedger.id(IntakeLedger.IMPL_PACKAGE_NAME, DelegatedVoteLedger.RULE, "AgendaProposal"))));
+                var format = TransactionFilterOuterClass.EventFormat.newBuilder().setVerbose(true)
+                        .putFiltersByParty(delegate, filters.build());
+                for (String reader : authorizedReadAs) format.putFiltersByParty(reader, filters.build());
+                var stream = UpdateServiceGrpc.newBlockingStub(channel).withDeadlineAfter(15, TimeUnit.SECONDS).getUpdates(
+                        UpdateServiceOuterClass.GetUpdatesRequest.newBuilder().setBeginExclusive(cohortOffset)
+                                .setEndInclusive(finish).setUpdateFormat(TransactionFilterOuterClass.UpdateFormat.newBuilder()
+                                        .setIncludeTransactions(TransactionFilterOuterClass.TransactionFormat.newBuilder()
+                                                .setEventFormat(format).setTransactionShape(TransactionFilterOuterClass.TransactionShape.TRANSACTION_SHAPE_LEDGER_EFFECTS))).build());
+                int count = 0; long bytes = 0;
+                while (stream.hasNext()) {
+                    var update = stream.next(); bytes += update.getSerializedSize();
+                    if (++count > 10000 || bytes > 20000000) throw new IOException("bounded cohort history unavailable");
+                    if (update.hasOffsetCheckpoint()) continue;
+                    if (!update.hasTransaction()) throw new IOException("malformed or unsupported cohort history response");
+                    for (var event : update.getTransaction().getEventsList()) {
+                        if (event.hasArchived()) {
+                            var archived = event.getArchived();
+                            if (archived.getContractId().isBlank()
+                                    || !archived.getTemplateId().equals(IntakeLedger.id(impl, DelegatedVoteLedger.RULE, "AgendaProposal"))
+                                    || !archived.getWitnessPartiesList().contains(delegate))
+                                throw new IOException("malformed cohort archive event");
+                            var removed = pendingProposals.remove(event.getArchived().getContractId());
+                            if (removed != null) pendingBytes -= removed.getSerializedSize();
+                        }
+                        if (event.hasArchived()) continue;
+                        if (!event.hasCreated()) throw new IOException("malformed or unsupported cohort transaction event");
+                        var created = event.getCreated();
+                        if (created.getContractId().isBlank()) throw new IOException("empty cohort proposal CID");
+                        IntakeLedger.verifyActiveEvent(created, IntakeLedger.id(impl, DelegatedVoteLedger.RULE, "AgendaProposal"), delegate);
+                        String round = IntakeLedger.text(created.getCreateArguments(), "roundId");
+                        if (!cohortRounds.contains(round)) continue;
+                        if (!pendingProposals.containsKey(created.getContractId())) {
+                            pendingBytes += created.getSerializedSize();
+                            if (pendingProposals.size() >= 1000 || pendingBytes > 20000000)
+                                throw new IOException("cohort proposal history inventory exceeded");
+                            pendingProposals.put(created.getContractId(), created);
+                        }
+                    }
+                }
+                cohortProposals.clear();
+                cohortProposals.putAll(pendingProposals);
+                cohortBytes = pendingBytes;
+                cohortOffset = finish;
+            }
+            if (cohortOffset < cohortTarget) throw new IOException("PENDING: cohort history retained; continue next step");
+            return cohortProposals.values().stream().filter(event -> {
+                try { return rounds.contains(IntakeLedger.text(event.getCreateArguments(), "roundId")); }
+                catch (IOException invalid) { return false; }
+            }).toList();
+        } catch (io.grpc.StatusRuntimeException failure) {
+            throw new IOException("cohort history unavailable: " + failure.getStatus().getCode().name());
+        }
+    }
+
     @Override public void submit(CommandServiceOuterClass.SubmitAndWaitRequest request) throws IOException {
+        if (capabilities != null) capabilities.authorize(request.getCommands());
         try {
             CommandServiceGrpc.newBlockingStub(channel).withDeadlineAfter(15, TimeUnit.SECONDS).submitAndWait(request);
         } catch (io.grpc.StatusRuntimeException failure) {

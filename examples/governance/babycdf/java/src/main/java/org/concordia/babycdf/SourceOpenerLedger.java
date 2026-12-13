@@ -10,7 +10,7 @@ import static org.concordia.babycdf.SourceCatalogueCodec.*;
 public final class SourceOpenerLedger implements SourceOpenerQueue.Ledger,AutoCloseable {
  static final String RULE="Cap.Examples.BabyCdf.RuleVote",CREDENTIAL="Cap.Examples.BabyCdf.SourceObservationCredential";
  interface Rpc {List<EventOuterClass.CreatedEvent> active(String module,String entity)throws IOException;void submit(CommandServiceOuterClass.SubmitAndWaitRequest request)throws IOException;Instant now();}
- private final String party,impl,governor,user;private final Rpc rpc;private final ManagedChannel channel;private final IntakeLedger proofLedger;
+ private final String party,impl,governor,user;private Rpc rpc;private final ManagedChannel channel;private final IntakeLedger proofLedger;
  public SourceOpenerLedger(int port,String party,String impl,String demo,String governor,String user,Path journal) {
   if(!impl.matches("[0-9a-f]{64}")||party.isBlank()||governor.isBlank())throw new IllegalArgumentException("explicit opener ledger configuration required");
   this.party=party;this.impl=impl;this.governor=governor;this.user=user;
@@ -38,6 +38,8 @@ public final class SourceOpenerLedger implements SourceOpenerQueue.Ledger,AutoCl
   };
  }
  SourceOpenerLedger(String party,String impl,String governor,String user,Rpc rpc,IntakeLedger proofLedger){this.party=party;this.impl=impl;this.governor=governor;this.user=user;this.rpc=rpc;this.proofLedger=proofLedger;channel=null;}
+ void guardWorker(WorkerRoleFactory factory) { rpc=factory.openerRpc(rpc); }
+ void submitScoped(CommandServiceOuterClass.SubmitAndWaitRequest request)throws IOException {rpc.submit(request);}
  static ValueOuterClass.Value none(){return ValueOuterClass.Value.newBuilder().setOptional(ValueOuterClass.Optional.getDefaultInstance()).build();}
  static ValueOuterClass.Value optionalText(String s){return s.isEmpty()?none():ValueOuterClass.Value.newBuilder().setOptional(ValueOuterClass.Optional.newBuilder().setValue(text(s))).build();}
  static ValueOuterClass.Value pin(SourceOpenerQueue.Binding b)throws IOException {
@@ -612,7 +614,7 @@ public final class SourceOpenerLedger implements SourceOpenerQueue.Ledger,AutoCl
    fields.addFields(ValueOuterClass.RecordField.newBuilder().setLabel("relation").setValue(relation));args=ValueOuterClass.Value.newBuilder().setRecord(fields).build();choice="ProposeAmendment";
   }
   var command=CommandsOuterClass.Command.newBuilder().setExercise(CommandsOuterClass.ExerciseCommand.newBuilder().setTemplateId(IntakeLedger.id(impl,RULE,"AgendaGovernor")).setContractId(governor).setChoice(choice).setChoiceArgument(args));
-  rpc.submit(CommandServiceOuterClass.SubmitAndWaitRequest.newBuilder().setCommands(CommandsOuterClass.Commands.newBuilder().setUserId(user).addActAs(party).setCommandId("babycdf-auto-"+SourceOpenerQueue.digest(b)).addCommands(command)).build());
+  submitScoped(CommandServiceOuterClass.SubmitAndWaitRequest.newBuilder().setCommands(CommandsOuterClass.Commands.newBuilder().setUserId(user).addActAs(party).setCommandId("babycdf-auto-"+SourceOpenerQueue.digest(b)).addCommands(command)).build());
  }
  public void close(){proofLedger.close();if(channel!=null)channel.shutdownNow();}
 }
