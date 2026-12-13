@@ -231,8 +231,7 @@ what they share:
   - `quorumBefore` is the time by which enough voters must have voted. `None`
     means `voteBefore`, as `quorumDeadline` computes.
   - `effectiveAt` is the earliest time an accepted action takes effect. No
-    mechanism decides before it
-    ([0014](../decisions/governance.md#0014-when-an-accepted-action-takes-effect)).
+    mechanism decides before it.
 - `timing` is the `ExecutionTiming`: in the closing transaction, or through
   `Timelock` contracts under the terms the record stores.
 - `votes` holds one `CastVote` per identity that voted: the vote, the acting
@@ -266,6 +265,5 @@ votes for is the action that executes:
    another.
 4. **Closing executes the stored action.** The closing choice executes the
    action that the record stores with the winning id, or its single action
-   (`expectSingleAction`). The closer passes no action
-   ([0005](../decisions/governance.md#0005-closing-a-decision-executes-only-an-action-that-its-vote-records-store)). The action checks the
+   (`expectSingleAction`). The closer passes no action. The action checks the
    targets against their snapshots.

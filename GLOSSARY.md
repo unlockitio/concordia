@@ -93,12 +93,12 @@ state for snapshots. `Action` in `Cap.Governance.ExecutionV1` ·
 **Timelock** — an accepted action that executes in a later transaction, from
 `opensAt`, unless a canceller cancels it or it expires. The closing creates it
 with `ET_Timelocked`, with the snapshots taken at closing. `Timelock` in
-`Cap.Governance.ExecutionV1` (decision 0044).
+`Cap.Governance.ExecutionV1`.
 
 **Pending effect** — work that an execution leaves for a later transaction,
 with no delay and no cancellers. It names its targets by
 `Target` id, so an off-ledger service finds and executes it without knowing
-the app. `PendingEffect` in `Cap.Governance.ExecutionV1` (decision 0045).
+the app. `PendingEffect` in `Cap.Governance.ExecutionV1`.
 
 
 **Voting right** — a contract the app registers that gives one or more holders

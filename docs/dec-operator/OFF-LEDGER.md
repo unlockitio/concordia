@@ -59,7 +59,7 @@ Each member runs two components next to its participant node. On Canton Network,
 | **App backend** | Each app | Yes | Ledger API | Runs the app's decisions from request to execution: vote requests, votes, closing, action confirmations, execution and expiry |
 | **DecOperator service** | This library, once for every app | No. It reads the rules contract through `dec-operator-rules-v1`, and the library's `MemberState`. | Ledger API and Admin API | Carries out what the rules contract requires: topology, onboarding, member activation, package vetting, rewards |
 
-The split follows what each component can build ([0038](../decisions/dec-operator.md#0038-decoperator-service-separation-from-the-app-backend)). Requesting a decision and confirming an action take the app's action type, which a Daml interface cannot be generic over. Closing and executing some actions need context that only the app has, such as `extraArgs` or disclosed contracts. The service does the work that the library defines, so one implementation serves every app.
+The split follows what each component can build. Requesting a decision and confirming an action take the app's action type, which a Daml interface cannot be generic over. Closing and executing some actions need context that only the app has, such as `extraArgs` or disclosed contracts. The service does the work that the library defines, so one implementation serves every app.
 
 ## App backend
 

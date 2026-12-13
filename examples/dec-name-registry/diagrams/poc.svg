@@ -69,7 +69,7 @@
 <text x="990" y="533" font-size="12" text-anchor="middle" fill="#222">4 executes DOA_AddMember</text>
 <text x="1016" y="676" font-size="15" font-weight="bold">Key</text>
 <text x="1068" y="708" font-size="13">Concordia library</text>
-<text x="1068" y="744" font-size="13">canton-naming app</text>
+<text x="1068" y="744" font-size="13">name registry app</text>
 <text x="1068" y="780" font-size="13">Party</text>
 <text x="1116" y="810" font-size="12">An interface the contract implements,</text>
 <text x="1116" y="825" font-size="12">coloured by the package that</text>

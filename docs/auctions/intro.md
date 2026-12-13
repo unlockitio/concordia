@@ -44,8 +44,10 @@ then move between that party and the winners.
 - *Mechanism*: The rule that decides which quotes win, how much of the lot
   each winning quote trades and at what price.
 - *Allocation*: A Token Standard V2 allocation that reserves a party's assets
-  for the auction, so that they can move at settlement. An `AccountAllocation`
-  names the allocation and the account it is made from.
+  for the auction, so that they can move at settlement. An
+  `AllocationForAccount` names the account and, once it is created, the
+  allocation. Without one, the party only receives under that admin, and the
+  closing creates its allocation.
 - *Authorities*: The parties that run the auction. They propose it to the
   principal and the bidders, and resolve it.
 - *Executors*: The parties that settle the auction. Every allocation of the

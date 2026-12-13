@@ -7,17 +7,24 @@ import DA.Set (Set)
 
 import Splice.Api.Token.MetadataV1
 import qualified Splice.Api.Token.AllocationV2 as Alloc
-import Cap.Auctions.AuctionV1 (AccountAllocation, AuctionInfo)
+import Splice.Api.Token.AllocationInstructionV2 (AllocationInstruction)
+import Splice.Api.Token.HoldingV2 (Account)
+import Cap.Auctions.AuctionV1 (Admin, AuctionInfo)
 
 -- | The legs of one settlement batch, all under one instrument admin, and the
--- allocations they use. buildBatchesByAccount in Cap.Auctions.Utils.Settle builds them.
+-- allocations they use. batchesByAdmin in Cap.Auctions.Utils.Settlement builds them.
 data Batch = Batch
   with
-    admin : Party
+    admin : Admin
     legs : [Alloc.TransferLeg]
     -- ^ Legs that will be settled in the batch. They must all have the same admin.
-    allocations : [AccountAllocation]
-    -- ^ The allocations under the batch's admin of the accounts on the batch's legs.
+    allocations : Map Account (ContractId Alloc.Allocation)
+    -- ^ The allocation of each account on the batch's legs, under the batch's
+    -- admin.
+    pendingInstructionCids : [ContractId AllocationInstruction]
+    -- ^ The receiving allocations that the batch waits for. Their parties
+    -- approve them, and the settlers pass the completed allocations to
+    -- Settlement_Settle.
   deriving (Eq, Show)
 
 -- | The settlement factory of one admin, and the extra arguments to settle a
@@ -41,7 +48,8 @@ data SettlementView = SettlementView
     -- ^ No earlier than opensAt.
     expiresAt : Optional Time
     batches : [Batch]
-    allocations : [Map Party AccountAllocation]
+    allocations : Map Admin (Map Account (ContractId Alloc.Allocation))
+    -- ^ The allocations created before settlement, by admin and account.
     meta : Metadata
   deriving (Eq, Show)
 
@@ -74,11 +82,18 @@ interface Settlement where
 
   -- | Implementations MUST require that the settlement window is open
   -- (opensAt <= now < expiresAt) and that the actors are one of the settlers
-  -- (validSettlementSettle).
+  -- (validSettlementSettle). They MUST require that each completed
+  -- allocation is for the auction's settlement, under the admin of a batch,
+  -- authorized by an account on the batch's legs that has no allocation in
+  -- the batch, and carries exactly that account's sides of the legs.
   choice Settlement_Settle : Settlement_SettleResult
     with
       actors : [Party]
-      settleBatchContexts : Map Party SettleBatchContext
+      completedAllocations : Map Admin (Map Account (ContractId Alloc.Allocation))
+      -- ^ The allocations created by the pending instructions of the batches,
+      -- once approved. Their contract ids are not known when the settlement
+      -- is created.
+      settleBatchContexts : Map Admin SettleBatchContext
       cancelContexts : Map (ContractId Alloc.Allocation) ExtraArgs
     controller actors
     do settlement_settleImpl this arg

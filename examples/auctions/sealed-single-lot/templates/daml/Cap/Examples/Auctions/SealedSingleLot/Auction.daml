@@ -1,31 +1,32 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- | SingleLotAuction: the resolver of a sealed-bid auction of one lot. The
--- principal creates it by accepting the trade proposal. After bidding closes,
--- the authorities present the bids to SingleLotAuction_Close, which clears
--- the lot, settles it and cancels the unused allocations in one transaction.
--- The auction settles in its closing, so it has no Settlement contract.
+-- | A sealed-bid auction of one lot. The principal creates it by accepting the
+-- trade proposal. After bidding ends, the authorities close it, which picks the
+-- winners and settles the trades in one transaction.
+--
+-- There is no Settlement contract, so every receiving allocation must complete
+-- during the close.
 module Cap.Examples.Auctions.SealedSingleLot.Auction
   ( SingleLotAuction (..)
   , SingleLotAuction_Close (..)
   , SingleLotAuction_CloseResult (..)
   ) where
 
-import DA.Foldable (forA_)
 import DA.Map (Map)
+import qualified DA.Map as Map
+import DA.Optional (fromOptional, fromSomeNote)
 import qualified DA.Set as Set
 
-import Splice.Api.Token.MetadataV1 (ExtraArgs (..), emptyChoiceContext, emptyMetadata)
+import Splice.Api.Token.MetadataV1 (ExtraArgs)
 import qualified Splice.Api.Token.AllocationV2 as Alloc
 
 import Cap.Core.AuthenticIdV1 (AuthenticId)
 import Cap.Core.Checks (Ignored, requireMet)
 import Cap.Core.Fetch (HasCheckedFetch (..))
 import Cap.Core.Time (phaseAt, validateIsClosed)
-import Cap.Auctions.AuctionV1 (AccountAllocation, AuctionInfo (..), AuctionSchedule, AuctionTerms)
-import Cap.Auctions.BidV1 (Bid, Bid_Close (..))
+import Cap.Auctions.AuctionV1 (Admin, AllocateContext, AllocationForAccount, AuctionInfo (..), AuctionSchedule, AuctionTerms)
 import Cap.Auctions.SettlementV1 (SettleBatchContext)
-import Cap.Auctions.Mechanisms.SingleLot (capPricingMechanisms)
+import Cap.Auctions.Mechanisms.SingleLot (capPricingRules)
 import Cap.Auctions.Utils
 
 import Cap.Examples.Auctions.SealedSingleLot.Bid (SingleLotBid)
@@ -34,54 +35,73 @@ import Cap.Examples.Auctions.SealedSingleLot.Bid (SingleLotBid)
 data SingleLotAuction_CloseResult = SingleLotAuction_CloseResult
   with
     settled : [Alloc.SettlementFactory_SettleBatchResult]
-    cancelled : [Alloc.AllocationResult]
-    -- ^ The allocations of the principal and the kept bids that no batch
-    -- settled.
+    cancelled : [ContractId Alloc.Allocation]
+    -- ^ Unused allocations of the principal and of the kept bids.
     ignoredBids : Ignored SingleLotBid
-    -- ^ The bids that use one of the principal's accounts or share an
-    -- account with another bid. Their allocations are not cancelled.
+    -- ^ Bids that use a principal account or share an account with another bid.
+    -- They stay open until Bid_Expire.
   deriving (Eq, Show)
 
 template SingleLotAuction
   with
     principal : Party
     auctionInfo : AuctionInfo
-    -- ^ Its resolverId names this auction, and its authorities are the
-    -- auction's authorities.
+    -- ^ Its resolverId identifies the auction and lists its authorities.
     terms : AuctionTerms
     schedule : AuctionSchedule
-    principalAllocations : Map Party AccountAllocation
-    -- ^ The principal's allocation under each admin the auction trades.
+    principalAllocations : Map Admin AllocationForAccount
+    -- ^ The principal's account under each admin, and its allocation if
+    -- created before settlement: the lot, and the payment if it does not
+    -- receive it at the close.
   where
     signatory Set.toList auctionInfo.resolverId.authorities, principal
 
-    -- | Closes bidding: clears the lot among the presented bids, settles it,
-    -- cancels the allocations that no batch settled and closes every
-    -- presented bid. The authorities present every bid of the auction, and
-    -- give a cancel context for each allocation that will not be settled.
+    -- | Picks the winners, settles the trades and cancels unused allocations.
+    -- Every bid not ignored is closed, whether it wins or not. The authorities
+    -- must pass all bids of the auction.
     choice SingleLotAuction_Close : SingleLotAuction_CloseResult
       with
         bidCids : [ContractId SingleLotBid]
-        settleBatchContexts : Map Party SettleBatchContext
-        -- ^ The settlement factory and its context, under each admin.
+        allocateContexts : Map Admin AllocateContext
+        -- ^ Allocation factory and context, for each admin with a receiving
+        -- allocation.
+        settleBatchContexts : Map Admin SettleBatchContext
+        -- ^ Settlement factory and context, by admin.
         cancelContexts : Map (ContractId Alloc.Allocation) ExtraArgs
-        -- ^ The context to cancel each allocation that no batch settles.
+        -- ^ Context to cancel each allocation that is not settled.
       controller Set.toList auctionInfo.resolverId.authorities
       do
         now <- getTime
         requireMet (validateIsClosed "the bidding window" (phaseAt now (biddingWindow schedule)))
         singleLotTerms <- expectSingleLot terms
+        let pricingRule = fromSomeNote ("the mechanism " <> auctionInfo.mechanism <> " is not supported")
+              (lookup auctionInfo.mechanism capPricingRules)
+            principalAccounts = accountsOf principalAllocations
         presentedBids <- fetchBids this self auctionInfo bidCids
-        (keptBids, ignoredBids) <- ignoreConflictingBids principalAllocations presentedBids
-        result <- clearAndSettleSingleLotFromEmptyLegsAllocations
-          capPricingMechanisms auctionInfo singleLotTerms principalAllocations keptBids settleBatchContexts
-        cancelled <- cancelAllocations auctionInfo cancelContexts result.unsettled
-        forA_ bidCids $ \cid ->
-          exercise (toInterfaceContractId @Bid cid) Bid_Close with
-            actors = Set.toList auctionInfo.resolverId.authorities
-            extraArgs = ExtraArgs with context = emptyChoiceContext; meta = emptyMetadata
-        pure SingleLotAuction_CloseResult with settled = result.settled; cancelled; ignoredBids
+        (keptBids, ignoredBids) <- ignoreConflictingBids principalAccounts presentedBids
 
--- | The auction is the resolver its AuctionInfo names.
+        -- Pick the winners and build their trades.
+        let awards = awardSingleLot pricingRule singleLotTerms keptBids
+            trades = map (tradeOfAward singleLotTerms principalAccounts) awards
+            legsPerAward = map tradeLegs trades
+            legsPerBid = Map.fromList (zip (map (.bidCid) awards) legsPerAward)
+            allLegs = unionLegsByAdmin legsPerAward
+
+        -- Create the receiving allocations: Bid_Close for each bid, then the
+        -- principal's.
+        bidReceiptAllocations <- forA keptBids $ \bid@(cid, _) ->
+          closeBidAndExpectReceipts (Set.toList auctionInfo.resolverId.authorities) allocateContexts
+            (fromOptional Map.empty (Map.lookup cid legsPerBid)) bid
+        principalReceiptAllocations <- allocatePrincipalReceipts auctionInfo schedule principal
+          principalAllocations allocateContexts allLegs
+
+        -- Settle the trades and cancel the unused allocations.
+        result <- settleAtClose auctionInfo settleBatchContexts cancelContexts
+          (principalAllocations :: map ((.allocations) . snd) keptBids)
+          (principalReceiptAllocations :: bidReceiptAllocations)
+          allLegs
+        pure SingleLotAuction_CloseResult with settled = result.settled; cancelled = result.cancelled; ignoredBids
+
+-- | Fetches check the auction against its resolverId.
 instance HasCheckedFetch SingleLotAuction AuthenticId where
   contractGroupId auction = auction.auctionInfo.resolverId

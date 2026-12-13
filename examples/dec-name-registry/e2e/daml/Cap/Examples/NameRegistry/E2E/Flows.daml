@@ -8,24 +8,38 @@
 module Cap.Examples.NameRegistry.E2E.Flows where
 
 import DA.Assert ((===))
+import DA.Foldable (forA_)
 import DA.List (sort)
 import qualified DA.Map as Map
 import DA.Optional (fromSomeNote)
-import DA.Time (days)
+import DA.Time (addRelTime, days, hours)
 import qualified DA.Set as Set
 import Daml.Script
 
+import Splice.Api.Token.MetadataV1 (emptyMetadata)
+import qualified Splice.Api.Token.TransferInstructionV2 as TI
+import Splice.TokenStandard.Utils (basicAccount)
+
+import Splice.Testing.Utils (discloseMany', emptyExtraArgs, queryDisclosure')
+import Splice.Testing.Registries.AmuletRegistryV2 (createTransferPreapproval, defaultAmuletRegistryConfig, tapFaucet)
+import qualified Splice.Testing.Registries.TestRegistries as TestRegistries
+import Splice.Testing.TokenStandard.RegistryApiV2 (RegistryApi (..))
+import Splice.Testing.TokenStandard.WalletClientV2 (checkBalance, listHoldings)
+
+import Cap.Auctions.AuctionV1 (PriceClock (..))
 import Cap.Governance.ExecutionV1 (PendingEffect)
 import Cap.Governance.Automation (ClosingsRun (..), SubmissionFailure (..), defaultContext, runClosings)
 import Cap.Governance.VoteV1 (DecisionInfo, DecisionOutcome (..), DecisionResult (..))
 
 import Cap.DecOperator.DecOperatorRulesV1
-import Cap.DecOperator.MemberState (MemberState (..))
+import Cap.DecOperator.MemberState (MemberState (..), MemberState_SetBeneficiaries (..))
 import Cap.DecOperator.Service (DecOperatorService, MemberAutomationRunResult (..), reconcile, reconcileUntilStable, runMemberAutomationIfActive)
 import Cap.DecOperator.Topology
 
-import Cap.Examples.NameRegistry.Rules (GovernanceAction (..))
-import Cap.Examples.NameRegistry.Registry (Fees (..))
+import Cap.Examples.NameRegistry.NameAuction (NameAuction (..), NameAuction_Claim (..))
+import Cap.Examples.NameRegistry.NameRecord (NameRecord (..))
+import Cap.Examples.NameRegistry.Rules (GovernanceAction (..), NamingRules, NamingRules_Release (..), ReleaseTerms (..))
+import Cap.Examples.NameRegistry.Registry (Fees (..), NameRegistry)
 
 import Cap.Examples.NameRegistry.E2E.Network
 
@@ -127,7 +141,7 @@ defaultContextCannotUpdateFees = do
 -- | d applies, and the registrars admit it by vote. d is Admitted and does
 -- not vote. The reconcilers of a, b and c nominate d's node, and stop there:
 -- d's own service moves its node to Hosting, and signs its promotion and the
--- addition of its namespace (decision 0032). Member automation activates d
+-- addition of its namespace. Member automation activates d
 -- only once its node confirms and its namespace is an owner. The first
 -- service that runs activates it, and the others find nothing to do. Then
 -- four members vote, so two yes votes no longer accept a decision.
@@ -193,8 +207,8 @@ admitAndActivate = do
 -- | The registrars remove c. The reconcilers remove c's node and namespace
 -- from the topology. c's service no longer acts, and one signature is below
 -- the namespace threshold of two, so a's signature alone leaves a proposal.
--- The closing leaves a pending effect that archives c's MemberState (decision
--- 0047). a's member automation executes it, and b's finds none.
+-- The closing leaves a pending effect that archives c's MemberState. a's
+-- member automation executes it, and b's finds none.
 removeMember : Script ()
 removeMember = do
   (network, topology) <- startNetwork
@@ -238,3 +252,110 @@ removeMember = do
 
   decision <- requestDecision network network.aP "a" (GA_UpdateFees newFees)
   castVoteMustFail network network.cP "c" decision yes
+
+-- | Registrar a releases a name into a Dutch auction, and a bidder claims it
+-- two hours in. Two more off-ledger components take part: the Amulet
+-- registry's API, which returns the TransferFactory and the context of the
+-- transfer to each payee, and a registrar's backend, which returns the auction and the
+-- locked record as disclosed contracts, because the bidder observes neither.
+-- The claim pays each registrar a third of the 80 CC, and the bidder holds
+-- the name for a year from the claim.
+releaseAndClaim : Script ()
+releaseAndClaim = do
+  (network, _) <- startNetwork
+  splice <- TestRegistries.initialize TestRegistries.defaultConfig with
+    amulet = defaultAmuletRegistryConfig with dsoPartyName = "dso"
+  let amulet = splice.amuletV2
+  bidderP <- allocateParty "bidder"
+  _ <- tapFaucet amulet bidderP 100.0
+  now <- getTime
+
+  -- Each registrar's client makes the registrar its member's only
+  -- beneficiary, and its wallet creates a TransferPreapproval, so that the
+  -- transfers of the claim complete.
+  forA_ [("a", network.aP), ("b", network.bP), ("c", network.cP)] $ \(identity, actorP) -> do
+    [(stateCid, _)] <- filter (\(_, state) -> state.member == identity) <$> query @MemberState actorP
+    _ <- submit actorP $ exerciseCmd stateCid MemberState_SetBeneficiaries with
+      actor = actorP
+      newBeneficiaries = [(actorP, 1.0)]
+    createTransferPreapproval amulet actorP actorP (addRelTime now (days 30))
+
+  -- Seeded state: no choice registers a name, so the decentralized party
+  -- holds one unlocked, which a release takes without an expiry check.
+  [(_, registry)] <- query @NameRegistry network.decOperator
+  _ <- submit network.decOperator $ createCmd NameRecord with
+    registryId = registry.registryId
+    holder = network.decOperator
+    name = "expired.names"
+    expiresAt = now
+    lock = None
+
+  -- Registrar a's client requests the release terms. The price starts at
+  -- the minimum price of 10 plus a premium of 90, and falls by 10 every hour.
+  let releaseTerms = ReleaseTerms with
+        payment = amulet.instrumentId
+        premium = 90.0
+        clock = PriceClock with startPrice = 0.0; priceStep = 10.0; tickInterval = hours 1
+        biddingPeriod = hours 10
+        registrationPeriod = days 365
+  decision <- requestDecision network network.aP "a" (GA_UpdateReleaseTerms (Some releaseTerms))
+  castVote network network.aP "a" decision yes
+  castVote network network.bP "b" decision yes
+  run <- runClosings (backendOf network network.aP) network.rulesId
+  expectAccepted run decision
+
+  -- Registrar a's client reads the rules, the registry, the name's record and
+  -- every MemberState as the decentralized party, and releases the name.
+  [(rulesCid, _)] <- query @NamingRules network.decOperator
+  [(registryCid, _)] <- query @NameRegistry network.decOperator
+  [(recordCid, _)] <- filter (\(_, record) -> record.name == "expired.names") <$> query @NameRecord network.decOperator
+  memberStates <- query @MemberState network.decOperator
+  _ <- submit (actAs network.aP <> readAs network.decOperator) $ exerciseCmd rulesCid NamingRules_Release with
+    actor = network.aP
+    registryCid = coerceContractId registryCid
+    recordCid
+    memberStateCids = Map.fromList [(state.member, cid) | (cid, state) <- memberStates]
+
+  -- Two hours in, the clock price is 80. A registrar's backend returns the
+  -- open auction and the locked record as disclosed contracts. The bidder's
+  -- wallet asks the Amulet registry for the TransferFactory and the context
+  -- of the transfer to each payee.
+  passTime (hours 2)
+  [(auctionCid, auction)] <- query @NameAuction network.decOperator
+  auctionD <- queryDisclosure' network.decOperator auctionCid
+  recordD <- queryDisclosure' network.decOperator auction.recordCid
+  claimedAt <- getTime
+  holdings <- map fst <$> listHoldings bidderP amulet.instrumentId
+  payeeTransfers <- forA (Map.keys auction.payees) $ \receiverP -> do
+    enriched <- getTransferFactory amulet TI.TransferFactory_Transfer with
+      transfer = TI.Transfer with
+        sender = basicAccount bidderP
+        receiver = basicAccount receiverP
+        amount = 1.0
+        instrumentId = amulet.instrumentId
+        requestedAt = claimedAt
+        executeBefore = auction.biddingClosesAt
+        inputHoldingCids = holdings
+        meta = emptyMetadata
+      actors = [bidderP]
+      extraArgs = emptyExtraArgs
+    pure ((receiverP, (enriched.factoryCid, enriched.arg.extraArgs)), enriched.disclosures)
+  result <- submit (actAs bidderP <> discloseMany' (auctionD <> recordD <> mconcat (map snd payeeTransfers))) $
+    exerciseCmd auctionCid NameAuction_Claim with
+      bidder = bidderP
+      inputHoldingCids = holdings
+      transfers = Map.fromList (map fst payeeTransfers)
+      requestedAt = claimedAt
+
+  result.price === 80.0
+  map (.receiver) result.payouts === [network.aP, network.bP, network.cP]
+  sum (map (.amount) result.payouts) === 80.0
+  [(_, bidderRecord)] <- query @NameRecord bidderP
+  bidderRecord.name === "expired.names"
+  bidderRecord.expiresAt === addRelTime claimedAt releaseTerms.registrationPeriod
+  bidderRecord.lock === None
+  auctions <- query @NameAuction network.decOperator
+  auctions === []
+  checkBalance bidderP amulet.instrumentId 20.0
+  checkBalance network.decOperator amulet.instrumentId 0.0
+  forA_ result.payouts $ \payout -> checkBalance payout.receiver amulet.instrumentId payout.amount

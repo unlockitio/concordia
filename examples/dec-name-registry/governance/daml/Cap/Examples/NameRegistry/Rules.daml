@@ -161,7 +161,6 @@ template NamingRules
           biddingClosesAt
           registrationPeriod = terms.registrationPeriod
           payment = terms.payment
-          paymentFactoryCid = terms.paymentFactoryCid
           payees
 
     -- | A registrar archives an auction that nobody claimed, after
@@ -353,9 +352,8 @@ executeGovernanceAction rules registryId targetCids action = case action of
 data ReleaseTerms = ReleaseTerms
   with
     payment : V2.InstrumentId
-    -- ^ Canton Coin.
-    paymentFactoryCid : AnyContractId
-    -- ^ The TransferFactory of the payment: Amulet's ExternalPartyAmuletRules.
+    -- ^ Canton Coin. The claim transfers this instrument, so a factory of
+    -- another admin aborts the claim.
     premium : Decimal
     -- ^ The start price is the minimum price plus the premium.
     clock : PriceClock

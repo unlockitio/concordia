@@ -8,9 +8,8 @@ Naming conventions for the Daml packages in this repository.
 
 - End a package name with its kind: `-v1` for a frozen package of interfaces
   or their types, `-utils` for a utility package without templates, and
-  `-templates` for an upgradable package with templates and their helpers
-  (decision 0028), and `-automation` for Daml Script models of off-ledger
-  automation (decision 0020).
+  `-templates` for an upgradable package with templates and their helpers,
+  and `-automation` for Daml Script models of off-ledger automation.
 - Name a package's directory after the part of its name between the topic
   and the suffix: `rules/` holds `dec-operator-rules-v1`.
 
@@ -39,6 +38,12 @@ Naming conventions for the Daml packages in this repository.
 - In code that is not Daml Script (templates, interfaces, choices and their
   fields, such as `bidder`, `invited` and `actors`), do not use the suffix.
 - Name the decentralized party `decOperator`, without the suffix.
+- In cap-auctions, write the type of a party that is an instrument admin as
+  `Admin` (`Cap.Auctions.AuctionV1`), not `Party`: the key of a map grouped
+  by admin (`Map Admin AllocationForAccount`, `Map Admin [TransferLeg]`, see
+  0054) and `Batch.admin`. `Admin` is a type synonym,
+  so it documents the role and does not stop a principal or a bidder being
+  passed where an admin is expected.
 
 ## Interfaces and choices
 

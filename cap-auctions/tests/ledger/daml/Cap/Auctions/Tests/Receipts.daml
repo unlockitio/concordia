@@ -1,0 +1,111 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+module Cap.Auctions.Tests.Receipts where
+
+import DA.Assert ((===))
+import qualified DA.Map as Map
+import DA.Optional (fromSomeNote)
+import Daml.Script
+
+import Splice.Api.Token.MetadataV1 (emptyMetadata)
+import qualified Splice.Api.Token.AllocationV2 as Alloc
+import Splice.Api.Token.AllocationInstructionV2 (AllocationInstructionResult (..), AllocationInstructionResult_Output (..))
+import Splice.TokenStandard.Utils (basicAccount)
+import Splice.Testing.Utils (discloseMany', emptyExtraArgs)
+
+import Cap.Auctions.BidV1
+
+import Cap.Auctions.Tests.Env
+
+
+-- Testing Bid_Close with allocateBidReceipts and validBidClose
+------------------------------------------------------------
+
+-- The receiver side of Alice's lot, from the principal.
+lotSide : TestEnv -> Alloc.TransferLegSide
+lotSide env = Alloc.TransferLegSide with
+  transferLegId = "0/lot"
+  side = Alloc.ReceiverSide
+  otherside = basicAccount env.principal
+  amount = 4.0
+  instrumentId = "LOT"
+  meta = emptyMetadata
+
+-- Alice's bid that receives the lot into a receiving account, and the
+-- allocate contexts with their disclosures.
+setupReceivingBid : Text -> Script (TestEnv, ContractId Bid)
+setupReceivingBid ns = do
+  env <- setupTest ns
+  bidCid <- submit env.alice $ createCmd env.bidWithoutAllocations with
+    allocations = Map.fromList [(env.lotAdmin, receivingBasicAccount env.alice)]
+    actions = Map.fromList [(BR_Close, [[env.authority]])]
+  pure (env, toInterfaceContractId bidCid)
+
+-- Bid_Close creates the receiving allocation with the factory of the
+-- allocate context: committed, until settleBefore, without iterated
+-- settlement, and authorizing exactly the given sides.
+test_bidClose_allocatesReceipts : Script ()
+test_bidClose_allocatesReceipts = do
+  (env, bidCid) <- setupReceivingBid "receipts"
+  (allocateContexts, disclosures) <- getAllocateContexts env [env.lotAdmin]
+  result <- submit (actAs env.authority <> discloseMany' disclosures) $ exerciseCmd bidCid Bid_Close with
+    actors = [env.authority]
+    receivedLegSides = Map.fromList [(env.lotAdmin, [lotSide env])]
+    allocateContexts
+    extraArgs = emptyExtraArgs
+  [(admin, AllocationInstructionResult with output = AllocationInstructionResult_Completed allocationCid)] <-
+    pure (Map.toList result.receivedAllocations)
+  admin === env.lotAdmin
+  Some allocation <- queryInterfaceContractId env.alice allocationCid
+  allocation.settlement === env.auctionInfo.settlement
+  allocation.allocation === Alloc.AllocationSpecification with
+    admin = env.lotAdmin
+    authorizer = basicAccount env.alice
+    transferLegSides = [lotSide env]
+    settlementDeadline = Some env.schedule.settleBefore
+    nextIterationFunding = None
+    committed = True
+    meta = emptyMetadata
+
+-- Bid_Close aborts with the factory of another admin: the factory checks the
+-- allocation's admin against its own (docs/auctions/trust.md).
+test_bidClose_factoryOfAnotherAdmin : Script ()
+test_bidClose_factoryOfAnotherAdmin = do
+  (env, bidCid) <- setupReceivingBid "receipts-other-factory"
+  (paymentContexts, disclosures) <- getAllocateContexts env [env.paymentAdmin]
+  let paymentContext = fromSomeNote "no payment context" (Map.lookup env.paymentAdmin paymentContexts)
+  submitMustFail (actAs env.authority <> discloseMany' disclosures) $ exerciseCmd bidCid Bid_Close with
+    actors = [env.authority]
+    receivedLegSides = Map.fromList [(env.lotAdmin, [lotSide env])]
+    allocateContexts = Map.fromList [(env.lotAdmin, paymentContext)]
+    extraArgs = emptyExtraArgs
+
+-- A bid that is not awarded gets no receiving allocation.
+test_bidClose_noSidesNoAllocation : Script ()
+test_bidClose_noSidesNoAllocation = do
+  (env, bidCid) <- setupReceivingBid "no-receipts"
+  result <- submit env.authority $ exerciseCmd bidCid Bid_Close with
+    actors = [env.authority]
+    receivedLegSides = Map.empty
+    allocateContexts = Map.empty
+    extraArgs = emptyExtraArgs
+  result.receivedAllocations === Map.empty
+
+-- Bid_Close allocates only receiver sides, and only under the admins where
+-- the bid's allocation is not created yet.
+test_bidClose_onlyReceiverSidesOfReceivingAccounts : Script ()
+test_bidClose_onlyReceiverSidesOfReceivingAccounts = do
+  (env, bidCid) <- setupReceivingBid "receipts-checks"
+  (allocateContexts, disclosures) <- getAllocateContexts env [env.lotAdmin, env.paymentAdmin]
+  let close sides = submitMustFail (actAs env.authority <> discloseMany' disclosures) $ exerciseCmd bidCid Bid_Close with
+        actors = [env.authority]
+        receivedLegSides = sides
+        allocateContexts
+        extraArgs = emptyExtraArgs
+  close (Map.fromList [(env.lotAdmin, [(lotSide env) with side = Alloc.SenderSide])])
+  close (Map.fromList [(env.paymentAdmin, [(lotSide env) with instrumentId = "USD"])])
+  submitMustFail env.alice $ exerciseCmd bidCid Bid_Close with
+    actors = [env.alice]
+    receivedLegSides = Map.empty
+    allocateContexts = Map.empty
+    extraArgs = emptyExtraArgs

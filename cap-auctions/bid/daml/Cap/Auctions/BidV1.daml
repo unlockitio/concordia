@@ -6,9 +6,10 @@ import DA.Map (Map)
 import DA.Set (Set)
 
 import Splice.Api.Token.MetadataV1
-import Splice.Api.Token.AllocationV2 (Allocation)
+import Splice.Api.Token.AllocationV2 (Allocation, TransferLegSide)
+import Splice.Api.Token.AllocationInstructionV2 (AllocationInstructionResult)
 
-import Cap.Auctions.AuctionV1 (AuctionInfo, AuctionSchedule, AuctionTerms, AccountAllocation)
+import Cap.Auctions.AuctionV1 (Admin, AllocateContext, AllocationForAccount, AuctionInfo, AuctionSchedule, AuctionTerms)
 
 -- | Who may accept a bid proposal.
 data BidderAccess
@@ -42,6 +43,7 @@ data BidProposalView = BidProposalView
     authorities : Set Party
     auctionInfo : AuctionInfo
     terms : AuctionTerms
+    schedule : AuctionSchedule
     bidderAccess : BidderAccess
     -- ^ Who may accept the proposal.
     rights : Map BidProposalRight [[Party]]
@@ -102,6 +104,10 @@ data Bid_WithdrawResult = Bid_WithdrawResult
 
 data Bid_CloseResult = Bid_CloseResult
   with
+    receivedAllocations : Map Admin AllocationInstructionResult
+    -- ^ The result of creating the receiving allocation under each admin of
+    -- receivedLegSides. The closing settles a Completed one, and waits for
+    -- or aborts on a Pending one.
     meta : Metadata
   deriving (Eq, Show)
 
@@ -115,8 +121,10 @@ data BidView = BidView
     auctionInfo : AuctionInfo
     terms : AuctionTerms
     schedule : AuctionSchedule
-    allocations : Map Party AccountAllocation
-    -- ^ allocation per admin, not instrumentId 
+    allocations : Map Admin AllocationForAccount
+    -- ^ The bid's account under each admin it trades, and its allocation if
+    -- created before settlement. Under an admin without one, Bid_Close
+    -- creates the receiving allocation.
     rights : Map BidRight [[Party]]
     meta : Metadata
   deriving (Eq, Show)
@@ -136,10 +144,10 @@ interface Bid where
 
   -- | Implementations MUST require that the actors are entitled to BR_SetAllocations and
   -- that the bidding window is open (validBidSetAllocations).
-  choice Bid_SetAllocations : Bid_SetAllocationsResult 
+  choice Bid_SetAllocations : Bid_SetAllocationsResult
     with
       actors : [Party]
-      allocations : Map Party AccountAllocation
+      allocations : Map Admin AllocationForAccount
       extraArgs : ExtraArgs
     controller actors
     do bid_setAllocationsImpl this self arg
@@ -153,11 +161,22 @@ interface Bid where
     controller actors
     do bid_withdrawImpl this self arg
 
-  -- | Implementations MUST require that the actors are entitled to BR_Close
-  -- (validBidClose).
+  -- | Closes the bid and creates its receiving allocations. Implementations
+  -- MUST require that the actors are entitled to BR_Close, and that every
+  -- side is a receiver side under an admin where the bid's allocation is not
+  -- created yet (validBidClose). They MUST create each receiving allocation with the
+  -- factory of allocateContexts, for the auction's settlement, with the
+  -- deadline settleBefore and without iterated settlement
+  -- (allocateBidReceipts).
   nonconsuming choice Bid_Close : Bid_CloseResult
     with
       actors : [Party]
+      receivedLegSides : Map Admin [TransferLegSide]
+      -- ^ The bid's receiver sides under each admin where its allocation is
+      -- not created yet. Empty for a bid that receives nothing.
+      allocateContexts : Map Admin AllocateContext
+      -- ^ The allocation factory and its context under each admin of
+      -- receivedLegSides.
       extraArgs : ExtraArgs
     controller actors
     do bid_closeImpl this self arg

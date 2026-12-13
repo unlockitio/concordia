@@ -191,16 +191,19 @@ submitMustFailContaining expected actor commands = do
   result <- trySubmit (actAs actor) commands
   case result of
     Left err
-      | matches (show err) -> pure ()
+      | matches err -> pure ()
       | otherwise -> fail ("expected a failure containing " <> show expected <> ", got " <> show err)
     Right value -> fail ("the command succeeded with " <> show value)
   where
     matches err
-      | expected == notVisible = any (`Text.isInfixOf` err) ["NotVisible", "CONTRACT_NOT_FOUND"]
-      | otherwise = expected `Text.isInfixOf` err
+      | expected == notVisible = case err of
+          ContractNotFound _ _ -> True
+          _ -> False
+      | otherwise = expected `Text.isInfixOf` show err
 
 -- | The failure of a command that uses a contract the submitter does not
--- see. The IDE ledger and Canton word it differently.
+-- see. The IDE ledger and Canton both return ContractNotFound, with
+-- different text, so the check matches the error and not its text.
 notVisible : Text
 notVisible = "a contract that the submitter does not see"
 

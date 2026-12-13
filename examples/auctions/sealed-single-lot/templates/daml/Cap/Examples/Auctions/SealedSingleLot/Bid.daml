@@ -3,11 +3,17 @@
 -- | SingleLotBidProposal and SingleLotBid. The authorities invite the bidders
 -- with one bid proposal. Each invited bidder accepts it once and gets an empty
 -- bid, which only the bidder and the authorities see. The bidder then sets
--- the bid's allocations and quotes. Every change runs validSingleLotBid, so
--- the closing only ignores bids that conflict with other bids.
+-- the bid's allocations and quotes. Every change runs validSealedBid, so the
+-- closing only ignores bids that conflict with other bids.
+--
+-- A bid locks what it sends with a committed allocation created before
+-- settlement. It receives with an allocation created before settlement, or
+-- with a receiving account: then Bid_Close creates the receiving allocation
+-- once the bid is awarded.
 module Cap.Examples.Auctions.SealedSingleLot.Bid
   ( SingleLotBidProposal (..)
   , SingleLotBid (..)
+  , validSealedBid
   ) where
 
 import DA.Map (Map)
@@ -18,11 +24,11 @@ import qualified DA.Set as Set
 
 import Splice.Api.Token.MetadataV1 (emptyMetadata)
 
-import Cap.Core.Checks (require, requireMet)
+import Cap.Core.Checks (Unmet, requireMet)
 import Cap.Core.Fetch (HasCheckedFetch (..))
 import Cap.Core.Optional (singleOptional)
 import Cap.Core.Time (phaseAt, validateIsOpen)
-import Cap.Auctions.AuctionV1 (AccountAllocation, AuctionInfo, AuctionSchedule, AuctionTerms, Quote)
+import Cap.Auctions.AuctionV1 (Admin, AllocationForAccount, AuctionInfo, AuctionSchedule, AuctionTerms, Quote)
 import Cap.Auctions.BidV1
 import Cap.Auctions.SingleLotQuotesV1
 import Cap.Auctions.Utils
@@ -45,6 +51,7 @@ template SingleLotBidProposal
         authorities
         auctionInfo
         terms
+        schedule
         bidderAccess = Permissioned invited
         rights = Map.fromList
           [ (BPR_Withdraw, [Set.toList authorities])
@@ -75,8 +82,9 @@ template SingleLotBid
     auctionInfo : AuctionInfo
     terms : AuctionTerms
     schedule : AuctionSchedule
-    allocations : Map Party AccountAllocation
-    -- ^ The bidder's allocation under each admin.
+    allocations : Map Admin AllocationForAccount
+    -- ^ The bidder's account under each admin, and its allocation if created
+    -- before settlement. Without one, the close creates it.
     quotes : [Quote]
   where
     signatory Set.toList authorities, bidder
@@ -98,8 +106,7 @@ template SingleLotBid
         let newBid = this with allocations = arg.allocations
         singleLotTerms <- expectSingleLot terms
         fetchedAllocations <- fetchAllocations newBid.allocations
-        requireMet (validSingleLotBid auctionInfo terms schedule
-          singleLotTerms newBid fetchedAllocations)
+        requireMet (validSealedBid auctionInfo schedule singleLotTerms newBid fetchedAllocations)
         bid <- create newBid
         pure Bid_SetAllocationsResult with bid = toInterfaceContractId bid; meta = emptyMetadata
 
@@ -110,9 +117,11 @@ template SingleLotBid
         pure Bid_WithdrawResult with bid = None; withdrawn = []; meta = emptyMetadata
 
       bid_closeImpl self arg = do
-        requireMet (validBidClose (view (toInterface @Bid this)) arg.actors)
+        let bidView = view (toInterface @Bid this)
+        requireMet (validBidClose bidView arg.actors arg.receivedLegSides)
+        receivedAllocations <- allocateBidReceipts bidView [bidder] arg
         archive (fromInterfaceContractId @SingleLotBid self)
-        pure Bid_CloseResult with meta = emptyMetadata
+        pure Bid_CloseResult with receivedAllocations; meta = emptyMetadata
 
       bid_expireImpl self _ = do
         now <- getTime
@@ -129,12 +138,33 @@ template SingleLotBid
         let newBid = this with quotes = arg.quotes
         singleLotTerms <- expectSingleLot terms
         fetchedAllocations <- fetchAllocations newBid.allocations
-        requireMet (validSingleLotBid auctionInfo terms schedule
-          singleLotTerms newBid fetchedAllocations)
+        requireMet (validSealedBid auctionInfo schedule singleLotTerms newBid fetchedAllocations)
         toInterfaceContractId <$> create newBid
 
+-- | Requires the bid to pass every check that does not depend on other bids:
+-- it is for this auction, the signer of every account signed it, its quotes
+-- are valid, it has an allocation of what it sends and an account for what it
+-- receives, and
+-- its allocations meet the allocation terms, have empty transfer legs and
+-- reserve what the quotes can need. The bid runs it whenever its
+-- allocations or quotes change.
+validSealedBid
+  : AuctionInfo -> AuctionSchedule -> SingleLotAuctionTerms
+  -> SingleLotBid -> Map Admin FetchedAllocation -> Unmet
+validSealedBid auctionInfo schedule singleLotTerms bid fetchedAllocations =
+  concat
+    [ validBidAuction auctionInfo bid
+    , validBidSignatory bid
+    , validSingleLotQuotes singleLotTerms bid
+    , validateSentAllocation singleLotTerms bid
+    , validateReceivedAllocationOrAccount singleLotTerms bid
+    , validAllocationTerms auctionInfo schedule bid fetchedAllocations
+    , validateTransferLegsAreEmpty bid fetchedAllocations
+    , validateAllocationCoversQuotes singleLotTerms bid fetchedAllocations
+    ]
+
 instance HasSingleLotQuotes SingleLotBid where
-  singleLotQuotes = (.quotes)
+  singleLotQuotesOf = (.quotes)
 
 -- | A bid belongs to the auction it names, so that fetchBids aborts on a bid
 -- of another auction.

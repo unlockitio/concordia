@@ -1,0 +1,165 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+module Cap.Auctions.Tests.Claims where
+
+import DA.Assert ((===), (=/=))
+import DA.Foldable (forA_)
+import DA.Map (Map)
+import qualified DA.Map as Map
+import qualified DA.TextMap as TextMap
+import Daml.Script
+
+import Splice.TokenStandard.Utils (basicAccount)
+import Splice.Testing.Utils (discloseMany', expectMessageContains, submitMustFail'')
+import Splice.Testing.TokenStandard.WalletClientV2 (checkBalance, listAllocationsV2, listUnlockedHoldingCidsFor)
+
+import Cap.Auctions.AuctionV1
+
+import Cap.Auctions.Tests.Env
+import Cap.Auctions.Tests.Harness
+
+
+-- Testing settleAtBid, through claimAndSettle, the claim a format composes (Harness)
+--------------------------------------------------------------------------------
+
+-- A probe that the authority and the principal own, so that a claim has the
+-- principal's authority, as a claim on an auction the principal signs does.
+setupClaims : Text -> Script (TestEnv, ContractId Probe)
+setupClaims ns = do
+  env <- setupTest ns
+  probe <- submit (actAs [env.authority, env.principal]) $ createCmd Probe with
+    owners = [env.authority, env.principal]
+  pure (env, probe)
+
+-- What the principal's lot allocation keeps for the next claim.
+keepLot : TestEnv -> Decimal -> Optional (Map Admin (TextMap.TextMap Decimal))
+keepLot env rest = Some (Map.fromList [(env.lotAdmin, TextMap.fromList [("LOT", rest)])])
+
+-- The bidder claims an amount of the lot at a price, paying from all its USD
+-- holdings.
+claim
+  : TestEnv -> ContractId Probe -> Map Admin AllocationForAccount -> Optional (Map Admin (TextMap.TextMap Decimal))
+  -> Party -> Decimal -> Decimal -> Script (Optional (Map Admin AllocationForAccount))
+claim env probe principalAllocations principalNextFunding bidder amount price = do
+  prepared <- prepareClaim env principalAllocations principalNextFunding bidder amount price
+  submit prepared.options (exerciseCmd probe prepared.arg)
+
+-- The claim's argument and how the bidder submits it: it reads the probe and
+-- the principal's allocations as a reader, and the registries' factories as
+-- disclosed contracts.
+data PreparedClaim = PreparedClaim with
+  options : SubmitOptions
+  arg : Probe_ClaimAndSettle
+
+prepareClaim
+  : TestEnv -> Map Admin AllocationForAccount -> Optional (Map Admin (TextMap.TextMap Decimal))
+  -> Party -> Decimal -> Decimal -> Script PreparedClaim
+prepareClaim env principalAllocations principalNextFunding bidder amount price = do
+  usd <- listUnlockedHoldingCidsFor (basicAccount bidder) bidder env.paymentInstrumentId
+  let admins = [env.lotAdmin, env.paymentAdmin]
+  (allocateContexts, allocateDisclosures) <- getAllocateContexts env admins
+  (settleBatchContexts, settleDisclosures) <- getSettleBatchContextsUnder env admins [principalAllocations]
+  pure PreparedClaim with
+    options = actAs bidder <> readAs [env.authority, env.principal] <> discloseMany' (allocateDisclosures <> settleDisclosures)
+    arg = Probe_ClaimAndSettle with
+      auctionInfo = env.auctionInfo
+      terms = env.terms
+      schedule = env.schedule
+      principal = env.principal
+      principalAllocations
+      principalNextFunding
+      bidder
+      amount
+      price
+      inputHoldings = Map.fromList [(env.paymentAdmin, usd)]
+      allocateContexts
+      settleBatchContexts
+
+-- Alice claims 4 at 8. The principal's lot allocation carries over to a new
+-- allocation that keeps the 6 that remain, and its USD receiving account stays
+-- without an allocation. Bob claims the 6 at 7 in the last iteration, which
+-- leaves no allocation of any party.
+test_settleAtBid_carriesOverUntilTheLastClaim : Script ()
+test_settleAtBid_carriesOverUntilTheLastClaim = do
+  (env, probe) <- setupClaims "claims-carry-over"
+  principalLot <- allocateForThisLot env env.principal env.lotInstrumentId 10.0
+  let principalAllocations = Map.fromList
+        [(env.lotAdmin, principalLot), (env.paymentAdmin, receivingBasicAccount env.principal)]
+
+  Some next <- claim env probe principalAllocations (keepLot env 6.0) env.alice 4.0 8.0
+  Map.keys next === Map.keys principalAllocations
+  Some nextLot <- pure (Map.lookup env.lotAdmin next)
+  nextLot.account === principalLot.account
+  nextLot.allocationCid =/= principalLot.allocationCid
+  nextLot.allocationCid =/= None
+  Map.lookup env.paymentAdmin next === Some (receivingBasicAccount env.principal)
+  checkBalance env.alice env.lotInstrumentId 104.0
+  checkBalance env.alice env.paymentInstrumentId 968.0
+  checkBalance env.principal env.paymentInstrumentId 1032.0
+  [(carriedCid, carried)] <- listAllocationsV2 (basicAccount env.principal) env.principal
+  carriedCid === allocationCidOf nextLot
+  carried.allocation.nextIterationFunding === Some (TextMap.fromList [("LOT", 6.0)])
+
+  -- The allocation that carried over funds the next claim, and not more:
+  -- Bob cannot claim 7.
+  tooMuch <- prepareClaim env next None env.bob 7.0 7.0
+  submitMustFail tooMuch.options (exerciseCmd probe tooMuch.arg)
+
+  last <- claim env probe next None env.bob 6.0 7.0
+  last === None
+  checkBalance env.principal env.lotInstrumentId 90.0
+  checkBalance env.principal env.paymentInstrumentId 1074.0
+  checkBalance env.bob env.lotInstrumentId 106.0
+  checkBalance env.bob env.paymentInstrumentId 958.0
+  forA_ [env.principal, env.alice, env.bob] $ \party ->
+    listAllocationsV2 (basicAccount party) party >>= (=== [])
+
+-- The principal receives the payment with an allocation created before
+-- settlement. Both of its allocations carry over to the next claim, each to a
+-- new allocation, and the last claim settles both.
+test_settleAtBid_carriesOverEveryAllocationOfThePrincipal : Script ()
+test_settleAtBid_carriesOverEveryAllocationOfThePrincipal = do
+  (env, probe) <- setupClaims "claims-every-allocation"
+  principalLot <- allocateForThisLot env env.principal env.lotInstrumentId 10.0
+  principalUsd <- allocateForThisLot env env.principal env.paymentInstrumentId 0.0
+  let principalAllocations = Map.fromList [(env.lotAdmin, principalLot), (env.paymentAdmin, principalUsd)]
+
+  Some next <- claim env probe principalAllocations (keepLot env 6.0) env.alice 4.0 8.0
+  forA_ (Map.toList principalAllocations) $ \(admin, allocation) -> do
+    Some carried <- pure (Map.lookup admin next)
+    carried.account === allocation.account
+    carried.allocationCid =/= allocation.allocationCid
+    carried.allocationCid =/= None
+  checkBalance env.principal env.paymentInstrumentId 1032.0
+
+  last <- claim env probe next None env.bob 6.0 7.0
+  last === None
+  checkBalance env.principal env.lotInstrumentId 90.0
+  checkBalance env.principal env.paymentInstrumentId 1074.0
+  forA_ [env.principal, env.alice, env.bob] $ \party ->
+    listAllocationsV2 (basicAccount party) party >>= (=== [])
+
+-- A claim with a payment of 0 has no payment leg, so the principal's USD
+-- allocation is in no batch and the claim aborts.
+test_settleAtBid_allocationInNoBatchAborts : Script ()
+test_settleAtBid_allocationInNoBatchAborts = do
+  (env, probe) <- setupClaims "claims-no-batch"
+  principalLot <- allocateForThisLot env env.principal env.lotInstrumentId 10.0
+  principalUsd <- allocateForThisLot env env.principal env.paymentInstrumentId 0.0
+  let principalAllocations = Map.fromList [(env.lotAdmin, principalLot), (env.paymentAdmin, principalUsd)]
+  prepared <- prepareClaim env principalAllocations (keepLot env 6.0) env.alice 4.0 0.0
+  submitMustFail'' (expectMessageContains "every allocation of the principal is in a batch") prepared.options
+    (exerciseCmd probe prepared.arg)
+
+-- A settlement factory of another admin aborts the claim: the factory checks
+-- the batch's admin against its own (docs/auctions/trust.md).
+test_settleAtBid_factoryOfAnotherAdminAborts : Script ()
+test_settleAtBid_factoryOfAnotherAdminAborts = do
+  (env, probe) <- setupClaims "claims-other-factory"
+  principalLot <- allocateForThisLot env env.principal env.lotInstrumentId 10.0
+  let principalAllocations = Map.fromList
+        [(env.lotAdmin, principalLot), (env.paymentAdmin, receivingBasicAccount env.principal)]
+  prepared <- prepareClaim env principalAllocations (keepLot env 6.0) env.alice 4.0 8.0
+  Some paymentContext <- pure (Map.lookup env.paymentAdmin prepared.arg.settleBatchContexts)
+  submitMustFail prepared.options $ exerciseCmd probe prepared.arg with
+    settleBatchContexts = Map.insert env.lotAdmin paymentContext prepared.arg.settleBatchContexts

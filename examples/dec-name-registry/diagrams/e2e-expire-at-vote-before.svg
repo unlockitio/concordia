@@ -1,0 +1,171 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 1884" width="1200" height="1884" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" role="img" aria-label="expireAtVoteBefore. With one yes vote, the closing aborts as Pending and the backend leaves the decision open. After voteBefore, a cast aborts, and the next closing archives the vote record and closes the decision as expired, without running the action.">
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#17202c"/></marker></defs>
+<rect width="1200" height="1884" fill="#ffffff"/>
+<rect x="22" y="102" width="1156" height="150" rx="14" fill="#f4f5f7" stroke="#8a93a0" stroke-width="1.6" stroke-dasharray="7 6"/><text x="40" y="128" font-size="15" font-weight="700" fill="#8a93a0">Before each submission</text><text x="1160" y="128" font-size="12.5" fill="#5b6573" text-anchor="end">the registrars&#x27; clients query, and pass no ids along</text>
+<rect x="22" y="270" width="1156" height="150" rx="14" fill="#eaf1ff" stroke="#2f62d8" stroke-width="2"/><text x="40" y="296" font-size="15" font-weight="700" fill="#17202c">Request</text><rect x="118.0" y="281" width="183.6" height="22" rx="11" fill="#2f62d8"/><text x="209.8" y="296" font-size="12" font-weight="600" fill="#ffffff" text-anchor="middle">atomic: one transaction</text><text x="1160" y="296" font-size="12.5" fill="#5b6573" text-anchor="end">registrar a&#x27;s client</text>
+<rect x="22" y="438" width="1156" height="150" rx="14" fill="#eaf1ff" stroke="#2f62d8" stroke-width="2"/><text x="40" y="464" font-size="15" font-weight="700" fill="#17202c">Cast</text><rect x="118.0" y="449" width="183.6" height="22" rx="11" fill="#2f62d8"/><text x="209.8" y="464" font-size="12" font-weight="600" fill="#ffffff" text-anchor="middle">atomic: one transaction</text><text x="1160" y="464" font-size="12.5" fill="#5b6573" text-anchor="end">registrar a&#x27;s client</text>
+<rect x="22" y="606" width="1156" height="404" rx="14" fill="#f4f5f7" stroke="#8a93a0" stroke-width="1.6" stroke-dasharray="7 6"/><text x="40" y="632" font-size="15" font-weight="700" fill="#8a93a0">Backend run</text><text x="1160" y="632" font-size="12.5" fill="#5b6573" text-anchor="end">runClosings of registrar a&#x27;s backend</text>
+<rect x="38" y="804" width="1124" height="146" rx="11" fill="#fdf0ef" stroke="#c4302b" stroke-width="2"/><text x="56" y="830" font-size="15" font-weight="700" fill="#17202c">Close</text><rect x="134.0" y="815" width="154.8" height="22" rx="11" fill="#c4302b"/><text x="211.4" y="830" font-size="12" font-weight="600" fill="#ffffff" text-anchor="middle">rejected: no effect</text><text x="1144" y="830" font-size="12.5" fill="#5b6573" text-anchor="end">the closing that the backend submits</text>
+<rect x="22" y="1028" width="1156" height="92" rx="14" fill="#f4f5f7" stroke="#8a93a0" stroke-width="1.6" stroke-dasharray="7 6"/><text x="40" y="1054" font-size="15" font-weight="700" fill="#8a93a0">Seven days pass</text><text x="1160" y="1054" font-size="12.5" fill="#5b6573" text-anchor="end">voteBefore = request + voteTimeout</text>
+<rect x="22" y="1138" width="1156" height="142" rx="14" fill="#fdf0ef" stroke="#c4302b" stroke-width="2"/><text x="40" y="1164" font-size="15" font-weight="700" fill="#17202c">Cast</text><rect x="118.0" y="1149" width="154.8" height="22" rx="11" fill="#c4302b"/><text x="195.4" y="1164" font-size="12" font-weight="600" fill="#ffffff" text-anchor="middle">rejected: no effect</text><text x="1160" y="1164" font-size="12.5" fill="#5b6573" text-anchor="end">registrar b&#x27;s client, after voteBefore</text>
+<rect x="22" y="1298" width="1156" height="420" rx="14" fill="#f4f5f7" stroke="#8a93a0" stroke-width="1.6" stroke-dasharray="7 6"/><text x="40" y="1324" font-size="15" font-weight="700" fill="#8a93a0">Backend run</text><text x="1160" y="1324" font-size="12.5" fill="#5b6573" text-anchor="end">runClosings of registrar a&#x27;s backend</text>
+<rect x="38" y="1496" width="1124" height="162" rx="11" fill="#eaf1ff" stroke="#2f62d8" stroke-width="2"/><text x="56" y="1522" font-size="15" font-weight="700" fill="#17202c">Close</text><rect x="134.0" y="1507" width="183.6" height="22" rx="11" fill="#2f62d8"/><text x="225.8" y="1522" font-size="12" font-weight="600" fill="#ffffff" text-anchor="middle">atomic: one transaction</text><text x="1144" y="1522" font-size="12.5" fill="#5b6573" text-anchor="end">the closing that the backend submits</text>
+<line x1="110.0" y1="76" x2="110.0" y2="102" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="110.0" y1="140" x2="110.0" y2="270" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="110.0" y1="308" x2="110.0" y2="438" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="110.0" y1="476" x2="110.0" y2="606" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="110.0" y1="644" x2="110.0" y2="804" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="110.0" y1="842" x2="110.0" y2="1028" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="110.0" y1="1066" x2="110.0" y2="1138" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="110.0" y1="1176" x2="110.0" y2="1298" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="110.0" y1="1336" x2="110.0" y2="1496" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="110.0" y1="1534" x2="110.0" y2="1726" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="355.0" y1="76" x2="355.0" y2="102" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="355.0" y1="140" x2="355.0" y2="270" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="355.0" y1="308" x2="355.0" y2="438" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="355.0" y1="476" x2="355.0" y2="606" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="355.0" y1="644" x2="355.0" y2="804" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="355.0" y1="842" x2="355.0" y2="1028" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="355.0" y1="1066" x2="355.0" y2="1138" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="355.0" y1="1176" x2="355.0" y2="1298" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="355.0" y1="1336" x2="355.0" y2="1496" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="355.0" y1="1534" x2="355.0" y2="1726" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="600.0" y1="76" x2="600.0" y2="102" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="600.0" y1="140" x2="600.0" y2="270" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="600.0" y1="308" x2="600.0" y2="438" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="600.0" y1="476" x2="600.0" y2="606" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="600.0" y1="644" x2="600.0" y2="804" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="600.0" y1="842" x2="600.0" y2="1028" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="600.0" y1="1066" x2="600.0" y2="1138" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="600.0" y1="1176" x2="600.0" y2="1298" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="600.0" y1="1336" x2="600.0" y2="1496" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="600.0" y1="1534" x2="600.0" y2="1726" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="845.0" y1="76" x2="845.0" y2="102" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="845.0" y1="140" x2="845.0" y2="270" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="845.0" y1="308" x2="845.0" y2="438" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="845.0" y1="476" x2="845.0" y2="606" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="845.0" y1="644" x2="845.0" y2="804" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="845.0" y1="842" x2="845.0" y2="1028" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="845.0" y1="1066" x2="845.0" y2="1138" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="845.0" y1="1176" x2="845.0" y2="1298" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="845.0" y1="1336" x2="845.0" y2="1496" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="845.0" y1="1534" x2="845.0" y2="1726" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="76" x2="1090.0" y2="102" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="140" x2="1090.0" y2="270" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="308" x2="1090.0" y2="438" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="476" x2="1090.0" y2="606" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="644" x2="1090.0" y2="804" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="842" x2="1090.0" y2="1028" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="1066" x2="1090.0" y2="1138" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="1176" x2="1090.0" y2="1298" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="1336" x2="1090.0" y2="1496" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="1534" x2="1090.0" y2="1726" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<rect x="24.0" y="18" width="172.0" height="58" rx="10" fill="#ffffff" stroke="#17202c" stroke-width="1.3"/><text x="110.0" y="43" font-size="14" font-weight="700" fill="#17202c" text-anchor="middle">Registrars</text><text x="110.0" y="62" font-size="12" fill="#5b6573" text-anchor="middle">clients of a and b</text>
+<rect x="269.0" y="18" width="172.0" height="58" rx="10" fill="#e4e7ec" stroke="#17202c" stroke-width="1.3"/><text x="355.0" y="43" font-size="14" font-weight="700" fill="#17202c" text-anchor="middle">App backend</text><text x="355.0" y="62" font-size="12" fill="#5b6573" text-anchor="middle">of registrar a</text>
+<rect x="514.0" y="18" width="172.0" height="58" rx="10" fill="#c9e8c5" stroke="#17202c" stroke-width="1.3"/><text x="600.0" y="43" font-size="14" font-weight="700" fill="#17202c" text-anchor="middle">NamingRules</text><text x="600.0" y="62" font-size="12" fill="#5b6573" text-anchor="middle">implements Voting</text>
+<rect x="759.0" y="18" width="172.0" height="58" rx="10" fill="#c9e8c5" stroke="#17202c" stroke-width="1.3"/><text x="845.0" y="43" font-size="14" font-weight="700" fill="#17202c" text-anchor="middle">NamingVoteRecord</text><text x="845.0" y="62" font-size="12" fill="#5b6573" text-anchor="middle">one per decision</text>
+<rect x="1004.0" y="18" width="172.0" height="58" rx="10" fill="#c9e8c5" stroke="#17202c" stroke-width="1.3"/><text x="1090.0" y="43" font-size="14" font-weight="700" fill="#17202c" text-anchor="middle">NameRegistry</text><text x="1090.0" y="62" font-size="12" fill="#5b6573" text-anchor="middle">fees, pause flag</text>
+<line x1="116.0" y1="164" x2="592.0" y2="164" stroke="#17202c" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<rect x="243.7" y="144.0" width="222.6" height="18" fill="#f4f5f7"/>
+<text x="355.0" y="156.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">find NamingRules and Voting</text>
+<rect x="187.7" y="171.0" width="334.6" height="17" fill="#f4f5f7"/>
+<text x="355.0" y="182.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">current contract ids, as the decentralized party</text>
+<line x1="116.0" y1="216" x2="837.0" y2="216" stroke="#17202c" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<rect x="385.7" y="196.0" width="183.6" height="18" fill="#f4f5f7"/>
+<text x="477.5" y="208.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">find the open decision</text>
+<rect x="421.1" y="223.0" width="112.8" height="17" fill="#f4f5f7"/>
+<text x="477.5" y="234.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">its vote record</text>
+<line x1="116.0" y1="332" x2="592.0" y2="332" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="243.7" y="312.0" width="222.6" height="18" fill="#eaf1ff"/>
+<text x="355.0" y="324.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">NamingRules_RequestDecision</text>
+<rect x="261.6" y="339.0" width="186.7" height="17" fill="#eaf1ff"/>
+<text x="355.0" y="350.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">GA_UpdateFees: minPrice 20</text>
+<line x1="606.0" y1="384" x2="837.0" y2="384" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="626.8" y="364.0" width="191.4" height="18" fill="#eaf1ff"/>
+<text x="722.5" y="376.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">create NamingVoteRecord</text>
+<rect x="561.9" y="391.0" width="321.1" height="17" fill="#eaf1ff"/>
+<text x="722.5" y="402.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">created, archived, re-created with trackingCid</text>
+<line x1="116.0" y1="500" x2="592.0" y2="500" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="290.5" y="480.0" width="129.0" height="18" fill="#eaf1ff"/>
+<text x="355.0" y="492.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">Voting_CastVote</text>
+<rect x="312.0" y="507.0" width="85.9" height="17" fill="#eaf1ff"/>
+<text x="355.0" y="518.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">a votes yes</text>
+<line x1="606.0" y1="552" x2="837.0" y2="552" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="638.5" y="532.0" width="168.0" height="18" fill="#eaf1ff"/>
+<text x="722.5" y="544.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">re-create the record</text>
+<rect x="672.8" y="559.0" width="99.4" height="17" fill="#eaf1ff"/>
+<text x="722.5" y="570.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">with a&#x27;s vote</text>
+<line x1="361.0" y1="668" x2="837.0" y2="668" stroke="#17202c" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<rect x="504.3" y="648.0" width="191.4" height="18" fill="#f4f5f7"/>
+<text x="600.0" y="660.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">find the open decisions</text>
+<rect x="439.4" y="675.0" width="321.1" height="17" fill="#f4f5f7"/>
+<text x="600.0" y="686.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">and their records, through the VoteRecord view</text>
+<line x1="361.0" y1="720" x2="592.0" y2="720" stroke="#17202c" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<rect x="362.3" y="700.0" width="230.4" height="18" fill="#f4f5f7"/>
+<text x="477.5" y="712.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">find Voting, read registryId</text>
+<rect x="411.0" y="727.0" width="133.0" height="17" fill="#f4f5f7"/>
+<text x="477.5" y="738.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">namingCloseContext</text>
+<line x1="361.0" y1="772" x2="1082.0" y2="772" stroke="#17202c" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<rect x="650.2" y="752.0" width="144.6" height="18" fill="#f4f5f7"/>
+<text x="722.5" y="764.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">find NameRegistry</text>
+<rect x="568.7" y="779.0" width="307.7" height="17" fill="#f4f5f7"/>
+<text x="722.5" y="790.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">current contract id, through its Target view</text>
+<line x1="361.0" y1="866" x2="592.0" y2="866" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="424.7" y="846.0" width="105.6" height="18" fill="#fdf0ef"/>
+<text x="477.5" y="858.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">Voting_Close</text>
+<rect x="377.4" y="873.0" width="200.2" height="17" fill="#fdf0ef"/>
+<text x="477.5" y="884.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">the NameRegistry as a target</text>
+<path d="M606.0,904 h30 v24 h-22" fill="none" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="642.0" y="903.0" width="280.8" height="17" fill="#fdf0ef"/>
+<text x="646.0" y="914.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">1 yes vote of 3: the outcome is Pending,</text>
+<rect x="642.0" y="919.0" width="153.1" height="17" fill="#fdf0ef"/>
+<text x="646.0" y="930.0" font-size="12" font-weight="400" fill="#c4302b" text-anchor="start">so the closing aborts</text>
+<rect x="269.0" y="962" width="891.0" height="32" rx="8" fill="#ffffff" stroke="#aab2be"/>
+<text x="281.0" y="983.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">SF_DecisionPending: runClosings leaves the decision open and tries it again in the next run.</text>
+<rect x="269.0" y="1072" width="891.0" height="32" rx="8" fill="#ffffff" stroke="#aab2be"/>
+<text x="281.0" y="1093.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">The decision is still open, with one yes vote of three.</text>
+<line x1="116.0" y1="1200" x2="592.0" y2="1200" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="290.5" y="1180.0" width="129.0" height="18" fill="#fdf0ef"/>
+<text x="355.0" y="1192.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">Voting_CastVote</text>
+<rect x="312.0" y="1207.0" width="85.9" height="17" fill="#fdf0ef"/>
+<text x="355.0" y="1218.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">b votes yes</text>
+<path d="M606.0,1238 h30 v24 h-22" fill="none" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="642.0" y="1237.0" width="267.4" height="17" fill="#fdf0ef"/>
+<text x="646.0" y="1248.0" font-size="12" font-weight="400" fill="#c4302b" text-anchor="start">voteBefore has passed: the cast aborts</text>
+<line x1="361.0" y1="1360" x2="837.0" y2="1360" stroke="#17202c" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<rect x="504.3" y="1340.0" width="191.4" height="18" fill="#f4f5f7"/>
+<text x="600.0" y="1352.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">find the open decisions</text>
+<rect x="439.4" y="1367.0" width="321.1" height="17" fill="#f4f5f7"/>
+<text x="600.0" y="1378.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">and their records, through the VoteRecord view</text>
+<line x1="361.0" y1="1412" x2="592.0" y2="1412" stroke="#17202c" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<rect x="362.3" y="1392.0" width="230.4" height="18" fill="#f4f5f7"/>
+<text x="477.5" y="1404.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">find Voting, read registryId</text>
+<rect x="411.0" y="1419.0" width="133.0" height="17" fill="#f4f5f7"/>
+<text x="477.5" y="1430.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">namingCloseContext</text>
+<line x1="361.0" y1="1464" x2="1082.0" y2="1464" stroke="#17202c" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<rect x="650.2" y="1444.0" width="144.6" height="18" fill="#f4f5f7"/>
+<text x="722.5" y="1456.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">find NameRegistry</text>
+<rect x="568.7" y="1471.0" width="307.7" height="17" fill="#f4f5f7"/>
+<text x="722.5" y="1482.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">current contract id, through its Target view</text>
+<line x1="361.0" y1="1558" x2="592.0" y2="1558" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="424.7" y="1538.0" width="105.6" height="18" fill="#eaf1ff"/>
+<text x="477.5" y="1550.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">Voting_Close</text>
+<line x1="606.0" y1="1592" x2="837.0" y2="1592" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="646.3" y="1572.0" width="152.4" height="18" fill="#eaf1ff"/>
+<text x="722.5" y="1584.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">archive the record</text>
+<path d="M838.0,1585 L852.0,1599 M852.0,1585 L838.0,1599" stroke="#c4302b" stroke-width="2.4"/>
+<path d="M606.0,1612 h30 v24 h-22" fill="none" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="642.0" y="1611.0" width="227.0" height="17" fill="#eaf1ff"/>
+<text x="646.0" y="1622.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">the outcome is final: DO_Expired</text>
+<rect x="642.0" y="1627.0" width="287.5" height="17" fill="#eaf1ff"/>
+<text x="646.0" y="1638.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">no action runs, so the fees do not change</text>
+<rect x="269.0" y="1670" width="891.0" height="32" rx="8" fill="#ffffff" stroke="#aab2be"/>
+<text x="281.0" y="1691.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">runClosings reports the decision as closed, with DO_Expired.</text>
+<rect x="22" y="1746" width="26" height="16" rx="4" fill="#eaf1ff" stroke="#2f62d8" stroke-width="1.6"/><text x="56" y="1758" font-size="12.5" fill="#17202c">One transaction: every step in the frame commits, or none does.</text>
+<rect x="22" y="1770" width="26" height="16" rx="4" fill="#fdf0ef" stroke="#c4302b" stroke-width="1.6"/><text x="56" y="1782" font-size="12.5" fill="#17202c">The ledger rejects the transaction, so none of its steps take effect.</text>
+<rect x="22" y="1794" width="26" height="16" rx="4" fill="#f4f5f7" stroke="#8a93a0" stroke-width="1.6" stroke-dasharray="4 3"/><text x="56" y="1806" font-size="12.5" fill="#17202c">Off the ledger.</text>
+<path d="M28,1819 L42,1833 M42,1819 L28,1833" stroke="#c4302b" stroke-width="2.4"/><text x="56" y="1830" font-size="12.5" fill="#17202c">Archived.</text>
+<rect x="22" y="1847" width="26" height="18" rx="5" fill="#c9e8c5" stroke="#17202c" stroke-width="1.2"/><text x="56" y="1860" font-size="12.5" fill="#17202c">Name registry app</text>
+<rect x="201.0" y="1847" width="26" height="18" rx="5" fill="#ffffff" stroke="#17202c" stroke-width="1.2"/><text x="235.0" y="1860" font-size="12.5" fill="#17202c">Party</text>
+<rect x="296.0" y="1847" width="26" height="18" rx="5" fill="#e4e7ec" stroke="#17202c" stroke-width="1.2"/><text x="330.0" y="1860" font-size="12.5" fill="#17202c">Off-ledger component</text>
+</svg>

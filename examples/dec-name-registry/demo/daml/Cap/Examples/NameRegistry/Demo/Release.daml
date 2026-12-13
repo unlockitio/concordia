@@ -12,17 +12,19 @@ import DA.Assert ((===))
 import DA.Foldable (forA_)
 import qualified DA.Map as Map
 import qualified DA.Set as Set
+import qualified DA.Text as T
 import DA.Time (addRelTime, days, hours)
 import Daml.Script
 
 import Splice.Api.Token.MetadataV1 (emptyMetadata)
-import qualified Splice.Api.Token.MetadataV1 as Metadata
 import qualified Splice.Api.Token.HoldingV2 as V2
 import qualified Splice.Api.Token.TransferInstructionV2 as TI
 import Splice.TokenStandard.Utils (basicAccount)
 
 import Splice.Testing.Utils (Disclosures', discloseMany', emptyExtraArgs, queryDisclosure')
 import Splice.Testing.Registries.AmuletRegistryV2 (AmuletRegistry, createTransferPreapproval, defaultAmuletRegistryConfig, tapFaucet)
+import Splice.Testing.Registries.TestTokenV2_RegistryV2 (TestTokenV2Registry)
+import Splice.ExternalPartyAmuletRules (ExternalPartyAmuletRules (..))
 import qualified Splice.Testing.Registries.TestRegistries as TestRegistries
 import Splice.Testing.TokenStandard.RegistryApiV2 (RegistryApi (..))
 import Splice.Testing.TokenStandard.WalletClientV2 (checkBalance, listHoldings)
@@ -47,22 +49,23 @@ data ReleaseEnv = ReleaseEnv
     bobP : Party
     aliceP : Party
     amulet : AmuletRegistry
+    testToken : TestTokenV2Registry
+    -- ^ The registry of another admin.
     releaseTerms : ReleaseTerms
     recordCid : ContractId NameRecord
 
 -- | The price starts at the minimum price of 10 plus a premium of 90, and
 -- falls by 10 every hour, so it reaches the minimum price after nine hours.
-releaseTermsFor : AmuletRegistry -> Metadata.AnyContractId -> ReleaseTerms
-releaseTermsFor amulet paymentFactoryCid = ReleaseTerms with
+releaseTermsFor : AmuletRegistry -> ReleaseTerms
+releaseTermsFor amulet = ReleaseTerms with
   payment = amulet.instrumentId
-  paymentFactoryCid
   premium = 90.0
   clock = PriceClock with startPrice = 0.0; priceStep = 10.0; tickInterval = hours 1
   biddingPeriod = hours 10
   registrationPeriod = days 365
 
 -- | The naming bootstrap, Amulet, a GA_UpdateReleaseTerms decision, and
--- Alice's name alice.canton, which expired 31 days ago. Each registrar is its
+-- Alice's name alice.names, which expired 31 days ago. Each registrar is its
 -- member's only beneficiary and, with preapprovals, has a
 -- TransferPreapproval. Alice and Bob hold 100 CC each.
 setupRelease : Bool -> Script ReleaseEnv
@@ -83,17 +86,16 @@ setupRelease withPreapprovals = do
       then () <$ createTransferPreapproval splice.amuletV2 registrarP registrarP (addRelTime now (days 30))
       else pure ()
 
-  amuletFactory <- getTransferFactory splice.amuletV2 (transferArg splice.amuletV2 aliceP env.rA 1.0 [] now)
-  let releaseTerms = releaseTermsFor splice.amuletV2 (coerceContractId amuletFactory.factoryCid)
+  let releaseTerms = releaseTermsFor splice.amuletV2
   decide env (GA_UpdateReleaseTerms (Some releaseTerms)) >>= expectAccepted
   (_, registry) <- findRegistry env
   recordCid <- submit (actAs [env.dro, aliceP]) $ createCmd NameRecord with
     registryId = registry.registryId
     holder = aliceP
-    name = "alice.canton"
+    name = "alice.names"
     expiresAt = addRelTime now (days (-31))
     lock = None
-  pure ReleaseEnv with amulet = splice.amuletV2; ..
+  pure ReleaseEnv with amulet = splice.amuletV2; testToken = splice.testTokenV2; ..
 
 
 ------------------  STEPS  ------------------
@@ -138,7 +140,7 @@ releaseName r registrarP recordCid = do
   submit (asMember r.env registrarP) cmd
 
 -- | The bidder builds the claim with its CC holdings. It asks Amulet for the
--- context of the transfer to each payee. The auction and the decentralized
+-- TransferFactory and the context of the transfer to each payee. The auction and the decentralized
 -- party's locked record come as disclosed contracts, as a registrar's
 -- backend would return them.
 claimArg : ReleaseEnv -> ContractId NameAuction -> Party -> Script (NameAuction_Claim, Disclosures')
@@ -146,18 +148,18 @@ claimArg r auctionCid bidderP = do
   Some auction <- queryContractId r.env.dro auctionCid
   now <- getTime
   holdings <- map fst <$> listHoldings bidderP r.amulet.instrumentId
-  transfers <- forA (Map.keys auction.payees) $ \receiverP -> do
+  payeeTransfers <- forA (Map.keys auction.payees) $ \receiverP -> do
     enriched <- getTransferFactory r.amulet (transferArg r.amulet bidderP receiverP 1.0 holdings now)
-    pure ((receiverP, enriched.arg.extraArgs), enriched.disclosures)
+    pure ((receiverP, (enriched.factoryCid, enriched.arg.extraArgs)), enriched.disclosures)
   auctionD <- queryDisclosure' r.env.dro auctionCid
   recordD <- queryDisclosure' r.env.dro auction.recordCid
   pure
     ( NameAuction_Claim with
         bidder = bidderP
         inputHoldingCids = holdings
-        transferContexts = Map.fromList (map fst transfers)
+        transfers = Map.fromList (map fst payeeTransfers)
         requestedAt = now
-    , auctionD <> recordD <> mconcat (map snd transfers) )
+    , auctionD <> recordD <> mconcat (map snd payeeTransfers) )
 
 claim : ReleaseEnv -> ContractId NameAuction -> Party -> Script NameAuction_ClaimResult
 claim r auctionCid bidderP = do
@@ -176,7 +178,7 @@ droRecord r = do
 
 ------------------  TESTS  ------------------
 
--- | Registrar a releases alice.canton, and Bob claims it two hours in at
+-- | Registrar a releases alice.names, and Bob claims it two hours in at
 -- 80 CC. Each registrar receives a third of the 80 CC from Bob, and Bob holds
 -- the name for a year from the claim. The decentralized party holds no CC.
 releaseAndSell : Script ()
@@ -196,7 +198,7 @@ releaseAndSell = do
   sum (map (.amount) result.payouts) === 80.0
 
   [(_, bobRecord)] <- query @NameRecord r.bobP
-  bobRecord.name === "alice.canton"
+  bobRecord.name === "alice.names"
   bobRecord.expiresAt === addRelTime claimedAt r.releaseTerms.registrationPeriod
   bobRecord.lock === None
   checkBalance r.bobP r.amulet.instrumentId 20.0
@@ -242,7 +244,7 @@ releaseChecks = do
   recentCid <- submit (actAs [r.env.dro, r.aliceP]) $ createCmd NameRecord with
     registryId = registry.registryId
     holder = r.aliceP
-    name = "recent.canton"
+    name = "recent.names"
     expiresAt = addRelTime now (days 1)
     lock = None
   recentRelease <- releaseCmd r r.env.rA recentCid
@@ -253,7 +255,7 @@ releaseChecks = do
   let forged = NameRecord with
         registryId = registry.registryId
         holder = r.env.rA
-        name = "alice.canton"
+        name = "alice.names"
         expiresAt = now
         lock = None
   submitMustFail r.env.rA $ createCmd forged
@@ -290,6 +292,43 @@ claimNeedsPreapprovals = do
   (arg, d) <- claimArg r auctionCid r.bobP
   submitMustFail (actAs r.bobP <> discloseMany' d) $ exerciseCmd auctionCid arg
   checkBalance r.bobP r.amulet.instrumentId 100.0
+
+-- | The bidder presents the factory of the transfer to registrar a. Two
+-- factories that are not Amulet's fail, because the claim transfers Canton
+-- Coin, whose admin is the DSO: the TransferFactory of another admin's token,
+-- and an ExternalPartyAmuletRules that Bob creates with himself as dso. A
+-- factory of a package that the decentralized party's nodes have not vetted
+-- fails in Canton, which Daml Script does not model.
+claimChecksFactoryAdmin : Script ()
+claimChecksFactoryAdmin = do
+  r <- setupRelease True
+  auctionCid <- releaseName r r.env.rA r.recordCid
+  Some auction <- queryContractId r.env.dro auctionCid
+  setTime (addRelTime auction.biddingOpensAt (hours 2))
+  (arg, d) <- claimArg r auctionCid r.bobP
+  let withFactoryForA factoryCid = arg with
+        transfers = Map.alter (fmap (\(_, extraArgs) -> (factoryCid, extraArgs))) r.env.rA arg.transfers
+      -- In memory the failure is a FailureStatusError. A ledger returns it
+      -- as a TruncatedError of that type.
+      expectFailure expected result = case result of
+        Left (FailureStatusError status) | expected `T.isInfixOf` status.message -> pure ()
+        Left (TruncatedError "FailureStatusError" message) | expected `T.isInfixOf` message -> pure ()
+        other -> abort ("expected a failure with " <> show expected <> ", got " <> show other)
+
+  now <- getTime
+  other <- getTransferFactory r.testToken (transferArg r.amulet r.bobP r.env.rA 1.0 [] now)
+  otherResult <- trySubmit (actAs r.bobP <> discloseMany' (d <> other.disclosures)) $
+    exerciseCmd auctionCid (withFactoryForA other.factoryCid)
+  expectFailure "is not equal to 'transferFactory.admin'" otherResult
+
+  bobsRules <- submit r.bobP $ createCmd ExternalPartyAmuletRules with dso = r.bobP
+  bobsResult <- trySubmit (actAs r.bobP <> discloseMany' d) $
+    exerciseCmd auctionCid (withFactoryForA (toInterfaceContractId bobsRules))
+  expectFailure ("matches actual admin " <> show r.bobP) bobsResult
+
+  checkBalance r.bobP r.amulet.instrumentId 100.0
+  _ <- claim r auctionCid r.bobP
+  pure ()
 
 -- | GA_UpdateReleaseTerms: invalid terms are rejected at the request, and
 -- None stops new releases.

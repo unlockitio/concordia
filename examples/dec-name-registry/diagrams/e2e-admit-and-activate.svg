@@ -1,0 +1,303 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 3034" width="1200" height="3034" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" role="img" aria-label="admitAndActivate. d applies, and one closing transaction admits it: it archives the MembershipRequest, creates d&#x27;s MemberState and re-creates NamingRules with d Admitted. Each service reads the rules and the topology: the reconcilers nominate and then onboard d&#x27;s node through topology transactions, and member automation activates d only after its node confirms. Four members then vote, so two yes votes no longer accept a decision.">
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#17202c"/></marker></defs>
+<rect width="1200" height="3034" fill="#ffffff"/>
+<rect x="22" y="102" width="1156" height="98" rx="14" fill="#eaf1ff" stroke="#2f62d8" stroke-width="2"/><text x="40" y="128" font-size="15" font-weight="700" fill="#17202c">Apply</text><rect x="118.0" y="113" width="183.6" height="22" rx="11" fill="#2f62d8"/><text x="209.8" y="128" font-size="12" font-weight="600" fill="#ffffff" text-anchor="middle">atomic: one transaction</text><text x="1160" y="128" font-size="12.5" fill="#5b6573" text-anchor="end">applicant d</text>
+<rect x="22" y="218" width="1156" height="98" rx="14" fill="#f4f5f7" stroke="#8a93a0" stroke-width="1.6" stroke-dasharray="7 6"/><text x="40" y="244" font-size="15" font-weight="700" fill="#8a93a0">Before each submission</text><text x="1160" y="244" font-size="12.5" fill="#5b6573" text-anchor="end">the registrars&#x27; clients query, and pass no ids along</text>
+<rect x="22" y="334" width="1156" height="132" rx="14" fill="#eaf1ff" stroke="#2f62d8" stroke-width="2"/><text x="40" y="360" font-size="15" font-weight="700" fill="#17202c">Request and votes</text><rect x="207.0" y="345" width="219.6" height="22" rx="11" fill="#2f62d8"/><text x="316.8" y="360" font-size="12" font-weight="600" fill="#ffffff" text-anchor="middle">atomic: one transaction each</text><text x="1160" y="360" font-size="12.5" fill="#5b6573" text-anchor="end">a requests; a and b vote yes</text>
+<rect x="22" y="484" width="1156" height="380" rx="14" fill="#f4f5f7" stroke="#8a93a0" stroke-width="1.6" stroke-dasharray="7 6"/><text x="40" y="510" font-size="15" font-weight="700" fill="#8a93a0">Backend run</text><text x="1160" y="510" font-size="12.5" fill="#5b6573" text-anchor="end">runClosings of registrar a&#x27;s backend</text>
+<rect x="38" y="578" width="1124" height="272" rx="11" fill="#eaf1ff" stroke="#2f62d8" stroke-width="2"/><text x="56" y="604" font-size="15" font-weight="700" fill="#17202c">Close</text><rect x="134.0" y="589" width="183.6" height="22" rx="11" fill="#2f62d8"/><text x="225.8" y="604" font-size="12" font-weight="600" fill="#ffffff" text-anchor="middle">atomic: one transaction</text><text x="1144" y="604" font-size="12.5" fill="#5b6573" text-anchor="end">the closing that the backend submits</text>
+<rect x="22" y="882" width="1156" height="124" rx="14" fill="#fdf0ef" stroke="#c4302b" stroke-width="2"/><text x="40" y="908" font-size="15" font-weight="700" fill="#17202c">Cast</text><rect x="118.0" y="893" width="154.8" height="22" rx="11" fill="#c4302b"/><text x="195.4" y="908" font-size="12" font-weight="600" fill="#ffffff" text-anchor="middle">rejected: no effect</text><text x="1160" y="908" font-size="12.5" fill="#5b6573" text-anchor="end">applicant d, on a fee decision that a requests</text>
+<rect x="22" y="1024" width="1156" height="258" rx="14" fill="#f4f5f7" stroke="#8a93a0" stroke-width="1.6" stroke-dasharray="7 6"/><text x="40" y="1050" font-size="15" font-weight="700" fill="#8a93a0">Reconcile</text><text x="1160" y="1050" font-size="12.5" fill="#5b6573" text-anchor="end">services of a, b and c</text>
+<rect x="38" y="1170" width="1124" height="98" rx="11" fill="#f4f0fb" stroke="#7a5cc2" stroke-width="1.6" stroke-dasharray="7 6"/><text x="56" y="1196" font-size="15" font-weight="700" fill="#7a5cc2">Topology transaction</text><text x="1144" y="1196" font-size="12.5" fill="#5b6573" text-anchor="end">each signs; the change applies</text>
+<rect x="22" y="1300" width="1156" height="150" rx="14" fill="#f4f5f7" stroke="#8a93a0" stroke-width="1.6" stroke-dasharray="7 6"/><text x="40" y="1326" font-size="15" font-weight="700" fill="#8a93a0">Member automation</text><text x="1160" y="1326" font-size="12.5" fill="#5b6573" text-anchor="end">every service</text>
+<rect x="22" y="1468" width="1156" height="292" rx="14" fill="#f4f5f7" stroke="#8a93a0" stroke-width="1.6" stroke-dasharray="7 6"/><text x="40" y="1494" font-size="15" font-weight="700" fill="#8a93a0">Reconcile</text><text x="1160" y="1494" font-size="12.5" fill="#5b6573" text-anchor="end">all four services</text>
+<rect x="38" y="1596" width="1124" height="150" rx="11" fill="#f4f0fb" stroke="#7a5cc2" stroke-width="1.6" stroke-dasharray="7 6"/><text x="56" y="1622" font-size="15" font-weight="700" fill="#7a5cc2">Topology transactions</text><text x="1144" y="1622" font-size="12.5" fill="#5b6573" text-anchor="end">d&#x27;s service first, then a, b and c</text>
+<rect x="22" y="1778" width="1156" height="302" rx="14" fill="#f4f5f7" stroke="#8a93a0" stroke-width="1.6" stroke-dasharray="7 6"/><text x="40" y="1804" font-size="15" font-weight="700" fill="#8a93a0">Member automation</text><text x="1160" y="1804" font-size="12.5" fill="#5b6573" text-anchor="end">the first service to run; the others find nothing to do</text>
+<rect x="38" y="1924" width="1124" height="142" rx="11" fill="#eaf1ff" stroke="#2f62d8" stroke-width="2"/><text x="56" y="1950" font-size="15" font-weight="700" fill="#17202c">Activate</text><rect x="142.0" y="1935" width="183.6" height="22" rx="11" fill="#2f62d8"/><text x="233.8" y="1950" font-size="12" font-weight="600" fill="#ffffff" text-anchor="middle">atomic: one transaction</text><text x="1144" y="1950" font-size="12.5" fill="#5b6573" text-anchor="end">the activation that the service submits</text>
+<rect x="22" y="2098" width="1156" height="98" rx="14" fill="#eaf1ff" stroke="#2f62d8" stroke-width="2"/><text x="40" y="2124" font-size="15" font-weight="700" fill="#17202c">Cast</text><rect x="118.0" y="2109" width="219.6" height="22" rx="11" fill="#2f62d8"/><text x="227.8" y="2124" font-size="12" font-weight="600" fill="#ffffff" text-anchor="middle">atomic: one transaction each</text><text x="1160" y="2124" font-size="12.5" fill="#5b6573" text-anchor="end">registrars a and b</text>
+<rect x="22" y="2214" width="1156" height="260" rx="14" fill="#f4f5f7" stroke="#8a93a0" stroke-width="1.6" stroke-dasharray="7 6"/><text x="40" y="2240" font-size="15" font-weight="700" fill="#8a93a0">Backend run</text><text x="1160" y="2240" font-size="12.5" fill="#5b6573" text-anchor="end">runClosings of registrar a&#x27;s backend</text>
+<rect x="38" y="2290" width="1124" height="124" rx="11" fill="#fdf0ef" stroke="#c4302b" stroke-width="2"/><text x="56" y="2316" font-size="15" font-weight="700" fill="#17202c">Close</text><rect x="134.0" y="2301" width="154.8" height="22" rx="11" fill="#c4302b"/><text x="211.4" y="2316" font-size="12" font-weight="600" fill="#ffffff" text-anchor="middle">rejected: no effect</text><text x="1144" y="2316" font-size="12.5" fill="#5b6573" text-anchor="end">the closing that the backend submits</text>
+<rect x="22" y="2492" width="1156" height="98" rx="14" fill="#eaf1ff" stroke="#2f62d8" stroke-width="2"/><text x="40" y="2518" font-size="15" font-weight="700" fill="#17202c">Cast</text><rect x="118.0" y="2503" width="183.6" height="22" rx="11" fill="#2f62d8"/><text x="209.8" y="2518" font-size="12" font-weight="600" fill="#ffffff" text-anchor="middle">atomic: one transaction</text><text x="1160" y="2518" font-size="12.5" fill="#5b6573" text-anchor="end">d, now Active</text>
+<rect x="22" y="2608" width="1156" height="236" rx="14" fill="#f4f5f7" stroke="#8a93a0" stroke-width="1.6" stroke-dasharray="7 6"/><text x="40" y="2634" font-size="15" font-weight="700" fill="#8a93a0">Backend run</text><text x="1160" y="2634" font-size="12.5" fill="#5b6573" text-anchor="end">runClosings of registrar a&#x27;s backend</text>
+<rect x="38" y="2702" width="1124" height="128" rx="11" fill="#eaf1ff" stroke="#2f62d8" stroke-width="2"/><text x="56" y="2728" font-size="15" font-weight="700" fill="#17202c">Close</text><rect x="134.0" y="2713" width="183.6" height="22" rx="11" fill="#2f62d8"/><text x="225.8" y="2728" font-size="12" font-weight="600" fill="#ffffff" text-anchor="middle">atomic: one transaction</text><text x="1144" y="2728" font-size="12.5" fill="#5b6573" text-anchor="end">the closing that the backend submits</text>
+<line x1="110.0" y1="76" x2="110.0" y2="102" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="110.0" y1="140" x2="110.0" y2="218" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="110.0" y1="256" x2="110.0" y2="334" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="110.0" y1="372" x2="110.0" y2="484" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="110.0" y1="522" x2="110.0" y2="578" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="110.0" y1="616" x2="110.0" y2="882" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="110.0" y1="920" x2="110.0" y2="1024" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="110.0" y1="1062" x2="110.0" y2="1170" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="110.0" y1="1208" x2="110.0" y2="1300" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="110.0" y1="1338" x2="110.0" y2="1468" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="110.0" y1="1506" x2="110.0" y2="1596" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="110.0" y1="1634" x2="110.0" y2="1778" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="110.0" y1="1816" x2="110.0" y2="1924" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="110.0" y1="1962" x2="110.0" y2="2098" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="110.0" y1="2136" x2="110.0" y2="2214" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="110.0" y1="2252" x2="110.0" y2="2290" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="110.0" y1="2328" x2="110.0" y2="2492" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="110.0" y1="2530" x2="110.0" y2="2608" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="110.0" y1="2646" x2="110.0" y2="2702" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="110.0" y1="2740" x2="110.0" y2="2852" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="306.0" y1="76" x2="306.0" y2="102" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="306.0" y1="140" x2="306.0" y2="218" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="306.0" y1="256" x2="306.0" y2="334" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="306.0" y1="372" x2="306.0" y2="484" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="306.0" y1="522" x2="306.0" y2="578" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="306.0" y1="616" x2="306.0" y2="882" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="306.0" y1="920" x2="306.0" y2="1024" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="306.0" y1="1062" x2="306.0" y2="1170" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="306.0" y1="1208" x2="306.0" y2="1300" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="306.0" y1="1338" x2="306.0" y2="1468" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="306.0" y1="1506" x2="306.0" y2="1596" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="306.0" y1="1634" x2="306.0" y2="1778" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="306.0" y1="1816" x2="306.0" y2="1924" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="306.0" y1="1962" x2="306.0" y2="2098" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="306.0" y1="2136" x2="306.0" y2="2214" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="306.0" y1="2252" x2="306.0" y2="2290" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="306.0" y1="2328" x2="306.0" y2="2492" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="306.0" y1="2530" x2="306.0" y2="2608" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="306.0" y1="2646" x2="306.0" y2="2702" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="306.0" y1="2740" x2="306.0" y2="2852" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="502.0" y1="76" x2="502.0" y2="102" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="502.0" y1="140" x2="502.0" y2="218" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="502.0" y1="256" x2="502.0" y2="334" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="502.0" y1="372" x2="502.0" y2="484" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="502.0" y1="522" x2="502.0" y2="578" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="502.0" y1="616" x2="502.0" y2="882" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="502.0" y1="920" x2="502.0" y2="1024" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="502.0" y1="1062" x2="502.0" y2="1170" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="502.0" y1="1208" x2="502.0" y2="1300" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="502.0" y1="1338" x2="502.0" y2="1468" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="502.0" y1="1506" x2="502.0" y2="1596" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="502.0" y1="1634" x2="502.0" y2="1778" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="502.0" y1="1816" x2="502.0" y2="1924" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="502.0" y1="1962" x2="502.0" y2="2098" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="502.0" y1="2136" x2="502.0" y2="2214" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="502.0" y1="2252" x2="502.0" y2="2290" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="502.0" y1="2328" x2="502.0" y2="2492" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="502.0" y1="2530" x2="502.0" y2="2608" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="502.0" y1="2646" x2="502.0" y2="2702" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="502.0" y1="2740" x2="502.0" y2="2852" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="698.0" y1="76" x2="698.0" y2="102" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="698.0" y1="140" x2="698.0" y2="218" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="698.0" y1="256" x2="698.0" y2="334" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="698.0" y1="372" x2="698.0" y2="484" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="698.0" y1="522" x2="698.0" y2="578" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="698.0" y1="616" x2="698.0" y2="882" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="698.0" y1="920" x2="698.0" y2="1024" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="698.0" y1="1062" x2="698.0" y2="1170" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="698.0" y1="1208" x2="698.0" y2="1300" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="698.0" y1="1338" x2="698.0" y2="1468" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="698.0" y1="1506" x2="698.0" y2="1596" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="698.0" y1="1634" x2="698.0" y2="1778" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="698.0" y1="1816" x2="698.0" y2="1924" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="698.0" y1="1962" x2="698.0" y2="2098" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="698.0" y1="2136" x2="698.0" y2="2214" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="698.0" y1="2252" x2="698.0" y2="2290" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="698.0" y1="2328" x2="698.0" y2="2492" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="698.0" y1="2530" x2="698.0" y2="2608" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="698.0" y1="2646" x2="698.0" y2="2702" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="698.0" y1="2740" x2="698.0" y2="2852" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="894.0" y1="76" x2="894.0" y2="102" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="894.0" y1="140" x2="894.0" y2="218" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="894.0" y1="256" x2="894.0" y2="334" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="894.0" y1="372" x2="894.0" y2="484" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="894.0" y1="522" x2="894.0" y2="578" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="894.0" y1="616" x2="894.0" y2="882" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="894.0" y1="920" x2="894.0" y2="1024" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="894.0" y1="1062" x2="894.0" y2="1170" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="894.0" y1="1208" x2="894.0" y2="1300" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="894.0" y1="1338" x2="894.0" y2="1468" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="894.0" y1="1506" x2="894.0" y2="1596" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="894.0" y1="1634" x2="894.0" y2="1778" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="894.0" y1="1816" x2="894.0" y2="1924" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="894.0" y1="1962" x2="894.0" y2="2098" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="894.0" y1="2136" x2="894.0" y2="2214" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="894.0" y1="2252" x2="894.0" y2="2290" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="894.0" y1="2328" x2="894.0" y2="2492" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="894.0" y1="2530" x2="894.0" y2="2608" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="894.0" y1="2646" x2="894.0" y2="2702" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="894.0" y1="2740" x2="894.0" y2="2852" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="76" x2="1090.0" y2="102" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="140" x2="1090.0" y2="218" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="256" x2="1090.0" y2="334" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="372" x2="1090.0" y2="484" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="522" x2="1090.0" y2="578" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="616" x2="1090.0" y2="882" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="920" x2="1090.0" y2="1024" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="1062" x2="1090.0" y2="1170" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="1208" x2="1090.0" y2="1300" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="1338" x2="1090.0" y2="1468" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="1506" x2="1090.0" y2="1596" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="1634" x2="1090.0" y2="1778" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="1816" x2="1090.0" y2="1924" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="1962" x2="1090.0" y2="2098" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="2136" x2="1090.0" y2="2214" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="2252" x2="1090.0" y2="2290" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="2328" x2="1090.0" y2="2492" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="2530" x2="1090.0" y2="2608" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="2646" x2="1090.0" y2="2702" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="2740" x2="1090.0" y2="2852" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<rect x="24.0" y="18" width="172.0" height="58" rx="10" fill="#ffffff" stroke="#17202c" stroke-width="1.3"/><text x="110.0" y="43" font-size="14" font-weight="700" fill="#17202c" text-anchor="middle">Applicant d</text><text x="110.0" y="62" font-size="12" fill="#5b6573" text-anchor="middle">client</text>
+<rect x="220.0" y="18" width="172.0" height="58" rx="10" fill="#ffffff" stroke="#17202c" stroke-width="1.3"/><text x="306.0" y="43" font-size="14" font-weight="700" fill="#17202c" text-anchor="middle">Registrars</text><text x="306.0" y="62" font-size="12" fill="#5b6573" text-anchor="middle">clients, a&#x27;s backend</text>
+<rect x="416.0" y="18" width="172.0" height="58" rx="10" fill="#c9e8c5" stroke="#17202c" stroke-width="1.3"/><text x="502.0" y="43" font-size="14" font-weight="700" fill="#17202c" text-anchor="middle">NamingRules</text><text x="502.0" y="62" font-size="12" fill="#5b6573" text-anchor="middle">DecOperatorRules</text>
+<rect x="612.0" y="18" width="172.0" height="58" rx="10" fill="#fbd3b0" stroke="#17202c" stroke-width="1.3"/><text x="698.0" y="43" font-size="14" font-weight="700" fill="#17202c" text-anchor="middle">Membership</text><text x="698.0" y="62" font-size="12" fill="#5b6573" text-anchor="middle">request, MemberState</text>
+<rect x="808.0" y="18" width="172.0" height="58" rx="10" fill="#e4e7ec" stroke="#17202c" stroke-width="1.3"/><text x="894.0" y="43" font-size="14" font-weight="700" fill="#17202c" text-anchor="middle">Services</text><text x="894.0" y="62" font-size="12" fill="#5b6573" text-anchor="middle">DecOperator, a to d</text>
+<rect x="1004.0" y="18" width="172.0" height="58" rx="10" fill="#e6defa" stroke="#17202c" stroke-width="1.3"/><text x="1090.0" y="43" font-size="14" font-weight="700" fill="#17202c" text-anchor="middle">Topology</text><text x="1090.0" y="62" font-size="12" fill="#5b6573" text-anchor="middle">decentralized party</text>
+<line x1="116.0" y1="164" x2="690.0" y2="164" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="304.4" y="144.0" width="199.2" height="18" fill="#eaf1ff"/>
+<text x="404.0" y="156.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">create MembershipRequest</text>
+<rect x="287.1" y="171.0" width="233.8" height="17" fill="#eaf1ff"/>
+<text x="404.0" y="182.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">acting party and participant node</text>
+<line x1="312.0" y1="280" x2="494.0" y2="280" stroke="#17202c" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<rect x="292.7" y="260.0" width="222.6" height="18" fill="#f4f5f7"/>
+<text x="404.0" y="272.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">find NamingRules and Voting</text>
+<rect x="236.7" y="287.0" width="334.6" height="17" fill="#f4f5f7"/>
+<text x="404.0" y="298.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">current contract ids, as the decentralized party</text>
+<line x1="312.0" y1="396" x2="494.0" y2="396" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="292.7" y="376.0" width="222.6" height="18" fill="#eaf1ff"/>
+<text x="404.0" y="388.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">NamingRules_RequestDecision</text>
+<rect x="347.6" y="403.0" width="112.8" height="17" fill="#eaf1ff"/>
+<text x="404.0" y="414.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">DOA_AddMember d</text>
+<line x1="312.0" y1="448" x2="494.0" y2="448" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="327.8" y="428.0" width="152.4" height="18" fill="#eaf1ff"/>
+<text x="404.0" y="440.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">Voting_CastVote ×2</text>
+<line x1="312.0" y1="546" x2="494.0" y2="546" stroke="#17202c" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<rect x="288.8" y="526.0" width="230.4" height="18" fill="#f4f5f7"/>
+<text x="404.0" y="538.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">find the decision and Voting</text>
+<rect x="310.6" y="553.0" width="186.7" height="17" fill="#f4f5f7"/>
+<text x="404.0" y="564.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">as the decentralized party</text>
+<line x1="312.0" y1="640" x2="494.0" y2="640" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="351.2" y="620.0" width="105.6" height="18" fill="#eaf1ff"/>
+<text x="404.0" y="632.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">Voting_Close</text>
+<path d="M508.0,660 h30 v24 h-22" fill="none" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="544.0" y="659.0" width="186.7" height="17" fill="#eaf1ff"/>
+<text x="548.0" y="670.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">2 yes votes of 3: accepted</text>
+<line x1="508.0" y1="718" x2="690.0" y2="718" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="504.3" y="698.0" width="191.4" height="18" fill="#eaf1ff"/>
+<text x="600.0" y="710.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">MembershipRequest_Admit</text>
+<rect x="526.8" y="725.0" width="146.4" height="17" fill="#eaf1ff"/>
+<text x="600.0" y="736.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">archives the request</text>
+<path d="M691.0,711 L705.0,725 M705.0,711 L691.0,725" stroke="#c4302b" stroke-width="2.4"/>
+<line x1="508.0" y1="770" x2="690.0" y2="770" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="523.8" y="750.0" width="152.4" height="18" fill="#eaf1ff"/>
+<text x="600.0" y="762.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">create MemberState</text>
+<rect x="577.2" y="777.0" width="45.6" height="17" fill="#eaf1ff"/>
+<text x="600.0" y="788.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">for d</text>
+<path d="M508.0,808 h30 v24 h-22" fill="none" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="544.0" y="807.0" width="253.9" height="17" fill="#eaf1ff"/>
+<text x="548.0" y="818.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">re-create NamingRules: d is Admitted</text>
+<line x1="116.0" y1="944" x2="494.0" y2="944" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="241.5" y="924.0" width="129.0" height="18" fill="#fdf0ef"/>
+<text x="306.0" y="936.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">Voting_CastVote</text>
+<path d="M508.0,964 h30 v24 h-22" fill="none" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="544.0" y="963.0" width="294.2" height="17" fill="#fdf0ef"/>
+<text x="548.0" y="974.0" font-size="12" font-weight="400" fill="#c4302b" text-anchor="start">d is Admitted, not Active: the cast aborts</text>
+<line x1="888.0" y1="1086" x2="510.0" y2="1086" stroke="#17202c" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<rect x="637.4" y="1066.0" width="121.2" height="18" fill="#f4f5f7"/>
+<text x="698.0" y="1078.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">read the rules</text>
+<rect x="597.9" y="1093.0" width="200.2" height="17" fill="#f4f5f7"/>
+<text x="698.0" y="1104.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">d is a member, with its node</text>
+<line x1="900.0" y1="1138" x2="1082.0" y2="1138" stroke="#17202c" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<rect x="919.7" y="1118.0" width="144.6" height="18" fill="#f4f5f7"/>
+<text x="992.0" y="1130.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">read the topology</text>
+<rect x="878.5" y="1145.0" width="227.0" height="17" fill="#f4f5f7"/>
+<text x="992.0" y="1156.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">d&#x27;s node does not host the party</text>
+<line x1="900.0" y1="1232" x2="1082.0" y2="1232" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="919.7" y="1212.0" width="144.6" height="18" fill="#f4f0fb"/>
+<text x="992.0" y="1224.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">nominate d&#x27;s node</text>
+<rect x="902.0" y="1239.0" width="180.0" height="17" fill="#f4f0fb"/>
+<text x="992.0" y="1250.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">Observation, HS_Nominated</text>
+<line x1="888.0" y1="1362" x2="510.0" y2="1362" stroke="#17202c" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<rect x="637.4" y="1342.0" width="121.2" height="18" fill="#f4f5f7"/>
+<text x="698.0" y="1354.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">read the rules</text>
+<rect x="648.3" y="1369.0" width="99.4" height="17" fill="#f4f5f7"/>
+<text x="698.0" y="1380.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">d is Admitted</text>
+<line x1="900.0" y1="1414" x2="1082.0" y2="1414" stroke="#17202c" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<rect x="919.7" y="1394.0" width="144.6" height="18" fill="#f4f5f7"/>
+<text x="992.0" y="1406.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">read the topology</text>
+<rect x="838.2" y="1421.0" width="307.7" height="17" fill="#f4f5f7"/>
+<text x="992.0" y="1432.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">d&#x27;s node does not confirm yet: no activation</text>
+<line x1="888.0" y1="1530" x2="510.0" y2="1530" stroke="#17202c" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<rect x="637.4" y="1510.0" width="121.2" height="18" fill="#f4f5f7"/>
+<text x="698.0" y="1522.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">read the rules</text>
+<line x1="900.0" y1="1564" x2="1082.0" y2="1564" stroke="#17202c" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<rect x="919.7" y="1544.0" width="144.6" height="18" fill="#f4f5f7"/>
+<text x="992.0" y="1556.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">read the topology</text>
+<rect x="915.4" y="1571.0" width="153.1" height="17" fill="#f4f5f7"/>
+<text x="992.0" y="1582.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">d&#x27;s node is Nominated</text>
+<line x1="900.0" y1="1658" x2="1082.0" y2="1658" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="880.7" y="1638.0" width="222.6" height="18" fill="#f4f0fb"/>
+<text x="992.0" y="1650.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">d moves its node to Hosting</text>
+<rect x="861.7" y="1665.0" width="260.6" height="17" fill="#f4f0fb"/>
+<text x="992.0" y="1676.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">signs its promotion and its namespace</text>
+<line x1="900.0" y1="1710" x2="1082.0" y2="1710" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="927.5" y="1690.0" width="129.0" height="18" fill="#f4f0fb"/>
+<text x="992.0" y="1702.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">a, b and c sign</text>
+<rect x="851.6" y="1717.0" width="280.8" height="17" fill="#f4f0fb"/>
+<text x="992.0" y="1728.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">4 hosts and 4 owners, thresholds 3 and 3</text>
+<line x1="888.0" y1="1840" x2="510.0" y2="1840" stroke="#17202c" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<rect x="637.4" y="1820.0" width="121.2" height="18" fill="#f4f5f7"/>
+<text x="698.0" y="1832.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">read the rules</text>
+<rect x="648.3" y="1847.0" width="99.4" height="17" fill="#f4f5f7"/>
+<text x="698.0" y="1858.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">d is Admitted</text>
+<line x1="900.0" y1="1892" x2="1082.0" y2="1892" stroke="#17202c" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<rect x="919.7" y="1872.0" width="144.6" height="18" fill="#f4f5f7"/>
+<text x="992.0" y="1884.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">read the topology</text>
+<rect x="828.1" y="1899.0" width="327.8" height="17" fill="#f4f5f7"/>
+<text x="992.0" y="1910.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">d&#x27;s node confirms and its namespace is an owner</text>
+<line x1="888.0" y1="1986" x2="510.0" y2="1986" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="571.1" y="1966.0" width="253.8" height="18" fill="#eaf1ff"/>
+<text x="698.0" y="1978.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">DecOperatorRules_ActivateMember</text>
+<rect x="688.6" y="1993.0" width="18.7" height="17" fill="#eaf1ff"/>
+<text x="698.0" y="2004.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">d</text>
+<path d="M508.0,2024 h30 v24 h-22" fill="none" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="544.0" y="2023.0" width="240.5" height="17" fill="#eaf1ff"/>
+<text x="548.0" y="2034.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">re-create NamingRules: d is Active</text>
+<line x1="312.0" y1="2160" x2="494.0" y2="2160" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="327.8" y="2140.0" width="152.4" height="18" fill="#eaf1ff"/>
+<text x="404.0" y="2152.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">Voting_CastVote ×2</text>
+<rect x="344.2" y="2167.0" width="119.5" height="17" fill="#eaf1ff"/>
+<text x="404.0" y="2178.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">a and b vote yes</text>
+<line x1="312.0" y1="2276" x2="494.0" y2="2276" stroke="#17202c" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<rect x="288.8" y="2256.0" width="230.4" height="18" fill="#f4f5f7"/>
+<text x="404.0" y="2268.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">find the decision and Voting</text>
+<line x1="312.0" y1="2352" x2="494.0" y2="2352" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="351.2" y="2332.0" width="105.6" height="18" fill="#fdf0ef"/>
+<text x="404.0" y="2344.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">Voting_Close</text>
+<path d="M508.0,2372 h30 v24 h-22" fill="none" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="544.0" y="2371.0" width="314.4" height="17" fill="#fdf0ef"/>
+<text x="548.0" y="2382.0" font-size="12" font-weight="400" fill="#c4302b" text-anchor="start">2 yes votes of 4: Pending, the closing aborts</text>
+<rect x="220.0" y="2426" width="564.0" height="32" rx="8" fill="#ffffff" stroke="#aab2be"/>
+<text x="232.0" y="2447.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">SF_DecisionPending: the decision stays open.</text>
+<line x1="116.0" y1="2554" x2="494.0" y2="2554" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="241.5" y="2534.0" width="129.0" height="18" fill="#eaf1ff"/>
+<text x="306.0" y="2546.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">Voting_CastVote</text>
+<rect x="263.0" y="2561.0" width="85.9" height="17" fill="#eaf1ff"/>
+<text x="306.0" y="2572.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">d votes yes</text>
+<line x1="312.0" y1="2670" x2="494.0" y2="2670" stroke="#17202c" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<rect x="300.5" y="2650.0" width="207.0" height="18" fill="#f4f5f7"/>
+<text x="404.0" y="2662.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">find the decision, Voting</text>
+<rect x="330.8" y="2677.0" width="146.4" height="17" fill="#f4f5f7"/>
+<text x="404.0" y="2688.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">and the NameRegistry</text>
+<line x1="312.0" y1="2764" x2="494.0" y2="2764" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="351.2" y="2744.0" width="105.6" height="18" fill="#eaf1ff"/>
+<text x="404.0" y="2756.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">Voting_Close</text>
+<path d="M508.0,2784 h30 v24 h-22" fill="none" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="544.0" y="2783.0" width="186.7" height="17" fill="#eaf1ff"/>
+<text x="548.0" y="2794.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">3 yes votes of 4: accepted</text>
+<rect x="544.0" y="2799.0" width="307.7" height="17" fill="#eaf1ff"/>
+<text x="548.0" y="2810.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">NameRegistry_SetFees in the same transaction</text>
+<rect x="22" y="2872" width="26" height="16" rx="4" fill="#eaf1ff" stroke="#2f62d8" stroke-width="1.6"/><text x="56" y="2884" font-size="12.5" fill="#17202c">One transaction: every step in the frame commits, or none does.</text>
+<rect x="22" y="2896" width="26" height="16" rx="4" fill="#fdf0ef" stroke="#c4302b" stroke-width="1.6"/><text x="56" y="2908" font-size="12.5" fill="#17202c">The ledger rejects the transaction, so none of its steps take effect.</text>
+<rect x="22" y="2920" width="26" height="16" rx="4" fill="#f4f5f7" stroke="#8a93a0" stroke-width="1.6" stroke-dasharray="4 3"/><text x="56" y="2932" font-size="12.5" fill="#17202c">Off the ledger.</text>
+<rect x="22" y="2944" width="26" height="16" rx="4" fill="#f4f0fb" stroke="#7a5cc2" stroke-width="1.6" stroke-dasharray="4 3"/><text x="56" y="2956" font-size="12.5" fill="#17202c">Topology transactions through the Admin API, outside the ledger.</text>
+<path d="M28,2969 L42,2983 M42,2969 L28,2983" stroke="#c4302b" stroke-width="2.4"/><text x="56" y="2980" font-size="12.5" fill="#17202c">Archived.</text>
+<rect x="22" y="2997" width="26" height="18" rx="5" fill="#c9e8c5" stroke="#17202c" stroke-width="1.2"/><text x="56" y="3010" font-size="12.5" fill="#17202c">Name registry app</text>
+<rect x="201.0" y="2997" width="26" height="18" rx="5" fill="#fbd3b0" stroke="#17202c" stroke-width="1.2"/><text x="235.0" y="3010" font-size="12.5" fill="#17202c">Concordia library</text>
+<rect x="380.0" y="2997" width="26" height="18" rx="5" fill="#ffffff" stroke="#17202c" stroke-width="1.2"/><text x="414.0" y="3010" font-size="12.5" fill="#17202c">Party</text>
+<rect x="475.0" y="2997" width="26" height="18" rx="5" fill="#e4e7ec" stroke="#17202c" stroke-width="1.2"/><text x="509.0" y="3010" font-size="12.5" fill="#17202c">Off-ledger component</text>
+<rect x="675.0" y="2997" width="26" height="18" rx="5" fill="#e6defa" stroke="#17202c" stroke-width="1.2"/><text x="709.0" y="3010" font-size="12.5" fill="#17202c">Topology</text>
+</svg>

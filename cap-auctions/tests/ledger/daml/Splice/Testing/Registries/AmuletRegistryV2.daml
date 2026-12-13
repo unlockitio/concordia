@@ -136,8 +136,10 @@ defaultAmuletRegistryConfig = AmuletRegistryConfig with
 -- | Initialize the mock amulet registry.
 initialize : AmuletRegistryConfig -> Script AmuletRegistry
 initialize config = do
-  -- use a time that is easy to reason about in script outputs
-  setTime config.demoTime
+  -- use a time that is easy to reason about in script outputs. Time only
+  -- moves forward, so that scripts that share a ledger can each initialize.
+  now <- getTime
+  when (now < config.demoTime) $ setTime config.demoTime
 
   dso <- allocateParty config.dsoPartyName
   let registry = AmuletRegistry with

@@ -1,7 +1,8 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- | SingleLotTradeProposal: the authorities propose the auction to the
--- principal. The principal accepts with its allocations, which creates the
+-- principal. The principal accepts with its allocation of the lot, and an
+-- allocation or a receiving account for the payment, which creates the
 -- SingleLotAuction.
 module Cap.Examples.Auctions.SealedSingleLot.TradeProposal
   ( SingleLotTradeProposal (..)
@@ -15,7 +16,7 @@ import Splice.Api.Token.MetadataV1 (emptyMetadata)
 
 import Cap.Core.Checks (requireMet)
 import Cap.Auctions.AuctionV1 (AuctionInfo (..), AuctionSchedule, AuctionTerms (..))
-import Cap.Auctions.Mechanisms.SingleLot (capPricingMechanisms)
+import Cap.Auctions.Mechanisms.SingleLot (capPricingRules)
 import Cap.Auctions.TradeProposalV1
 import Cap.Auctions.Utils
 
@@ -37,7 +38,7 @@ template SingleLotTradeProposal
 
     ensure
       Map.size terms.lots == 1
-        && isSome (pricingMechanismOf capPricingMechanisms auctionInfo)
+        && isSome (lookup auctionInfo.mechanism capPricingRules)
         && null (validAuctionInfo auctionInfo <> validAuctionTerms terms <> validAuctionSchedule schedule)
 
     interface instance TradeProposal for SingleLotTradeProposal where
@@ -53,9 +54,9 @@ template SingleLotTradeProposal
       tradeProposal_acceptImpl _ arg = do
         now <- getTime
         requireMet (validTradeProposalAccept (view (toInterface @TradeProposal this)) arg.actors now)
-        requireMet (validateAccountsSignedBy "the trade proposal" [principal] arg.allocations)
+        requireMet (validateAccountsSignedBy "the trade proposal" [principal] (accountsOf arg.allocations))
         fetchedAllocations <- fetchAllocations arg.allocations
-        requireMet (validPrincipalAllocations auctionInfo terms schedule fetchedAllocations)
+        requireMet (validPrincipalAllocations auctionInfo terms schedule arg.allocations fetchedAllocations)
         auctionCid <- create SingleLotAuction with
           principal; auctionInfo; terms; schedule
           principalAllocations = arg.allocations

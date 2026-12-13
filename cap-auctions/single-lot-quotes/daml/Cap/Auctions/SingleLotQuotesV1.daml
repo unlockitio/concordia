@@ -18,8 +18,8 @@ interface SingleLotQuotesBid requires Bid where
   singleLotQuotesBid_quoteImpl
     : ContractId SingleLotQuotesBid -> SingleLotQuotesBid_Quote -> Update (ContractId SingleLotQuotesBid)
 
-  -- | Separate from Bid_SetAllocations because clock formats change the
-  -- quotes several times and do not allocate each time.
+  -- | Separate from Bid_SetAllocations because formats (e.g. English) might change
+  -- the quotes several times and does not allocate each time.
   -- Implementations MUST require that the actors are entitled to BR_Quote
   -- and that the bidding window is open (validBidQuote).
   choice SingleLotQuotesBid_Quote : ContractId SingleLotQuotesBid

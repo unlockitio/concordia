@@ -108,7 +108,7 @@ After the request, three checks enforce when the action executes:
 ## Pending effects
 
 An execution can leave work for a later transaction: a **pending effect**
-(`PendingEffect`, decision 0045). A pending effect has no delay and no cancellers,
+(`PendingEffect`). A pending effect has no delay and no cancellers,
 so the voters cannot stop it. The decision that left it has
 already taken effect. Use it for work that the closing cannot do, such as
 archiving a contract whose holder can re-create it and change its contract ID.
@@ -147,5 +147,4 @@ in two cases:
   the effect.
 
 dec-operator uses one pending effect: a member's removal leaves an
-`ArchiveMemberState` that archives the removed admission's `MemberState`
-(decision 0047). It has no expiry.
+`ArchiveMemberState` that archives the removed admission's `MemberState`. It has no expiry.

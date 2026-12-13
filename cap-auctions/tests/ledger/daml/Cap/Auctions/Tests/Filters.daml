@@ -5,7 +5,6 @@ module Cap.Auctions.Tests.Filters where
 import DA.Assert ((===))
 import qualified DA.Map as Map
 import qualified DA.TextMap as TextMap
-import DA.Time (addRelTime)
 import Daml.Script
 
 import Splice.Api.Token.MetadataV1 (emptyMetadata)
@@ -97,8 +96,8 @@ test_fetchBids_auctionOfAnotherResolver = do
 test_ignoreConflictingBids_keepsOrderAndFirstReason : Script ()
 test_ignoreConflictingBids_keepsOrderAndFirstReason = do
   env <- setupTest "keeps-order"
-  principalUsd <- allocateForThisLot env env.principal env.payment 0.0
-  [carolUsd, aliceUsd, bobUsd] <- forA [env.carol, env.alice, env.bob] $ \bidder -> allocateForThisLot env bidder env.payment 24.0
+  principalUsd <- allocateForThisLot env env.principal env.paymentInstrumentId 0.0
+  [carolUsd, aliceUsd, bobUsd] <- forA [env.carol, env.alice, env.bob] $ \bidder -> allocateForThisLot env bidder env.paymentInstrumentId 24.0
   let bid = env.bidWithoutAllocations with
         signatories = []
         quotes = [Quote with price = 6.0; amount = 4.0]
@@ -118,7 +117,7 @@ test_ignoreConflictingBids_keepsOrderAndFirstReason = do
 test_ignoreConflictingBids_principalAccount : Script ()
 test_ignoreConflictingBids_principalAccount = do
   env <- setupTest "principal-account"
-  principalUsd <- allocateForThisLot env env.principal env.payment 0.0
+  principalUsd <- allocateForThisLot env env.principal env.paymentInstrumentId 0.0
   bidCid <- submit env.principal $ createCmd env.bidWithoutAllocations with
     signatories = [env.principal]
     allocations = Map.fromList [(env.paymentAdmin, principalUsd)]
@@ -134,7 +133,7 @@ test_ignoreConflictingBids_principalAccount = do
 test_ignoreConflictingBids_sharedAccount : Script ()
 test_ignoreConflictingBids_sharedAccount = do
   env <- setupTest "shared-account"
-  [firstUsd, secondUsd] <- forA [1, 2] $ \_ -> allocateForThisLot env env.alice env.payment 24.0
+  [firstUsd, secondUsd] <- forA [1, 2] $ \_ -> allocateForThisLot env env.alice env.paymentInstrumentId 24.0
   let bid = env.bidWithoutAllocations with
         quotes = [Quote with price = 6.0; amount = 4.0]
       shared = "account " <> show (basicAccount env.alice) <> " is used under admin " <> show env.paymentAdmin <> " by another bid"
@@ -151,7 +150,7 @@ test_ignoreConflictingBids_sharedAccount = do
 test_ignoreConflictingBids_amongOnlyKeptBids : Script ()
 test_ignoreConflictingBids_amongOnlyKeptBids = do
   env <- setupTest "among-kept"
-  [validUsd, foreignUsd] <- forA [1, 2] $ \_ -> allocateForThisLot env env.alice env.payment 24.0
+  [validUsd, foreignUsd] <- forA [1, 2] $ \_ -> allocateForThisLot env env.alice env.paymentInstrumentId 24.0
   let bid = env.bidWithoutAllocations with
         quotes = [Quote with price = 6.0; amount = 4.0]
   validCid <- submit env.alice $ createCmd bid with allocations = Map.fromList [(env.paymentAdmin, validUsd)]
@@ -169,12 +168,12 @@ test_ignoreConflictingBids_amongOnlyKeptBids = do
 test_ignoreConflictingBids_cancelledAllocation : Script ()
 test_ignoreConflictingBids_cancelledAllocation = do
   env <- setupTest "conflicting-cancelled"
-  aliceUsd <- allocateForThisLot env env.alice env.payment 24.0
+  aliceUsd <- allocateForThisLot env env.alice env.paymentInstrumentId 24.0
   (cancelExtraArgs, disclosures) <- getCancelContexts env [Map.fromList [(env.paymentAdmin, aliceUsd)]]
   submit (actAs env.authority <> discloseMany' disclosures) $ exerciseCmd env.probe Probe_CancelAllocations with
     auctionInfo = env.auctionInfo
     cancelContexts = cancelExtraArgs
-    allocationCids = [aliceUsd.allocationCid]
+    allocationCids = [allocationCidOf aliceUsd]
   bidCid <- submit env.alice $ createCmd env.bidWithoutAllocations with
     allocations = Map.fromList [(env.paymentAdmin, aliceUsd)]
     quotes = [Quote with price = 6.0; amount = 4.0]
@@ -186,27 +185,27 @@ test_ignoreConflictingBids_cancelledAllocation = do
   ignored === []
 
 
--- Testing fetchBids and ignoreInvalidSingleLotBids
+-- Testing fetchBids and ignoreInvalidTestBids, the bid checks a format composes (Harness)
 ---------------------------------------------
 
 -- Every check is wired in: one bid fails each, in the bid-only, allocation and among-bids steps, and only the valid bid is kept, with the ignored bids in step order.
-test_ignoreInvalidSingleLotBids_eachCheck : Script ()
-test_ignoreInvalidSingleLotBids_eachCheck = do
+test_ignoreInvalidTestBids_eachCheck : Script ()
+test_ignoreInvalidTestBids_eachCheck = do
   env <- setupTest "each-check"
-  principalUsd <- allocateForThisLot env env.principal env.payment 0.0
-  principalLot <- allocateForThisLot env env.principal env.lot 10.0
-  bobUsd <- allocateForThisLot env env.bob env.payment 24.0
-  bobLot <- allocateForThisLot env env.bob env.lot 0.0
-  aliceUsd <- allocateForThisLot env env.alice env.payment 24.0
-  aliceLot <- allocateForThisLot env env.alice env.lot 0.0
-  underReservedUsd <- allocateForThisLot env env.alice env.payment 10.0
-  carolUsd <- allocateForThisLot env env.carol env.payment 48.0
-  carolLot <- allocateForThisLot env env.carol env.lot 0.0
+  principalUsd <- allocateForThisLot env env.principal env.paymentInstrumentId 0.0
+  principalLot <- allocateForThisLot env env.principal env.lotInstrumentId 10.0
+  bobUsd <- allocateForThisLot env env.bob env.paymentInstrumentId 24.0
+  bobLot <- allocateForThisLot env env.bob env.lotInstrumentId 0.0
+  aliceUsd <- allocateForThisLot env env.alice env.paymentInstrumentId 24.0
+  aliceLot <- allocateForThisLot env env.alice env.lotInstrumentId 0.0
+  underReservedUsd <- allocateForThisLot env env.alice env.paymentInstrumentId 10.0
+  carolUsd <- allocateForThisLot env env.carol env.paymentInstrumentId 48.0
+  carolLot <- allocateForThisLot env env.carol env.lotInstrumentId 0.0
   otherSettlement <- allocateV2 env.registries env.alice (env.auctionInfo.settlement with id = "other") Alloc.AllocationSpecification with
     admin = env.paymentAdmin
     authorizer = basicAccount env.alice
     transferLegSides = []
-    settlementDeadline = Some (addRelTime env.schedule.biddingClosesAt env.terms.allocationTerms.settlementPeriod)
+    settlementDeadline = Some env.schedule.settleBefore
     nextIterationFunding = Some (TextMap.fromList [("USD", 24.0)])
     committed = True
     meta = emptyMetadata
@@ -222,15 +221,15 @@ test_ignoreInvalidSingleLotBids_eachCheck = do
           instrumentId = "USD"
           meta = emptyMetadata
       ]
-    settlementDeadline = Some (addRelTime env.schedule.biddingClosesAt env.terms.allocationTerms.settlementPeriod)
+    settlementDeadline = Some env.schedule.settleBefore
     nextIterationFunding = Some (TextMap.fromList [("USD", 24.0)])
     committed = True
     meta = emptyMetadata
   otherSettlementUsd <- case otherSettlement.output of
-    AllocationInstructionResult_Completed allocation -> pure AccountAllocation with account = basicAccount env.alice; allocationCid = allocation
+    AllocationInstructionResult_Completed allocation -> pure AllocationForAccount with account = basicAccount env.alice; allocationCid = Some allocation
     output -> fail ("the allocation was not created: " <> show output)
   withLegSidesUsd <- case withLegSides.output of
-    AllocationInstructionResult_Completed allocation -> pure AccountAllocation with account = basicAccount env.alice; allocationCid = allocation
+    AllocationInstructionResult_Completed allocation -> pure AllocationForAccount with account = basicAccount env.alice; allocationCid = Some allocation
     output -> fail ("the allocation was not created: " <> show output)
   let bid = env.bidWithoutAllocations with
         allocations = Map.fromList [(env.paymentAdmin, aliceUsd), (env.lotAdmin, aliceLot)]
@@ -249,7 +248,7 @@ test_ignoreInvalidSingleLotBids_eachCheck = do
   underReservedCid <- submit env.alice $ createCmd bid with allocations = Map.fromList [(env.paymentAdmin, underReservedUsd), (env.lotAdmin, aliceLot)]
   firstSharedCid <- submit env.carol $ createCmd bid with signatories = [env.carol]; allocations = carolAllocations
   secondSharedCid <- submit env.carol $ createCmd bid with signatories = [env.carol]; allocations = carolAllocations
-  (kept, ignored) <- submit env.authority $ exerciseCmd env.probe Probe_FetchAndIgnoreInvalidSingleLotBids with
+  (kept, ignored) <- submit env.authority $ exerciseCmd env.probe Probe_FetchAndIgnoreInvalidTestBids with
     auctionInfo = env.auctionInfo
     terms = env.terms
     schedule = env.schedule
@@ -259,7 +258,7 @@ test_ignoreInvalidSingleLotBids_eachCheck = do
       , otherSettlementCid, legSidesCid, underReservedCid, firstSharedCid, secondSharedCid
       ]
   [otherSettlementId, legSidesId, underReservedId] <- forA [otherSettlementUsd, withLegSidesUsd, underReservedUsd] $ \allocation ->
-    submit env.authority $ exerciseCmd env.probe Probe_ShowAllocationId with allocationCid = allocation.allocationCid
+    submit env.authority $ exerciseCmd env.probe Probe_ShowAllocationId with allocationCid = allocationCidOf allocation
   map fst kept === [validCid]
   ignored ===
     [ (unsignedCid, "account " <> show aliceLot.account <> " under admin " <> show env.lotAdmin <> " did not sign the bid")
@@ -273,11 +272,11 @@ test_ignoreInvalidSingleLotBids_eachCheck = do
     ]
 
 -- A resolver that knows only the interface gets the same result from SingleLotQuotesBid contract ids, including the signatory check.
-test_ignoreInvalidSingleLotBids_interfaceIds : Script ()
-test_ignoreInvalidSingleLotBids_interfaceIds = do
+test_ignoreInvalidTestBids_interfaceIds : Script ()
+test_ignoreInvalidTestBids_interfaceIds = do
   env <- setupTest "interface-ids"
-  aliceUsd <- allocateForThisLot env env.alice env.payment 24.0
-  aliceLot <- allocateForThisLot env env.alice env.lot 0.0
+  aliceUsd <- allocateForThisLot env env.alice env.paymentInstrumentId 24.0
+  aliceLot <- allocateForThisLot env env.alice env.lotInstrumentId 0.0
   let bid = env.bidWithoutAllocations with
         allocations = Map.fromList [(env.paymentAdmin, aliceUsd), (env.lotAdmin, aliceLot)]
         quotes = [Quote with price = 6.0; amount = 4.0]
@@ -293,21 +292,21 @@ test_ignoreInvalidSingleLotBids_interfaceIds = do
   ignored === [(unsignedCid, "account " <> show aliceLot.account <> " under admin " <> show env.lotAdmin <> " did not sign the bid")]
 
 -- A bid ignored by a bid-only check has no allocations fetched, so its cancelled allocation does not abort the closing.
-test_ignoreInvalidSingleLotBids_noFetchAfterBidCheckFails : Script ()
-test_ignoreInvalidSingleLotBids_noFetchAfterBidCheckFails = do
+test_ignoreInvalidTestBids_noFetchAfterBidCheckFails : Script ()
+test_ignoreInvalidTestBids_noFetchAfterBidCheckFails = do
   env <- setupTest "no-fetch"
-  aliceUsd <- allocateForThisLot env env.alice env.payment 24.0
-  aliceLot <- allocateForThisLot env env.alice env.lot 0.0
+  aliceUsd <- allocateForThisLot env env.alice env.paymentInstrumentId 24.0
+  aliceLot <- allocateForThisLot env env.alice env.lotInstrumentId 0.0
   (cancelExtraArgs, disclosures) <- getCancelContexts env [Map.fromList [(env.paymentAdmin, aliceUsd)]]
   submit (actAs env.authority <> discloseMany' disclosures) $ exerciseCmd env.probe Probe_CancelAllocations with
     auctionInfo = env.auctionInfo
     cancelContexts = cancelExtraArgs
-    allocationCids = [aliceUsd.allocationCid]
+    allocationCids = [allocationCidOf aliceUsd]
   bidCid <- submit env.carol $ createCmd env.bidWithoutAllocations with
     signatories = [env.carol]
     allocations = Map.fromList [(env.paymentAdmin, aliceUsd), (env.lotAdmin, aliceLot)]
     quotes = [Quote with price = 6.0; amount = 4.0]
-  (kept, ignored) <- submit env.authority $ exerciseCmd env.probe Probe_FetchAndIgnoreInvalidSingleLotBids with
+  (kept, ignored) <- submit env.authority $ exerciseCmd env.probe Probe_FetchAndIgnoreInvalidTestBids with
     auctionInfo = env.auctionInfo
     terms = env.terms
     schedule = env.schedule
@@ -317,20 +316,20 @@ test_ignoreInvalidSingleLotBids_noFetchAfterBidCheckFails = do
   ignored === [(bidCid, "account " <> show aliceLot.account <> " under admin " <> show env.lotAdmin <> " did not sign the bid")]
 
 -- A bid that passes the bid-only checks but whose allocation was cancelled aborts the closing, as the function documents; the resolver must leave such bids out.
-test_ignoreInvalidSingleLotBids_cancelledAllocationAborts : Script ()
-test_ignoreInvalidSingleLotBids_cancelledAllocationAborts = do
+test_ignoreInvalidTestBids_cancelledAllocationAborts : Script ()
+test_ignoreInvalidTestBids_cancelledAllocationAborts = do
   env <- setupTest "cancelled-aborts"
-  aliceUsd <- allocateForThisLot env env.alice env.payment 24.0
-  aliceLot <- allocateForThisLot env env.alice env.lot 0.0
+  aliceUsd <- allocateForThisLot env env.alice env.paymentInstrumentId 24.0
+  aliceLot <- allocateForThisLot env env.alice env.lotInstrumentId 0.0
   (cancelExtraArgs, disclosures) <- getCancelContexts env [Map.fromList [(env.paymentAdmin, aliceUsd)]]
   submit (actAs env.authority <> discloseMany' disclosures) $ exerciseCmd env.probe Probe_CancelAllocations with
     auctionInfo = env.auctionInfo
     cancelContexts = cancelExtraArgs
-    allocationCids = [aliceUsd.allocationCid]
+    allocationCids = [allocationCidOf aliceUsd]
   bidCid <- submit env.alice $ createCmd env.bidWithoutAllocations with
     allocations = Map.fromList [(env.paymentAdmin, aliceUsd), (env.lotAdmin, aliceLot)]
     quotes = [Quote with price = 6.0; amount = 4.0]
-  result <- trySubmit (actAs env.authority) $ exerciseCmd env.probe Probe_FetchAndIgnoreInvalidSingleLotBids with
+  result <- trySubmit (actAs env.authority) $ exerciseCmd env.probe Probe_FetchAndIgnoreInvalidTestBids with
     auctionInfo = env.auctionInfo
     terms = env.terms
     schedule = env.schedule

@@ -5,8 +5,9 @@
 -- The price falls from the start price by one step per tick to the reserve
 -- price. The first bidder to claim at the clock price buys the name. The
 -- claim archives the auction, sends the bidder's Canton Coin to the payees
--- with the payment's TransferFactory, and gives the bidder the name, in one
--- transaction. A later claim fails, because the auction is archived.
+-- with the TransferFactory that the bidder presents for each payee, and gives
+-- the bidder the name, in one transaction. A later claim fails, because the
+-- auction is archived.
 --
 -- The decentralized party holds the name, locked until bidding closes, so
 -- that no registrar releases it again while the auction is open. It takes
@@ -28,7 +29,7 @@ import qualified DA.Map as Map
 import DA.Optional (fromSomeNote)
 import DA.Time (RelTime, addRelTime, subTime)
 
-import Splice.Api.Token.MetadataV1 (AnyContractId, ExtraArgs, emptyMetadata)
+import Splice.Api.Token.MetadataV1 (ExtraArgs, emptyMetadata)
 import qualified Splice.Api.Token.HoldingV2 as V2
 import qualified Splice.Api.Token.TransferInstructionV2 as TI
 import Splice.TokenStandard.Utils (basicAccount)
@@ -81,10 +82,6 @@ template NameAuction
     -- ^ The sold name expires this long after the claim.
     payment : V2.InstrumentId
     -- ^ Canton Coin.
-    paymentFactoryCid : AnyContractId
-    -- ^ The TransferFactory of the payment. The claim exercises it with the
-    -- authority of the decentralized party in scope, so the auction fixes
-    -- it.
     payees : Map Party Decimal
     -- ^ The receivers of the Canton Coin and their weights, fixed at the
     -- release: the parties entitled when the auction was created.
@@ -103,13 +100,22 @@ template NameAuction
     -- | Buys the name at the clock price. Each transfer to a payee must
     -- complete: the sender can withdraw a pending transfer, so a pending one
     -- would let the bidder keep the name without paying.
+    --
+    -- The bidder presents each TransferFactory, and the claim gives the name
+    -- when the factory returns a completed transfer. The claim cannot read who
+    -- signs a factory, so it relies on two things (README, "Trust
+    -- assumptions"): the transfer names the auction's payment, so a factory
+    -- of another admin aborts, and the decentralized party witnesses every
+    -- transfer, so Canton runs only factory code that every node hosting it
+    -- has vetted.
     choice NameAuction_Claim : NameAuction_ClaimResult
       with
         bidder : Party
         inputHoldingCids : [ContractId V2.Holding]
         -- ^ The bidder's Canton Coin, at least the clock price.
-        transferContexts : Map Party ExtraArgs
-        -- ^ The context of the transfer to each payee.
+        transfers : Map Party (ContractId TI.TransferFactory, ExtraArgs)
+        -- ^ For each payee, the TransferFactory and the context of the
+        -- transfer, as the payment's registry returns them.
         requestedAt : Time
       controller bidder
       do
@@ -119,9 +125,9 @@ template NameAuction
 
         (senderChangeCids, payouts) <- foldlA
           (\(inputs, done) (receiver, amount) -> do
-              let extraArgs = fromSomeNote ("no transfer context for " <> show receiver)
-                    (Map.lookup receiver transferContexts)
-              result <- exercise (coerceContractId @_ @TI.TransferFactory paymentFactoryCid) TI.TransferFactory_Transfer with
+              let (factoryCid, extraArgs) = fromSomeNote ("no transfer for " <> show receiver)
+                    (Map.lookup receiver transfers)
+              result <- exercise factoryCid TI.TransferFactory_Transfer with
                 transfer = TI.Transfer with
                   sender = basicAccount bidder
                   receiver = basicAccount receiver

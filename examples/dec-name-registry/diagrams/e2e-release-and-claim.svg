@@ -1,0 +1,169 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 1736" width="1200" height="1736" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" role="img" aria-label="releaseAndClaim. The registrars set their beneficiaries and transfer preapprovals, and a decision sets the release terms. Registrar a&#x27;s client finds the contracts and releases expired.names in one transaction. Two hours later the bidder gets the auction as disclosed contracts and the factories from the registry API, and claims at 80 CC: one transaction pays each registrar a third, archives the locked record and creates the bidder&#x27;s record.">
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#17202c"/></marker></defs>
+<rect width="1200" height="1736" fill="#ffffff"/>
+<rect x="22" y="102" width="1156" height="260" rx="14" fill="#eaf1ff" stroke="#2f62d8" stroke-width="2"/><text x="40" y="128" font-size="15" font-weight="700" fill="#17202c">Setup</text><rect x="118.0" y="113" width="219.6" height="22" rx="11" fill="#2f62d8"/><text x="227.8" y="128" font-size="12" font-weight="600" fill="#ffffff" text-anchor="middle">atomic: one transaction each</text><text x="1160" y="128" font-size="12.5" fill="#5b6573" text-anchor="end">each registrar, then the bidder</text>
+<rect x="22" y="380" width="1156" height="232" rx="14" fill="#eaf1ff" stroke="#2f62d8" stroke-width="2"/><text x="40" y="406" font-size="15" font-weight="700" fill="#17202c">Release terms</text><rect x="171.0" y="391" width="219.6" height="22" rx="11" fill="#2f62d8"/><text x="280.8" y="406" font-size="12" font-weight="600" fill="#ffffff" text-anchor="middle">atomic: one transaction each</text><text x="1160" y="406" font-size="12.5" fill="#5b6573" text-anchor="end">a requests, a and b vote, a&#x27;s backend closes</text>
+<rect x="22" y="630" width="1156" height="392" rx="14" fill="#f4f5f7" stroke="#8a93a0" stroke-width="1.6" stroke-dasharray="7 6"/><text x="40" y="656" font-size="15" font-weight="700" fill="#8a93a0">Registrar a&#x27;s client</text><text x="1160" y="656" font-size="12.5" fill="#5b6573" text-anchor="end">queries as the decentralized party</text>
+<rect x="38" y="776" width="1124" height="232" rx="11" fill="#eaf1ff" stroke="#2f62d8" stroke-width="2"/><text x="56" y="802" font-size="15" font-weight="700" fill="#17202c">Release</text><rect x="134.0" y="787" width="183.6" height="22" rx="11" fill="#2f62d8"/><text x="225.8" y="802" font-size="12" font-weight="600" fill="#ffffff" text-anchor="middle">atomic: one transaction</text><text x="1144" y="802" font-size="12.5" fill="#5b6573" text-anchor="end">the release that the client submits</text>
+<rect x="22" y="1040" width="1156" height="194" rx="14" fill="#f4f5f7" stroke="#8a93a0" stroke-width="1.6" stroke-dasharray="7 6"/><text x="40" y="1066" font-size="15" font-weight="700" fill="#8a93a0">Two hours later</text><text x="1160" y="1066" font-size="12.5" fill="#5b6573" text-anchor="end">the clock price is 80 CC</text>
+<rect x="22" y="1252" width="1156" height="342" rx="14" fill="#eaf1ff" stroke="#2f62d8" stroke-width="2"/><text x="40" y="1278" font-size="15" font-weight="700" fill="#17202c">Claim</text><rect x="118.0" y="1263" width="183.6" height="22" rx="11" fill="#2f62d8"/><text x="209.8" y="1278" font-size="12" font-weight="600" fill="#ffffff" text-anchor="middle">atomic: one transaction</text><text x="1160" y="1278" font-size="12.5" fill="#5b6573" text-anchor="end">the bidder, which keeps 20 CC</text>
+<line x1="110.0" y1="76" x2="110.0" y2="102" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="110.0" y1="140" x2="110.0" y2="380" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="110.0" y1="418" x2="110.0" y2="630" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="110.0" y1="668" x2="110.0" y2="776" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="110.0" y1="814" x2="110.0" y2="1040" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="110.0" y1="1078" x2="110.0" y2="1252" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="110.0" y1="1290" x2="110.0" y2="1602" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="306.0" y1="76" x2="306.0" y2="102" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="306.0" y1="140" x2="306.0" y2="380" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="306.0" y1="418" x2="306.0" y2="630" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="306.0" y1="668" x2="306.0" y2="776" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="306.0" y1="814" x2="306.0" y2="1040" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="306.0" y1="1078" x2="306.0" y2="1252" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="306.0" y1="1290" x2="306.0" y2="1602" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="502.0" y1="76" x2="502.0" y2="102" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="502.0" y1="140" x2="502.0" y2="380" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="502.0" y1="418" x2="502.0" y2="630" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="502.0" y1="668" x2="502.0" y2="776" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="502.0" y1="814" x2="502.0" y2="1040" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="502.0" y1="1078" x2="502.0" y2="1252" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="502.0" y1="1290" x2="502.0" y2="1602" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="698.0" y1="76" x2="698.0" y2="102" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="698.0" y1="140" x2="698.0" y2="380" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="698.0" y1="418" x2="698.0" y2="630" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="698.0" y1="668" x2="698.0" y2="776" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="698.0" y1="814" x2="698.0" y2="1040" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="698.0" y1="1078" x2="698.0" y2="1252" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="698.0" y1="1290" x2="698.0" y2="1602" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="894.0" y1="76" x2="894.0" y2="102" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="894.0" y1="140" x2="894.0" y2="380" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="894.0" y1="418" x2="894.0" y2="630" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="894.0" y1="668" x2="894.0" y2="776" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="894.0" y1="814" x2="894.0" y2="1040" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="894.0" y1="1078" x2="894.0" y2="1252" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="894.0" y1="1290" x2="894.0" y2="1602" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="76" x2="1090.0" y2="102" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="140" x2="1090.0" y2="380" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="418" x2="1090.0" y2="630" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="668" x2="1090.0" y2="776" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="814" x2="1090.0" y2="1040" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="1078" x2="1090.0" y2="1252" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="1290" x2="1090.0" y2="1602" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<rect x="24.0" y="18" width="172.0" height="58" rx="10" fill="#ffffff" stroke="#17202c" stroke-width="1.3"/><text x="110.0" y="43" font-size="14" font-weight="700" fill="#17202c" text-anchor="middle">Registrars</text><text x="110.0" y="62" font-size="12" fill="#5b6573" text-anchor="middle">a, b and c</text>
+<rect x="220.0" y="18" width="172.0" height="58" rx="10" fill="#c9e8c5" stroke="#17202c" stroke-width="1.3"/><text x="306.0" y="43" font-size="14" font-weight="700" fill="#17202c" text-anchor="middle">NamingRules</text><text x="306.0" y="62" font-size="12" fill="#5b6573" text-anchor="middle">decentralized party</text>
+<rect x="416.0" y="18" width="172.0" height="58" rx="10" fill="#c9e8c5" stroke="#17202c" stroke-width="1.3"/><text x="502.0" y="43" font-size="14" font-weight="700" fill="#17202c" text-anchor="middle">NameRecord</text><text x="502.0" y="62" font-size="12" fill="#5b6573" text-anchor="middle">expired.names</text>
+<rect x="612.0" y="18" width="172.0" height="58" rx="10" fill="#c9e8c5" stroke="#17202c" stroke-width="1.3"/><text x="698.0" y="43" font-size="14" font-weight="700" fill="#17202c" text-anchor="middle">NameAuction</text><text x="698.0" y="62" font-size="12" fill="#5b6573" text-anchor="middle">decentralized party</text>
+<rect x="808.0" y="18" width="172.0" height="58" rx="10" fill="#ffffff" stroke="#17202c" stroke-width="1.3"/><text x="894.0" y="43" font-size="14" font-weight="700" fill="#17202c" text-anchor="middle">Bidder</text><text x="894.0" y="62" font-size="12" fill="#5b6573" text-anchor="middle">wallet</text>
+<rect x="1004.0" y="18" width="172.0" height="58" rx="10" fill="#cfe0fb" stroke="#17202c" stroke-width="1.3"/><text x="1090.0" y="43" font-size="14" font-weight="700" fill="#17202c" text-anchor="middle">Amulet</text><text x="1090.0" y="62" font-size="12" fill="#5b6573" text-anchor="middle">registry and its API</text>
+<path d="M116.0,150 h30 v24 h-22" fill="none" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="152.0" y="149.0" width="206.9" height="17" fill="#eaf1ff"/>
+<text x="156.0" y="160.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">MemberState_SetBeneficiaries:</text>
+<rect x="152.0" y="165.0" width="119.5" height="17" fill="#eaf1ff"/>
+<text x="156.0" y="176.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">itself, weight 1</text>
+<line x1="116.0" y1="212" x2="1082.0" y2="212" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="492.6" y="192.0" width="214.8" height="18" fill="#eaf1ff"/>
+<text x="600.0" y="204.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">create TransferPreapproval</text>
+<rect x="432.7" y="219.0" width="334.6" height="17" fill="#eaf1ff"/>
+<text x="600.0" y="230.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">so that each transfer to the registrar completes</text>
+<line x1="900.0" y1="264" x2="1082.0" y2="264" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="947.0" y="244.0" width="90.0" height="18" fill="#eaf1ff"/>
+<text x="992.0" y="256.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">tap 100 CC</text>
+<rect x="935.6" y="271.0" width="112.8" height="17" fill="#eaf1ff"/>
+<text x="992.0" y="282.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">from the faucet</text>
+<rect x="220.0" y="298" width="564.0" height="48" rx="8" fill="#ffffff" stroke="#aab2be"/>
+<text x="232.0" y="319.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">The script seeds expired.names, held unlocked by the</text>
+<text x="232.0" y="335.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">decentralized party: no choice registers names.</text>
+<line x1="116.0" y1="442" x2="298.0" y2="442" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="96.7" y="422.0" width="222.6" height="18" fill="#eaf1ff"/>
+<text x="208.0" y="434.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">NamingRules_RequestDecision</text>
+<rect x="131.4" y="449.0" width="153.1" height="17" fill="#eaf1ff"/>
+<text x="208.0" y="460.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">GA_UpdateReleaseTerms</text>
+<line x1="116.0" y1="494" x2="298.0" y2="494" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="131.8" y="474.0" width="152.4" height="18" fill="#eaf1ff"/>
+<text x="208.0" y="486.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">Voting_CastVote ×2</text>
+<line x1="116.0" y1="528" x2="298.0" y2="528" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="155.2" y="508.0" width="105.6" height="18" fill="#eaf1ff"/>
+<text x="208.0" y="520.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">Voting_Close</text>
+<rect x="81.0" y="535.0" width="253.9" height="17" fill="#eaf1ff"/>
+<text x="208.0" y="546.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">after runClosings finds the decision</text>
+<path d="M312.0,566 h30 v24 h-22" fill="none" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="348.0" y="565.0" width="321.1" height="17" fill="#eaf1ff"/>
+<text x="352.0" y="576.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">accepted: re-create NamingRules with the terms</text>
+<rect x="348.0" y="581.0" width="321.1" height="17" fill="#eaf1ff"/>
+<text x="352.0" y="592.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">100 CC falling by 10 per hour, 10 hours to bid</text>
+<line x1="116.0" y1="692" x2="298.0" y2="692" stroke="#17202c" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<rect x="139.6" y="672.0" width="136.8" height="18" fill="#f4f5f7"/>
+<text x="208.0" y="684.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">find NamingRules</text>
+<rect x="84.4" y="699.0" width="247.2" height="17" fill="#f4f5f7"/>
+<text x="208.0" y="710.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">and NameRegistry, every MemberState</text>
+<line x1="116.0" y1="744" x2="494.0" y2="744" stroke="#17202c" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<rect x="241.5" y="724.0" width="129.0" height="18" fill="#f4f5f7"/>
+<text x="306.0" y="736.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">find the record</text>
+<rect x="256.3" y="751.0" width="99.4" height="17" fill="#f4f5f7"/>
+<text x="306.0" y="762.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">expired.names</text>
+<line x1="116.0" y1="838" x2="298.0" y2="838" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="127.9" y="818.0" width="160.2" height="18" fill="#eaf1ff"/>
+<text x="208.0" y="830.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">NamingRules_Release</text>
+<path d="M312.0,858 h30 v24 h-22" fill="none" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="348.0" y="857.0" width="213.6" height="17" fill="#eaf1ff"/>
+<text x="352.0" y="868.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">checks a, fetches NameRegistry</text>
+<rect x="348.0" y="873.0" width="153.1" height="17" fill="#eaf1ff"/>
+<text x="352.0" y="884.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">and every MemberState</text>
+<line x1="312.0" y1="920" x2="494.0" y2="920" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="300.5" y="900.0" width="207.0" height="18" fill="#eaf1ff"/>
+<text x="404.0" y="912.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">NameRecord_LockForAuction</text>
+<rect x="303.9" y="927.0" width="200.2" height="17" fill="#eaf1ff"/>
+<text x="404.0" y="938.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">locked until biddingClosesAt</text>
+<line x1="312.0" y1="972" x2="690.0" y2="972" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="425.8" y="952.0" width="152.4" height="18" fill="#eaf1ff"/>
+<text x="502.0" y="964.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">create NameAuction</text>
+<rect x="388.5" y="979.0" width="227.0" height="17" fill="#eaf1ff"/>
+<text x="502.0" y="990.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">payees a, b and c, weight 1 each</text>
+<line x1="116.0" y1="1102" x2="886.0" y2="1102" stroke="#17202c" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<rect x="414.1" y="1082.0" width="175.8" height="18" fill="#f4f5f7"/>
+<text x="502.0" y="1094.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">a registrar&#x27;s backend</text>
+<rect x="307.8" y="1109.0" width="388.3" height="17" fill="#f4f5f7"/>
+<text x="502.0" y="1120.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">NameAuction and locked NameRecord as disclosed contracts</text>
+<path d="M888.0,1140 h-30 v24 h22" fill="none" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="577.9" y="1139.0" width="274.1" height="17" fill="#f4f5f7"/>
+<text x="848.0" y="1150.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="end">the wallet lists its 100 CC of holdings</text>
+<line x1="1084.0" y1="1198" x2="902.0" y2="1198" stroke="#17202c" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<rect x="939.2" y="1178.0" width="105.6" height="18" fill="#f4f5f7"/>
+<text x="992.0" y="1190.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">registry API</text>
+<rect x="888.6" y="1205.0" width="206.9" height="17" fill="#f4f5f7"/>
+<text x="992.0" y="1216.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">factory and context per payee</text>
+<line x1="888.0" y1="1314" x2="706.0" y2="1314" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="723.7" y="1294.0" width="144.6" height="18" fill="#eaf1ff"/>
+<text x="796.0" y="1306.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">NameAuction_Claim</text>
+<rect x="692.6" y="1321.0" width="206.9" height="17" fill="#eaf1ff"/>
+<text x="796.0" y="1332.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">holdings, a factory per payee</text>
+<path d="M691.0,1307 L705.0,1321 M705.0,1307 L691.0,1321" stroke="#c4302b" stroke-width="2.4"/>
+<rect x="626.0" y="1348" width="536.0" height="128" rx="8" fill="none" stroke="#17202c" stroke-width="1.2" stroke-dasharray="2 4"/><path d="M626.0,1348 h122.8 v14 l-8,8 h-114.8 z" fill="#ffffff" stroke="#17202c" stroke-width="1.2"/><text x="634.0" y="1364" font-size="12" font-weight="600" fill="#17202c">for a, b and c</text>
+<line x1="704.0" y1="1390" x2="1082.0" y2="1390" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="794.4" y="1370.0" width="199.2" height="18" fill="#eaf1ff"/>
+<text x="894.0" y="1382.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">TransferFactory_Transfer</text>
+<rect x="777.1" y="1397.0" width="233.8" height="17" fill="#eaf1ff"/>
+<text x="894.0" y="1408.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">a third of 80 CC to the registrar</text>
+<line x1="1084.0" y1="1442" x2="706.0" y2="1442" stroke="#17202c" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<rect x="751.5" y="1422.0" width="285.0" height="18" fill="#eaf1ff"/>
+<text x="894.0" y="1434.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">TransferInstructionResult_Completed</text>
+<rect x="757.0" y="1449.0" width="274.1" height="17" fill="#eaf1ff"/>
+<text x="894.0" y="1460.0" font-size="12" font-weight="400" fill="#c4302b" text-anchor="middle">any other result aborts the whole claim</text>
+<line x1="692.0" y1="1506" x2="510.0" y2="1506" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="566.7" y="1486.0" width="66.6" height="18" fill="#eaf1ff"/>
+<text x="600.0" y="1498.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">archive</text>
+<rect x="536.9" y="1513.0" width="126.2" height="17" fill="#eaf1ff"/>
+<text x="600.0" y="1524.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">the locked record</text>
+<path d="M495.0,1499 L509.0,1513 M509.0,1499 L495.0,1513" stroke="#c4302b" stroke-width="2.4"/>
+<line x1="692.0" y1="1558" x2="510.0" y2="1558" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="527.7" y="1538.0" width="144.6" height="18" fill="#eaf1ff"/>
+<text x="600.0" y="1550.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">create NameRecord</text>
+<rect x="496.6" y="1565.0" width="206.9" height="17" fill="#eaf1ff"/>
+<text x="600.0" y="1576.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">bidder&#x27;s, expires in 365 days</text>
+<rect x="22" y="1622" width="26" height="16" rx="4" fill="#eaf1ff" stroke="#2f62d8" stroke-width="1.6"/><text x="56" y="1634" font-size="12.5" fill="#17202c">One transaction: every step in the frame commits, or none does.</text>
+<rect x="22" y="1646" width="26" height="16" rx="4" fill="#f4f5f7" stroke="#8a93a0" stroke-width="1.6" stroke-dasharray="4 3"/><text x="56" y="1658" font-size="12.5" fill="#17202c">Off the ledger.</text>
+<path d="M28,1671 L42,1685 M42,1671 L28,1685" stroke="#c4302b" stroke-width="2.4"/><text x="56" y="1682" font-size="12.5" fill="#17202c">Archived.</text>
+<rect x="22" y="1699" width="26" height="18" rx="5" fill="#c9e8c5" stroke="#17202c" stroke-width="1.2"/><text x="56" y="1712" font-size="12.5" fill="#17202c">Name registry app</text>
+<rect x="201.0" y="1699" width="26" height="18" rx="5" fill="#cfe0fb" stroke="#17202c" stroke-width="1.2"/><text x="235.0" y="1712" font-size="12.5" fill="#17202c">Token Standard</text>
+<rect x="359.0" y="1699" width="26" height="18" rx="5" fill="#ffffff" stroke="#17202c" stroke-width="1.2"/><text x="393.0" y="1712" font-size="12.5" fill="#17202c">Party</text>
+</svg>

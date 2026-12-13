@@ -1,20 +1,20 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- | The pricing rules of the single-lot format that the library provides,
--- and their names. A resolver passes the mechanisms it supports to
--- clearAndSettleSingleLotFromEmptyLegsAllocations, which selects the one the
--- AuctionInfo names.
+-- and their names. A format looks up the rule that its AuctionInfo names in
+-- the list of rules it supports, so that the rule that runs is the one the
+-- principal and the bidders agreed to.
 module Cap.Auctions.Mechanisms.SingleLot
   ( -- * Pricing rules
     payAsBid
   , uniformPrice
   , vickrey
 
-    -- * Mechanisms
-  , payAsBidMechanism
-  , uniformPriceMechanism
-  , vickreyMechanism
-  , capPricingMechanisms
+    -- * Names
+  , payAsBidName
+  , uniformPriceName
+  , vickreyName
+  , capPricingRules
   ) where
 
 import DA.Foldable (maximum, minimum)
@@ -23,20 +23,20 @@ import qualified DA.Map as Map
 
 import Cap.Auctions.AuctionV1 (Direction (..))
 import Cap.Auctions.Utils.SingleLot
-  ( PricingMechanism (..), PricingRule, awardAmountPerQuote )
+  ( PricingRule, awardAmountPerQuote )
 
 
 -- Pricing rules
 ----------------
 
 -- | Each awarded quote pays its own price.
-payAsBid : Ord bidId => PricingRule bidId
+payAsBid : PricingRule
 payAsBid _ _ awards =
   Map.fromListWithR (+) [(award.bidId, award.price * award.amount) | award <- awards]
 
 -- | Every winner pays the price of the worst awarded quote: the lowest in a
 -- forward auction, the highest in a reverse auction.
-uniformPrice : Ord bidId => PricingRule bidId
+uniformPrice : PricingRule
 uniformPrice terms _ awards =
   case map (.price) awards of
     [] -> Map.empty
@@ -49,7 +49,7 @@ uniformPrice terms _ awards =
 -- | Each winner pays the welfare the other bids lose because of it: what the
 -- other bids would be awarded without it, minus what they are awarded with
 -- it, where unawarded supply counts at the reserve price.
-vickrey : Ord bidId => PricingRule bidId
+vickrey : PricingRule
 vickrey terms quotesPerBid awards =
   let welfare as =
         sum [award.price * award.amount | award <- as]
@@ -63,25 +63,23 @@ vickrey terms quotesPerBid awards =
       ]
 
 
--- Mechanisms
--------------
+-- Names
+--------
 
-payAsBidMechanism : PricingMechanism
-payAsBidMechanism = PricingMechanism with
-  name = "cap-auctions/single-lot/pay-as-bid"
-  pricingRule = payAsBid
+payAsBidName : Text
+payAsBidName = "cap-auctions/single-lot/pay-as-bid"
 
-uniformPriceMechanism : PricingMechanism
-uniformPriceMechanism = PricingMechanism with
-  name = "cap-auctions/single-lot/uniform-price"
-  pricingRule = uniformPrice
+uniformPriceName : Text
+uniformPriceName = "cap-auctions/single-lot/uniform-price"
 
-vickreyMechanism : PricingMechanism
-vickreyMechanism = PricingMechanism with
-  name = "cap-auctions/single-lot/vickrey"
-  pricingRule = vickrey
+vickreyName : Text
+vickreyName = "cap-auctions/single-lot/vickrey"
 
--- | The pricing mechanisms that CAP provides.
-capPricingMechanisms : [PricingMechanism]
-capPricingMechanisms = [payAsBidMechanism, uniformPriceMechanism, vickreyMechanism]
-
+-- | The pricing rules that CAP provides, by the name an AuctionInfo uses to
+-- select one as its mechanism.
+capPricingRules : [(Text, PricingRule)]
+capPricingRules =
+  [ (payAsBidName, payAsBid)
+  , (uniformPriceName, uniformPrice)
+  , (vickreyName, vickrey)
+  ]

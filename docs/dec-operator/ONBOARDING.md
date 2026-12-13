@@ -2,7 +2,7 @@
 
 How a new member's participant node starts to host the decparty, and when the member starts to vote
 
-**Onboarding** turns an Admitted member into an Active one. When it ends, the member's participant node confirms the decparty's transactions, its namespace key is a namespace owner, and the member votes. The protocol is decided in [0032](../decisions/dec-operator.md#0032-onboarding-with-hypr-the-reconcilers-nominate-every-admitted-member) and [0033](../decisions/dec-operator.md#0033-members-acting-parties-observe-the-rules-contract). The decparty, the DecOperator service and its reconciler are described in [OFF-LEDGER.md](OFF-LEDGER.md).
+**Onboarding** turns an Admitted member into an Active one. When it ends, the member's participant node confirms the decparty's transactions, its namespace key is a namespace owner, and the member votes. The decparty, the DecOperator service and its reconciler are described in [OFF-LEDGER.md](OFF-LEDGER.md).
 
 > **Depends on alpha features.** Onboarding uses Canton's hybrid party replication (HyPR). In Canton 3.7, the Nominated and Freezing hosting states are not supported yet, and `GetRemoteAcs` needs the `alpha-acs-replication-support` setting on both nodes and sequencer channels on a sequencer ([Canton 3.7.0](https://docs.canton.network/global-synchronizer/release-notes/canton-releases/3-7-0.md), [Canton 3.7.3](https://docs.canton.network/global-synchronizer/release-notes/canton-releases/3-7-3.md)).
 
@@ -82,7 +82,7 @@ Party topology and the activation read only the rules contract and topology, nev
 
 ## Design decisions
 
-**The applicant states what it is admitted with.** Before the vote, its acting parties sign its identity, acting parties and participant node in a `MembershipRequest`. The admission checks the request and archives it, so the members admit exactly what the applicant stated ([0035](../decisions/dec-operator.md#0035-admission-needs-the-applicants-membership-request)).
+**The applicant states what it is admitted with.** Before the vote, its acting parties sign its identity, acting parties and participant node in a `MembershipRequest`. The admission checks the request and archives it, so the members admit exactly what the applicant stated.
 
 **The reconcilers nominate, and the applicant freezes.** A Nominated entry needs only the namespace owners, and only the node moves itself forward. The party decides who may host, and the node decides when: its move to Freezing is its consent to host.
 
@@ -100,7 +100,7 @@ Party topology and the activation read only the rules contract and topology, nev
 
 ### Not chosen
 
-- **Admission without the applicant's consent** ([0029](../decisions/dec-operator.md#0029-admission-needs-no-consent-from-the-applicant), replaced by 0035).
+- **Admission without the applicant's consent**.
 - **A hosting request that starts each attempt**, with `MemberState_RequestHosting`.
 - **Offline replication**, with the node disconnected and a sponsor that signs the nomination and exports the contracts.
 - **Activation by the applicant**, or by a threshold of action confirmations.

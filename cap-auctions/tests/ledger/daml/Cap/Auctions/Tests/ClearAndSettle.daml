@@ -5,8 +5,8 @@ module Cap.Auctions.Tests.ClearAndSettle where
 import DA.Assert ((===))
 import DA.Foldable (forA_)
 import DA.List (last, sort)
+import DA.Map (Map)
 import qualified DA.Map as Map
-import qualified DA.Set as Set
 import Daml.Script
 
 import Splice.Api.Token.MetadataV1 (emptyMetadata)
@@ -20,21 +20,20 @@ import qualified Splice.Testing.Registries.TestTokenV2_RegistryV2 as TestTokenV2
 
 import Cap.Auctions.AuctionV1
 import Cap.Auctions.Mechanisms.SingleLot
-import Cap.Auctions.Utils
 
 import Cap.Auctions.Tests.Env
 import Cap.Auctions.Tests.Harness
 
 
--- Testing clearAndSettleSingleLotFromEmptyLegsAllocations
+-- Testing clearAndSettle, the closing a format composes (Harness)
 ----------------------------------------------------------
 
--- A forward pay-as-bid auction settles the two bids within the reserve price. validSingleLotBid rejects the bid below it, clearing awards it nothing, and cancelling its allocations leaves no allocations.
+-- A forward pay-as-bid auction settles the two bids within the reserve price. validTestBid rejects the bid below it, clearing awards it nothing, and cancelling its allocations leaves no allocations.
 test_clearAndSettle_forwardPayAsBid : Script ()
 test_clearAndSettle_forwardPayAsBid = do
   env <- setupTest "forward-pay-as-bid"
-  principalLot <- allocateForThisLot env env.principal env.lot 10.0
-  principalPayment <- allocateForThisLot env env.principal env.payment 0.0
+  principalLot <- allocateForThisLot env env.principal env.lotInstrumentId 10.0
+  principalPayment <- allocateForThisLot env env.principal env.paymentInstrumentId 0.0
   let principalAllocations = Map.fromList [(env.lotAdmin, principalLot), (env.paymentAdmin, principalPayment)]
 
   bids <- forA
@@ -42,8 +41,8 @@ test_clearAndSettle_forwardPayAsBid = do
     , (env.bob, 6.0, 24.0, [])
     , (env.carol, 4.0, 16.0, ["the quote price 4.0 is below the reserve price 5.0"])
     ] $ \(bidder, price, reserved, expectedUnmet) -> do
-    payment <- allocateForThisLot env bidder env.payment reserved
-    lot <- allocateForThisLot env bidder env.lot 0.0
+    payment <- allocateForThisLot env bidder env.paymentInstrumentId reserved
+    lot <- allocateForThisLot env bidder env.lotInstrumentId 0.0
     let allocations = Map.fromList [(env.paymentAdmin, payment), (env.lotAdmin, lot)]
     bidCid <- submit bidder $ createCmd env.bidWithoutAllocations with
       signatories = [bidder]
@@ -58,32 +57,27 @@ test_clearAndSettle_forwardPayAsBid = do
     pure (bidCid, allocations)
 
   let allAllocations = principalAllocations :: map snd bids
+      carolAllocations = snd (last bids)
   (settleBatchContexts, settleDisclosures) <- getSettleBatchContexts env allAllocations
-  cleared <- submit (actAs env.authority <> discloseMany' settleDisclosures) $
+  (cancelContexts, cancelDisclosures) <- getCancelContexts env [carolAllocations]
+  cleared <- submit (actAs env.authority <> discloseMany' (settleDisclosures <> cancelDisclosures)) $
     exerciseCmd env.probe Probe_ClearAndSettle with
       auctionInfo = env.auctionInfo
       terms = env.terms
       principalAllocations
       bidCids = map fst bids
       settleBatchContexts
+      cancelContexts
   length cleared.settled === 2
-  let carolAllocations = snd (last bids)
-  sort cleared.unsettled === sort [allocation.allocationCid | allocation <- Map.values carolAllocations]
-  (cancelExtraArgs, cancelDisclosures) <- getCancelContexts env [carolAllocations]
-  cancelled <- submit (actAs env.authority <> discloseMany' cancelDisclosures) $
-    exerciseCmd env.probe Probe_CancelAllocations with
-      auctionInfo = env.auctionInfo
-      cancelContexts = cancelExtraArgs
-      allocationCids = cleared.unsettled
-  length cancelled === 2
-  checkBalance env.principal env.lot 92.0
-  checkBalance env.principal env.payment 1056.0
-  checkBalance env.alice env.lot 104.0
-  checkBalance env.alice env.payment 968.0
-  checkBalance env.bob env.lot 104.0
-  checkBalance env.bob env.payment 976.0
-  checkBalance env.carol env.lot 100.0
-  checkBalance env.carol env.payment 1000.0
+  sort cleared.cancelled === sort [allocationCidOf allocation | allocation <- Map.values carolAllocations]
+  checkBalance env.principal env.lotInstrumentId 92.0
+  checkBalance env.principal env.paymentInstrumentId 1056.0
+  checkBalance env.alice env.lotInstrumentId 104.0
+  checkBalance env.alice env.paymentInstrumentId 968.0
+  checkBalance env.bob env.lotInstrumentId 104.0
+  checkBalance env.bob env.paymentInstrumentId 976.0
+  checkBalance env.carol env.lotInstrumentId 100.0
+  checkBalance env.carol env.paymentInstrumentId 1000.0
   forA_ [env.principal, env.alice, env.bob, env.carol] $ \party -> do
     allocations <- listAllocationsV2 (basicAccount party) party
     allocations === []
@@ -99,19 +93,20 @@ test_clearAndSettle_unsupportedMechanism = do
       principalAllocations = Map.empty
       bidCids = []
       settleBatchContexts = Map.empty
+      cancelContexts = Map.empty
 
 -- A reverse uniform price auction settles through the registries: the principal pays every winning seller the highest awarded ask from its USD reservation and receives their LOT, and the seller above the reserve keeps everything.
 test_clearAndSettle_reverseUniformPrice : Script ()
 test_clearAndSettle_reverseUniformPrice = do
   env <- setupTest "reverse-uniform-price"
-  let auctionInfo = env.auctionInfo with mechanism = uniformPriceMechanism.name
+  let auctionInfo = env.auctionInfo with mechanism = uniformPriceName
       terms = env.terms with direction = Reverse
-  principalUsd <- allocateForThisLot env env.principal env.payment 50.0
-  principalLot <- allocateForThisLot env env.principal env.lot 0.0
+  principalUsd <- allocateForThisLot env env.principal env.paymentInstrumentId 50.0
+  principalLot <- allocateForThisLot env env.principal env.lotInstrumentId 0.0
   let principalAllocations = Map.fromList [(env.paymentAdmin, principalUsd), (env.lotAdmin, principalLot)]
   bids <- forA [(env.alice, 3.0), (env.bob, 4.0), (env.carol, 6.0)] $ \(seller, price) -> do
-    lot <- allocateForThisLot env seller env.lot 4.0
-    payment <- allocateForThisLot env seller env.payment 0.0
+    lot <- allocateForThisLot env seller env.lotInstrumentId 4.0
+    payment <- allocateForThisLot env seller env.paymentInstrumentId 0.0
     let allocations = Map.fromList [(env.lotAdmin, lot), (env.paymentAdmin, payment)]
     bidCid <- submit seller $ createCmd env.bidWithoutAllocations with
       signatories = [seller]
@@ -120,30 +115,26 @@ test_clearAndSettle_reverseUniformPrice = do
       allocations
       quotes = [Quote with price; amount = 4.0]
     pure (bidCid, allocations)
+  let carolAllocations = snd (last bids)
   (settleBatchContexts, settleDisclosures) <- getSettleBatchContexts env (principalAllocations :: map snd bids)
-  cleared <- submit (actAs env.authority <> discloseMany' settleDisclosures) $
+  (cancelContexts, cancelDisclosures) <- getCancelContexts env [carolAllocations]
+  cleared <- submit (actAs env.authority <> discloseMany' (settleDisclosures <> cancelDisclosures)) $
     exerciseCmd env.probe Probe_ClearAndSettle with
       auctionInfo
       terms
       principalAllocations
       bidCids = map fst bids
       settleBatchContexts
-  let carolAllocations = snd (last bids)
-  sort cleared.unsettled === sort [allocation.allocationCid | allocation <- Map.values carolAllocations]
-  (cancelContexts, cancelDisclosures) <- getCancelContexts env [carolAllocations]
-  submit (actAs env.authority <> discloseMany' cancelDisclosures) $
-    exerciseCmd env.probe Probe_CancelAllocations with
-      auctionInfo = env.auctionInfo
       cancelContexts
-      allocationCids = cleared.unsettled
-  checkBalance env.principal env.lot 108.0
-  checkBalance env.principal env.payment 968.0
-  checkBalance env.alice env.lot 96.0
-  checkBalance env.alice env.payment 1016.0
-  checkBalance env.bob env.lot 96.0
-  checkBalance env.bob env.payment 1016.0
-  checkBalance env.carol env.lot 100.0
-  checkBalance env.carol env.payment 1000.0
+  sort cleared.cancelled === sort [allocationCidOf allocation | allocation <- Map.values carolAllocations]
+  checkBalance env.principal env.lotInstrumentId 108.0
+  checkBalance env.principal env.paymentInstrumentId 968.0
+  checkBalance env.alice env.lotInstrumentId 96.0
+  checkBalance env.alice env.paymentInstrumentId 1016.0
+  checkBalance env.bob env.lotInstrumentId 96.0
+  checkBalance env.bob env.paymentInstrumentId 1016.0
+  checkBalance env.carol env.lotInstrumentId 100.0
+  checkBalance env.carol env.paymentInstrumentId 1000.0
   forA_ [env.principal, env.alice, env.bob, env.carol] $ \party -> do
     allocations <- listAllocationsV2 (basicAccount party) party
     allocations === []
@@ -152,31 +143,83 @@ test_clearAndSettle_reverseUniformPrice = do
 test_clearAndSettle_nothingToSettle : Script ()
 test_clearAndSettle_nothingToSettle = do
   env <- setupTest "nothing-to-settle"
-  principalLot <- allocateForThisLot env env.principal env.lot 10.0
-  principalUsd <- allocateForThisLot env env.principal env.payment 0.0
-  carolUsd <- allocateForThisLot env env.carol env.payment 16.0
-  carolLot <- allocateForThisLot env env.carol env.lot 0.0
-  let principalAllocations = Map.fromList [(env.lotAdmin, principalLot), (env.paymentAdmin, principalUsd)]
+  let principalAllocationsFor = do
+        principalLot <- allocateForThisLot env env.principal env.lotInstrumentId 10.0
+        principalUsd <- allocateForThisLot env env.principal env.paymentInstrumentId 0.0
+        pure (Map.fromList [(env.lotAdmin, principalLot), (env.paymentAdmin, principalUsd)])
+      cidsOf allocations = [allocationCidOf allocation | allocation <- Map.values allocations]
+  carolUsd <- allocateForThisLot env env.carol env.paymentInstrumentId 16.0
+  carolLot <- allocateForThisLot env env.carol env.lotInstrumentId 0.0
+  let carolAllocations = Map.fromList [(env.lotAdmin, carolLot), (env.paymentAdmin, carolUsd)]
   belowReserveCid <- submit env.carol $ createCmd env.bidWithoutAllocations with
     signatories = [env.carol]
-    allocations = Map.fromList [(env.lotAdmin, carolLot), (env.paymentAdmin, carolUsd)]
+    allocations = carolAllocations
     quotes = [Quote with price = 4.0; amount = 4.0]
-  noBids <- submit env.authority $ exerciseCmd env.probe Probe_ClearAndSettle with
+
+  principalAllocations <- principalAllocationsFor
+  (cancelContexts, disclosures) <- getCancelContexts env [principalAllocations]
+  noBids <- submit (actAs env.authority <> discloseMany' disclosures) $ exerciseCmd env.probe Probe_ClearAndSettle with
     auctionInfo = env.auctionInfo
     terms = env.terms
     principalAllocations
     bidCids = []
     settleBatchContexts = Map.empty
-  noBids === ProbeClearAndSettleResult with settled = []; unsettled = [principalLot.allocationCid, principalUsd.allocationCid]
-  belowReserve <- submit env.authority $ exerciseCmd env.probe Probe_ClearAndSettle with
+    cancelContexts
+  noBids === ProbeClearAndSettleResult with settled = []; cancelled = cidsOf principalAllocations
+
+  principalAllocations <- principalAllocationsFor
+  (cancelContexts, disclosures) <- getCancelContexts env [principalAllocations, carolAllocations]
+  belowReserve <- submit (actAs env.authority <> discloseMany' disclosures) $ exerciseCmd env.probe Probe_ClearAndSettle with
     auctionInfo = env.auctionInfo
     terms = env.terms
     principalAllocations
     bidCids = [belowReserveCid]
     settleBatchContexts = Map.empty
-  belowReserve === ProbeClearAndSettleResult with
-    settled = []
-    unsettled = [principalLot.allocationCid, principalUsd.allocationCid, carolLot.allocationCid, carolUsd.allocationCid]
+    cancelContexts
+  belowReserve.settled === []
+  sort belowReserve.cancelled === sort (cidsOf principalAllocations <> cidsOf carolAllocations)
+
+-- Two allocations of one account under one admin abort the settlement: a
+-- batch takes one allocation per account and admin.
+test_clearAndSettle_duplicateAccountAborts : Script ()
+test_clearAndSettle_duplicateAccountAborts = do
+  env <- setupTest "duplicate-account"
+  principalLot <- allocateForThisLot env env.principal env.lotInstrumentId 10.0
+  principalUsd <- allocateForThisLot env env.principal env.paymentInstrumentId 0.0
+  bidUsd <- allocateForThisLot env env.principal env.paymentInstrumentId 32.0
+  bidCid <- submit env.principal $ createCmd env.bidWithoutAllocations with
+    signatories = [env.principal]
+    allocations = Map.fromList [(env.paymentAdmin, bidUsd), (env.lotAdmin, receivingBasicAccount env.principal)]
+  submitMustFail'' (expectMessageContains ("two allocations of one account under admin " <> show env.paymentAdmin)) (actAs env.authority) $
+    exerciseCmd env.probe Probe_ClearAndSettle with
+      auctionInfo = env.auctionInfo
+      terms = env.terms
+      principalAllocations = Map.fromList [(env.lotAdmin, principalLot), (env.paymentAdmin, principalUsd)]
+      bidCids = [bidCid]
+      settleBatchContexts = Map.empty
+      cancelContexts = Map.empty
+
+-- A bidder without an allocation created before settlement under the admin
+-- it pays under aborts the settlement: its receipt created at the close
+-- cannot send.
+test_clearAndSettle_senderWithoutAllocationAborts : Script ()
+test_clearAndSettle_senderWithoutAllocationAborts = do
+  env <- setupTest "sender-without-allocation"
+  principalLot <- allocateForThisLot env env.principal env.lotInstrumentId 10.0
+  bidCid <- submit env.alice $ createCmd env.bidWithoutAllocations with
+    allocations = Map.fromList
+      [(env.paymentAdmin, receivingBasicAccount env.alice), (env.lotAdmin, receivingBasicAccount env.alice)]
+    quotes = [Quote with price = 8.0; amount = 4.0]
+  submitMustFail''
+    (expectMessageContains ("the account " <> show (basicAccount env.alice) <> " sends under admin " <> show env.paymentAdmin))
+    (actAs env.authority) $
+    exerciseCmd env.probe Probe_ClearAndSettle with
+      auctionInfo = env.auctionInfo
+      terms = env.terms
+      principalAllocations = Map.fromList [(env.lotAdmin, principalLot), (env.paymentAdmin, receivingBasicAccount env.principal)]
+      bidCids = [bidCid]
+      settleBatchContexts = Map.empty
+      cancelContexts = Map.empty
 
 -- When the lot and the payment share an admin, each party's single allocation authorizes both legs and one batch settles them.
 test_clearAndSettle_sharedAdmin : Script ()
@@ -186,7 +229,7 @@ test_clearAndSettle_sharedAdmin = do
       terms = env.terms with lots = Map.fromList [(sharedLot, LotTerms with supply = 10.0; amountStep = 1.0; reservePrice = 5.0)]
   TestTokenV2Registry.mint env.paymentRegistry (basicAccount env.principal) "LOT" 100.0
   principalAllocation <- allocateForThisLot env env.principal sharedLot 10.0
-  aliceAllocation <- allocateForThisLot env env.alice env.payment 32.0
+  aliceAllocation <- allocateForThisLot env env.alice env.paymentInstrumentId 32.0
   aliceCid <- submit env.alice $ createCmd env.bidWithoutAllocations with
     terms
     allocations = Map.fromList [(env.paymentAdmin, aliceAllocation)]
@@ -198,12 +241,13 @@ test_clearAndSettle_sharedAdmin = do
     principalAllocations
     bidCids = [aliceCid]
     settleBatchContexts
+    cancelContexts = Map.empty
   length cleared.settled === 1
-  cleared.unsettled === []
+  cleared.cancelled === []
   checkBalance env.principal sharedLot 96.0
-  checkBalance env.principal env.payment 1032.0
+  checkBalance env.principal env.paymentInstrumentId 1032.0
   checkBalance env.alice sharedLot 4.0
-  checkBalance env.alice env.payment 968.0
+  checkBalance env.alice env.paymentInstrumentId 968.0
   forA_ [env.principal, env.alice] $ \party -> do
     allocations <- listAllocationsV2 (basicAccount party) party
     allocations === []
@@ -216,10 +260,10 @@ test_clearAndSettle_twoExecutors = do
         settlement = env0.auctionInfo.settlement with executors = [env0.authority, env0.outsider]
       env = env0 with auctionInfo
   probe <- submit (actAs [env.authority, env.outsider]) $ createCmd Probe with owners = [env.authority, env.outsider]
-  principalLot <- allocateForThisLot env env.principal env.lot 10.0
-  principalUsd <- allocateForThisLot env env.principal env.payment 0.0
-  aliceUsd <- allocateForThisLot env env.alice env.payment 32.0
-  aliceLot <- allocateForThisLot env env.alice env.lot 0.0
+  principalLot <- allocateForThisLot env env.principal env.lotInstrumentId 10.0
+  principalUsd <- allocateForThisLot env env.principal env.paymentInstrumentId 0.0
+  aliceUsd <- allocateForThisLot env env.alice env.paymentInstrumentId 32.0
+  aliceLot <- allocateForThisLot env env.alice env.lotInstrumentId 0.0
   aliceCid <- submit env.alice $ createCmd env.bidWithoutAllocations with
     observers = [env.authority, env.outsider]
     auctionInfo
@@ -233,11 +277,12 @@ test_clearAndSettle_twoExecutors = do
     principalAllocations
     bidCids = [aliceCid]
     settleBatchContexts
+    cancelContexts = Map.empty
   length cleared.settled === 2
-  checkBalance env.principal env.lot 96.0
-  checkBalance env.principal env.payment 1032.0
-  checkBalance env.alice env.lot 104.0
-  checkBalance env.alice env.payment 968.0
+  checkBalance env.principal env.lotInstrumentId 96.0
+  checkBalance env.principal env.paymentInstrumentId 1032.0
+  checkBalance env.alice env.lotInstrumentId 104.0
+  checkBalance env.alice env.paymentInstrumentId 968.0
 
 -- With an executor that is not one of the resolver's authorities, the allocations name it and the settlement acts as it.
 test_clearAndSettle_executorOtherThanAuthorities : Script ()
@@ -247,10 +292,10 @@ test_clearAndSettle_executorOtherThanAuthorities = do
         settlement = env0.auctionInfo.settlement with executors = [env0.outsider]
       env = env0 with auctionInfo
   probe <- submit env.outsider $ createCmd Probe with owners = [env.outsider]
-  principalLot <- allocateForThisLot env env.principal env.lot 10.0
-  principalUsd <- allocateForThisLot env env.principal env.payment 0.0
-  aliceUsd <- allocateForThisLot env env.alice env.payment 32.0
-  aliceLot <- allocateForThisLot env env.alice env.lot 0.0
+  principalLot <- allocateForThisLot env env.principal env.lotInstrumentId 10.0
+  principalUsd <- allocateForThisLot env env.principal env.paymentInstrumentId 0.0
+  aliceUsd <- allocateForThisLot env env.alice env.paymentInstrumentId 32.0
+  aliceLot <- allocateForThisLot env env.alice env.lotInstrumentId 0.0
   aliceCid <- submit env.alice $ createCmd env.bidWithoutAllocations with
     observers = [env.outsider]
     auctionInfo = env.auctionInfo
@@ -264,39 +309,45 @@ test_clearAndSettle_executorOtherThanAuthorities = do
     principalAllocations
     bidCids = [aliceCid]
     settleBatchContexts
+    cancelContexts = Map.empty
   length cleared.settled === 2
-  checkBalance env.principal env.lot 96.0
-  checkBalance env.principal env.payment 1032.0
-  checkBalance env.alice env.lot 104.0
-  checkBalance env.alice env.payment 968.0
+  checkBalance env.principal env.lotInstrumentId 96.0
+  checkBalance env.principal env.paymentInstrumentId 1032.0
+  checkBalance env.alice env.lotInstrumentId 104.0
+  checkBalance env.alice env.paymentInstrumentId 968.0
 
 
--- Testing clearSingleLot
+-- Testing clearLegs: awardSingleLot, tradeOfAward and tradeLegs (Harness)
 -------------------------
 
+-- The expected legs, listed in order and grouped by admin as clearLegs groups
+-- them.
+legsByAdmin : [(Admin, Alloc.TransferLeg)] -> Map Admin [Alloc.TransferLeg]
+legsByAdmin legs = Map.fromListWithR (<>) [(admin, [leg]) | (admin, leg) <- legs]
+
 -- In a forward auction each winner gets one payment leg to the principal for its charge and one lot leg from the principal for its award, with leg ids from its position; quotes of one bid are summed and a loser gets no legs.
-test_clearSingleLot_forwardLegs : Script ()
-test_clearSingleLot_forwardLegs = do
+test_clearLegs_forwardLegs : Script ()
+test_clearLegs_forwardLegs = do
   env <- setupTest "forward-legs"
-  principalLot <- allocateForThisLot env env.principal env.lot 10.0
-  principalUsd <- allocateForThisLot env env.principal env.payment 0.0
+  principalLot <- allocateForThisLot env env.principal env.lotInstrumentId 10.0
+  principalUsd <- allocateForThisLot env env.principal env.paymentInstrumentId 0.0
   bidCids <- forA
     [ (env.alice, [(Quote with price = 8.0; amount = 3.0), (Quote with price = 7.0; amount = 2.0)])
     , (env.bob, [Quote with price = 6.0; amount = 4.0])
     , (env.carol, [Quote with price = 4.0; amount = 4.0])
     ] $ \(bidder, quotes) -> do
-      payment <- allocateForThisLot env bidder env.payment 0.0
-      lot <- allocateForThisLot env bidder env.lot 0.0
+      payment <- allocateForThisLot env bidder env.paymentInstrumentId 0.0
+      lot <- allocateForThisLot env bidder env.lotInstrumentId 0.0
       submit bidder $ createCmd env.bidWithoutAllocations with
         signatories = [bidder]
         allocations = Map.fromList [(env.paymentAdmin, payment), (env.lotAdmin, lot)]
         quotes
   legs <- submit env.authority $ exerciseCmd env.probe Probe_ClearSingleLot with
-    mechanism = payAsBidMechanism.name
+    mechanism = payAsBidName
     terms = env.terms
     principalAllocations = Map.fromList [(env.lotAdmin, principalLot), (env.paymentAdmin, principalUsd)]
     bidCids
-  legs ===
+  legs === legsByAdmin
     [ (env.paymentAdmin, Alloc.TransferLeg with
         transferLegId = "0/payment"
         sender = basicAccount env.alice
@@ -328,26 +379,26 @@ test_clearSingleLot_forwardLegs = do
     ]
 
 -- In a reverse auction the principal pays each winning seller and the seller sends the lot to the principal.
-test_clearSingleLot_reverseLegs : Script ()
-test_clearSingleLot_reverseLegs = do
+test_clearLegs_reverseLegs : Script ()
+test_clearLegs_reverseLegs = do
   env <- setupTest "reverse-legs"
   let terms = env.terms with direction = Reverse
-  principalLot <- allocateForThisLot env env.principal env.lot 0.0
-  principalUsd <- allocateForThisLot env env.principal env.payment 50.0
+  principalLot <- allocateForThisLot env env.principal env.lotInstrumentId 0.0
+  principalUsd <- allocateForThisLot env env.principal env.paymentInstrumentId 50.0
   bidCids <- forA [(env.alice, 3.0), (env.bob, 4.0), (env.carol, 6.0)] $ \(seller, price) -> do
-    payment <- allocateForThisLot env seller env.payment 0.0
-    lot <- allocateForThisLot env seller env.lot 4.0
+    payment <- allocateForThisLot env seller env.paymentInstrumentId 0.0
+    lot <- allocateForThisLot env seller env.lotInstrumentId 4.0
     submit seller $ createCmd env.bidWithoutAllocations with
       signatories = [seller]
       terms
       allocations = Map.fromList [(env.paymentAdmin, payment), (env.lotAdmin, lot)]
       quotes = [Quote with price; amount = 4.0]
   legs <- submit env.authority $ exerciseCmd env.probe Probe_ClearSingleLot with
-    mechanism = payAsBidMechanism.name
+    mechanism = payAsBidName
     terms
     principalAllocations = Map.fromList [(env.lotAdmin, principalLot), (env.paymentAdmin, principalUsd)]
     bidCids
-  legs ===
+  legs === legsByAdmin
     [ (env.paymentAdmin, Alloc.TransferLeg with
         transferLegId = "0/payment"
         sender = basicAccount env.principal
@@ -379,23 +430,23 @@ test_clearSingleLot_reverseLegs = do
     ]
 
 -- A winner charged nothing, Vickrey with a single bidder with reserve price 0, gets only the lot leg.
-test_clearSingleLot_zeroChargeLotOnly : Script ()
-test_clearSingleLot_zeroChargeLotOnly = do
+test_clearLegs_zeroChargeLotOnly : Script ()
+test_clearLegs_zeroChargeLotOnly = do
   env <- setupTest "zero-charge"
-  let terms = env.terms with lots = Map.fromList [(env.lot, LotTerms with supply = 10.0; amountStep = 1.0; reservePrice = 0.0)]
-  principalLot <- allocateForThisLot env env.principal env.lot 10.0
-  principalUsd <- allocateForThisLot env env.principal env.payment 0.0
-  aliceUsd <- allocateForThisLot env env.alice env.payment 32.0
-  aliceLot <- allocateForThisLot env env.alice env.lot 0.0
+  let terms = env.terms with lots = Map.fromList [(env.lotInstrumentId, LotTerms with supply = 10.0; amountStep = 1.0; reservePrice = 0.0)]
+  principalLot <- allocateForThisLot env env.principal env.lotInstrumentId 10.0
+  principalUsd <- allocateForThisLot env env.principal env.paymentInstrumentId 0.0
+  aliceUsd <- allocateForThisLot env env.alice env.paymentInstrumentId 32.0
+  aliceLot <- allocateForThisLot env env.alice env.lotInstrumentId 0.0
   aliceCid <- submit env.alice $ createCmd env.bidWithoutAllocations with
     terms
     allocations = Map.fromList [(env.paymentAdmin, aliceUsd), (env.lotAdmin, aliceLot)]
   legs <- submit env.authority $ exerciseCmd env.probe Probe_ClearSingleLot with
-    mechanism = vickreyMechanism.name
+    mechanism = vickreyName
     terms
     principalAllocations = Map.fromList [(env.lotAdmin, principalLot), (env.paymentAdmin, principalUsd)]
     bidCids = [aliceCid]
-  legs ===
+  legs === legsByAdmin
     [ (env.lotAdmin, Alloc.TransferLeg with
         transferLegId = "0/lot"
         sender = basicAccount env.principal
@@ -406,15 +457,15 @@ test_clearSingleLot_zeroChargeLotOnly = do
     ]
 
 -- When two bids tie for the last unit, the bid presented first wins, so the order the caller chooses decides the tie.
-test_clearSingleLot_tieToFirstPresented : Script ()
-test_clearSingleLot_tieToFirstPresented = do
+test_clearLegs_tieToFirstPresented : Script ()
+test_clearLegs_tieToFirstPresented = do
   env <- setupTest "tie-first"
-  let terms = env.terms with lots = Map.fromList [(env.lot, LotTerms with supply = 1.0; amountStep = 1.0; reservePrice = 5.0)]
-  principalLot <- allocateForThisLot env env.principal env.lot 1.0
-  principalUsd <- allocateForThisLot env env.principal env.payment 0.0
+  let terms = env.terms with lots = Map.fromList [(env.lotInstrumentId, LotTerms with supply = 1.0; amountStep = 1.0; reservePrice = 5.0)]
+  principalLot <- allocateForThisLot env env.principal env.lotInstrumentId 1.0
+  principalUsd <- allocateForThisLot env env.principal env.paymentInstrumentId 0.0
   [aliceCid, bobCid] <- forA [env.alice, env.bob] $ \bidder -> do
-    payment <- allocateForThisLot env bidder env.payment 6.0
-    lot <- allocateForThisLot env bidder env.lot 0.0
+    payment <- allocateForThisLot env bidder env.paymentInstrumentId 6.0
+    lot <- allocateForThisLot env bidder env.lotInstrumentId 0.0
     submit bidder $ createCmd env.bidWithoutAllocations with
       signatories = [bidder]
       terms
@@ -422,11 +473,11 @@ test_clearSingleLot_tieToFirstPresented = do
       quotes = [Quote with price = 6.0; amount = 1.0]
   forA_ [([aliceCid, bobCid], env.alice), ([bobCid, aliceCid], env.bob)] $ \(bidCids, winner) -> do
     legs <- submit env.authority $ exerciseCmd env.probe Probe_ClearSingleLot with
-      mechanism = payAsBidMechanism.name
+      mechanism = payAsBidName
       terms
       principalAllocations = Map.fromList [(env.lotAdmin, principalLot), (env.paymentAdmin, principalUsd)]
       bidCids
-    legs ===
+    legs === legsByAdmin
       [ (env.paymentAdmin, Alloc.TransferLeg with
           transferLegId = "0/payment"
           sender = basicAccount winner
@@ -444,26 +495,26 @@ test_clearSingleLot_tieToFirstPresented = do
       ]
 
 -- A winner without a lot allocation, or a principal without a payment allocation, aborts the clearing.
-test_clearSingleLot_missingAllocation : Script ()
-test_clearSingleLot_missingAllocation = do
+test_clearLegs_missingAllocation : Script ()
+test_clearLegs_missingAllocation = do
   env <- setupTest "missing-allocation"
-  principalLot <- allocateForThisLot env env.principal env.lot 10.0
-  principalUsd <- allocateForThisLot env env.principal env.payment 0.0
-  aliceUsd <- allocateForThisLot env env.alice env.payment 32.0
-  aliceLot <- allocateForThisLot env env.alice env.lot 0.0
+  principalLot <- allocateForThisLot env env.principal env.lotInstrumentId 10.0
+  principalUsd <- allocateForThisLot env env.principal env.paymentInstrumentId 0.0
+  aliceUsd <- allocateForThisLot env env.alice env.paymentInstrumentId 32.0
+  aliceLot <- allocateForThisLot env env.alice env.lotInstrumentId 0.0
   let bid = env.bidWithoutAllocations with
         allocations = Map.fromList [(env.paymentAdmin, aliceUsd), (env.lotAdmin, aliceLot)]
   withoutLotCid <- submit env.alice $ createCmd bid with allocations = Map.fromList [(env.paymentAdmin, aliceUsd)]
   bidCid <- submit env.alice $ createCmd bid
-  submitMustFail'' (expectMessageContains ("bid 0 has no allocation under admin " <> show env.lotAdmin)) (actAs env.authority) $
+  submitMustFail'' (expectMessageContains ("the buyer of trade 0 has no account under admin " <> show env.lotAdmin)) (actAs env.authority) $
     exerciseCmd env.probe Probe_ClearSingleLot with
-      mechanism = payAsBidMechanism.name
+      mechanism = payAsBidName
       terms = env.terms
       principalAllocations = Map.fromList [(env.lotAdmin, principalLot), (env.paymentAdmin, principalUsd)]
       bidCids = [withoutLotCid]
-  submitMustFail'' (expectMessageContains ("the principal has no allocation under admin " <> show env.paymentAdmin)) (actAs env.authority) $
+  submitMustFail'' (expectMessageContains ("the seller of trade 0 has no account under admin " <> show env.paymentAdmin)) (actAs env.authority) $
     exerciseCmd env.probe Probe_ClearSingleLot with
-      mechanism = payAsBidMechanism.name
+      mechanism = payAsBidName
       terms = env.terms
       principalAllocations = Map.fromList [(env.lotAdmin, principalLot)]
       bidCids = [bidCid]

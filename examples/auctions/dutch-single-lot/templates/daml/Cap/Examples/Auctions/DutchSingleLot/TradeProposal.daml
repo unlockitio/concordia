@@ -1,23 +1,22 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- | DutchTradeProposal: the authorities propose the auction, its price clock
--- and its settlement factories to the principal. The principal accepts with
--- its allocations, which creates the DutchAuction.
+-- and its factories to the principal. The principal accepts with its
+-- allocation of the lot and a receiving account for the payment, which
+-- creates the DutchAuction.
 module Cap.Examples.Auctions.DutchSingleLot.TradeProposal
   ( DutchTradeProposal (..)
   ) where
 
-import DA.Map (Map)
 import qualified DA.Map as Map
 import qualified DA.Set as Set
 import DA.Time (subTime)
 
 import Splice.Api.Token.MetadataV1 (emptyMetadata)
-import qualified Splice.Api.Token.AllocationV2 as Alloc
 
 import Cap.Core.Checks (requireMet)
 import Cap.Auctions.AuctionV1 (AuctionInfo (..), AuctionSchedule (..), AuctionTerms (..), Direction (..), PriceClock)
-import Cap.Auctions.Mechanisms.SingleLot (payAsBidMechanism)
+import Cap.Auctions.Mechanisms.SingleLot (payAsBidName)
 import Cap.Auctions.TradeProposalV1
 import Cap.Auctions.Utils
 
@@ -32,7 +31,6 @@ template DutchTradeProposal
     terms : AuctionTerms
     schedule : AuctionSchedule
     clock : PriceClock
-    settlementFactories : Map Party (ContractId Alloc.SettlementFactory)
     acceptBefore : Time
   where
     signatory Set.toList auctionInfo.resolverId.authorities
@@ -45,7 +43,7 @@ template DutchTradeProposal
     -- auction, so they are among the authorities. The clock starts at
     -- biddingOpensAt, so the principal accepts before then.
     ensure
-      auctionInfo.mechanism == payAsBidMechanism.name
+      auctionInfo.mechanism == payAsBidName
         && terms.direction == Forward
         && all (`Set.member` auctionInfo.resolverId.authorities) auctionInfo.settlement.executors
         && acceptBefore <= schedule.biddingOpensAt
@@ -53,7 +51,6 @@ template DutchTradeProposal
         && case Map.toList terms.lots of
              [(lot, lotTerms)] ->
                lotTerms.reservePrice > 0.0
-                 && all (`Map.member` settlementFactories) [lot.admin, terms.payment.admin]
                  && null (validDutchClock terms.direction lotTerms.reservePrice clock
                    <> validDutchClockDeadline terms.direction lotTerms.reservePrice clock
                         (subTime schedule.biddingClosesAt schedule.biddingOpensAt))
@@ -72,12 +69,12 @@ template DutchTradeProposal
       tradeProposal_acceptImpl _ arg = do
         now <- getTime
         requireMet (validTradeProposalAccept (view (toInterface @TradeProposal this)) arg.actors now)
-        requireMet (validateAccountsSignedBy "the trade proposal" [principal] arg.allocations)
+        requireMet (validateAccountsSignedBy "the trade proposal" [principal] (accountsOf arg.allocations))
         fetchedAllocations <- fetchAllocations arg.allocations
-        requireMet (validPrincipalAllocations auctionInfo terms schedule fetchedAllocations)
+        requireMet (validPrincipalAllocations auctionInfo terms schedule arg.allocations fetchedAllocations)
         singleLotTerms <- expectSingleLot terms
         auctionCid <- create DutchAuction with
-          principal; auctionInfo; terms; schedule; clock; settlementFactories
+          principal; auctionInfo; terms; schedule; clock
           principalAllocations = arg.allocations
           remaining = singleLotTerms.lotTerms.supply
         pure TradeProposal_AcceptResult with trade = coerceContractId auctionCid; meta = emptyMetadata

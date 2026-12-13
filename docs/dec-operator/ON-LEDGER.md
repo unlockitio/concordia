@@ -11,18 +11,18 @@ No app template implements the interfaces yet. The rules contract, vote record a
 | Package | Path | Contains | Written by |
 | --- | --- | --- | --- |
 | `dec-operator-rules-v1` | `dec-operator/rules` | `DecOperatorRules` and the types of its view: members, configuration and decisions. `VoteRecord`, `Vote` and `Reason` come from `cap-governance-vote-v1`. | This library |
-| `dec-operator-templates` | `dec-operator/templates` | `DecOperatorBootstrap` and `MemberState`, and the helpers: `Cap.DecOperator.Rules` (reading the rules contract, the acting-party checks, voting weights and the invariants of its view) and `Cap.DecOperator.Actions` (the checks and changes of each member action). See [0028](../decisions/layout.md#0028-the-packages-of-dec-operator). | This library |
+| `dec-operator-templates` | `dec-operator/templates` | `DecOperatorBootstrap` and `MemberState`, and the helpers: `Cap.DecOperator.Rules` (reading the rules contract, the acting-party checks, voting weights and the invariants of its view) and `Cap.DecOperator.Actions` (the checks and changes of each member action). | This library |
 | App package | The app's repository | The rules contract, the vote record, the action confirmation and the app's own contracts | Each app |
 
-A package that defines interfaces cannot be upgraded, so the types in `dec-operator-rules-v1` never change. New settings go in `DecOperatorConfig.meta`. Anything else needs a new version of the interface package. The action confirmation interfaces are in `cap-governance-confirmation-v1` ([0021](../decisions/governance.md#0021-decisions-resolvers-and-the-voting-interface)), and do not require `DecOperatorRules`.
+A package that defines interfaces cannot be upgraded, so the types in `dec-operator-rules-v1` never change. New settings go in `DecOperatorConfig.meta`. Anything else needs a new version of the interface package. The action confirmation interfaces are in `cap-governance-confirmation-v1`, and do not require `DecOperatorRules`.
 
 The app writes its own templates for the three green contracts, because each holds a value of the app's action type. A Daml interface cannot be generic over that type.
 
 ## Parties
 
 - **Decentralized party.** The party that the members operate. It signs the rules contract, every `MemberState`, and the app's vote records and action confirmations. It is the only party in `decOperatorRulesId.authorities`.
-- **Acting parties.** The parties that vote and act for a member. Each member is keyed by its identity, a `Text` ([0036](../decisions/core.md#0036-an-identity-is-a-text-with-explicit-acting-parties)), and lists its acting parties in the rules contract, so a member keeps its votes when its acting parties change. Only the listed parties act for a member. A party can act for several members, such as a custodian for several institutions, so a choice that acts for one member takes its `identity`. An app that wants one member per party checks it itself, for example by requiring that `identitiesOfActingParty` (`Cap.Core.Identity`) returns at most one member for each acting party. Acting parties observe the rules contract ([0033](../decisions/dec-operator.md#0033-members-acting-parties-observe-the-rules-contract)).
-- **Participant node.** Each member has a participant node (`participantNode.participantId`) and a namespace key. The participant nodes of the Active members, and of Admitted members whose node has been promoted, are the confirming hosts of the decentralized party. Their keys are the owners of its decentralized namespace ([0032](../decisions/dec-operator.md#0032-onboarding-with-hypr-the-reconcilers-nominate-every-admitted-member)).
+- **Acting parties.** The parties that vote and act for a member. Each member is keyed by its identity, a `Text`, and lists its acting parties in the rules contract, so a member keeps its votes when its acting parties change. Only the listed parties act for a member. A party can act for several members, such as a custodian for several institutions, so a choice that acts for one member takes its `identity`. An app that wants one member per party checks it itself, for example by requiring that `identitiesOfActingParty` (`Cap.Core.Identity`) returns at most one member for each acting party. Acting parties observe the rules contract.
+- **Participant node.** Each member has a participant node (`participantNode.participantId`) and a namespace key. The participant nodes of the Active members, and of Admitted members whose node has been promoted, are the confirming hosts of the decentralized party. Their keys are the owners of its decentralized namespace.
 
 Every interface choice takes an `actor` that controls it. The choice runs with the authority of the decentralized party, because that party signs the contract. The implementation then checks that the actor is an acting party of a member with the required status.
 
@@ -34,7 +34,7 @@ Every contract carries `decOperatorRulesId : AuthenticId`. Its `authorities` is 
 
 ### Rules contract
 
-The app's template that implements `DecOperatorRules`, `Voting`, which `DecOperatorRules` requires, and, if the app has automated actions, `ActionConfirmationRules`. There is exactly one active rules contract per `decOperatorRulesId`. The DecOperator service stops acting for a decentralized party with two. Its observers MUST include the acting parties of every member, Admitted and Active, which `rulesObservers` (`Cap.DecOperator.Rules`) returns ([0033](../decisions/dec-operator.md#0033-members-acting-parties-observe-the-rules-contract)).
+The app's template that implements `DecOperatorRules`, `Voting`, which `DecOperatorRules` requires, and, if the app has automated actions, `ActionConfirmationRules`. There is exactly one active rules contract per `decOperatorRulesId`. The DecOperator service stops acting for a decentralized party with two. Its observers MUST include the acting parties of every member, Admitted and Active, which `rulesObservers` (`Cap.DecOperator.Rules`) returns.
 
 The `DecOperatorRules` view holds:
 
@@ -43,10 +43,10 @@ The `DecOperatorRules` view holds:
 | `decOperatorRulesId` | The id of the rules contract |
 | `synchronizers` | Logical synchronizer ID to `SS_Joining`, `SS_Active` or `SS_Leaving`. The DecOperator services keep the party's topology in line on each one. |
 | `members` | Identity to `Member`: acting parties, participant node, status (`Admitted` or `Active`), admission time and number, and `payoutWeight` |
-| `formerMembers` | The acting parties, participant node and last admission number of each removed member. A readmission takes the next number ([0046](../decisions/dec-operator.md#0046-an-admission-number-identifies-an-admission)). While `enableReadmission` is off, admission rejects the removed member's identity, participant node and namespace key. |
+| `formerMembers` | The acting parties, participant node and last admission number of each removed member. A readmission takes the next number. While `enableReadmission` is off, admission rejects the removed member's identity, participant node and namespace key. |
 | `config` | `thresholds` (vote, confirmation, namespace), `voting`, `onboarding`, `maxTextLength`, `packages`, `meta` |
 
-Each threshold is a `Fraction`, rounded up: `vote` of the Active members, `confirmation` of the confirming hosts, and `namespace` of the namespace owners ([0032](../decisions/dec-operator.md#0032-onboarding-with-hypr-the-reconcilers-nominate-every-admitted-member)). Admitted members do not vote. The library rejects a configuration unless every fraction is at most 1 and in lowest terms, `vote` is above 1/2, and `confirmation` and `namespace` are at least `vote`. The default is 2/3 for all three. `validConfig` in `Cap.DecOperator.Rules` runs these checks, and `DecOperatorBootstrap` runs it at bootstrap.
+Each threshold is a `Fraction`, rounded up: `vote` of the Active members, `confirmation` of the confirming hosts, and `namespace` of the namespace owners. Admitted members do not vote. The library rejects a configuration unless every fraction is at most 1 and in lowest terms, `vote` is above 1/2, and `confirmation` and `namespace` are at least `vote`. The default is 2/3 for all three. `validConfig` in `Cap.DecOperator.Rules` runs these checks, and `DecOperatorBootstrap` runs it at bootstrap.
 
 Choices of `DecOperatorRules` and `Voting`:
 
@@ -63,7 +63,7 @@ The app's action type should include the variants of `DecOperatorAction`, which 
 | Action | Effect |
 | --- | --- |
 | `DOA_AddMember` | Checks the applicant's `MembershipRequest`, named by `requestCid`, and archives it. Creates the applicant's `MemberState`, and re-creates the rules contract with the member Admitted. |
-| `DOA_RemoveMember` | Moves the member to `formerMembers`, and creates an `ArchiveMemberState` pending effect that archives its `MemberState` later ([0047](../decisions/dec-operator.md#0047-removing-a-member-leaves-a-pending-effect-that-archives-its-memberstate)). |
+| `DOA_RemoveMember` | Moves the member to `formerMembers`, and creates an `ArchiveMemberState` pending effect that archives its `MemberState` later. |
 | `DOA_SetConfig` | Replaces `config` |
 | `DOA_SetPayoutWeight` | Changes one member's `payoutWeight` |
 | `DOA_SetSynchronizerState` | Adds a synchronizer, moves it to its next state or removes it |
@@ -123,7 +123,7 @@ A library template that records the consent of the first members to their member
 
 ### MembershipRequest
 
-A library template that records what an applicant asks to be admitted with: the operator, the applicant (`requester`), its acting parties and its participant node. All of the applicant's acting parties sign it before the vote, and the decentralized party observes it ([0035](../decisions/dec-operator.md#0035-admission-needs-the-applicants-membership-request)).
+A library template that records what an applicant asks to be admitted with: the operator, the applicant (`requester`), its acting parties and its participant node. All of the applicant's acting parties sign it before the vote, and the decentralized party observes it.
 
 | Choice | Controller | Effect |
 | --- | --- | --- |
@@ -145,7 +145,7 @@ A library template that holds the member's beneficiaries, which the member chang
 | --- | --- | --- |
 | `MemberState_SetBeneficiaries` | An acting party of the member | Replaces `beneficiaries` |
 
-`MemberState` stores no member status: the rules contract is the only record of the members ([0034](../decisions/dec-operator.md#0034-the-rules-contract-is-the-only-record-of-the-members)).
+`MemberState` stores no member status: the rules contract is the only record of the members.
 
 - **`MemberState_SetBeneficiaries`** checks only that the actor acts for the member in the `MemberState`, so it also runs on a stale `MemberState`.
 - **Every reader of a `MemberState`** MUST check the member and its `admissionNumber` against the rules contract, and ignore it otherwise. The readers are reward assignment, and Daml code, which uses `isCurrentAdmission`.
@@ -153,9 +153,9 @@ A library template that holds the member's beneficiaries, which the member chang
 
 ### ArchiveMemberState
 
-A library template that implements `PendingEffect` ([0045](../decisions/governance.md#0045-an-execution-can-leave-pending-effects)). `DOA_RemoveMember` creates it, and the decentralized party signs it. Its target is the removed admission's `MemberState`, named by `memberStateId`. `PendingEffect_Execute` archives that `MemberState` with the decentralized party's authority. Any party that sees it may execute it, because the removal already decided the effect.
+A library template that implements `PendingEffect`. `DOA_RemoveMember` creates it, and the decentralized party signs it. Its target is the removed admission's `MemberState`, named by `memberStateId`. `PendingEffect_Execute` archives that `MemberState` with the decentralized party's authority. Any party that sees it may execute it, because the removal already decided the effect.
 
-The closing of the removal cannot archive the `MemberState` itself. The member can re-create it and change its contract ID, so a closing that named the contract ID could fail ([0024](../decisions/dec-operator.md#0024-removing-a-member-leaves-its-memberstate-to-memberstate_archive)).
+The closing of the removal cannot archive the `MemberState` itself. The member can re-create it and change its contract ID, so a closing that named the contract ID could fail.
 
 ### Target
 

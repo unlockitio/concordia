@@ -57,7 +57,7 @@ setup = do
   rC <- allocateParty "registrar-c"
   rD <- allocateParty "applicant-d"
   outsider <- allocateParty "outsider"
-  let rulesId = AuthenticId with authorities = Set.singleton dro; name = "canton-naming"
+  let rulesId = AuthenticId with authorities = Set.singleton dro; name = "name-registry"
   pure Env with ..
 
 -- | setup, then bootstrap.

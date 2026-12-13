@@ -11,7 +11,11 @@ RUN_DIR="$(mktemp -d)"
 SANDBOX_LOG="$RUN_DIR/sandbox.log"
 SANDBOX_PID=""
 
+# The name registry runs both M5 reference flows: governance with execution,
+# and an auction with settlement.
 DARS=(
+  "$ROOT/examples/dec-name-registry/e2e/.daml/dist/cap-example-name-registry-e2e-0.1.0.dar"
+  "$ROOT/examples/dec-name-registry/demo/.daml/dist/cap-example-name-registry-demo-0.1.0.dar"
   "$ROOT/examples/governance/private-majority-vote/demo/.daml/dist/cap-example-private-majority-vote-demo-0.1.0.dar"
   "$ROOT/examples/auctions/sealed-single-lot/demo/.daml/dist/cap-example-auctions-sealed-single-lot-demo-0.1.0.dar"
   "$ROOT/examples/auctions/dutch-single-lot/demo/.daml/dist/cap-example-auctions-dutch-single-lot-demo-0.1.0.dar"
@@ -40,6 +44,7 @@ cleanup() {
     sleep 1
   fi
   wait "$SANDBOX_PID" 2>/dev/null || true
+  SANDBOX_PID=""
   if lsof -nP -iTCP:"$LEDGER_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
     echo "warning: something still holds port $LEDGER_PORT after shutdown" >&2
   fi
@@ -69,8 +74,9 @@ port_holder() {
 }
 
 start_sandbox() {
+  SANDBOX_LOG="$RUN_DIR/sandbox-$1.log"
   echo "starting sandbox, log at $SANDBOX_LOG"
-  set -m   
+  set -m
   dpm sandbox --static-time \
     --no-tty </dev/null >"$SANDBOX_LOG" 2>&1 &
   SANDBOX_PID=$!
@@ -93,8 +99,14 @@ start_sandbox() {
   exit 1
 }
 
+# A sandbox that this script starts runs one DAR: the next DAR gets a fresh
+# one. Scripts of different DARs allocate parties with the same hints and set
+# the time, so they cannot share a ledger. A reused or external ledger runs
+# every DAR, and its state carries over.
+OWN_SANDBOX=""
 if ! ledger_is_local; then
   echo "using external ledger at $LEDGER_HOST:$LEDGER_PORT"
+  echo "  every DAR runs on it; scripts of a later DAR can fail on parties and time of an earlier one"
 elif port_in_use; then
   if [[ -n "$FRESH_SANDBOX" ]]; then
     echo "port $LEDGER_PORT is already in use and FRESH_SANDBOX is set —" >&2
@@ -110,16 +122,19 @@ elif port_in_use; then
   echo "reusing the sandbox already on $LEDGER_HOST:$LEDGER_PORT"
   echo "  it must have been started with --static-time, or the scripts that set time will fail"
   echo "  ledger state carries over between runs; set FRESH_SANDBOX=1 to refuse reuse"
+  echo "  every DAR runs on it; scripts of a later DAR can fail on parties and time of an earlier one"
 else
-  start_sandbox
+  OWN_SANDBOX=1
 fi
-
-echo "sandbox ready on $LEDGER_HOST:$LEDGER_PORT"
 
 failed=0
 for dar in "${DARS[@]}"; do
   name="$(basename "$dar")"
   echo "=== $name ==="
+  if [[ -n "$OWN_SANDBOX" ]]; then
+    start_sandbox "${name%.dar}"
+  fi
+  echo "sandbox ready on $LEDGER_HOST:$LEDGER_PORT"
   if dpm script \
     --dar "$dar" \
     --all \
@@ -132,6 +147,9 @@ for dar in "${DARS[@]}"; do
   else
     echo "=== $name FAILED ===" >&2
     failed=1
+  fi
+  if [[ -n "$OWN_SANDBOX" ]]; then
+    cleanup
   fi
 done
 

@@ -6,7 +6,7 @@ import DA.Action (unless)
 import DA.Date (Month (..), date)
 import qualified DA.Map as Map
 import DA.Map (Map)
-import DA.Optional (fromSome)
+import DA.Optional (fromSome, fromSomeNote)
 import qualified DA.Set as Set
 import qualified DA.TextMap as TextMap
 import DA.Time (addRelTime, days, hours, time)
@@ -31,7 +31,7 @@ template TestBid
     auctionInfo : AuctionInfo
     terms : AuctionTerms
     schedule : AuctionSchedule
-    allocations : Map Party AccountAllocation
+    allocations : Map Admin AllocationForAccount
     quotes : [Quote]
   where
     signatory signatories
@@ -50,7 +50,18 @@ template TestBid
       bid_expireImpl _ _ = abort "not used in unit tests"
 
 instance HasSingleLotQuotes TestBid where
-  singleLotQuotes bid = bid.quotes
+  singleLotQuotesOf bid = bid.quotes
+
+-- The fetched allocation of a test allocation, with the view the test gives it.
+fetched : AllocationForAccount -> Alloc.AllocationView -> FetchedAllocation
+fetched allocation allocationView = FetchedAllocation with
+  account = allocation.account
+  allocationCid = cidOf allocation
+  allocationView
+
+-- The contract id of a test allocation created before settlement.
+cidOf : AllocationForAccount -> ContractId Alloc.Allocation
+cidOf allocation = fromSomeNote "the test allocation is not created" allocation.allocationCid
 
 -- Gives the checks a contract id to report, since an allocation contract id cannot be built without a ledger.
 template AllocationStandIn
@@ -98,7 +109,6 @@ auctionTerms = AuctionTerms with
   direction = Forward
   lots = Map.fromList [((InstrumentId with admin = lotAdminParty; id = "LOT"), LotTerms with supply = 10.0; amountStep = 1.0; reservePrice = 5.0)]
   payment = InstrumentId with admin = paymentAdminParty; id = "USD"
-  allocationTerms = AllocationTerms with settlementPeriod = days 2; committed = True
 
 singleLotTerms : SingleLotAuctionTerms
 singleLotTerms = SingleLotAuctionTerms with
@@ -111,11 +121,12 @@ auctionSchedule : AuctionSchedule
 auctionSchedule = AuctionSchedule with
   biddingOpensAt = addRelTime (time (date 2026 Jan 1) 0 0 0) (hours 1)
   biddingClosesAt = addRelTime (time (date 2026 Jan 1) 0 0 0) (days 1)
+  settleBefore = addRelTime (time (date 2026 Jan 1) 0 0 0) (days 3)
   expiresAt = addRelTime (time (date 2026 Jan 1) 0 0 0) (days 5)
 
 -- The time until which every allocation must stay settleable.
 auctionDeadline : Time
-auctionDeadline = addRelTime auctionSchedule.biddingClosesAt auctionTerms.allocationTerms.settlementPeriod
+auctionDeadline = auctionSchedule.settleBefore
 
 -- Alice's bid for the auction, quoting 4 units at 6, with no allocations; each test adds the allocations it needs.
 bidWithoutAllocations : TestBid

@@ -1,0 +1,143 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 1440" width="1200" height="1440" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" role="img" aria-label="Bootstrap (startNetwork). The founders&#x27; nodes first host the decentralized party and own its namespace, through topology transactions. Registrar a proposes DecOperatorBootstrap, and b and c sign it, one transaction each. One transaction, submitted as the decentralized party, then completes it: it archives the bootstrap, creates a MemberState for each founder, and creates NameRegistry and NamingRules. If a founder has not signed, the whole transaction aborts and none of these contracts exist.">
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#17202c"/></marker></defs>
+<rect width="1200" height="1440" fill="#ffffff"/>
+<rect x="22" y="102" width="1156" height="212" rx="14" fill="#f4f0fb" stroke="#7a5cc2" stroke-width="1.6" stroke-dasharray="7 6"/><text x="40" y="128" font-size="15" font-weight="700" fill="#7a5cc2">Topology transactions</text><text x="1160" y="128" font-size="12.5" fill="#5b6573" text-anchor="end">the founders&#x27; nodes, before any contract names the party</text>
+<rect x="22" y="332" width="1156" height="146" rx="14" fill="#eaf1ff" stroke="#2f62d8" stroke-width="2"/><text x="40" y="358" font-size="15" font-weight="700" fill="#17202c">Propose</text><rect x="118.0" y="343" width="183.6" height="22" rx="11" fill="#2f62d8"/><text x="209.8" y="358" font-size="12" font-weight="600" fill="#ffffff" text-anchor="middle">atomic: one transaction</text><text x="1160" y="358" font-size="12.5" fill="#5b6573" text-anchor="end">registrar a</text>
+<rect x="22" y="496" width="1156" height="208" rx="14" fill="#eaf1ff" stroke="#2f62d8" stroke-width="2"/><text x="40" y="522" font-size="15" font-weight="700" fill="#17202c">Sign</text><rect x="118.0" y="507" width="219.6" height="22" rx="11" fill="#2f62d8"/><text x="227.8" y="522" font-size="12" font-weight="600" fill="#ffffff" text-anchor="middle">atomic: one transaction each</text><text x="1160" y="522" font-size="12.5" fill="#5b6573" text-anchor="end">registrar b, then registrar c</text>
+<rect x="22" y="722" width="1156" height="410" rx="14" fill="#eaf1ff" stroke="#2f62d8" stroke-width="2"/><text x="40" y="748" font-size="15" font-weight="700" fill="#17202c">Complete</text><rect x="126.0" y="733" width="183.6" height="22" rx="11" fill="#2f62d8"/><text x="217.8" y="748" font-size="12" font-weight="600" fill="#ffffff" text-anchor="middle">atomic: one transaction</text><text x="1160" y="748" font-size="12.5" fill="#5b6573" text-anchor="end">submitted as the decentralized party, with createAndExercise</text>
+<rect x="22" y="1150" width="1156" height="124" rx="14" fill="#f4f5f7" stroke="#8a93a0" stroke-width="1.6" stroke-dasharray="7 6"/><text x="40" y="1176" font-size="15" font-weight="700" fill="#8a93a0">After the bootstrap</text><text x="1160" y="1176" font-size="12.5" fill="#5b6573" text-anchor="end">the members&#x27; services start</text>
+<line x1="110.0" y1="76" x2="110.0" y2="102" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="110.0" y1="140" x2="110.0" y2="332" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="110.0" y1="370" x2="110.0" y2="496" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="110.0" y1="534" x2="110.0" y2="722" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="110.0" y1="760" x2="110.0" y2="1150" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="110.0" y1="1188" x2="110.0" y2="1282" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="273.3" y1="76" x2="273.3" y2="102" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="273.3" y1="140" x2="273.3" y2="332" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="273.3" y1="370" x2="273.3" y2="496" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="273.3" y1="534" x2="273.3" y2="722" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="273.3" y1="760" x2="273.3" y2="1150" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="273.3" y1="1188" x2="273.3" y2="1282" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="436.7" y1="76" x2="436.7" y2="102" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="436.7" y1="140" x2="436.7" y2="332" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="436.7" y1="370" x2="436.7" y2="496" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="436.7" y1="534" x2="436.7" y2="722" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="436.7" y1="760" x2="436.7" y2="1150" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="436.7" y1="1188" x2="436.7" y2="1282" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="600.0" y1="76" x2="600.0" y2="102" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="600.0" y1="140" x2="600.0" y2="332" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="600.0" y1="370" x2="600.0" y2="496" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="600.0" y1="534" x2="600.0" y2="722" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="600.0" y1="760" x2="600.0" y2="1150" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="600.0" y1="1188" x2="600.0" y2="1282" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="763.3" y1="76" x2="763.3" y2="102" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="763.3" y1="140" x2="763.3" y2="332" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="763.3" y1="370" x2="763.3" y2="496" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="763.3" y1="534" x2="763.3" y2="722" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="763.3" y1="760" x2="763.3" y2="1150" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="763.3" y1="1188" x2="763.3" y2="1282" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="926.7" y1="76" x2="926.7" y2="102" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="926.7" y1="140" x2="926.7" y2="332" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="926.7" y1="370" x2="926.7" y2="496" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="926.7" y1="534" x2="926.7" y2="722" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="926.7" y1="760" x2="926.7" y2="1150" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="926.7" y1="1188" x2="926.7" y2="1282" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="76" x2="1090.0" y2="102" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="140" x2="1090.0" y2="332" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="370" x2="1090.0" y2="496" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="534" x2="1090.0" y2="722" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="760" x2="1090.0" y2="1150" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<line x1="1090.0" y1="1188" x2="1090.0" y2="1282" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
+<rect x="36.3" y="18" width="147.3" height="58" rx="10" fill="#ffffff" stroke="#17202c" stroke-width="1.3"/><text x="110.0" y="43" font-size="14" font-weight="700" fill="#17202c" text-anchor="middle">Founders</text><text x="110.0" y="62" font-size="12" fill="#5b6573" text-anchor="middle">a, b and c</text>
+<rect x="199.7" y="18" width="147.3" height="58" rx="10" fill="#e6defa" stroke="#17202c" stroke-width="1.3"/><text x="273.3" y="43" font-size="14" font-weight="700" fill="#17202c" text-anchor="middle">Topology</text><text x="273.3" y="62" font-size="12" fill="#5b6573" text-anchor="middle">decentralized party</text>
+<rect x="363.0" y="18" width="147.3" height="58" rx="10" fill="#ffffff" stroke="#17202c" stroke-width="1.3"/><text x="436.7" y="43" font-size="14" font-weight="700" fill="#17202c" text-anchor="middle">Decparty</text><text x="436.7" y="62" font-size="12" fill="#5b6573" text-anchor="middle">decentralized party</text>
+<rect x="526.3" y="18" width="147.3" height="58" rx="10" fill="#fbd3b0" stroke="#17202c" stroke-width="1.3"/><text x="600.0" y="43" font-size="14" font-weight="700" fill="#17202c" text-anchor="middle">Bootstrap</text><text x="600.0" y="62" font-size="12" fill="#5b6573" text-anchor="middle">DecOperatorBootstrap</text>
+<rect x="689.7" y="18" width="147.3" height="58" rx="10" fill="#fbd3b0" stroke="#17202c" stroke-width="1.3"/><text x="763.3" y="43" font-size="14" font-weight="700" fill="#17202c" text-anchor="middle">MemberState</text><text x="763.3" y="62" font-size="12" fill="#5b6573" text-anchor="middle">one per founder</text>
+<rect x="853.0" y="18" width="147.3" height="58" rx="10" fill="#c9e8c5" stroke="#17202c" stroke-width="1.3"/><text x="926.7" y="43" font-size="14" font-weight="700" fill="#17202c" text-anchor="middle">NamingBootstrap</text><text x="926.7" y="62" font-size="12" fill="#5b6573" text-anchor="middle">decentralized party</text>
+<rect x="1016.3" y="18" width="147.3" height="58" rx="10" fill="#c9e8c5" stroke="#17202c" stroke-width="1.3"/><text x="1090.0" y="43" font-size="14" font-weight="700" fill="#17202c" text-anchor="middle">NamingRules</text><text x="1090.0" y="62" font-size="12" fill="#5b6573" text-anchor="middle">and NameRegistry</text>
+<line x1="116.0" y1="164" x2="265.3" y2="164" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="60.9" y="144.0" width="261.6" height="18" fill="#f4f0fb"/>
+<text x="191.7" y="156.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">DecentralizedNamespaceDefinition</text>
+<rect x="41.2" y="171.0" width="301.0" height="17" fill="#f4f0fb"/>
+<text x="191.7" y="182.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">owners: the keys of a, b and c, threshold 2</text>
+<line x1="116.0" y1="216" x2="265.3" y2="216" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="115.5" y="196.0" width="152.4" height="18" fill="#f4f0fb"/>
+<text x="191.7" y="208.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">PartyToParticipant</text>
+<rect x="31.1" y="223.0" width="321.1" height="17" fill="#f4f0fb"/>
+<text x="191.7" y="234.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">a, b and c host with Confirmation, threshold 2</text>
+<rect x="363.0" y="250" width="797.0" height="48" rx="8" fill="#ffffff" stroke="#aab2be"/>
+<text x="375.0" y="271.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">E2E.Network starts from this topology (bootstrapTopology), because Daml Script</text>
+<text x="375.0" y="287.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">cannot reach the Admin API.</text>
+<line x1="116.0" y1="394" x2="592.0" y2="394" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="243.7" y="374.0" width="222.6" height="18" fill="#eaf1ff"/>
+<text x="355.0" y="386.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">create DecOperatorBootstrap</text>
+<rect x="174.3" y="401.0" width="361.4" height="17" fill="#eaf1ff"/>
+<text x="355.0" y="412.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">a, b and c Active, the config, the rules id; a signs</text>
+<path d="M606.0,432 h30 v24 h-22" fill="none" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="642.0" y="431.0" width="240.5" height="17" fill="#eaf1ff"/>
+<text x="646.0" y="442.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">observers: the decentralized party</text>
+<rect x="642.0" y="447.0" width="227.0" height="17" fill="#eaf1ff"/>
+<text x="646.0" y="458.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">and the founders&#x27; acting parties</text>
+<line x1="116.0" y1="558" x2="592.0" y2="558" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="251.5" y="538.0" width="207.0" height="18" fill="#eaf1ff"/>
+<text x="355.0" y="550.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">DecOperatorBootstrap_Sign</text>
+<rect x="218.0" y="565.0" width="274.1" height="17" fill="#eaf1ff"/>
+<text x="355.0" y="576.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">the founder&#x27;s identity and acting party</text>
+<path d="M606.0,596 h30 v24 h-22" fill="none" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="642.0" y="595.0" width="227.0" height="17" fill="#eaf1ff"/>
+<text x="646.0" y="606.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">re-created with the signer added</text>
+<rect x="642.0" y="611.0" width="106.1" height="17" fill="#eaf1ff"/>
+<text x="646.0" y="622.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">as a signatory</text>
+<rect x="689.7" y="640" width="470.3" height="48" rx="8" fill="#ffffff" stroke="#aab2be"/>
+<text x="701.7" y="661.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">Any founder can instead exercise</text>
+<text x="701.7" y="677.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">DecOperatorBootstrap_Reject, which archives it.</text>
+<line x1="442.7" y1="784" x2="918.7" y2="784" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="589.9" y="764.0" width="183.6" height="18" fill="#eaf1ff"/>
+<text x="681.7" y="776.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">create NamingBootstrap</text>
+<rect x="564.8" y="791.0" width="233.8" height="17" fill="#eaf1ff"/>
+<text x="681.7" y="802.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">signed by the decentralized party</text>
+<line x1="442.7" y1="836" x2="918.7" y2="836" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="582.1" y="816.0" width="199.2" height="18" fill="#eaf1ff"/>
+<text x="681.7" y="828.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">NamingBootstrap_Complete</text>
+<rect x="568.1" y="843.0" width="227.0" height="17" fill="#eaf1ff"/>
+<text x="681.7" y="854.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">the bootstrap, fees: minPrice 10</text>
+<path d="M919.7,829 L933.7,843 M933.7,829 L919.7,843" stroke="#c4302b" stroke-width="2.4"/>
+<line x1="920.7" y1="888" x2="608.0" y2="888" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="644.2" y="868.0" width="238.2" height="18" fill="#eaf1ff"/>
+<text x="763.3" y="880.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">DecOperatorBootstrap_Complete</text>
+<rect x="629.7" y="895.0" width="267.4" height="17" fill="#eaf1ff"/>
+<text x="763.3" y="906.0" font-size="12" font-weight="400" fill="#c4302b" text-anchor="middle">aborts unless every founder has signed</text>
+<path d="M593.0,881 L607.0,895 M607.0,881 L593.0,895" stroke="#c4302b" stroke-width="2.4"/>
+<line x1="606.0" y1="940" x2="755.3" y2="940" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="593.8" y="920.0" width="175.8" height="18" fill="#eaf1ff"/>
+<text x="681.7" y="932.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">create MemberState ×3</text>
+<rect x="581.6" y="947.0" width="200.2" height="17" fill="#eaf1ff"/>
+<text x="681.7" y="958.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">a, b and c, no beneficiaries</text>
+<line x1="606.0" y1="992" x2="918.7" y2="992" stroke="#17202c" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<rect x="644.2" y="972.0" width="238.2" height="18" fill="#eaf1ff"/>
+<text x="763.3" y="984.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">the agreed members and config</text>
+<rect x="666.6" y="999.0" width="193.4" height="17" fill="#eaf1ff"/>
+<text x="763.3" y="1010.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">and the MemberState of each</text>
+<line x1="932.7" y1="1044" x2="1082.0" y2="1044" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="928.2" y="1024.0" width="160.2" height="18" fill="#eaf1ff"/>
+<text x="1008.3" y="1036.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">create NameRegistry</text>
+<rect x="935.1" y="1051.0" width="146.4" height="17" fill="#eaf1ff"/>
+<text x="1008.3" y="1062.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">the fees, not paused</text>
+<line x1="932.7" y1="1096" x2="1082.0" y2="1096" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="932.1" y="1076.0" width="152.4" height="18" fill="#eaf1ff"/>
+<text x="1008.3" y="1088.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">create NamingRules</text>
+<rect x="851.1" y="1103.0" width="314.4" height="17" fill="#eaf1ff"/>
+<text x="1008.3" y="1114.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">a, b and c Active on sync-1, no release terms</text>
+<rect x="40.0" y="1194" width="1120.0" height="64" rx="8" fill="#ffffff" stroke="#aab2be"/>
+<text x="52.0" y="1215.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">Each reconciler reads NamingRules and the topology, and finds nothing to sign: the hosts</text>
+<text x="52.0" y="1231.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">and owners already match the Active members. Each member sets its beneficiaries later,</text>
+<text x="52.0" y="1247.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">with MemberState_SetBeneficiaries.</text>
+<rect x="22" y="1302" width="26" height="16" rx="4" fill="#eaf1ff" stroke="#2f62d8" stroke-width="1.6"/><text x="56" y="1314" font-size="12.5" fill="#17202c">One transaction: every step in the frame commits, or none does.</text>
+<rect x="22" y="1326" width="26" height="16" rx="4" fill="#f4f5f7" stroke="#8a93a0" stroke-width="1.6" stroke-dasharray="4 3"/><text x="56" y="1338" font-size="12.5" fill="#17202c">Off the ledger.</text>
+<rect x="22" y="1350" width="26" height="16" rx="4" fill="#f4f0fb" stroke="#7a5cc2" stroke-width="1.6" stroke-dasharray="4 3"/><text x="56" y="1362" font-size="12.5" fill="#17202c">Topology transactions through the Admin API, outside the ledger.</text>
+<path d="M28,1375 L42,1389 M42,1375 L28,1389" stroke="#c4302b" stroke-width="2.4"/><text x="56" y="1386" font-size="12.5" fill="#17202c">Archived.</text>
+<rect x="22" y="1403" width="26" height="18" rx="5" fill="#c9e8c5" stroke="#17202c" stroke-width="1.2"/><text x="56" y="1416" font-size="12.5" fill="#17202c">Name registry app</text>
+<rect x="201.0" y="1403" width="26" height="18" rx="5" fill="#fbd3b0" stroke="#17202c" stroke-width="1.2"/><text x="235.0" y="1416" font-size="12.5" fill="#17202c">Concordia library</text>
+<rect x="380.0" y="1403" width="26" height="18" rx="5" fill="#ffffff" stroke="#17202c" stroke-width="1.2"/><text x="414.0" y="1416" font-size="12.5" fill="#17202c">Party</text>
+<rect x="475.0" y="1403" width="26" height="18" rx="5" fill="#e6defa" stroke="#17202c" stroke-width="1.2"/><text x="509.0" y="1416" font-size="12.5" fill="#17202c">Topology</text>
+</svg>

@@ -1,29 +1,38 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- | The types that the auction interfaces share: the auction a contract
--- belongs to, its terms and schedule, and the allocations that back it. No
+-- belongs to, its terms and schedule, the allocations that back it, and the
+-- context of an allocation factory. No
 -- auction interface sits below the others, so these types have a package of
--- their own (decision 0050).
+-- their own.
 module Cap.Auctions.AuctionV1
-  ( AuctionInfo (..)
+  ( Admin
+  , AuctionInfo (..)
   , Direction (..)
   , Quote (..)
-  , AllocationTerms (..)
   , LotTerms (..)
   , AuctionTerms (..)
   , AuctionSchedule (..)
-  , AccountAllocation (..)
+  , AllocationForAccount (..)
+  , AllocateContext (..)
   , PriceClock (..)
   ) where
 
 import DA.Map (Map)
 import DA.Time (RelTime)
 
+import Splice.Api.Token.MetadataV1 (ExtraArgs)
 import Splice.Api.Token.AllocationV2 (Allocation, SettlementInfo)
+import Splice.Api.Token.AllocationInstructionV2 (AllocationFactory)
 import Splice.Api.Token.HoldingV2 (Account, InstrumentId)
 
 import Cap.Core.AuthenticIdV1 (AuthenticId)
 
+
+-- | The admin of an instrument: the party whose registry holds it, as in
+-- InstrumentId.admin. A map keyed by Admin has one entry per admin, and a
+-- leg paired with an Admin is under that admin. 
+type Admin = Party
 
 -- | The auction a bid, a trade proposal or a settlement belongs to: the
 -- resolver that runs it, the mechanism that prices it, and the Token Standard
@@ -52,10 +61,26 @@ data Quote = Quote
     -- ^ Amount of the lot.
   deriving (Eq, Show, Ord)
 
-data AccountAllocation = AccountAllocation
+-- | The allocation of a party's account under an admin: created before
+-- settlement, or created by the closing (allocateAtSettlement). A party has
+-- one account and at most one allocation under each admin. Under an admin
+-- where it sends and receives, one allocation covers both.
+data AllocationForAccount = AllocationForAccount
   with
     account : Account
-    allocationCid : ContractId Allocation
+    allocationCid : Optional (ContractId Allocation)
+    -- ^ Some: created before settlement, and committed. Required under an
+    -- admin whose instrument the party sends. None: the party only receives
+    -- under this admin, and the closing creates the allocation.
+  deriving (Eq, Show)
+
+-- | The allocation factory of an admin and the context of one allocation, as
+-- the admin's registry returns them. The caller passes it to each choice
+-- that allocates.
+data AllocateContext = AllocateContext
+  with
+    factoryCid : ContractId AllocationFactory
+    extraArgs : ExtraArgs
   deriving (Eq, Show)
 
 
@@ -69,32 +94,26 @@ data LotTerms = LotTerms
   deriving (Eq, Show)
 
 
-data AllocationTerms = AllocationTerms
-  with
-    settlementPeriod : RelTime
-    -- ^ The settlement deadline of every allocation of an auction is the
-    -- biddingClosesAt of the auction's schedule plus settlementPeriod.
-    committed : Bool
-    -- ^ If True, the allocations of an auction cannot be withdrawn by owners
-  deriving (Eq, Show)
-
-
 data AuctionTerms = AuctionTerms
   with
     direction : Direction
     lots : Map InstrumentId LotTerms
     payment : InstrumentId
-    allocationTerms : AllocationTerms
   deriving (Eq, Show)
 
 data AuctionSchedule = AuctionSchedule
   with
     biddingOpensAt : Time
     biddingClosesAt : Time
+    settleBefore : Time
+    -- ^ The settlement deadline of every allocation of the auction, created
+    -- before or at settlement. After biddingClosesAt, and no later than
+    -- expiresAt.
     expiresAt : Time
+    -- ^ When the bids expire.
   deriving (Eq, Show)
 
--- | The price clock of a clock auction (Cap.Auctions.Utils.Clock). The clock
+-- | The price clock of a clock auction (Cap.Auctions.Utils.Clearing). The clock
 -- formats store it in their templates.
 data PriceClock = PriceClock
   with

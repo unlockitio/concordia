@@ -18,7 +18,7 @@ import Splice.Testing.TokenStandard.WalletClientV2 (checkBalance, listAllocation
 
 import Cap.Auctions.AuctionV1 (Quote (..))
 import Cap.Auctions.BidV1
-import Cap.Auctions.Mechanisms.SingleLot (uniformPriceMechanism)
+import Cap.Auctions.Mechanisms.SingleLot (uniformPriceName)
 import Cap.Auctions.SingleLotQuotesV1
 import Cap.Auctions.TradeProposalV1
 
@@ -26,23 +26,30 @@ import Cap.Examples.Auctions.SealedSingleLot.Auction (SingleLotAuction, SingleLo
 import Cap.Examples.Auctions.SealedSingleLot.Bid (SingleLotBid, SingleLotBidProposal (..))
 import Cap.Examples.Auctions.SealedSingleLot.TradeProposal (SingleLotTradeProposal (..))
 
-import Cap.Auctions.Tests.Env (allocateForThisLot, getCancelContexts, getSettleBatchContexts, setupTest)
+import Cap.Auctions.Tests.Env (allocateForThisLot, getAllocateContexts, getCancelContexts, getSettleBatchContexts, receivingBasicAccount, setupTest)
 
 
 -- | Alice quotes 6 at 8, Bob 6 at 7 and Carol 3 at 5.5. Alice is filled for
 -- 6 and Bob for the 4 that remain, both at 7, the price of the worst winning
--- quote. Carol is not filled and her allocations are cancelled.
+-- quote. Carol is not filled and her payment allocation is cancelled.
+--
+-- Each party locks in advance only what it sends: the principal the lot, each
+-- bidder its payment. The principal receives the payment, and Alice and Carol
+-- the lot, into receiving accounts: the closing creates their receiving
+-- allocations once it knows the trades. Bob receives with an allocation made
+-- in advance.
 sealedSingleLotUniformPrice : Script ()
 sealedSingleLotUniformPrice = do
   base <- setupTest "sealed-uniform"
-  let auctionInfo = base.auctionInfo with mechanism = uniformPriceMechanism.name
+  let auctionInfo = base.auctionInfo with mechanism = uniformPriceName
       env = base with auctionInfo
       operator = env.authority
 
-  -- Setup: the principal allocates the lot and accepts the trade proposal.
-  principalLot <- allocateForThisLot env env.principal env.lot 10.0
-  principalPayment <- allocateForThisLot env env.principal env.payment 0.0
-  let principalAllocations = Map.fromList [(env.lotAdmin, principalLot), (env.paymentAdmin, principalPayment)]
+  -- Setup: the principal allocates the lot, states the account it receives
+  -- the payment into, and accepts the trade proposal.
+  principalLot <- allocateForThisLot env env.principal env.lotInstrumentId 10.0
+  let principalAllocations = Map.fromList
+        [(env.lotAdmin, principalLot), (env.paymentAdmin, receivingBasicAccount env.principal)]
   tradeProposal <- submit operator $ createCmd SingleLotTradeProposal with
     principal = env.principal
     auctionInfo
@@ -62,16 +69,19 @@ sealedSingleLotUniformPrice = do
     schedule = env.schedule
     invited = [env.alice, env.bob, env.carol]
 
-  -- Bidding: each bidder accepts the bid proposal, sets the allocations its
-  -- quote needs, and quotes once.
+  -- Bidding: each bidder accepts the bid proposal, sets the allocation of its
+  -- payment and how it receives the lot, and quotes once.
   setTime env.schedule.biddingOpensAt
-  bids <- forA [(env.alice, 8.0, 6.0), (env.bob, 7.0, 6.0), (env.carol, 5.5, 3.0)] $ \(bidderP, price, amount) -> do
+  bids <- forA [(env.alice, 8.0, 6.0, False), (env.bob, 7.0, 6.0, True), (env.carol, 5.5, 3.0, False)] $ \(bidderP, price, amount, lotInAdvance) -> do
     accepted <- submit bidderP $
       exerciseCmd (toInterfaceContractId @BidProposal bidProposal) BidProposal_Accept with
         actors = [bidderP]
         extraArgs = emptyExtraArgs
-    payment <- allocateForThisLot env bidderP env.payment (price * amount)
-    lot <- allocateForThisLot env bidderP env.lot 0.0
+    payment <- allocateForThisLot env bidderP env.paymentInstrumentId (price * amount)
+    lot <-
+      if lotInAdvance
+        then allocateForThisLot env bidderP env.lotInstrumentId 0.0
+        else pure (receivingBasicAccount bidderP)
     let allocations = Map.fromList [(env.paymentAdmin, payment), (env.lotAdmin, lot)]
     allocated <- submit bidderP $ exerciseCmd accepted.bid Bid_SetAllocations with
       actors = [bidderP]
@@ -92,32 +102,36 @@ sealedSingleLotUniformPrice = do
   queryContractId env.carol aliceBid >>= (=== None)
 
   -- Close: after biddingClosesAt, the operator withdraws the bid proposal and
-  -- presents every bid. The closing clears, settles both batches, cancels
-  -- Carol's allocations and closes the bids in one transaction.
+  -- presents every bid. In one transaction the closing clears, closes the
+  -- bids, which creates Alice's receiving allocation of the lot, creates the
+  -- principal's receiving allocation of the payment, settles both batches,
+  -- and cancels Carol's payment allocation.
   setTime env.schedule.biddingClosesAt
   submit operator $ exerciseCmd (toInterfaceContractId @BidProposal bidProposal) BidProposal_Withdraw with
     actors = [operator]
     extraArgs = emptyExtraArgs
+  (allocateContexts, allocateDisclosures) <- getAllocateContexts env [env.lotAdmin, env.paymentAdmin]
   (settleBatchContexts, settleDisclosures) <- getSettleBatchContexts env (principalAllocations :: map snd bids)
   (cancelContexts, cancelDisclosures) <- getCancelContexts env [carolAllocations]
-  result <- submit (actAs operator <> discloseMany' (settleDisclosures <> cancelDisclosures)) $
+  result <- submit (actAs operator <> discloseMany' (allocateDisclosures <> settleDisclosures <> cancelDisclosures)) $
     exerciseCmd auction SingleLotAuction_Close with
       bidCids = map fst bids
+      allocateContexts
       settleBatchContexts
       cancelContexts
   length result.settled === 2
-  length result.cancelled === 2
+  length result.cancelled === 1
   result.ignoredBids === []
 
   -- Alice pays 42 of her 48 and Bob 28 of his 42. The registry returns the rest.
-  checkBalance env.principal env.lot 90.0
-  checkBalance env.principal env.payment 1070.0
-  checkBalance env.alice env.lot 106.0
-  checkBalance env.alice env.payment 958.0
-  checkBalance env.bob env.lot 104.0
-  checkBalance env.bob env.payment 972.0
-  checkBalance env.carol env.lot 100.0
-  checkBalance env.carol env.payment 1000.0
+  checkBalance env.principal env.lotInstrumentId 90.0
+  checkBalance env.principal env.paymentInstrumentId 1070.0
+  checkBalance env.alice env.lotInstrumentId 106.0
+  checkBalance env.alice env.paymentInstrumentId 958.0
+  checkBalance env.bob env.lotInstrumentId 104.0
+  checkBalance env.bob env.paymentInstrumentId 972.0
+  checkBalance env.carol env.lotInstrumentId 100.0
+  checkBalance env.carol env.paymentInstrumentId 1000.0
   forA_ [env.principal, env.alice, env.bob, env.carol] $ \party ->
     listAllocationsV2 (basicAccount party) party >>= (=== [])
   forA_ [aliceBid, bobBid, carolBid] $ \bid ->

@@ -1,28 +1,177 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- | Clearing one lot: which quotes for the lot are awarded, and how much of
--- its supply each gets, best price first. It reads one lot's LotTerms and
--- the quotes for that lot, so a format with several lots that clear
--- independently calls it once per lot. Cap.Auctions.Utils.SingleLot
--- re-exports Award and awardAmountPerQuote for the pricing rules.
+-- | The outcome of one lot: the price of a clock, the amounts awarded to the
+-- quotes, and the trades and transfer legs that follow. Every function is
+-- pure, and applies to one lot of any format: a format with several lots that
+-- clear independently calls it once per lot. A claim of a clock format builds
+-- its one trade without awards.
 module Cap.Auctions.Utils.Clearing
-  ( Award (..)
+  ( -- * Price clock
+    dutchClockPrice
+  , validDutchClock
+  , validDutchClockDeadline
+  , englishClockPrice
+  , validEnglishClock
+  , validQuotesAtClockPrice
+  , validQuoteAppend
+  , clockMeta
+
+    -- * Awarding
+  , Award (..)
   , awardAmountPerQuote
 
+    -- * Trades
+  , Trade (..)
+  , tradeLegs
+  , unionLegsByAdmin
+
     -- * Steps
+  , clockTick
   , assignAmountsByPrice
   ) where
 
 import DA.List (mapAccumL, sortOn)
+import DA.Map (Map)
 import qualified DA.Map as Map
+import DA.Optional (fromSomeNote)
+import qualified DA.TextMap as TextMap
+import DA.Time (RelTime, convertRelTimeToMicroseconds, microseconds, subTime)
 
-import Cap.Auctions.AuctionV1 (Direction (..), LotTerms (..), Quote (..))
+import Splice.Api.Token.MetadataV1 (Metadata (..), emptyMetadata)
+import qualified Splice.Api.Token.AllocationV2 as Alloc
+import Splice.Api.Token.HoldingV2 (Account, InstrumentId (..))
 
+import Cap.Core.Checks (Unmet)
+import Cap.Auctions.AuctionV1 (Admin, Direction (..), LotTerms (..), PriceClock (..), Quote (..))
+
+
+-- Price clock
+--------------
+
+-- | Returns the number of whole tick intervals between opensAt and now. Both
+-- durations are converted to microseconds, and the integer division rounds
+-- down, so the tick only advances once a full interval has passed. It is 0
+-- before opensAt and for the first interval after it.
+clockTick : RelTime -> Time -> Time -> Int
+clockTick tickInterval opensAt now = ticksIn tickInterval (subTime now opensAt)
+
+-- | The number of whole tick intervals in the elapsed time, 0 if it is
+-- negative.
+ticksIn : RelTime -> RelTime -> Int
+ticksIn tickInterval elapsed =
+  max 0 (convertRelTimeToMicroseconds elapsed / convertRelTimeToMicroseconds tickInterval)
+
+
+-- Dutch clock
+--------------
+-- The price starts at startPrice and moves one priceStep per tickInterval
+-- towards the reserve price, where it stops. It falls in forward auctions and
+-- rises in reverse auctions. A quote is a claim at the current price, so
+-- earlier quotes are at prices further from the reserve price and are awarded
+-- first.
+
+dutchClockPrice : Direction -> Decimal -> PriceClock -> Time -> Time -> Decimal
+dutchClockPrice direction reservePrice clock opensAt now =
+  dutchClockPriceAtTick direction reservePrice clock (clockTick clock.tickInterval opensAt now)
+
+dutchClockPriceAtTick : Direction -> Decimal -> PriceClock -> Int -> Decimal
+dutchClockPriceAtTick direction reservePrice clock tick =
+  case direction of
+    Forward -> max reservePrice (clock.startPrice - moved)
+    Reverse -> min reservePrice (clock.startPrice + moved)
+  where
+    moved = intToDecimal tick * clock.priceStep
+
+validDutchClock : Direction -> Decimal -> PriceClock -> Unmet
+validDutchClock direction reservePrice clock =
+  [ errorMsg
+  | (False, errorMsg) <-
+      [ (clock.priceStep > 0.0, "the price step is not positive")
+      , (convertRelTimeToMicroseconds clock.tickInterval > 0, "the tick interval is not positive")
+      , (clock.startPrice > 0.0, "the start price is not positive")
+      , (startsOnTheRightSide, "the start price is past the reserve price")
+      ]
+  ]
+  where
+    startsOnTheRightSide = case direction of
+      Forward -> clock.startPrice >= reservePrice
+      Reverse -> clock.startPrice <= reservePrice
+
+-- | Requires the price to reach the reserve price while bidding is open, that
+-- is, within less than the bidding period. The tick interval must be positive
+-- (validDutchClock).
+validDutchClockDeadline : Direction -> Decimal -> PriceClock -> RelTime -> Unmet
+validDutchClockDeadline direction reservePrice priceClock biddingPeriod =
+  [ "the clock does not reach the reserve price within " <> show biddingPeriod
+  | dutchClockPriceAtTick direction reservePrice priceClock lastTick /= reservePrice
+  ]
+  where
+    lastTick = ticksIn priceClock.tickInterval (biddingPeriod - microseconds 1)
+
+
+-- English clock
+----------------
+-- The price starts at startPrice, at or past the reserve price, and moves one
+-- priceStep per tickInterval away from it, with no bound. It rises in forward
+-- auctions and falls in reverse auctions (where it stops at 0). A quote is the
+-- demand at the current price, and the auction ends when demand no longer
+-- exceeds the supply.
+
+englishClockPrice : Direction -> PriceClock -> Time -> Time -> Decimal
+englishClockPrice direction clock opensAt now =
+  case direction of
+    Forward -> clock.startPrice + moved
+    Reverse -> max 0.0 (clock.startPrice - moved)
+  where
+    moved = intToDecimal (clockTick clock.tickInterval opensAt now) * clock.priceStep
+
+validEnglishClock : Direction -> Decimal -> PriceClock -> Unmet
+validEnglishClock direction reservePrice clock =
+  [ errorMsg
+  | (False, errorMsg) <-
+      [ (clock.priceStep > 0.0, "the price step is not positive")
+      , (convertRelTimeToMicroseconds clock.tickInterval > 0, "the tick interval is not positive")
+      , (clock.startPrice > 0.0, "the start price is not positive")
+      , (startsOnTheRightSide, "the start price is short of the reserve price")
+      ]
+  ]
+  where
+    startsOnTheRightSide = case direction of
+      Forward -> clock.startPrice >= reservePrice
+      Reverse -> clock.startPrice <= reservePrice
+
+
+-- Quotes
+---------
+
+validQuotesAtClockPrice : Decimal -> [Quote] -> Unmet
+validQuotesAtClockPrice price quotes =
+  [ "the quote price " <> show quote.price <> " is not the clock price " <> show price
+  | quote <- quotes
+  , quote.price /= price
+  ]
+
+validQuoteAppend : [Quote] -> [Quote] -> Unmet
+validQuoteAppend oldQuotes newQuotes =
+  [ "the existing quotes are changed" | take (length oldQuotes) newQuotes /= oldQuotes ]
+
+
+-- Metadata
+-----------
+
+clockMeta : PriceClock -> Metadata
+clockMeta clock = Metadata with
+  values = TextMap.fromList
+    [ ("cap-auctions/clock/start-price", show clock.startPrice)
+    , ("cap-auctions/clock/price-step", show clock.priceStep)
+    , ("cap-auctions/clock/tick-interval-microseconds", show (convertRelTimeToMicroseconds clock.tickInterval))
+    ]
 
 -- Awarding
 -----------
 -- Assigns amounts from a lot's supply to the quotes, best price first.
 
+-- bidId allows the formats to chose tie breaking (e.g. presented order or cid)
 data Award bidId = Award
   with
     bidId : bidId
@@ -87,3 +236,75 @@ assignAmountsByPrice step remaining (quotesAtPrice :: worsePrices)
       if remainder >= step
       then (remainder - step, award with amount = award.amount + step)
       else (remainder, award)
+
+-- Trades
+---------
+-- A trade moves an amount of the lot from a seller to a buyer and a payment
+-- back. The caller decides from the auction's direction which of the
+-- principal and the counterparty sells. Each party states one account per
+-- admin: an allocation created before settlement or a receiving account.
+
+-- | One trade between a seller and a buyer.
+data Trade = Trade
+  with
+    tradeId : Text
+    -- ^ The prefix of the trade's leg ids. Unique among the trades of one
+    -- settlement.
+    sellerAccounts : Map Admin Account
+    -- ^ The account under each admin of the party that sends the lot and
+    -- receives the payment.
+    buyerAccounts : Map Admin Account
+    -- ^ The account under each admin of the party that receives the lot and
+    -- sends the payment.
+    lotInstrumentId : InstrumentId
+    lotAmount : Decimal
+    paymentInstrumentId : InstrumentId
+    paymentAmount : Decimal
+    -- ^ A trade with a payment of 0 has no payment leg.
+  deriving (Eq, Show)
+
+-- | The transfer legs of the trade by admin: the payment, if it is above 0,
+-- and the lot, each under the admin of its instrument. Both are under one
+-- admin when the admin issues both instruments. The leg ids are the tradeId
+-- followed by "/lot" and "/payment". Aborts if the seller or the buyer has no
+-- account under the admin of an instrument.
+tradeLegs : Trade -> Map Admin [Alloc.TransferLeg]
+tradeLegs trade = Map.fromListWithR (<>) [(admin, [leg]) | (admin, leg) <- legs]
+  where
+    legs =
+      (if trade.paymentAmount > 0.0
+        then
+          [ ( trade.paymentInstrumentId.admin
+            , Alloc.TransferLeg with
+                transferLegId = trade.tradeId <> "/payment"
+                sender = fromSomeNote
+                  ("the buyer of trade " <> trade.tradeId <> " has no account under admin " <> show trade.paymentInstrumentId.admin)
+                  (Map.lookup trade.paymentInstrumentId.admin trade.buyerAccounts)
+                receiver = fromSomeNote
+                  ("the seller of trade " <> trade.tradeId <> " has no account under admin " <> show trade.paymentInstrumentId.admin)
+                  (Map.lookup trade.paymentInstrumentId.admin trade.sellerAccounts)
+                amount = trade.paymentAmount
+                instrumentId = trade.paymentInstrumentId.id
+                meta = emptyMetadata
+            )
+          ]
+        else [])
+      <> [ ( trade.lotInstrumentId.admin
+           , Alloc.TransferLeg with
+               transferLegId = trade.tradeId <> "/lot"
+               sender = fromSomeNote
+                 ("the seller of trade " <> trade.tradeId <> " has no account under admin " <> show trade.lotInstrumentId.admin)
+                 (Map.lookup trade.lotInstrumentId.admin trade.sellerAccounts)
+               receiver = fromSomeNote
+                 ("the buyer of trade " <> trade.tradeId <> " has no account under admin " <> show trade.lotInstrumentId.admin)
+                 (Map.lookup trade.lotInstrumentId.admin trade.buyerAccounts)
+               amount = trade.lotAmount
+               instrumentId = trade.lotInstrumentId.id
+               meta = emptyMetadata
+           )
+         ]
+
+-- | The legs of several trades by admin, keeping every leg under an admin
+-- that several trades share. Map.union would keep the legs of one trade only.
+unionLegsByAdmin : [Map Admin [Alloc.TransferLeg]] -> Map Admin [Alloc.TransferLeg]
+unionLegsByAdmin = foldl (Map.unionWith (<>)) Map.empty

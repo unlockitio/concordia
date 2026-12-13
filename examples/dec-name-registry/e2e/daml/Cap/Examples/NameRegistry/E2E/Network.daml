@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- | The network of the end-to-end flows, with the off-ledger components of
--- decision 0038 as Daml Script models:
+-- | The network of the end-to-end flows, with Daml Script models of the
+-- off-ledger components:
 --
 -- * each registrar's DecOperator service (Cap.DecOperator.Service): its
 --   reconciler makes the topology of the decentralized party follow the
@@ -70,7 +70,7 @@ setupNetwork = do
   bP <- allocateParty "registrar-b"
   cP <- allocateParty "registrar-c"
   dP <- allocateParty "applicant-d"
-  let rulesId = AuthenticId with authorities = Set.singleton decOperator; name = "canton-naming"
+  let rulesId = AuthenticId with authorities = Set.singleton decOperator; name = "name-registry"
   pure Network with ..
 
 
@@ -201,7 +201,7 @@ requestForMembership network actorP identity =
     participantNode = nodeOf identity
 
 -- | The registrar requests a decision on the action, through the app's own
--- choice (decision 0037), and gets the decision that the request opened.
+-- choice, and gets the decision that the request opened.
 requestDecision : Network -> Party -> Identity -> GovernanceAction -> Script DecisionInfo
 requestDecision network actorP identity action = do
   [(rulesCid, _)] <- query @NamingRules network.decOperator

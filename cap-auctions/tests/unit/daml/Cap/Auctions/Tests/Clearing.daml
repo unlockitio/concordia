@@ -5,12 +5,18 @@ module Cap.Auctions.Tests.Clearing where
 import DA.Assert ((===))
 import DA.Foldable (forA_)
 import DA.List (sortOn)
+import qualified DA.Map as Map
 import Daml.Script
+
+import Splice.Api.Token.MetadataV1 (emptyMetadata)
+import qualified Splice.Api.Token.AllocationV2 as Alloc
+import Splice.TokenStandard.Utils (basicAccount)
 
 import Cap.Auctions.AuctionV1
 import Cap.Auctions.Utils
 
-import Cap.Auctions.Tests.Fixtures (checkCase, clearingCases)
+import Cap.Auctions.Tests.Fixtures
+  (aliceParty, checkCase, clearingCases, lotAdminParty, paymentAdminParty, principalParty, singleLotTerms)
 
 
 sorted : [Award Int] -> [Award Int]
@@ -249,3 +255,65 @@ test_awardAmountPerQuote_splitsAcrossBids = do
     [ (Award with bidId = 0; price = 5.0; amount = 2.0)
     , (Award with bidId = 1; price = 5.0; amount = 4.0)
     ]
+
+
+-- Testing tradeLegs
+--------------------
+
+trade : Trade
+trade = Trade with
+  tradeId = "7"
+  sellerAccounts = Map.fromList [(lotAdminParty, basicAccount principalParty), (paymentAdminParty, basicAccount principalParty)]
+  buyerAccounts = Map.fromList [(lotAdminParty, basicAccount aliceParty), (paymentAdminParty, basicAccount aliceParty)]
+  lotInstrumentId = singleLotTerms.lotInstrumentId
+  lotAmount = 4.0
+  paymentInstrumentId = singleLotTerms.payment
+  paymentAmount = 20.0
+
+-- The payment goes from the buyer to the seller and the lot the other way, each under its instrument's admin.
+test_tradeLegs_paymentAndLot : Script ()
+test_tradeLegs_paymentAndLot =
+  tradeLegs trade === Map.fromList
+    [ ( paymentAdminParty
+      , pure Alloc.TransferLeg with
+          transferLegId = "7/payment"
+          sender = basicAccount aliceParty
+          receiver = basicAccount principalParty
+          amount = 20.0
+          instrumentId = "USD"
+          meta = emptyMetadata
+      )
+    , ( lotAdminParty
+      , pure Alloc.TransferLeg with
+          transferLegId = "7/lot"
+          sender = basicAccount principalParty
+          receiver = basicAccount aliceParty
+          amount = 4.0
+          instrumentId = "LOT"
+          meta = emptyMetadata
+      )
+    ]
+
+-- A trade with a payment of 0 has only the lot leg, and needs no account under the payment's admin.
+test_tradeLegs_zeroPaymentLotOnly : Script ()
+test_tradeLegs_zeroPaymentLotOnly =
+  fmap (map (.transferLegId))
+    (tradeLegs trade with
+      paymentAmount = 0.0
+      buyerAccounts = Map.fromList [(lotAdminParty, basicAccount aliceParty)])
+    === Map.fromList [(lotAdminParty, ["7/lot"])]
+
+-- When one admin issues the lot and the payment, both legs are under that
+-- admin: neither is dropped.
+test_tradeLegs_sharedAdminKeepsBothLegs : Script ()
+test_tradeLegs_sharedAdminKeepsBothLegs =
+  fmap (map (.transferLegId))
+    (tradeLegs trade with
+      paymentInstrumentId = singleLotTerms.payment with admin = lotAdminParty)
+    === Map.fromList [(lotAdminParty, ["7/payment", "7/lot"])]
+
+-- Two trades under the same admins keep the legs of both.
+test_unionLegsByAdmin_keepsEveryTrade : Script ()
+test_unionLegsByAdmin_keepsEveryTrade =
+  fmap (map (.transferLegId)) (unionLegsByAdmin [tradeLegs trade, tradeLegs trade with tradeId = "8"])
+    === Map.fromList [(lotAdminParty, ["7/lot", "8/lot"]), (paymentAdminParty, ["7/payment", "8/payment"])]

@@ -1,33 +1,26 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-# Governance POC on dec-operator
-The POC builds what the simplified diagram shows. A one-time bootstrap is followed by decisions that registrars request, vote on and close through `NamingRules`. The decentralized party signs every contract.
+# Name registry on dec-operator
+A registry of names that a decentralized party operates for its registrars. The registrars govern the registry by vote, and expired names are sold in a Dutch auction. The design is inspired by the `.canton` naming proposal, [canton-foundation/cips#209](https://github.com/canton-foundation/cips/pull/209).
 
-Every action is a **native action**. A native action is a value of the app's own type `GovernanceAction`. The vote record stores it, and `NamingRules` runs it in the transaction that closes the vote.
+The POC builds what the diagram under [What this POC builds](#what-this-poc-builds) shows. A one-time bootstrap is followed by decisions that registrars request, vote on and close through `NamingRules`, and by auctions of expired names. The decentralized party signs every contract.
 
 ## Architecture
 
-### Full registry
-
-How the contracts of CIP #209 (.canton naming) interact when the decentralized party of dec-operator is the DRO. Registrars are its Active members. They vote through `NamingRules`, and `Voting_Close` runs each accepted action on `NameRegistry` or `NameRecord` with the authority of the decentralized party. Name sales run on `NameRegistry` and pay their fees through the `TransferFactory` of Canton Coin.
-
-One bootstrap transaction completes `DecOperatorBootstrap` and creates `NamingRules`, `NameRegistry`, the 256 `RegistrarShard` contracts and `Treasury`.
-
-![Contracts of the .canton registry on dec-operator and how they interact](diagrams/architecture.svg)
-
-
 ### What this POC builds
 
-The POC builds the governance part only: a one-time bootstrap, then decisions from the vote request to execution. Registrars are the Active members that `NamingRules` lists. Each step is a choice on `NamingRules` that runs with the authority of the decentralized party once the rules check that the actor is a registrar. Each Active member counts once.
+The POC builds the governance flow, a one-time bootstrap and then decisions from the vote request to execution, and the [auction of expired names](#auctioning-expired-names). 
 
-![The governance flow that the POC builds](diagrams/poc.svg)
+![The contracts of the POC: governance, and names and auctions, with the choices that act on each](diagrams/architecture.svg)
 
 0. **Bootstrap.** The founding registrars sign `DecOperatorBootstrap`. Completing it creates their `MemberState` contracts, `NamingRules` and `NameRegistry`.
 1. **Request.** A registrar requests a decision on one `GovernanceAction`. `NamingRules` creates the `NamingVoteRecord`.
 2. **Cast.** Each registrar votes through `Voting_CastVote`, which re-creates the vote record.
 3. **Close.** Any registrar exercises `Voting_Close`. It counts the votes of the Active members and fails while the result is pending. With 3 Active members, 2 yes votes (⌈2/3 × 3⌉) accept the action.
 4. **Execute.** The accepted action runs in the same transaction, with the authority of the decentralized party.
-5. **Activate.** After `DOA_AddMember`, an Active member activates the new member through `DecOperatorRules_ActivateMember` (decision 0032).
+5. **Activate.** After `DOA_AddMember`, an Active member activates the new member through `DecOperatorRules_ActivateMember`.
+6. **Release.** A registrar releases an expired name with `NamingRules_Release`, which locks its `NameRecord` and creates a `NameAuction`.
+7. **Claim.** A bidder exercises `NameAuction_Claim`. In one transaction it pays each payee through Amulet's `TransferFactory`, archives the locked record and creates the bidder's `NameRecord`.
 
 **Off the ledger.** After a membership change, the DecOperator service of each member updates the hosts and namespace owners of the decentralized party to match `NamingRules`.
 
@@ -36,35 +29,24 @@ The POC builds the governance part only: a one-time bootstrap, then decisions fr
 - **Bootstrap:** three registrars set up the operator through `DecOperatorBootstrap`.
 - **Contracts:** `NamingRules` implements `DecOperatorRules` and `Voting`. `NamingVoteRecord` implements `VoteRecord`, and the decentralized party is its only signatory. `NameRegistry` holds the fees and the pause flag. Any registrar pauses it, and only a `GA_Unpause` decision unpauses it.
 - **Members:** a new member is added by vote, then an Active member activates it.
-- **Decision ids:** `DecisionInfo.trackingCid` names each decision, and `id` is empty (decision 0021).
+- **Decision ids:** `DecisionInfo.trackingCid` names each decision, and `id` is empty.
 - **Visibility:** a registrar submits as its acting party and reads as the decentralized party, which its participant node hosts. `NamingVoteRecord` and `NameRegistry` have no observers.
 - **Five actions:** `DOA_AddMember`, `DOA_RemoveMember`, `DOA_SetConfig`, `GA_UpdateFees` and `GA_Unpause`.
-- **Left out:** name registration, shards, `NameRecord`, transfers, Canton Coin payments, `Treasury`, action confirmations and the credential interfaces.
+- **Left out:** name registration, transfers of names, action confirmations and the credential interfaces.
 - **No external actions.** Records store `GovernanceAction` values. `ExternalAction` and `fetchActionIds` are not used.
-- **Only `ET_Atomic`.** `ET_Timelocked` would need the app to have its own `Timelock` template (decision 0022), so no record uses it.
+- **Only `ET_Atomic`.** `ET_Timelocked` would need the app to have its own `Timelock` template, so no record uses it.
 - **No action input.** Each decision is a yes/no vote on one action, so `actionInput` is `None`.
-
-## Actions
-
-- **`GovernanceAction`:**
-  ```daml
-  data GovernanceAction
-    = GA_DecOperator DecOperatorAction
-    | GA_UpdateFees Fees
-    | GA_Unpause
-    deriving (Eq, Show)
-  ```
 
 ## Auctioning expired names
 
 
-When a name expires, the decentralized party sells it in a Dutch auction. In CIP #209, `TransferWithoutApproval` gives an expired name to the first registrar that consumes the name's shard, and the registrars receive only the floor fee. The auction gives every user the same access to the name, and the price it reaches goes to all registrars. This is the auction flow of milestone 5, with payment through the Token Standard, in the same app as the governance flow.
+When a name expires, the decentralized party sells it in a Dutch auction. Every user has the same access to the name, and the price it reaches goes to all registrars. This is the auction flow of milestone 5, with payment through the Token Standard, in the same app as the governance flow.
 
 Any registrar releases an expired name into a Dutch auction that the decentralized party runs. The price falls from the floor fee plus a premium to the floor fee. The first bidder to claim at the clock price buys the name. In the claim's transaction, the bidder pays the registrars in Canton Coin with the Token Standard `TransferFactory`, and the decentralized party gives the bidder the name. The decentralized party holds no Canton Coin at any point.
 
-The diagram comes from the whiteboard [.canton registry: auctioning expired names](https://claude.ai/artifact/JPFPQ9drRsRWSf9tRL2o4X). It still shows the earlier design, with allocations and a split by the decentralized party.
+![The auction of an expired name: release, claim and expiry, with the steps that run in one transaction](diagrams/auction.svg)
 
-![The release, claim and payment of an expired name](diagrams/auction.svg)
+Each blue frame is one transaction: if a step in it fails, none of its steps take effect. The release locks the record and creates the auction together. The claim consumes the auction, pays each payee and gives the bidder the name together, so a transfer that does not complete aborts the whole claim. The bidder never holds the name without paying, and no payee receives Canton Coin unless the bidder gets the name.
 
 ### Roles
 
@@ -78,36 +60,72 @@ The diagram comes from the whiteboard [.canton registry: auctioning expired name
 ### Flow
 
 1. **Release.** After the name's `expiresAt`, a registrar exercises `NamingRules_Release`. In one transaction it takes the name back and locks the decentralized party's record until `biddingClosesAt`, with `NameRecord_LockForAuction`. It reads the `MemberState` of every Active member and creates the `NameAuction` with the payees and their weights. The reserve price is the registry's minimum price.
-2. **Claim.** A bidder exercises `NameAuction_Claim` before `biddingClosesAt`, with its Canton Coin holdings and the context of the transfer to each payee. The price is the clock price at that time: it starts at the floor fee plus a premium and falls one step per tick to the floor fee. The claim archives the auction and runs one `TransferFactory_Transfer` from the bidder to each payee. Each payee's share is its weight over the sum of the weights, and the last transfer takes the remainder of the rounding. The claim then archives the decentralized party's record and creates the bidder's, which expires `registrationPeriod` after the claim.
+2. **Claim.** A bidder exercises `NameAuction_Claim` before `biddingClosesAt`, with its Canton Coin holdings and, for each payee, the `TransferFactory` and the context of the transfer, as Amulet's registry returns them. The price is the clock price at that time: it starts at the floor fee plus a premium and falls one step per tick to the floor fee. The claim archives the auction and runs one `TransferFactory_Transfer` from the bidder to each payee. Each payee's share is its weight over the sum of the weights, and the last transfer takes the remainder of the rounding. The claim then archives the decentralized party's record and creates the bidder's, which expires `registrationPeriod` after the claim.
 3. **Expiry.** Without a claim, the lock of the record expires at `biddingClosesAt`, and a registrar can release the name again. Any registrar archives the old auction with `NamingRules_ExpireAuction`.
 
-`NamingRules.releaseTerms` holds the auction terms: the payment instrument and its `TransferFactory` (see Design choices), the premium, the price clock, the bidding period and the registration period. A `GA_UpdateReleaseTerms` decision sets them. The bootstrap sets none, and `GA_UpdateReleaseTerms None` stops new releases.
+`NamingRules.releaseTerms` holds the auction terms: the payment instrument, the premium, the price clock, the bidding period and the registration period. A `GA_UpdateReleaseTerms` decision sets them. The bootstrap sets none, and `GA_UpdateReleaseTerms None` stops new releases.
 
 ### Design choices
 
-- **The claim is the sale.** In a Dutch auction the first claim at the clock price wins, and nothing is compared at a closing. `NameAuction_Claim` consumes the auction, so a later claim fails. No bid contract holds the claim and no closer settles it, so no copy of the clock can differ from the auction's, and no closer can leave out a claim (decision 0053).
-- **The bidder pays the payees directly.** The claim's transaction has the bidder's authority and the decentralized party's, so it needs no allocations. The decentralized party creates the buyer's record as the admin of the name, as a registration does in CIP #209. It takes part in no payment.
+- **The claim is the sale.** In a Dutch auction the first claim at the clock price wins and thus bidders need not to allocate the sending side. `NameAuction_Claim` consumes the auction, so a later claim fails. 
+- **The bidder pays the payees directly.** The decentralized party creates the buyer's record as the admin of the name. It takes part in no payment.
 - **Each transfer must complete.** The sender of a pending transfer instruction can withdraw it. A pending transfer from the bidder would let the bidder keep the name and take the Canton Coin back. So a payee without a `TransferPreapproval` stops every claim until it creates one.
 - **The payees are fixed at the release.** The parties entitled to the Canton Coin are the beneficiaries of the Active members when the auction is created. A member removed during the bidding window is still paid, and a member added is not. The bidder presents no `MemberState`.
 - **The lock holds the name for the auction.** While the auction is open, the decentralized party's record is locked, and a release of the same name fails. A name nobody claims needs no action: the lock expires at `biddingClosesAt`.
-- **The payment factory is fixed in the terms.** The claim exercises the `TransferFactory` with the authority of the decentralized party in scope. A factory that the bidder presented could be its own contract, whose choice would then run with that authority. So the release terms hold the contract id of Amulet's `ExternalPartyAmuletRules`, and the auction copies it. The bidder presents only the choice contexts, which name the current mining round and each payee's preapproval and cannot be stored.
+- **The bidder presents the payment factory.** The bidder presents the `TransferFactory` and the context of each transfer. It gets both from the registry off the ledger, as a Token Standard wallet does. The terms fix the payment instrument and no contract id. This avoids a vote to replace `ExternalPartyAmuletRules`.
+An admin that uses a different factory for each receiver can be the payment. The claim gives the bidder the name when each transfer returns `TransferInstructionResult_Completed`, so the claim relies on the factory's code. The Daml of the claim cannot check that code. The correctness thus relies on the registrars' package vetting. 
 
-### Prerequisites outside cap-auctions
 
-- **Canton Coin payments** and the CC factory contexts, which the POC leaves out.
-- **A `TransferPreapproval` for each payee.** Creating and renewing one costs Canton Coin.
 
-### Fit with cap-auctions
 
-- **What it uses.** `PriceClock` and the clock functions of `Cap.Auctions.Utils`: `dutchClockPrice`, `validDutchClock` and `validDutchClockDeadline`.
-- **What it does not use.** No `AuctionInfo`, `TradeProposal`, `BidProposal`, `Bid`, allocation or settlement helper. The sale needs no allocations, because the bidder and the decentralized party both authorize the claim (decision 0053). The sealed and Dutch examples show the settlement of cap-auctions.
 
-### Open questions
+## End-to-end flows
 
-- ~~Is it a good design patter the DecParty receive CC and pay in the same tx ?~~ Answered on 10 December 2026: the decentralized party receives no Canton Coin. The bidder pays the payees.
-- **A payee without a valid `TransferPreapproval`.** Every claim fails until the payee creates one. The alternative to compare: leave the payees without a preapproval out at the release. Daml cannot check that a preapproval exists, so the releaser would choose them.
-- **No member with beneficiaries.** The release then fails.
-- **The release of a name nobody claims.** Whether it is released again at once or after a waiting period.
+`E2E/Flows.daml` runs each flow through the off-ledger components of `E2E.Network`. The registrars' clients request decisions and cast votes, the app backend closes decisions with `runClosings`, and the DecOperator service of each registrar reconciles the topology and runs member automation. No flow exercises a closing, an activation or a pending effect directly.
+
+In the diagrams, each blue frame is one transaction. Each red frame is a transaction that the ledger rejects, so none of its steps take effect. Purple frames are topology transactions through the Admin API, and grey frames are off the ledger. A grey frame holds the queries that a component runs before it submits, and the frame of the transaction that it then submits. Only the inner frame is atomic.
+
+### Bootstrap
+
+Every flow starts with `startNetwork`. The founders' nodes first host the decentralized party and own its namespace, through topology transactions. Registrar a proposes `DecOperatorBootstrap`, and b and c sign it, one transaction each. One transaction, submitted as the decentralized party, then exercises `NamingBootstrap_Complete`. It archives the bootstrap, creates a `MemberState` for each founder, and creates `NameRegistry` and `NamingRules`. If a founder has not signed, the whole transaction aborts.
+
+![Bootstrap: the founders' topology, the proposal and signatures, and the transaction that creates the rules](diagrams/e2e-bootstrap.svg)
+
+### updateFees
+
+One yes vote of three leaves the outcome Pending, so the backend's closing aborts. After the second vote, one transaction archives the vote record, accepts the decision and re-creates `NameRegistry` with the new fees.
+
+![updateFees: request, two casts, a closing that aborts as Pending and a closing that sets the fees](diagrams/e2e-update-fees.svg)
+
+### expireAtVoteBefore
+
+The decision stays Pending until `voteBefore`. After it, a cast aborts, and the next closing closes the decision as expired without running the action.
+
+![expireAtVoteBefore: a Pending closing, a cast after voteBefore that aborts, and a closing as expired](diagrams/e2e-expire-at-vote-before.svg)
+
+### defaultContextCannotUpdateFees
+
+The library's default close context presents no targets, because `NamingVoteRecord` names none. The closing archives the vote record and accepts the decision, but `GA_UpdateFees` finds no `NameRegistry` and aborts. The ledger rejects the whole transaction, so the vote record stays active. With the app's close context, the same decision closes.
+
+![defaultContextCannotUpdateFees: a closing that the ledger rejects, then the same closing with the app's context](diagrams/e2e-default-context.svg)
+
+### admitAndActivate
+
+d applies, and the registrars admit it by vote. One transaction archives the `MembershipRequest`, creates d's `MemberState` and re-creates `NamingRules` with d Admitted. The reconcilers nominate d's node, and d's service onboards it. Member automation activates d once its node confirms and its namespace is an owner. With four members, two yes votes no longer accept a decision.
+
+![admitAndActivate: admission by vote, topology onboarding, activation, and votes with four members](diagrams/e2e-admit-and-activate.svg)
+
+### removeMember
+
+One transaction re-creates `NamingRules` without c and creates a pending effect on c's `MemberState`. One signature leaves the topology change as a proposal, and the second applies it. a's member automation then executes the pending effect, which archives c's `MemberState`.
+
+![removeMember: removal by vote, the topology change and the pending effect](diagrams/e2e-remove-member.svg)
+
+### releaseAndClaim
+
+The registrars set their beneficiaries and create transfer preapprovals, and a decision sets the release terms. Registrar a releases `expired.names`, and two hours later the bidder claims it at 80 CC. One transaction pays each registrar a third and gives the bidder the name. [Auctioning expired names](#auctioning-expired-names) describes the general flow.
+
+![releaseAndClaim: setup, the release terms, the release and the claim with Amulet](diagrams/e2e-release-and-claim.svg)
 
 ## Layout
 
@@ -148,15 +166,15 @@ examples/dec-name-registry/
 
 | Module | Package | Holds |
 |---|---|---|
-| `Registry` | names | `Fees` and `NameRegistry`, with `NameRegistry_Pause` and the choices that `GA_UpdateFees` and `GA_Unpause` exercise with the authority of the decentralized party. `NameRegistry_Pause` reads the rules contract to check that the actor is a registrar. The `Target` instance names the registry for `Voting_Close`. |
-| `NameRecord` | names | `NameRecord`, a registered name, which implements the Token Standard V2 `Holding`. Each name is an instrument with the decentralized party as admin and the name as id, and a record holds amount 1.0. A record names its `NameRegistry` by `registryId`, whose authorities sign it, so `fetchChecked` with the registry's id accepts only records that the decentralized party signed for that registry. The decentralized party's record of a name is locked while the name's auction is open. |
-| `NameAuction` | auction | `NameAuction`, the Dutch auction of one name, with its payees and the payment's `TransferFactory`. `NameAuction_Claim` buys the name at the clock price: it transfers the bidder's Canton Coin to the payees (`splitByWeight`) and gives the bidder the name, in one transaction. `NameAuction_Expire` archives an auction that nobody claimed. |
-| `Rules` | governance | `NamingRules`, which implements `DecOperatorRules` and `Voting`, its request choice, and `NamingRules_Release` and `NamingRules_ExpireAuction`, which check the registrar. `NamingRules_Release` takes back an expired name and locks the decentralized party's record until bidding closes with `NameRecord_LockForAuction`, fixes the payees with `fetchActiveMemberStates` and `beneficiaryWeights` from `Cap.DecOperator.MemberState`, and creates the `NameAuction`. `NamingRules_ExpireAuction` exercises `NameAuction_Expire`. The request choice creates the `NamingVoteRecord`, archives it, and creates it again with `trackingCid` set to the first contract id. The close re-creates `NamingRules` from the rules view that `executeGovernanceAction` returns, and with the terms of a `GA_UpdateReleaseTerms` action. It also holds `GovernanceAction` and its `HasActionId` instance, with `validGovernanceAction`, which checks an action when a registrar requests it, and `executeGovernanceAction`, which executes it when the vote closes: a `GA_UpdateFees` or `GA_Unpause` action on `NameRegistry`, a `GA_DecOperator` action through `executeDecOperatorAction`, and a `GA_UpdateReleaseTerms` action on `NamingRules`. `ReleaseTerms` and `validReleaseTerms` are here, and so is `NamingVoteRecord`, which implements `VoteRecord`. Each decision has one record. |
-| `Bootstrap` | governance | `NamingBootstrap`. Its choice exercises `DecOperatorBootstrap_Complete` and creates `NamingRules`, without release terms, and `NameRegistry` from the result, in one transaction with the authority of the decentralized party. |
-| `Demo.Setup` | demo | Parties, the bootstrap, and the script steps that request, cast and close |
-| `Demo.Governance` | demo | Accepted, rejected, pending and expired decisions, and the checks on a cast |
-| `Demo.Members` | demo | `DOA_AddMember` with a `MembershipRequest`, activation, `DOA_RemoveMember` and `DOA_SetConfig` |
-| `Demo.Registry` | demo | `GA_UpdateFees` and `GA_Unpause` |
-| `Demo.Release` | demo | A release and a claim that pays the three registrars; an auction without a claim, whose name cannot be released again before `biddingClosesAt` and is released again after it; the checks on the registrar, the name's `expiresAt`, the `MemberState` of every member and a second claim; a registrar without a `TransferPreapproval`, which makes the claim fail; and `GA_UpdateReleaseTerms`, which rejects invalid terms and with `None` stops new releases |
-| `E2E.Network` | e2e | Parties, the bootstrap, and the off-ledger components of decision 0038: the DecOperator service of each registrar (`Cap.DecOperator.Service`), the app backend with the close context of `NamingRules` (`Cap.Governance.Automation`), the registrars' clients, and the founders' topology at the bootstrap |
-| `E2E.Flows` | e2e | The same decisions, run through the services: the backend closes and executes, the reconcilers change the topology of the decentralized party (`Cap.DecOperator.Topology`), and member automation activates members and executes pending effects. No flow exercises these choices directly. |
+| `Registry` | names | `NameRegistry` and `Fees`. The choices `NameRegistry_Pause`, `NameRegistry_Unpause` and `NameRegistry_SetFees`. |
+| `NameRecord` | names | `NameRecord`, a registered name. It implements the Token Standard V2 `Holding`. `NameRecord_LockForAuction`. |
+| `NameAuction` | auction | `NameAuction`, the Dutch auction of one name. `NameAuction_Claim` pays the payees and transfers the name. `NameAuction_Expire` archives an unclaimed auction. |
+| `Rules` | governance | `NamingRules`, which implements `DecOperatorRules` and `Voting`. `NamingRules_RequestDecision`, `NamingRules_Release` and `NamingRules_ExpireAuction`. `GovernanceAction`, `ReleaseTerms` and `NamingVoteRecord`. |
+| `Bootstrap` | governance | `NamingBootstrap`, which creates `NamingRules` and `NameRegistry`. |
+| `Demo.Setup` | demo | Parties, bootstrap and the shared script steps. |
+| `Demo.Governance` | demo | Request, cast and close of decisions. |
+| `Demo.Members` | demo | Adding, activating and removing members. |
+| `Demo.Registry` | demo | Fees, pause and unpause by vote. |
+| `Demo.Release` | demo | Release, claim and expiry of name auctions, and `GA_UpdateReleaseTerms`. |
+| `E2E.Network` | e2e | Parties, bootstrap and the off-ledger services. |
+| `E2E.Flows` | e2e | The same decisions and `releaseAndClaim`, run through the services. |

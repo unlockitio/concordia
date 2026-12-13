@@ -5,7 +5,7 @@ module Cap.Auctions.TradeProposalV1 where
 import DA.Map (Map)
 
 import Splice.Api.Token.MetadataV1
-import Cap.Auctions.AuctionV1 (AuctionInfo, AuctionSchedule, AuctionTerms, AccountAllocation)
+import Cap.Auctions.AuctionV1 (Admin, AllocationForAccount, AuctionInfo, AuctionSchedule, AuctionTerms)
 
 data TradeProposalRight
   = TPR_Accept
@@ -57,6 +57,7 @@ interface TradeProposal where
 
   tradeProposal_withdrawImpl
     : ContractId TradeProposal -> TradeProposal_Withdraw -> Update TradeProposal_WithdrawResult
+    
   tradeProposal_expireImpl
     : ContractId TradeProposal -> TradeProposal_Expire -> Update TradeProposal_ExpireResult
 
@@ -66,7 +67,11 @@ interface TradeProposal where
   choice TradeProposal_Accept : TradeProposal_AcceptResult
     with
       actors : [Party]
-      allocations : Map Party AccountAllocation -- if bid changes this changes as well
+      allocations : Map Admin AllocationForAccount
+      -- ^ The principal's account under each admin the auction trades, and
+      -- its allocation if created before settlement: required under an admin
+      -- it sends. Under an admin without one, the auction creates the
+      -- receiving allocation with the principal's authority.
       extraArgs : ExtraArgs
     controller actors
     do tradeProposal_acceptImpl this self arg

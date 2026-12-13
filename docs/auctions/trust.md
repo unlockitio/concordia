@@ -98,3 +98,11 @@ This does not remove the trust. Each of them is still a stakeholder of the
 settlement, and its node must confirm the transaction. A party can withhold
 the confirmation and block the settlement for everyone, for example a winner
 that no longer wants to pay. Which gives a veto to every winner.
+
+## 4. Trust in the token registries' factories
+
+The submitter passes each factory with its context. No contract stores one. A
+choice cannot read a factory's signatories, so each call names the admin from
+the auction's terms, and the Token Standard requires the factory to reject
+another admin. A party whose authority a factory uses witnesses it, so its node
+runs only vetted factories, and it vets only factories that their admin signs.

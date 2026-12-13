@@ -16,7 +16,7 @@ import Cap.Auctions.Utils
 import Cap.Auctions.Tests.Fixtures (checkCase, clearingCases, singleLotTerms)
 
 
-charges : PricingRule Int -> SingleLotAuctionTerms -> [(Int, [Quote])] -> Map Int Decimal
+charges : PricingRule -> SingleLotAuctionTerms -> [(Int, [Quote])] -> Map Int Decimal
 charges rule terms bids = rule terms bids (awardAmountPerQuote terms.direction terms.lotTerms bids)
 
 
@@ -149,9 +149,9 @@ test_pricing_forwardNeverAboveOwnQuotes = do
   forA_ [c | c <- clearingCases, c.direction == Forward] $ \c -> do
     let terms = singleLotTerms with direction = c.direction; lotTerms = c.lotTerms
         own = charges payAsBid terms c.bids
-    forA_ capPricingMechanisms $ \mechanism ->
-      forA_ (Map.toList (charges mechanism.pricingRule terms c.bids)) $ \(bidId, charge) ->
-        checkCase (c.name <> ", " <> mechanism.name <> ": bid " <> show bidId <> " is charged " <> show charge)
+    forA_ capPricingRules $ \(name, rule) ->
+      forA_ (Map.toList (charges rule terms c.bids)) $ \(bidId, charge) ->
+        checkCase (c.name <> ", " <> name <> ": bid " <> show bidId <> " is charged " <> show charge)
           (charge <= fromOptional 0.0 (Map.lookup bidId own))
 
 -- In every reverse case no rule pays a bid less than its own asks.
@@ -160,9 +160,9 @@ test_pricing_reverseNeverBelowOwnAsks = do
   forA_ [c | c <- clearingCases, c.direction == Reverse] $ \c -> do
     let terms = singleLotTerms with direction = c.direction; lotTerms = c.lotTerms
         own = charges payAsBid terms c.bids
-    forA_ capPricingMechanisms $ \mechanism ->
-      forA_ (Map.toList (charges mechanism.pricingRule terms c.bids)) $ \(bidId, payment) ->
-        checkCase (c.name <> ", " <> mechanism.name <> ": bid " <> show bidId <> " is paid " <> show payment)
+    forA_ capPricingRules $ \(name, rule) ->
+      forA_ (Map.toList (charges rule terms c.bids)) $ \(bidId, payment) ->
+        checkCase (c.name <> ", " <> name <> ": bid " <> show bidId <> " is paid " <> show payment)
           (payment >= fromOptional 0.0 (Map.lookup bidId own))
 
 -- In every forward case no rule charges less than the reserve price per awarded unit.
@@ -171,16 +171,16 @@ test_pricing_forwardAtLeastReserve = do
   forA_ [c | c <- clearingCases, c.direction == Forward] $ \c -> do
     let terms = singleLotTerms with direction = c.direction; lotTerms = c.lotTerms
         awarded = Map.fromListWithR (+) [(award.bidId, award.amount) | award <- awardAmountPerQuote terms.direction terms.lotTerms c.bids]
-    forA_ capPricingMechanisms $ \mechanism ->
+    forA_ capPricingRules $ \(name, rule) ->
       forA_ (Map.toList awarded) $ \(bidId, amount) ->
-        checkCase (c.name <> ", " <> mechanism.name <> ": bid " <> show bidId <> " is charged below the reserve")
-          (fromOptional 0.0 (Map.lookup bidId (charges mechanism.pricingRule terms c.bids)) >= c.lotTerms.reservePrice * amount)
+        checkCase (c.name <> ", " <> name <> ": bid " <> show bidId <> " is charged below the reserve")
+          (fromOptional 0.0 (Map.lookup bidId (charges rule terms c.bids)) >= c.lotTerms.reservePrice * amount)
 
 -- In every reverse case no rule pays out more than the supply times the reserve price, which is what the principal reserves.
 test_pricing_reverseWithinPrincipalReserve : Script ()
 test_pricing_reverseWithinPrincipalReserve = do
   forA_ [c | c <- clearingCases, c.direction == Reverse] $ \c -> do
     let terms = singleLotTerms with direction = c.direction; lotTerms = c.lotTerms
-    forA_ capPricingMechanisms $ \mechanism ->
-      checkCase (c.name <> ", " <> mechanism.name <> ": payments exceed the principal's reservation")
-        (sum (Map.values (charges mechanism.pricingRule terms c.bids)) <= c.lotTerms.reservePrice * c.lotTerms.supply)
+    forA_ capPricingRules $ \(name, rule) ->
+      checkCase (c.name <> ", " <> name <> ": payments exceed the principal's reservation")
+        (sum (Map.values (charges rule terms c.bids)) <= c.lotTerms.reservePrice * c.lotTerms.supply)

@@ -17,7 +17,6 @@ module Cap.Auctions.Utils.Terms
 
 import qualified DA.Map as Map
 import qualified DA.Text as T
-import DA.Time (convertRelTimeToMicroseconds)
 
 import Cap.Core.Checks (Unmet)
 import Cap.Core.Time (Window (..))
@@ -53,8 +52,7 @@ validLotTerms lot =
       else intToDecimal (floor (lot.supply / lot.amountStep)) * lot.amountStep == lot.supply
 
 -- | Requires the auction to have at least one lot, every lot to pass
--- validLotTerms, no lot to be the payment instrument, and a positive
--- settlement period.
+-- validLotTerms, and no lot to be the payment instrument.
 validAuctionTerms : AuctionTerms -> Unmet
 validAuctionTerms terms =
   [ "the auction has no lots" | Map.null terms.lots ]
@@ -66,16 +64,16 @@ validAuctionTerms terms =
        | instrument <- Map.keys terms.lots
        , instrument == terms.payment
        ]
-    <> [ "the settlement period is not positive"
-       | convertRelTimeToMicroseconds terms.allocationTerms.settlementPeriod <= 0
-       ]
 
--- | Requires the bidding window not to be empty and the bids to expire after
--- bidding closes.
+-- | Requires the bidding window not to be empty, the settlement deadline to
+-- be after bidding closes, and the bids not to expire before the settlement
+-- deadline, so that a bid cannot expire while its allocations can still be
+-- settled.
 validAuctionSchedule : AuctionSchedule -> Unmet
 validAuctionSchedule schedule =
   [ "the bidding window is empty" | schedule.biddingOpensAt >= schedule.biddingClosesAt ]
-    <> [ "the bids expire no later than bidding closes" | schedule.expiresAt <= schedule.biddingClosesAt ]
+    <> [ "the settlement deadline is not after bidding closes" | schedule.settleBefore <= schedule.biddingClosesAt ]
+    <> [ "the bids expire before the settlement deadline" | schedule.expiresAt < schedule.settleBefore ]
 
 
 -- Windows

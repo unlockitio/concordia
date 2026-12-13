@@ -3,6 +3,11 @@
 -- | DutchAuction: one lot, sold under a price clock. A claim takes an amount
 -- at the clock price and settles in the same transaction. No contract stores
 -- the current price: DutchAuction_Claim computes it from the ledger time.
+--
+-- Only the principal locks in advance, the lot, because only the principal
+-- does not know the trade when it allocates. The bidder's sides and the
+-- principal's payment receipt are allocated in the claim, which knows the
+-- trade.
 module Cap.Examples.Auctions.DutchSingleLot.Auction
   ( DutchAuction (..)
   , DutchAuction_Claim (..)
@@ -19,13 +24,14 @@ import qualified DA.TextMap as TextMap
 
 import Splice.Api.Token.MetadataV1 (ExtraArgs (..))
 import qualified Splice.Api.Token.AllocationV2 as Alloc
+import Splice.Api.Token.HoldingV2 (Holding)
 import Splice.TokenStandard.Utils (basicAccount)
 
 import Cap.Core.Authorization (validActors)
 import Cap.Core.Checks (require, requireMet)
 import Cap.Core.Time (phaseAt, requireClosed, validateIsOpen)
-import Cap.Auctions.AuctionV1 (AccountAllocation (..), AuctionInfo (..), AuctionSchedule, AuctionTerms (..), PriceClock)
-import Cap.Auctions.SettlementV1 (SettleBatchContext (..))
+import Cap.Auctions.AuctionV1 (Admin, AllocationForAccount (..), AllocateContext (..), AuctionInfo (..), AuctionSchedule, AuctionTerms (..), PriceClock)
+import Cap.Auctions.SettlementV1 (SettleBatchContext)
 import Cap.Auctions.Utils
 
 
@@ -37,28 +43,37 @@ template DutchAuction
     terms : AuctionTerms
     schedule : AuctionSchedule
     clock : PriceClock
-    settlementFactories : Map Party (ContractId Alloc.SettlementFactory)
-    -- ^ The settlement factory under each admin. A claim runs the factory
-    -- with the authority of the signatories, so the bidder cannot choose it.
-    principalAllocations : Map Party AccountAllocation
-    -- ^ The principal's allocation under each admin the auction trades.
+    principalAllocations : Map Admin AllocationForAccount
+    -- ^ The principal's account under each admin, and its allocation if
+    -- created before settlement: the lot. A claim creates the allocation of
+    -- the payment with the principal's authority, which it has because the
+    -- principal signs the auction.
     remaining : Decimal
     -- ^ How much of the lot is not sold yet.
   where
     signatory Set.toList auctionInfo.resolverId.authorities, principal
     ensure remaining > 0.0
 
-    -- | Buys an amount of the lot at the clock price of now. The bidder gives
-    -- one allocation under each admin: the payment, and an empty one to
-    -- receive the lot. There is no price argument. The price only falls, so
-    -- the bidder pays at most the price it saw.
+    -- | Buys an amount of the lot at the clock price of now. The claim
+    -- creates the bidder's allocations, of the payment and of the lot it
+    -- receives, and the principal's receiving allocation of the payment, and
+    -- settles them with the principal's allocation of the lot in the same
+    -- transaction. Every allocation the claim creates must complete: a
+    -- claim settles or aborts. There is no price argument. The price only
+    -- falls, so the bidder pays at most the price of the ledger time it
+    -- submits with.
     choice DutchAuction_Claim : DutchAuction_ClaimResult
       with
         bidder : Party
         amount : Decimal
-        bidderAllocations : Map Party (ContractId Alloc.Allocation)
-        settleContexts : Map Party ExtraArgs
-        -- ^ The context of each admin's settlement factory.
+        inputHoldingCids : [ContractId Holding]
+        -- ^ The bidder's holdings of the payment, at least the price times
+        -- the amount.
+        allocateContexts : Map Admin AllocateContext
+        -- ^ The allocation factory and its context under each admin, for the
+        -- bidder's and the principal's allocations.
+        settleBatchContexts : Map Admin SettleBatchContext
+        -- ^ The settlement factory and its context under each admin.
       controller bidder
       do
         now <- getTime
@@ -70,58 +85,47 @@ template DutchAuction
               clock schedule.biddingOpensAt now
             rest = remaining - amount
             payment = price * amount
+            bidderAccount = basicAccount bidder
+            bidderAccounts = Map.fromList [(lot.admin, bidderAccount), (singleLotTerms.payment.admin, bidderAccount)]
         require "the bidder is not the principal" (bidder /= principal)
-        require "the amount is positive and at most what remains" (amount > 0.0 && rest >= 0.0)
-        require "the amount is a multiple of the amount step"
-          (intToDecimal (floor (amount / lotTerms.amountStep)) * lotTerms.amountStep == amount)
+        requireMet (validateLotAmount lotTerms amount)
+        require "the amount is at most what remains" (rest >= 0.0)
         -- A payment that rounds to 0 has no payment leg: the bidder would get
         -- the lot for nothing.
         require "the payment is positive" (payment > 0.0)
 
-        principalLot <- fromMapOrFail "no principal allocation for the lot" lot.admin principalAllocations
-        let bidderAccounts = Map.fromList
-              [ (admin, AccountAllocation with account = basicAccount bidder; allocationCid)
-              | (admin, allocationCid) <- Map.toList bidderAllocations
-              ]
-        legs <- singleLotTradeLegs singleLotTerms principalAllocations "claim" bidderAccounts amount payment
-        let
-            -- The principal's allocations carry over to the next claim, and
-            -- the lot allocation keeps what remains. The bidder's are final.
-            finalizer : Finalizer
-            finalizer batchLegs allocation =
-              let finalized = lastIterationFinalizer batchLegs allocation
-                  ofPrincipal = allocation.allocationCid `elem` map (.allocationCid) (Map.values principalAllocations)
-                  funding
-                    | allocation.allocationCid == principalLot.allocationCid = TextMap.fromList [(lot.id, rest)]
-                    | otherwise = TextMap.empty
-              in if ofPrincipal && rest > 0.0
-                   then finalized with nextIterationFunding = Some funding
-                   else finalized
+        -- The trade proposal requires a forward auction.
+        let legsByAdmin = tradeLegs Trade with
+              tradeId = "claim"
+              sellerAccounts = accountsOf principalAllocations
+              buyerAccounts = bidderAccounts
+              lotInstrumentId = lot
+              lotAmount = amount
+              paymentInstrumentId = singleLotTerms.payment
+              paymentAmount = payment
 
-        let batches = buildBatchesByAccount [principalAllocations, bidderAccounts] legs
-        -- A context only for the admins the claim settles.
-        contexts <- forA batches $ \batch -> do
-          factoryCid <- fromMapOrFail "no settlement factory for an admin" batch.admin settlementFactories
-          extraArgs <- fromMapOrFail "no settle context for an admin" batch.admin settleContexts
-          pure (batch.admin, SettleBatchContext with factoryCid; extraArgs)
-        results <- settleBatches finalizer auctionInfo (Map.fromList contexts) batches
+        -- The sides authorized in the claim: the bidder's allocation under
+        -- each admin, funded from its holdings of the payment, and the
+        -- principal's receipts. 
+        bidderAllocations <- allocateAtSettlementAndExpectCompleted auctionInfo schedule [bidder]
+          bidderAccounts allocateContexts
+          (Map.fromList [(singleLotTerms.payment.admin, inputHoldingCids)])
+          (transferLegSidesOfAccounts bidderAccounts legsByAdmin)
+        principalReceiptAllocations <- allocatePrincipalReceipts auctionInfo schedule principal
+          principalAllocations allocateContexts legsByAdmin
 
-        auction <-
-          if rest == 0.0
-            then pure None
-            else do
-              let nextAllocations =
-                    [ (batch.admin, AccountAllocation with account = allocation.account; allocationCid = next)
-                    | (batch, result) <- zip batches results
-                    , (allocation, settled) <- zip batch.allocations result.allocationSettleResults
-                    , allocation.account /= basicAccount bidder
-                    , Alloc.AllocationResult_Settled (Some next) <- [settled.output]
-                    ]
-              require "every principal allocation carries over"
-                (length nextAllocations == Map.size principalAllocations)
-              Some <$> create this with
-                principalAllocations = Map.fromList nextAllocations
-                remaining = rest
+        -- Settling: the principal's allocations created before settlement
+        -- carry over to the next claim, the lot allocation with what remains.
+        -- The last claim settles them in their last iteration.
+        let nextFunding
+              | rest == 0.0 = None
+              | otherwise = Some (Map.fromList [(lot.admin, TextMap.fromList [(lot.id, rest)])])
+        nextAllocations <- settleAtBid auctionInfo settleBatchContexts principalAllocations nextFunding
+          [principalReceiptAllocations, bidderAllocations] legsByAdmin
+
+        auction <- case nextAllocations of
+          None -> pure None
+          Some next -> Some <$> create this with principalAllocations = next; remaining = rest
         pure DutchAuction_ClaimResult with price; auction
 
     -- | Once bidding has closed, cancels the principal's allocations, which
@@ -139,15 +143,10 @@ template DutchAuction
         requireMet (validActors "expire" [[principal], Set.toList auctionInfo.resolverId.authorities] actors)
         requireClosed "the bidding window" (biddingWindow schedule)
         results <- cancelAllocations auctionInfo cancelContexts
-          (map (.allocationCid) (Map.values principalAllocations))
+          [cid | allocation <- Map.values principalAllocations, Some cid <- [allocation.allocationCid]]
         forA_ results $ \result ->
           require "the allocation is cancelled" (result.output == Alloc.AllocationResult_Cancelled)
         pure DutchAuction_ExpireResult with unsold = remaining
-
-fromMapOrFail : Ord k => Text -> k -> Map k v -> Update v
-fromMapOrFail message key map = case Map.lookup key map of
-  None -> abort message
-  Some value -> pure value
 
 data DutchAuction_ClaimResult = DutchAuction_ClaimResult
   with
