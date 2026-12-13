@@ -48,8 +48,9 @@ public final class CatalogueWorker implements AutoCloseable {
                 if (lifecycle == IntakeLifecycle.INCREMENTAL && !ledger.completedGeneration())
                     log.accept("[Cataloguer] initial generation bootstrap/resume; catalogue-only");
                 int fetchFailures = 0;
+                var coordination = CatalogueCaptureCoordinator.forJournal(validated);
                 do {
-                    try {
+                    try (var cycle = coordination.writer(ledger.completedHighWater().isEmpty())) {
                         ingestion.completeSweep();
                         fetchFailures = 0;
                         var cohort = ledger.captureCohort(200);

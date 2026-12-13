@@ -247,6 +247,15 @@ assert not any(key.startswith(('LLM_', 'BABYCDF_LLM')) for key in batch_service[
 side_by_side = batch_config(dict(batch_environment, INTAKE_BATCH_KIND='proposals',
                                  INTAKE_BATCH_INDEX='2'), profiles=both_profiles)
 assert batch_service['build'] == side_by_side['services']['intake']['build']
+coordination = []
+for role in ('intake', 'cohort-capture'):
+    service = side_by_side['services'][role]
+    assert service['environment']['BABYCDF_CATALOGUE_COORDINATION'] == '/coordination'
+    mounts = [v for v in service['volumes'] if v['target'] == '/coordination']
+    assert len(mounts) == 1 and not mounts[0].get('read_only', False), mounts
+    coordination.append(mounts[0]['source'])
+assert coordination[0] == coordination[1], coordination
+assert not any(v['target'] == '/coordination' for v in batch_service['volumes'])
 # Journal isolation: own volume, keyed by kind and index, never INCREMENTAL's.
 def batch_journal(model_json):
     mounts = [v for v in model_json['services']['round-opener']['volumes'] if v['target'] == '/journal']

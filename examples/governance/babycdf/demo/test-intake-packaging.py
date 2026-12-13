@@ -158,6 +158,15 @@ class IntakePackaging(unittest.TestCase):
         self.assertNotIn('rm -rf',runner)
         dockerfile=(HERE/'../java/Dockerfile').read_text()
         self.assertIn('chown 65532:65532 /journal /cohorts',dockerfile)
+        self.assertIn('mkdir /journal /cohorts /coordination',dockerfile)
+        self.assertIn('chown 65532:65532 /journal /cohorts /coordination',dockerfile)
+        self.assertIn('chmod 700 /journal /cohorts /coordination',dockerfile)
+        self.assertIn('USER 65532:65532',dockerfile)
+        recipe = ['mkdir /journal /cohorts /coordination',
+                  'chown 65532:65532 /journal /cohorts /coordination',
+                  'chmod 700 /journal /cohorts /coordination', 'USER 65532:65532']
+        self.assertEqual(sorted(dockerfile.index(step) for step in recipe),
+                         [dockerfile.index(step) for step in recipe])
         self.assertIn('chmod 700 /journal',dockerfile)
     def test_batch_overlay_is_explicit_and_never_shares_the_incremental_journal(self):
         overlay=(HERE/'compose/intake-batch.yaml').read_text()

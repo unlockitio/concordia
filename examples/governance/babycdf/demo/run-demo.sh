@@ -712,6 +712,15 @@ batch_in_chunk_environment() {
   batch_compose "$@"
 }
 
+capture_initial_proposal_cohort() {
+  (
+    export INTAKE_BATCH_KIND=proposals OPERATOR_BATCH_INDEX=1
+    export OPERATOR_BATCH_SIZE="$BATCH_DEFAULT_SIZE" INTAKE_BATCH_INDEX=0 INTAKE_BATCH_SIZE=1
+    export COHORT_NAME="proposals-1-size-$BATCH_DEFAULT_SIZE-item-0"
+    batch_compose run --rm --no-deps -T cohort-capture < /dev/null
+  )
+}
+
 run_cohort_workers() {
   _cohort_kind=$1; _cohort_index=$2; _cohort_size=$3
   _cohort_offset=0
@@ -722,7 +731,9 @@ run_cohort_workers() {
       export INTAKE_BATCH_INDEX="$(( ($_cohort_index - 1) * $_cohort_size + _cohort_offset ))"
       export INTAKE_BATCH_SIZE=1
       export COHORT_NAME="$_cohort_kind-$_cohort_index-size-$_cohort_size-item-$_cohort_offset"
-      batch_compose run --rm --no-deps -T cohort-capture < /dev/null || exit $?
+      if [ "${INITIAL_PROPOSAL_COHORT_CAPTURED:-0}:$_cohort_kind:$_cohort_index:$_cohort_offset" != '1:proposals:1:0' ]; then
+        batch_compose run --rm --no-deps -T cohort-capture < /dev/null || exit $?
+      fi
       batch_compose run --rm --no-deps -T round-opener < /dev/null || exit $?
       batch_compose run --rm --no-deps -T vote-importer < /dev/null || exit $?
       if [ "${BABYCDF_HISTORICAL_REPLAY_ENABLED:-}" = true ]; then
@@ -1045,6 +1056,8 @@ start_batches() {
 start_agents() {
   if [ "${UP_INTAKE_FULL:-0}" = 1 ]; then
     up_stage intake-full 'Completing Intake FULL catalogue and checkpoint' compose up --no-deps --build --abort-on-container-exit --exit-code-from intake-full intake-full || return $?
+    capture_initial_proposal_cohort || return $?
+    export INITIAL_PROPOSAL_COHORT_CAPTURED=1
   fi
   up_stage services 'Waiting for Resolver and Executor first-cycle readiness' compose up -d --no-deps --build --wait --wait-timeout "${BABYCDF_STARTUP_TIMEOUT:-600}" resolver executor || return $?
   up_stage agents 'Starting Reviewer and catalogue-only INCREMENTAL (bounded cohort workers follow)' compose up -d --no-deps --build reviewer intake
@@ -1061,6 +1074,7 @@ case "${1:-help}" in
     # `extra`, because ignoring a supplied argument hides a mistaken command
     # from the operator.
     UP_INTAKE_FULL=0
+    INITIAL_PROPOSAL_COHORT_CAPTURED=0
     UP_HISTORICAL_DECIDER=0
     unset BABYCDF_HISTORICAL_OPENING_ENABLED BABYCDF_HISTORICAL_REPLAY_ENABLED \
       BABYCDF_HISTORICAL_AUTHORIZATION_CID BABYCDF_HISTORICAL_AUTHORIZED_DELEGATE \

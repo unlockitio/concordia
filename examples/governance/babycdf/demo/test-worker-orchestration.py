@@ -13,16 +13,18 @@ def function(name):
     return SOURCE[start:SOURCE.index('\n}', start) + 2]
 
 class WorkerOrchestration(unittest.TestCase):
-    def run_workers(self, historical=False, failure=''):
+    def run_workers(self, historical=False, failure='', code=7, initial=False):
         script = 'set -eu\n' + function('run_cohort_workers') + '''
 batch_compose() {
   printf '%s|%s|%s|%s|%s\\n' "$*" "$COHORT_NAME" "$INTAKE_BATCH_INDEX" "$INTAKE_BATCH_SIZE" "$OPERATOR_BATCH_INDEX"
-  case "$*" in *"$FAILURE") [ -z "$FAILURE" ] || return 7;; esac
+  case "$*" in *"$FAILURE") [ -z "$FAILURE" ] || return "$FAILURE_CODE";; esac
 }
-run_cohort_workers proposals 2 2
+run_cohort_workers proposals "$CHUNK_INDEX" 2
 '''
         return subprocess.run(['sh', '-c', script], text=True, capture_output=True,
-            env=dict(os.environ, BABYCDF_HISTORICAL_REPLAY_ENABLED='true' if historical else '', FAILURE=failure))
+            env=dict(os.environ, BABYCDF_HISTORICAL_REPLAY_ENABLED='true' if historical else '',
+                     FAILURE=failure, FAILURE_CODE=str(code), CHUNK_INDEX='1' if initial else '2',
+                     INITIAL_PROPOSAL_COHORT_CAPTURED='1' if initial else '0'))
 
     def test_separate_consumers_reuse_each_created_manifest(self):
         result = self.run_workers()
@@ -55,6 +57,19 @@ run_cohort_workers proposals 2 2
             self.assertEqual(2,result.returncode)
             self.assertIn('explicit reconciliation',result.stderr)
             self.assertEqual('unreconciled progress',progress.read_text())
+
+    def test_wait_exit_four_stops_every_consumer(self):
+        result = self.run_workers(historical=True, failure='cohort-capture', code=4)
+        self.assertEqual(4, result.returncode)
+        for role in ('round-opener', 'vote-importer', 'historical-attestor'):
+            self.assertNotIn(role, result.stdout)
+
+    def test_already_captured_initial_manifest_is_not_captured_twice(self):
+        result = self.run_workers(initial=True)
+        self.assertEqual(0, result.returncode, result.stderr)
+        rows = [line.split('|')[0] for line in result.stdout.splitlines() if '|' in line]
+        self.assertEqual(['run --rm --no-deps -T '+role for role in
+                          ('round-opener', 'vote-importer', 'cohort-capture', 'round-opener', 'vote-importer')], rows)
 
     def test_capture_failure_stops_consumers(self):
         result = self.run_workers(failure='cohort-capture')

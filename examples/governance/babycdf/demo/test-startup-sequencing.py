@@ -24,6 +24,7 @@ compose() {
   esac
 }
 up_stage() { shift 2; "$@"; }
+capture_initial_proposal_cohort() { compose run --rm --no-deps -T cohort-capture; }
 '''+function+'\nstart_agents\n'
             result = subprocess.run(['sh', '-c', script], text=True, capture_output=True,
                                     env=dict(os.environ, LOG=str(log), FAIL=failure,
@@ -44,11 +45,27 @@ up_stage() { shift 2; "$@"; }
     def test_full_opt_in_runs_full_first_then_services_then_reviewer(self):
         result, calls = self.run_startup(full=True)
         self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual(3, len(calls))
+        self.assertEqual(4, len(calls))
         self.assertIn('--abort-on-container-exit --exit-code-from intake-full intake-full', calls[0])
-        self.assertIn('--wait', calls[1])
-        self.assertTrue(calls[1].endswith('resolver executor'))
-        self.assertTrue(calls[2].endswith('reviewer intake'))
+        self.assertTrue(calls[1].endswith('cohort-capture'))
+        self.assertIn('--wait', calls[2])
+        self.assertTrue(calls[2].endswith('resolver executor'))
+        self.assertTrue(calls[3].endswith('reviewer intake'))
+
+    def test_initial_capture_uses_default_chunk_identity_before_consumers(self):
+        source = (HERE / 'run-demo.sh').read_text()
+        start = source.index('capture_initial_proposal_cohort() {')
+        function = source[start:source.index('\n}', start) + 2]
+        script = '''set -eu
+BATCH_DEFAULT_SIZE=3
+batch_compose() {
+  printf '%s|%s|%s|%s|%s|%s\\n' "$INTAKE_BATCH_KIND" "$OPERATOR_BATCH_INDEX" "$OPERATOR_BATCH_SIZE" "$INTAKE_BATCH_INDEX" "$COHORT_NAME" "$*"
+}
+''' + function + '\ncapture_initial_proposal_cohort\n'
+        result = subprocess.run(['sh', '-c', script], text=True, capture_output=True)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual('proposals|1|3|0|proposals-1-size-3-item-0|run --rm --no-deps -T cohort-capture',
+                         result.stdout.strip())
 
     def test_up_accepts_only_the_allowlisted_options(self):
         """`--full` and `--historical-decider` are the only accepted options."""

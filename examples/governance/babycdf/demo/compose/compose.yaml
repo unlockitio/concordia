@@ -38,7 +38,9 @@ services:
     volumes:
       - ./state:/state:ro
       - intake-journal:/journal
+      - catalogue-coordination:/coordination
     environment:
+      BABYCDF_CATALOGUE_COORDINATION: /coordination
       # Real catalogue ingestion by default; fixture is explicit offline test data only.
       INTAKE_DISCOVERY_MODE: live
       INTAKE_LIFECYCLE: incremental
@@ -139,6 +141,7 @@ services:
     tmpfs: [/tmp]
     restart: "no"
 volumes:
+  catalogue-coordination:
   intake-journal:
   resolver-journal:
   executor-journal:

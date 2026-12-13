@@ -37,8 +37,17 @@ ACL isolation: source roles currently use the existing intake ledger user.
 The immutable manifest is stored in `babycdf-live_cohorts`. Only capture mounts
 that volume writable. Consumers mount it read-only and use separate persistent
 role progress journals and locks. Status reads the captured manifest without a
-ledger connection. An incomplete or changing catalogue returns WAIT without
-publishing a manifest. Retrying capture reuses the existing identity, original
+ledger connection. Capture retries only a typed incomplete/changing-generation
+WAIT under one 60-second elapsed-time budget shared by admission, retries and
+publication checks, then returns exit 4 without an uncaught stack trace or
+publishing a manifest. I/O, authorization, integrity and journal failures remain
+fatal and are not retried. The cataloguer retains its lifetime singleton lock;
+a separate shared `catalogue-coordination` volume admits captures between sweeps.
+A pending request permits initial catalogue bootstrap to finish. An unsuccessful
+capture releases cycle exclusion while retaining its request; after completion,
+the request excludes the next sweep through source materialization, checkpoint
+verification and manifest publication. Request locks are released on cancellation, timeout or
+process exit; role progress journals remain independent. Retrying capture reuses the existing identity, original
 source CIDs, fingerprints and package pins; it never replaces membership with
 the latest generation. A different scope requires a new explicit cohort identity.
 Missing, malformed or mismatched manifests fail closed.

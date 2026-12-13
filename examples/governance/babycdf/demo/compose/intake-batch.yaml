@@ -3,6 +3,7 @@
 name: babycdf-live
 x-batch-environment: &batch-environment
   INTAKE_LIFECYCLE: batch
+  BABYCDF_CATALOGUE_COORDINATION: /coordination
   INTAKE_BATCH_KIND: ${INTAKE_BATCH_KIND:?Set INTAKE_BATCH_KIND}
   INTAKE_BATCH_INDEX: ${INTAKE_BATCH_INDEX:?Set zero-based INTAKE_BATCH_INDEX}
   INTAKE_BATCH_SIZE: ${INTAKE_BATCH_SIZE:-50}
@@ -20,6 +21,7 @@ services:
       - ./state:/state:ro
       - cohort-manifests:/cohorts
       - cohort-capture-journal:/journal
+      - catalogue-coordination:/coordination
     environment: *batch-environment
   cohort-status:
     extends:

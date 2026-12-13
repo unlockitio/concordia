@@ -12,6 +12,6 @@ COPY rules/ /app/rules/
 COPY demo/fixtures/ /app/fixtures/
 COPY demo/compose/agents/entrypoint.sh /app/entrypoint.sh
 # Docker initializes the named journal volume from this unprivileged-owned path.
-RUN mkdir /journal /cohorts && chown 65532:65532 /journal /cohorts && chmod 700 /journal /cohorts
+RUN mkdir /journal /cohorts /coordination && chown 65532:65532 /journal /cohorts /coordination && chmod 700 /journal /cohorts /coordination
 USER 65532:65532
 ENTRYPOINT ["sh", "/app/entrypoint.sh"]
