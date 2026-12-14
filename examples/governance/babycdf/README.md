@@ -114,7 +114,9 @@ Use `BABYCDF_HTTP_VIA=host ./ledger.sh http contracts` or `BABYCDF_HTTP_VIA=host
 
 `up` bootstraps, runs synthetic stakeholder delegation setup and publishes the
 checked identity mapping and governor pin. FULL is opt-in with `up --full`;
-when selected, it catalogues once and exits before service startup. Default `up`
+when selected, it catalogues once and exits before service startup, then captures
+the first proposal cohort under the same worker lifetime lock that holds for the
+whole bring-up, so that capture takes no second lock. Default `up`
 does not run FULL. Resolver and Executor start next; bounded health checks require
 a durable first successful cycle in each service's own journal, including when
 there are no rounds. Reviewer and catalogue INCREMENTAL start together next.

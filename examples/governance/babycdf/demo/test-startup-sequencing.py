@@ -24,7 +24,7 @@ compose() {
   esac
 }
 up_stage() { shift 2; "$@"; }
-capture_initial_proposal_cohort() { compose run --rm --no-deps -T cohort-capture; }
+capture_initial_proposal_cohort_under_lifetime_lock() { compose run --rm --no-deps -T cohort-capture; }
 '''+function+'\nstart_agents\n'
             result = subprocess.run(['sh', '-c', script], text=True, capture_output=True,
                                     env=dict(os.environ, LOG=str(log), FAIL=failure,
@@ -54,14 +54,15 @@ capture_initial_proposal_cohort() { compose run --rm --no-deps -T cohort-capture
 
     def test_initial_capture_uses_default_chunk_identity_before_consumers(self):
         source = (HERE / 'run-demo.sh').read_text()
-        start = source.index('capture_initial_proposal_cohort() {')
+        start = source.index('capture_initial_proposal_cohort_under_lifetime_lock() {')
         function = source[start:source.index('\n}', start) + 2]
         script = '''set -eu
 BATCH_DEFAULT_SIZE=3
-batch_compose() {
+WORKER_LIFETIME_LOCK=$PWD
+batch_compose_unlocked() {
   printf '%s|%s|%s|%s|%s|%s\\n' "$INTAKE_BATCH_KIND" "$OPERATOR_BATCH_INDEX" "$OPERATOR_BATCH_SIZE" "$INTAKE_BATCH_INDEX" "$COHORT_NAME" "$*"
 }
-''' + function + '\ncapture_initial_proposal_cohort\n'
+''' + function + '\ncapture_initial_proposal_cohort_under_lifetime_lock\n'
         result = subprocess.run(['sh', '-c', script], text=True, capture_output=True)
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual('proposals|1|3|0|proposals-1-size-3-item-0|run --rm --no-deps -T cohort-capture',
@@ -903,6 +904,161 @@ docker() {
         clean = self.run_up_journal_guard(['some-other-project_data'])
         self.assertEqual(0, clean.returncode, clean.stderr)
         self.assertIn('up permitted', clean.stdout)
+
+    def extract(self, source, signature):
+        """The REAL function text, so no copy of the logic can drift from it."""
+        start = source.index(signature)
+        return source[start:source.index('\n}', start) + 2] + '\n'
+
+    def run_full_startup_under_lifetime_lock(self, capture_failure=False,
+                                             competing=False):
+        """The REAL lifetime lock composed with the REAL startup path.
+
+        No container runs: compose and the batch one-shot are shell stubs. The
+        lock is the real mkdir sidecar on a pinned STATE directory, so a second
+        acquisition refuses exactly as it does on a live host. This is what the
+        nested-call regression needed: each function passed its own unit test
+        while `up --full` still died at the capture step.
+        """
+        source = (HERE / 'run-demo.sh').read_text()
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / 'calls'
+            state = Path(directory) / 'state'
+            state.mkdir()
+            script = '''set -eu
+BATCH_DEFAULT_SIZE=3
+. "$HERE/worker-lifetime.sh"
+compose() { printf 'compose %s\\n' "$*" >> "$LOG"; }
+up_stage() { shift 2; "$@"; }
+batch_compose_unlocked() {
+  if [ -n "${WORKER_LIFETIME_LOCK:-}" ] && [ -d "$STATE/worker-lifetime.lock" ]; then
+    printf 'capture-under-lock %s\\n' "$*" >> "$LOG"
+  else
+    printf 'capture-unprotected %s\\n' "$*" >> "$LOG"
+  fi
+  if [ "$COMPETING" = 1 ]; then
+    if worker_lifetime_run true 2>/dev/null; then
+      printf 'competing-launch-admitted\\n' >> "$LOG"
+    else
+      printf 'competing-launch-rejected %s\\n' "$?" >> "$LOG"
+    fi
+    [ -d "$STATE/worker-lifetime.lock" ] || printf 'refusal-cleared-lock\\n' >> "$LOG"
+  fi
+  [ "$CAPTURE_FAILURE" = 0 ] || return 7
+}
+''' + self.extract(source, 'batch_compose() {') \
+    + self.extract(source, 'capture_initial_proposal_cohort_under_lifetime_lock() {') \
+    + self.extract(source, 'start_agents() {') + '''
+worker_lifetime_run start_agents || printf 'startup-failed %s\\n' "$?" >> "$LOG"
+if [ -d "$STATE/worker-lifetime.lock" ]; then
+  printf 'lock-leaked\\n' >> "$LOG"
+else
+  printf 'lock-released\\n' >> "$LOG"
+fi
+'''
+            result = subprocess.run(['sh', '-c', script], text=True, capture_output=True,
+                                    env=dict(os.environ, LOG=str(log), HERE=str(HERE),
+                                             STATE=str(state), UP_INTAKE_FULL='1',
+                                             BABYCDF_STARTUP_TIMEOUT='180',
+                                             CAPTURE_FAILURE=str(int(capture_failure)),
+                                             COMPETING=str(int(competing))))
+            self.assertTrue(log.exists(), result.stderr)
+            return result, log.read_text().splitlines()
+
+    def test_full_startup_captures_once_under_one_lock_and_reaches_services(self):
+        """`up --full` must survive the capture and go on to the services."""
+        result, calls = self.run_full_startup_under_lifetime_lock()
+        self.assertEqual(0, result.returncode, result.stderr)
+        # The nested acquisition refused with this message and exit 2.
+        self.assertNotIn('owns the lifetime lock', result.stderr)
+        self.assertNotIn('startup-failed 2', calls)
+        self.assertEqual(
+            ['compose up --no-deps --build --abort-on-container-exit'
+             ' --exit-code-from intake-full intake-full',
+             'capture-under-lock run --rm --no-deps -T cohort-capture',
+             'compose up -d --no-deps --build --wait --wait-timeout 180'
+             ' resolver executor',
+             'compose up -d --no-deps --build reviewer intake',
+             'lock-released'],
+            calls)
+        self.assertEqual(1, calls.count('capture-under-lock run --rm --no-deps -T cohort-capture'))
+
+    def test_initial_capture_holds_the_outer_lock_not_a_second_one(self):
+        """The capture runs INSIDE the startup lock, never unprotected."""
+        _, calls = self.run_full_startup_under_lifetime_lock()
+        capture = [call for call in calls if call.startswith('capture-')]
+        self.assertEqual(['capture-under-lock run --rm --no-deps -T cohort-capture'], capture)
+        self.assertNotIn('lock-leaked', calls)
+
+    def test_a_competing_launch_is_rejected_while_the_capture_holds_the_lock(self):
+        """External launches and shutdowns stay locked out during the capture."""
+        result, calls = self.run_full_startup_under_lifetime_lock(competing=True)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn('competing-launch-rejected 2', calls)
+        self.assertNotIn('competing-launch-admitted', calls)
+        # A refused acquisition must never release the owner's lock.
+        self.assertNotIn('refusal-cleared-lock', calls)
+        self.assertIn('compose up -d --no-deps --build reviewer intake', calls)
+        self.assertIn('lock-released', calls)
+
+    def test_a_failed_capture_propagates_releases_the_lock_and_starts_nothing(self):
+        """A capture failure must stop startup, not leave the lock behind."""
+        result, calls = self.run_full_startup_under_lifetime_lock(capture_failure=True)
+        self.assertIn('startup-failed 7', calls)
+        self.assertIn('lock-released', calls)
+        self.assertNotIn('lock-leaked', calls)
+        joined = '\n'.join(calls)
+        self.assertNotIn('resolver executor', joined)
+        self.assertNotIn('reviewer intake', joined)
+        self.assertEqual(0, result.returncode, result.stderr)
+
+    def test_manual_batch_commands_still_take_the_lifetime_lock(self):
+        """The public wrapper is unchanged: manual `run` is still locked."""
+        source = (HERE / 'run-demo.sh').read_text()
+        wrapper = self.extract(source, 'batch_compose() {')
+        self.assertIn('run) worker_lifetime_run batch_compose_unlocked "$@" ;;', wrapper)
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / 'calls'
+            state = Path(directory) / 'state'
+            state.mkdir()
+            script = '''set -eu
+. "$HERE/worker-lifetime.sh"
+batch_compose_unlocked() {
+  if [ -d "$STATE/worker-lifetime.lock" ]; then
+    printf 'manual-under-lock %s\\n' "$*" >> "$LOG"
+  else
+    printf 'manual-unprotected %s\\n' "$*" >> "$LOG"
+  fi
+}
+''' + wrapper + '''
+batch_compose run --rm --no-deps -T cohort-capture
+batch_compose config
+'''
+            result = subprocess.run(['sh', '-c', script], text=True, capture_output=True,
+                                    env=dict(os.environ, LOG=str(log), HERE=str(HERE),
+                                             STATE=str(state)))
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertEqual(
+                ['manual-under-lock run --rm --no-deps -T cohort-capture',
+                 'manual-unprotected config'],
+                log.read_text().splitlines())
+
+    def test_the_startup_capture_helper_refuses_outside_the_lifetime_lock(self):
+        """The unlocked path is private: it fails closed if misused."""
+        source = (HERE / 'run-demo.sh').read_text()
+        helper = self.extract(source, 'capture_initial_proposal_cohort_under_lifetime_lock() {')
+        script = '''set -eu
+BATCH_DEFAULT_SIZE=3
+batch_compose_unlocked() { printf 'CAPTURED\\n'; }
+''' + helper + '''
+capture_initial_proposal_cohort_under_lifetime_lock || printf 'refused %s\\n' "$?"
+'''
+        result = subprocess.run(['sh', '-c', script], text=True, capture_output=True,
+                                env=dict(os.environ, WORKER_LIFETIME_LOCK=''))
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn('refused 2', result.stdout)
+        self.assertNotIn('CAPTURED', result.stdout)
+        self.assertIn('only while the worker lifetime lock is held', result.stderr)
 
 if __name__ == '__main__':
     unittest.main()

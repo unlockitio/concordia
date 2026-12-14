@@ -712,12 +712,21 @@ batch_in_chunk_environment() {
   batch_compose "$@"
 }
 
-capture_initial_proposal_cohort() {
+# Private startup-only helper: the caller must already own the worker lifetime
+# lock taken by worker_lifetime_run, so this invokes batch_compose_unlocked
+# directly. The lifetime lock is deliberately non-reentrant, so going through
+# batch_compose here would try to acquire the same lock twice and refuse.
+# Manual cohort, worker and batch commands keep using locked batch_compose.
+capture_initial_proposal_cohort_under_lifetime_lock() {
+  [ -n "${WORKER_LIFETIME_LOCK:-}" ] && [ -d "$WORKER_LIFETIME_LOCK" ] || {
+    echo 'Refused: initial cohort capture runs only while the worker lifetime lock is held.' >&2
+    return 2
+  }
   (
     export INTAKE_BATCH_KIND=proposals OPERATOR_BATCH_INDEX=1
     export OPERATOR_BATCH_SIZE="$BATCH_DEFAULT_SIZE" INTAKE_BATCH_INDEX=0 INTAKE_BATCH_SIZE=1
     export COHORT_NAME="proposals-1-size-$BATCH_DEFAULT_SIZE-item-0"
-    batch_compose run --rm --no-deps -T cohort-capture < /dev/null
+    batch_compose_unlocked run --rm --no-deps -T cohort-capture < /dev/null
   )
 }
 
@@ -1056,7 +1065,7 @@ start_batches() {
 start_agents() {
   if [ "${UP_INTAKE_FULL:-0}" = 1 ]; then
     up_stage intake-full 'Completing Intake FULL catalogue and checkpoint' compose up --no-deps --build --abort-on-container-exit --exit-code-from intake-full intake-full || return $?
-    capture_initial_proposal_cohort || return $?
+    capture_initial_proposal_cohort_under_lifetime_lock || return $?
     export INITIAL_PROPOSAL_COHORT_CAPTURED=1
   fi
   up_stage services 'Waiting for Resolver and Executor first-cycle readiness' compose up -d --no-deps --build --wait --wait-timeout "${BABYCDF_STARTUP_TIMEOUT:-600}" resolver executor || return $?
