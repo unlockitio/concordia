@@ -204,7 +204,8 @@ The helpers cover the steps that authorize a transfer leg side with an allocatio
   `AllocationInstructionResult` of each allocation, so the close can tell
   `Completed` from `Pending`.
 - **`AllocateContext`** and **`SettleBatchContext`** carry an admin's factory
-  and its context. The submitter passes them, and no contract stores a
+  and its context. An allocate context is for one authorizer, so the choices
+  that allocate take one per account under each admin. The submitter passes them, and no contract stores a
   factory id ([trust.md](trust.md#4-trust-in-the-token-registries-factories)).
 - **`Settlement`** (`settlement-v1`) holds a trade that waits for pending
   receipts. `Batch.pendingInstructionCids` lists the allocation

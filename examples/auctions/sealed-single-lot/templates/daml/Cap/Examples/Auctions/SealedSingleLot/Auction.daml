@@ -19,6 +19,7 @@ import qualified DA.Set as Set
 
 import Splice.Api.Token.MetadataV1 (ExtraArgs)
 import qualified Splice.Api.Token.AllocationV2 as Alloc
+import Splice.Api.Token.HoldingV2 (Account)
 
 import Cap.Core.AuthenticIdV1 (AuthenticId)
 import Cap.Core.Checks (Ignored, requireMet)
@@ -62,9 +63,9 @@ template SingleLotAuction
     choice SingleLotAuction_Close : SingleLotAuction_CloseResult
       with
         bidCids : [ContractId SingleLotBid]
-        allocateContexts : Map Admin AllocateContext
-        -- ^ Allocation factory and context, for each admin with a receiving
-        -- allocation.
+        allocateContexts : Map Admin (Map Account AllocateContext)
+        -- ^ Allocation factory and context, for each receiving account
+        -- under each admin.
         settleBatchContexts : Map Admin SettleBatchContext
         -- ^ Settlement factory and context, by admin.
         cancelContexts : Map (ContractId Alloc.Allocation) ExtraArgs
@@ -80,7 +81,7 @@ template SingleLotAuction
         presentedBids <- fetchBids this self auctionInfo bidCids
         (keptBids, ignoredBids) <- ignoreConflictingBids principalAccounts presentedBids
 
-        -- Pick the winners and build their trades.
+        -- Pick the winners, then build their trades and then build their legs.
         let awards = awardSingleLot pricingRule singleLotTerms keptBids
             trades = map (tradeOfAward singleLotTerms principalAccounts) awards
             legsPerAward = map tradeLegs trades

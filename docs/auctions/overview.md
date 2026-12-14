@@ -122,6 +122,8 @@ library supports three cases:
 [settlement.md](settlement.md) describes each case, the registries and the
 helpers in detail.
 
+![The sealed-bid format: its templates, the CAP interfaces each one implements, and the Token Standard interfaces it uses](diagrams/cap-auctions.svg)
+
 ## 3. Example: a sealed-bid auction
 
 The [sealed single-lot example](../../examples/auctions/sealed-single-lot/)

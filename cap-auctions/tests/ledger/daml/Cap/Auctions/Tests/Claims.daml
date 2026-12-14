@@ -57,8 +57,9 @@ prepareClaim
 prepareClaim env principalAllocations principalNextFunding bidder amount price = do
   usd <- listUnlockedHoldingCidsFor (basicAccount bidder) bidder env.paymentInstrumentId
   let admins = [env.lotAdmin, env.paymentAdmin]
-  (allocateContexts, allocateDisclosures) <- getAllocateContexts env admins
-  (settleBatchContexts, settleDisclosures) <- getSettleBatchContextsUnder env admins [principalAllocations]
+      bidderAccounts = Map.fromList [(admin, receivingBasicAccount bidder) | admin <- admins]
+  (allocateContexts, allocateDisclosures) <- getAllocateContexts env [principalAllocations, bidderAccounts]
+  (settleBatchContexts, settleDisclosures) <- getSettleBatchContextsUnder env admins [principalAllocations, bidderAccounts]
   pure PreparedClaim with
     options = actAs bidder <> readAs [env.authority, env.principal] <> discloseMany' (allocateDisclosures <> settleDisclosures)
     arg = Probe_ClaimAndSettle with

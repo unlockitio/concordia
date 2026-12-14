@@ -109,115 +109,27 @@ M1 tracks as [issue #538](https://github.com/canton-foundation/canton-dev-fund/i
 
 Concordia has a shared core, `cap-core`, two modules built on it,
 `cap-governance` and `cap-auctions`, and dec-operator, which runs a
-decentralized party with `cap-governance`. CAP defines an
-interface only where code works with a contract whose template it does not know
-at compile time. Everything else is stored types and helpers.
-
-- **`cap-core`**: what every package shares. It defines no interfaces.
-  - **`cap-core-authentic-id-v1`**: `AuthenticId`, the id of a contract with
-    the parties that sign it.
-  - **`cap-core-fraction-v1`**: `Fraction`, for thresholds stored as a share.
-  - **`cap-core-utils`**: the modules `Checks`, `Fetch`, `Identity`,
-    `Authorization`, `Time`, `AnyValue` and `Optional`.
-- **`cap-governance`**: five interface packages and two helper packages:
-  - **`cap-governance-execution-v1`**: the `Target`, `Timelock`,
-    `PendingEffect` and `ExternalAction` interfaces, `Snapshot`,
-    `ExecutionTerms`, `ActionId` and `ExecutionTiming`.
-  - **`cap-governance-vote-v1`**: the `VoteRecord` interface, `DecisionInfo`,
-    `Vote`, `CastVote`, `DecisionOutcome` and `DecisionResult`.
-  - **`cap-governance-voting-v1`**: the `Voting` interface, which a rules
-    contract implements to request, cast and close decisions.
-  - **`cap-governance-confirmation-v1`**: the `ActionConfirmation` and
-    `ActionConfirmationRules` interfaces.
-  - **`cap-governance-voting-rights-v1`**: the `VotingRights` interface.
-  - **`cap-governance-utils`**: the helpers, one module per kind of app code
-    (`VoteRecord`, `Mechanism`, `Schedule`, `Cast`, `Close`, `VotingRights`,
-    `Execute`), re-exported by `Cap.Governance.Utils`. Each mechanism is a
-    module under `Cap.Governance.Mechanisms`. The first is the Splice vote.
-  - **`cap-governance-automation`**: a Daml Script model of the automation
-    that closes decisions and executes pending effects.
-- **`cap-auctions`**: the `TradeProposal`, `BidProposal`, `Bid`,
-  `SingleLotQuotesBid` and `Settlement` interfaces, the shared types in
-  `cap-auctions-auction-v1`, and the helper package `cap-auctions-utils`.
-  `Cap.Auctions.Utils` re-exports one module per task: `Terms`, `Clearing`,
-  `SingleLot`, `Allocations`, `Settlement`, `Bids` and `TradeProposal`. A
-  format composes them according to when it settles and how its registries
-  authorize each side. Each pricing rule is a module under
-  `Cap.Auctions.Mechanisms`. Settlement uses the Token Standard V2.
-- **dec-operator**: the `DecOperatorRules` interface (`dec-operator-rules-v1`),
-  which requires `Voting`, and the templates and helpers for membership and
-  bootstrap (`dec-operator-templates`). `dec-operator-tests-service` models the
-  off-ledger service of each member in Daml Script.
-  [`docs/dec-operator/`](docs/dec-operator) describes both sides.
-
-A format author writes its own templates (rules contract, vote records, bids)
-and uses the helpers it needs. CAP sits above the Canton asset and settlement
-layer.
+decentralized party with `cap-governance`. CAP defines an interface only where
+code works with a contract whose template it does not know at compile time.
+An app writes its own templates and uses the helpers it needs.
+[Architecture](docs/overview/architecture.md) describes how the parts depend on
+each other and how an app composes them, and [Packages](docs/overview/packages.md)
+lists every package.
 
 ## Repository layout
 
 ```
 concordia/
-├── cap-core/
-│   ├── authentic-id/types             #   AuthenticId
-│   ├── fraction/types                 #   Fraction
-│   ├── utils/                         #   Checks, Fetch, Identity, Authorization, Time, AnyValue, Optional
-│   └── tests/{unit,ledger}
-├── cap-governance/
-│   ├── execution/                     #   Target, Timelock, PendingEffect, ExternalAction
-│   ├── vote/                          #   VoteRecord, DecisionInfo, Vote, DecisionResult
-│   ├── voting/                        #   Voting
-│   ├── confirmation/                  #   ActionConfirmation, ActionConfirmationRules
-│   ├── voting-rights/                 #   VotingRights
-│   ├── utils/                         #   Utils.{VoteRecord,Mechanism,Schedule,Cast,Close,VotingRights,Execute}, Mechanisms.Splice
-│   ├── automation/                    #   Daml Script model of closing and pending-effect automation
-│   └── tests/unit
-├── cap-auctions/                      #   Token Standard V2
-│   ├── auction/                       #   AuctionInfo, AuctionTerms, LotTerms, Quote, AllocationForAccount, AllocateContext, PriceClock
-│   ├── trade-proposal/                #   TradeProposal
-│   ├── bid/                           #   BidProposal, Bid
-│   ├── single-lot-quotes/             #   SingleLotQuotesBid
-│   ├── settlement/                    #   Settlement, Batch, SettleBatchContext
-│   ├── utils/                         #   Utils.{Terms,Clearing,SingleLot,Allocations,Settlement,Bids,TradeProposal}, Mechanisms.SingleLot
-│   └── tests/{unit,ledger}
-├── dec-operator/
-│   ├── rules/                         #   DecOperatorRules
-│   ├── templates/                     #   bootstrap, members, membership requests, actions
-│   └── tests/{unit,service}           #   service: off-ledger model of each member's service
-├── examples/
-│   ├── dec-name-registry/             # M5 reference flows: governance and auction in one app
-│   ├── auctions/sealed-single-lot/    # sealed-bid single-lot auction, {templates, demo}
-│   ├── auctions/dutch-single-lot/     # Dutch single-lot auction, {templates, demo}
-│   └── governance/private-majority-vote/  # one vote record per voter, {templates, demo}
-├── docs/
-│   ├── README.md                      # page map
-│   ├── examples.md                    # what each example shows and how to run it
-│   ├── overview/                      # introduction, architecture, packages, versioning and upgrades
-│   ├── get-started/                   # build and test, tutorials
-│   ├── core/                          # identity and authorization, checks, time windows
-│   ├── governance/                    # how cap-governance works, how to implement it, interface rules
-│   ├── auctions/                      # how cap-auctions works, how to build a format, interface rules
-│   ├── dec-operator/                  # how a decentralized operator works, how to implement it, interface rules
-│   ├── integration/                   # reading CAP contracts from a client, automation
-│   ├── contributing/                  # design process, testing, documentation, releasing
-│   ├── archive/                       # superseded pages, kept as sources until the new pages are written
-│   └── decisions/                     # decision records and their index (private for now, not in the repository)
-├── api/                               # Java reader of the CAP interface views through PQS
-├── lib/                               # vendored Token Standard DARs (prebuilt)
-├── scripts/sandbox-test.sh            # runs every demo DAR on a Canton sandbox
-├── .github/workflows/ci.yml           # build and test on push and pull request to dev
-├── multi-package.yaml                 # dpm workspace (build order)
-├── GLOSSARY.md                        # not fully up to date
-├── NAMING.md
-├── CHANGELOG.md
-├── CONTRIBUTING.md
-├── LICENSE                            # Apache-2.0
-└── README.md
+├── cap-core/              # shared types and helpers
+├── cap-governance/        # decisions, votes and their execution
+├── cap-auctions/          # auctions, settled with the Token Standard V2
+├── dec-operator/          # the rules of a decentralized operator and its automation
+├── examples/              # reference apps and demos (docs/examples.md)
+├── docs/                  # documentation (docs/README.md is the page map)
+├── api/                   # Java reader of the CAP interface views through PQS
+├── lib/                   # vendored Token Standard DARs (prebuilt)
+└── scripts/               # sandbox-test.sh runs every demo DAR on a Canton sandbox
 ```
-
-[`docs/governance/overview.md`](docs/governance/overview.md),
-[`docs/auctions/overview.md`](docs/auctions/overview.md) and
-[`docs/decisions/README.md`](docs/decisions/README.md) carry the design.
 
 ## Building
 

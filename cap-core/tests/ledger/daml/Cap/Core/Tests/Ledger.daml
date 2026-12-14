@@ -11,7 +11,7 @@ import Daml.Script hiding (AnyContractId)
 
 import Splice.Api.Token.MetadataV1 (AnyContractId)
 
-import Cap.Core.AuthenticIdV1 (AuthenticId (..), signatoriesId)
+import Cap.Core.AuthenticIdV1 (AuthenticId (..))
 import Cap.Core.Checks
 import Cap.Core.Fetch
 import Cap.Core.Identity (identitiesOfActingParty)

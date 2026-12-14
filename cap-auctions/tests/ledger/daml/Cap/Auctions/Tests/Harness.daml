@@ -168,7 +168,7 @@ claimAndSettle
   : AuctionInfo -> AuctionSchedule -> SingleLotAuctionTerms
   -> Party -> Map Admin AllocationForAccount -> Optional (Map Admin (TextMap Decimal))
   -> Party -> Decimal -> Decimal -> Map Admin [ContractId Holding]
-  -> Map Admin AllocateContext -> Map Admin SettleBatchContext
+  -> Map Admin (Map Account AllocateContext) -> Map Admin SettleBatchContext
   -> Update (Optional (Map Admin AllocationForAccount))
 claimAndSettle auctionInfo schedule singleLotTerms principal principalAllocations principalNextFunding
     bidder amount price inputHoldings allocateContexts settleBatchContexts = do
@@ -325,7 +325,7 @@ template Probe
         amount : Decimal
         price : Decimal
         inputHoldings : Map Admin [ContractId Holding]
-        allocateContexts : Map Admin AllocateContext
+        allocateContexts : Map Admin (Map Account AllocateContext)
         settleBatchContexts : Map Admin SettleBatchContext
       controller bidder
       do

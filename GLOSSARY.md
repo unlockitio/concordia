@@ -12,8 +12,8 @@ Each entry points at where the term is defined.
 
 **AuthenticId** — names a contract by the set of parties that sign it and a
 name. A checked fetch compares the id a contract computes from its own
-signatories with the id the caller expects. It is not a Daml contract key. `AuthenticId` and
-`signatoriesId` in `Cap.Core.AuthenticIdV1`, `fetchCheckedAny` in `Cap.Core.Fetch`.
+signatories with the id the caller expects. It is not a Daml contract key. `AuthenticId`
+in `Cap.Core.AuthenticIdV1`, `signatoriesId` and `fetchCheckedAny` in `Cap.Core.Fetch`.
 
 **Identity, acting party** — an identity is a `Text` that names who votes,
 confirms or is a member, such as an institution. An acting party is a party that

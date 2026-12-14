@@ -70,8 +70,14 @@ dutchSingleLotPayAsBid = do
       auctionDisclosure <- queryDisclosure' @DutchAuction operator auctionCid
       principalDisclosures <- forA [cid | a <- Map.values auctionC.principalAllocations, Some cid <- [a.allocationCid]] $ \cid ->
         queryDisclosure' @TokenAllocationV2 operator (coerceContractId cid)
-      (allocateContexts, allocateDisclosures) <- getAllocateContexts env admins
-      (settleBatchContexts, settleDisclosures) <- getSettleBatchContextsUnder env admins [auctionC.principalAllocations]
+      -- The claim allocates from the bidder's accounts and into the
+      -- principal's receiving accounts, and settles legs between the
+      -- principal's and the bidder's accounts: each registry builds its
+      -- contexts from those accounts.
+      let bidderAccounts = Map.fromList [(admin, receivingBasicAccount bidderP) | admin <- admins]
+          claimAccounts = [auctionC.principalAllocations, bidderAccounts]
+      (allocateContexts, allocateDisclosures) <- getAllocateContexts env claimAccounts
+      (settleBatchContexts, settleDisclosures) <- getSettleBatchContextsUnder env admins claimAccounts
       result <- submit (actAs bidderP <> discloseMany' (auctionDisclosure <> mconcat principalDisclosures <> allocateDisclosures <> settleDisclosures)) $
         exerciseCmd auctionCid DutchAuction_Claim with
           bidder = bidderP

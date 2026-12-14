@@ -17,7 +17,7 @@ packages:
 - ./dec-operator/rules
 - ./dec-operator/templates
 - ./dec-operator/tests/unit
-- ./dec-operator/tests/service
+- ./dec-operator/automation
 - ./cap-auctions/auction
 - ./cap-auctions/bid
 - ./cap-auctions/trade-proposal

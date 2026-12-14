@@ -45,7 +45,7 @@ dpm build --all
 
 Each package writes its DAR to `<package>/.daml/dist/<name>-<version>.dar`. For example, `cap-core/utils` writes `cap-core/utils/.daml/dist/cap-core-utils-0.1.0.dar`. `.gitignore` excludes these DARs.
 
-The Token Standard DARs are not built here. They are committed in `lib/` and, for the test registry of `cap-auctions`, in `cap-auctions/tests/lib/`.
+The Token Standard DARs are not built here. The API packages are committed in `lib/`, and the test registries that the ledger tests and demos run against in `cap-auctions/tests/lib/`.
 
 ## Run the tests
 

@@ -24,13 +24,13 @@ import qualified DA.TextMap as TextMap
 
 import Splice.Api.Token.MetadataV1 (ExtraArgs (..))
 import qualified Splice.Api.Token.AllocationV2 as Alloc
-import Splice.Api.Token.HoldingV2 (Holding)
+import Splice.Api.Token.HoldingV2 (Account, Holding)
 import Splice.TokenStandard.Utils (basicAccount)
 
 import Cap.Core.Authorization (validActors)
 import Cap.Core.Checks (require, requireMet)
 import Cap.Core.Time (phaseAt, requireClosed, validateIsOpen)
-import Cap.Auctions.AuctionV1 (Admin, AllocationForAccount (..), AllocateContext (..), AuctionInfo (..), AuctionSchedule, AuctionTerms (..), PriceClock)
+import Cap.Auctions.AuctionV1 (Admin, AllocationForAccount (..), AllocateContext, AuctionInfo (..), AuctionSchedule, AuctionTerms (..), PriceClock)
 import Cap.Auctions.SettlementV1 (SettleBatchContext)
 import Cap.Auctions.Utils
 
@@ -69,9 +69,10 @@ template DutchAuction
         inputHoldingCids : [ContractId Holding]
         -- ^ The bidder's holdings of the payment, at least the price times
         -- the amount.
-        allocateContexts : Map Admin AllocateContext
-        -- ^ The allocation factory and its context under each admin, for the
-        -- bidder's and the principal's allocations.
+        allocateContexts : Map Admin (Map Account AllocateContext)
+        -- ^ The allocation factory and its context for each account under
+        -- each admin: the bidder's accounts and the principal's receiving
+        -- accounts.
         settleBatchContexts : Map Admin SettleBatchContext
         -- ^ The settlement factory and its context under each admin.
       controller bidder

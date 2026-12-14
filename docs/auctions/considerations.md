@@ -30,17 +30,15 @@ What the request must contain depends on the registry:
   for an allocation. The token aborts when such an account is missing from
   the context. The settle request must therefore put every account of the
   auction on a placeholder leg, as `getSettleBatchContextsUnder`
-  (`cap-auctions/tests/ledger`) does.
+  (`cap-auctions/tests/ledger`) does. Extra accounts are harmless: the token
+  fetches every config in the context and only requires those it needs.
+  Because the allocate context depends on the authorizer, the choices that
+  allocate at settlement take one context per account under each admin,
+  `Map Admin (Map Account AllocateContext)`, which `getAllocateContexts`
+  requests per account.
 
-Two gaps remain:
+One gap remains:
 
-- **One allocate context per admin.** `allocateAtSettlement` takes
-  `Map Admin AllocateContext`, so all receipts under an admin share one
-  context. Under TestTokenV2 that context holds the config of one authorizer
-  only, and a receipt into another account with a provider aborts. No test
-  covers this case. The comment of `getAllocateContexts` says that one context
-  per admin serves every account, which holds for Canton Coin but not for
-  TestTokenV2.
 - **No `Settlement` template.** Resolving into a `Settlement` contract first
   would let the executor request each context with the real legs of its
   batches. The `SettlementV1` interface exists, but no template implements it

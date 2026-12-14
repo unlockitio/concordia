@@ -1,5 +1,7 @@
 # Decisions and votes
 
+![A decision from request to execution: the request, the casts, the closing, and the execution with ET_Atomic or ET_Timelocked](images/decision-flow.svg)
+
 ## Must cover
 
 - The terms of 0021 (decision, resolver, vote record, shard) and the `Voting` interface with `Voting_CastVote` and `Voting_Close`.

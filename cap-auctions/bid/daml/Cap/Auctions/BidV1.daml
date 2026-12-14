@@ -8,6 +8,7 @@ import DA.Set (Set)
 import Splice.Api.Token.MetadataV1
 import Splice.Api.Token.AllocationV2 (Allocation, TransferLegSide)
 import Splice.Api.Token.AllocationInstructionV2 (AllocationInstructionResult)
+import Splice.Api.Token.HoldingV2 (Account)
 
 import Cap.Auctions.AuctionV1 (Admin, AllocateContext, AllocationForAccount, AuctionInfo, AuctionSchedule, AuctionTerms)
 
@@ -174,9 +175,9 @@ interface Bid where
       receivedLegSides : Map Admin [TransferLegSide]
       -- ^ The bid's receiver sides under each admin where its allocation is
       -- not created yet. Empty for a bid that receives nothing.
-      allocateContexts : Map Admin AllocateContext
-      -- ^ The allocation factory and its context under each admin of
-      -- receivedLegSides.
+      allocateContexts : Map Admin (Map Account AllocateContext)
+      -- ^ The allocation factory and its context for the bid's receiving
+      -- account under each admin of receivedLegSides.
       extraArgs : ExtraArgs
     controller actors
     do bid_closeImpl this self arg

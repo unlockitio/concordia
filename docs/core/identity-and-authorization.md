@@ -10,4 +10,3 @@
 ## Flagged
 
 - `cap-core/authentic-id/types/daml/Cap/Core/AuthenticIdV1.daml:19`: the comment on `name` stops mid-sentence ("The authorities are trusted to keep it unique and so a").
-- `cap-core/authentic-id/types/daml/Cap/Core/AuthenticIdV1.daml:23`: the comment on `signatoriesId` ends with a stray "å".

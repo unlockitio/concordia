@@ -107,71 +107,7 @@ The advantages are:
 
 The cap-governance architecture is built around this separation argument. The architecture is shown in this image.
 
-```mermaid
-classDiagram
-  direction LR
-
-  namespace DecisionLayer {
-    class VotingRights {
-      «template, HasWeights»
-      weights
-    }
-    class VoteRecord {
-      «template, IsVoteRecord»
-      votes
-      action : ContractId Action
-    }
-    class Resolver {
-      «template»
-      mechanism
-    }
-  }
-
-  class OtherResolver {
-    «template»
-  }
-
-  namespace ActionLayer {
-    class Action {
-      «interface»
-      authorizers : [[Party]]
-      snapshots : Map AuthenticId Snapshot
-      Action_Execute()
-    }
-    class MyAction {
-      «template»
-    }
-    class Timelock {
-      «interface»
-      executionTerms : ExecutionTerms
-      outcome
-      Timelock_Execute()
-      Timelock_Cancel()
-      Timelock_Expire()
-    }
-    class MyExecution {
-      «template»
-    }
-  }
-
-  namespace TargetLayer {
-    class Target {
-      «template, HasState»
-      own choices
-    }
-  }
-
-  Resolver ..> VotingRights : reads weights
-  Resolver ..> VoteRecord : counts
-  VoteRecord --> Action : references
-  Resolver ..> Action : exercises Action_Execute
-  OtherResolver ..> Action : exercises Action_Execute
-  MyAction ..|> Action : implements
-  MyExecution ..|> Timelock : implements
-  MyAction ..> MyExecution : creates
-  MyAction --> Target : AuthenticId
-  MyExecution ..> Target : exercises target choices
-```
+![The interfaces of cap-governance in the decision, action and target layers, and the code that uses them](images/cap-governance.svg)
 
 
 ## 4. What do we need to worry about with governance in the canton ledger model ?

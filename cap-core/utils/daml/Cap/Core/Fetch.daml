@@ -11,6 +11,9 @@ module Cap.Core.Fetch
   , fetchChecked
   , fetchCheckedAny
 
+    -- * Ids
+  , signatoriesId
+
     -- * Checks on ids
   , validateSignedByIdAuthorities
   , validateContractHasId
@@ -52,6 +55,15 @@ fetchCheckedAny expectedcgid cid = do
   let typed = coerceContractId cid
   contract <- fetchChecked expectedcgid typed
   pure (typed, contract)
+
+
+-- Ids
+------
+
+-- | The id of a contract built from its signatories, for use in a
+-- HasCheckedFetch instance so that fetchChecked also checks who signed it.
+signatoriesId : HasSignatory t => Text -> t -> AuthenticId
+signatoriesId name contract = AuthenticId with authorities = Set.fromList (signatory contract); name
 
 
 -- Checks 

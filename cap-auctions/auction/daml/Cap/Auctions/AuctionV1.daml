@@ -75,8 +75,11 @@ data AllocationForAccount = AllocationForAccount
   deriving (Eq, Show)
 
 -- | The allocation factory of an admin and the context of one allocation, as
--- the admin's registry returns them. The caller passes it to each choice
--- that allocates.
+-- the admin's registry returns them for the allocation's authorizer. A
+-- registry may build the context from the authorizer, such as TestTokenV2,
+-- which needs the config of an account with a provider, so the context of one
+-- account does not serve another: choices that allocate take one context per
+-- account under each admin, a Map Admin (Map Account AllocateContext).
 data AllocateContext = AllocateContext
   with
     factoryCid : ContractId AllocationFactory

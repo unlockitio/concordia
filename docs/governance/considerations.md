@@ -125,9 +125,6 @@ because changing it would define a new type. Examples:
   disagree on whether 2/5 is below the threshold 1/2. The instance compares
   values, and `validFraction` requires lowest terms, so the derived `Eq`
   compares values too.
-- `signatoriesId` in `Cap.Core.AuthenticIdV1`. If two versions derived the
-  id from the signatories differently, the ids of the same contract would
-  not match, and the identity check would fail.
 - `quorumDeadline` in `Cap.Governance.VoteV1`. It defines what
   `quorumBefore = None` means, so two versions that differed would close the
   same decision at different times.

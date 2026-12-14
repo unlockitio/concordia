@@ -2,7 +2,7 @@
 
 A decentralized operator is a set of members that operate one decentralized party together, as the Super Validators operate the DSO party. Its on-ledger state is split across the Daml packages of this library and one package that each app writes. The DecOperator service, the app backend and other clients read every app's contracts through interfaces, without the app's code: `DecOperatorRules` from `dec-operator-rules-v1`, and `Voting`, `VoteRecord`, `ActionConfirmation`, `ActionConfirmationRules` and `Target` from `cap-governance`. The off-ledger side is in [OFF-LEDGER.md](OFF-LEDGER.md).
 
-No app template implements the interfaces yet. The rules contract, vote record and action confirmation below are the design that an app follows.
+The name registry example implements the rules contract and the vote record: `NamingRules` implements `DecOperatorRules` and `Voting`, and `NamingVoteRecord` implements `VoteRecord` (`examples/dec-name-registry/governance`). No app template implements the action confirmation yet; its section below is the design that an app follows.
 
 ![On-ledger architecture of a decentralized operator](images/on-ledger-architecture.svg)
 

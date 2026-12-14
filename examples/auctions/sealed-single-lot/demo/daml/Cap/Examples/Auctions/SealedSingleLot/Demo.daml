@@ -110,7 +110,7 @@ sealedSingleLotUniformPrice = do
   submit operator $ exerciseCmd (toInterfaceContractId @BidProposal bidProposal) BidProposal_Withdraw with
     actors = [operator]
     extraArgs = emptyExtraArgs
-  (allocateContexts, allocateDisclosures) <- getAllocateContexts env [env.lotAdmin, env.paymentAdmin]
+  (allocateContexts, allocateDisclosures) <- getAllocateContexts env (principalAllocations :: map snd bids)
   (settleBatchContexts, settleDisclosures) <- getSettleBatchContexts env (principalAllocations :: map snd bids)
   (cancelContexts, cancelDisclosures) <- getCancelContexts env [carolAllocations]
   result <- submit (actAs operator <> discloseMany' (allocateDisclosures <> settleDisclosures <> cancelDisclosures)) $

@@ -1,5 +1,7 @@
 # Decentralized operator
 
+![The on-ledger contracts of a decentralized operator and the off-ledger services that act on them](images/dec-operator.svg)
+
 ## Must cover
 
 - What a decentralized operator is: members who operate a decentralized party through a rules contract.

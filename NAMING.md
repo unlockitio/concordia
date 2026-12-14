@@ -40,7 +40,7 @@ Naming conventions for the Daml packages in this repository.
 - Name the decentralized party `decOperator`, without the suffix.
 - In cap-auctions, write the type of a party that is an instrument admin as
   `Admin` (`Cap.Auctions.AuctionV1`), not `Party`: the key of a map grouped
-  by admin (`Map Admin AllocationForAccount`, `Map Admin [TransferLeg]`, see
+  by admin `Map Admin AllocationForAccount`, `Map Admin [TransferLeg]`, see
   0054) and `Batch.admin`. `Admin` is a type synonym,
   so it documents the role and does not stop a principal or a bidder being
   passed where an admin is expected.

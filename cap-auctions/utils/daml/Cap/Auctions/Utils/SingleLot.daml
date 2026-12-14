@@ -135,12 +135,15 @@ validSingleLotQuotes terms bid =
 validateSentAllocation : HasToInterface t Bid => SingleLotAuctionTerms -> t -> Unmet
 validateSentAllocation terms bid =
   [ "no allocation under admin " <> show sentAdmin
-  | not (hasAllocationCreatedBeforeSettlement sentAdmin bid)
+  | not allocated
   ]
   where
     sentAdmin = case terms.direction of
       Forward -> terms.payment.admin
       Reverse -> terms.lotInstrumentId.admin
+    allocated = case Map.lookup sentAdmin (view (toInterface @Bid bid)).allocations of
+      Some allocation -> isSome allocation.allocationCid
+      None -> False
 
 -- | Requires a bid that quotes to have an allocation created before
 -- settlement under the admin of the instrument it receives: the lot in a
@@ -151,16 +154,15 @@ validateReceivedAllocation terms bid =
   [ "no allocation under admin " <> show receivedAdmin
   | not (null (singleLotQuotesOf bid))
   , receivedAdmin /= sentAdmin
-  , not (hasAllocationCreatedBeforeSettlement receivedAdmin bid)
+  , not allocated
   ]
   where
-    (sentAdmin, receivedAdmin) = tradedAdmins terms
-
-hasAllocationCreatedBeforeSettlement : HasToInterface t Bid => Admin -> t -> Bool
-hasAllocationCreatedBeforeSettlement admin bid =
-  case Map.lookup admin (view (toInterface @Bid bid)).allocations of
-    Some allocation -> isSome allocation.allocationCid
-    None -> False
+    (sentAdmin, receivedAdmin) = case terms.direction of
+      Forward -> (terms.payment.admin, terms.lotInstrumentId.admin)
+      Reverse -> (terms.lotInstrumentId.admin, terms.payment.admin)
+    allocated = case Map.lookup receivedAdmin (view (toInterface @Bid bid)).allocations of
+      Some allocation -> isSome allocation.allocationCid
+      None -> False
 
 -- | Requires a bid that quotes to have an account under the admin of the
 -- instrument it receives, with or without an allocation. Without one, the
@@ -174,13 +176,9 @@ validateReceivedAllocationOrAccount terms bid =
   , not (Map.member receivedAdmin (bidAccounts bid))
   ]
   where
-    (sentAdmin, receivedAdmin) = tradedAdmins terms
-
--- | The admins of the instrument a bid sends and of the one it receives.
-tradedAdmins : SingleLotAuctionTerms -> (Admin, Admin)
-tradedAdmins terms = case terms.direction of
-  Forward -> (terms.payment.admin, terms.lotInstrumentId.admin)
-  Reverse -> (terms.lotInstrumentId.admin, terms.payment.admin)
+    (sentAdmin, receivedAdmin) = case terms.direction of
+      Forward -> (terms.payment.admin, terms.lotInstrumentId.admin)
+      Reverse -> (terms.lotInstrumentId.admin, terms.payment.admin)
 
 -- | Requires the allocation of the instrument the bid sends to reserve what
 -- its quotes can need: the price times the amount of every quote in a

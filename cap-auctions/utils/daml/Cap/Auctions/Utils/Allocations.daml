@@ -50,7 +50,7 @@ import Splice.Api.Token.HoldingV2 (Account (..), Holding, InstrumentId)
 
 import Cap.Core.Checks (Unmet)
 import Cap.Auctions.AuctionV1
-  ( Admin, AllocateContext (..), AllocationForAccount (..), AuctionInfo (..)
+  ( Admin, AllocateContext, AllocationForAccount (..), AuctionInfo (..)
   , AuctionSchedule (..), AuctionTerms (..), Direction (..) )
 
 
@@ -229,11 +229,12 @@ validPrincipalAllocations auctionInfo terms schedule principalAllocations fetche
 -------------------------------------
 
 -- | Creates an allocation under each admin of the sides, for the account under
--- that admin, with the admin's allocation factory and context: committed, due
--- by settleBefore, not iterated, with exactly those sides. The holdings under
+-- that admin, with the allocation factory and context of that account under
+-- the admin: committed, due by settleBefore, not iterated, with exactly those
+-- sides. The holdings under
 -- an admin fund what the account sends; a receipt needs none.
 allocateAtSettlement
-  : AuctionInfo -> AuctionSchedule -> [Party] -> Map Admin Account -> Map Admin AllocateContext
+  : AuctionInfo -> AuctionSchedule -> [Party] -> Map Admin Account -> Map Admin (Map Account AllocateContext)
   -> Map Admin [ContractId Holding] -> Map Admin [Alloc.TransferLegSide]
   -> Update (Map Admin AI.AllocationInstructionResult)
 allocateAtSettlement auctionInfo schedule actors accounts allocateContexts inputHoldings sidesByAdmin = do
@@ -241,8 +242,8 @@ allocateAtSettlement auctionInfo schedule actors accounts allocateContexts input
   results <- forA (Map.toList sidesByAdmin) $ \(admin, sides) -> do
     let account = fromSomeNote ("no account under admin " <> show admin)
           (Map.lookup admin accounts)
-        context = fromSomeNote ("no allocate context for admin " <> show admin)
-          (Map.lookup admin allocateContexts)
+        context = fromSomeNote ("no allocate context for account " <> show account <> " under admin " <> show admin)
+          (Map.lookup admin allocateContexts >>= Map.lookup account)
     result <- exercise context.factoryCid AI.AllocationFactory_Allocate with
       settlement = auctionInfo.settlement
       allocation = Alloc.AllocationSpecification with
@@ -279,7 +280,7 @@ expectCompletedAllocations accounts results = do
 -- | allocateAtSettlement, then expectCompletedAllocations: for a choice that
 -- has the accounts' authority and settles in the same transaction.
 allocateAtSettlementAndExpectCompleted
-  : AuctionInfo -> AuctionSchedule -> [Party] -> Map Admin Account -> Map Admin AllocateContext
+  : AuctionInfo -> AuctionSchedule -> [Party] -> Map Admin Account -> Map Admin (Map Account AllocateContext)
   -> Map Admin [ContractId Holding] -> Map Admin [Alloc.TransferLegSide]
   -> Update (Map Admin AllocationForAccount)
 allocateAtSettlementAndExpectCompleted auctionInfo schedule actors accounts allocateContexts inputHoldings sidesByAdmin =

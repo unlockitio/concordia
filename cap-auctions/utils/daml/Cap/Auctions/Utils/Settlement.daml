@@ -124,7 +124,7 @@ transferLegSidesOfAccountsWhere keep accounts legsByAdmin = Map.fromList
 -- receipts. The actors are the bid's closers.
 closeBidAndExpectReceipts
   : HasToInterface t Bid
-  => [Party] -> Map Admin AllocateContext -> Map Admin [Alloc.TransferLeg] -> (ContractId t, t)
+  => [Party] -> Map Admin (Map Account AllocateContext) -> Map Admin [Alloc.TransferLeg] -> (ContractId t, t)
   -> Update (Map Admin AllocationForAccount)
 closeBidAndExpectReceipts actors allocateContexts legsByAdmin (bidCid, bid) = do
   let receivingAccounts = receivingAccountsOf (view (toInterface @Bid bid)).allocations
@@ -139,7 +139,7 @@ closeBidAndExpectReceipts actors allocateContexts legsByAdmin (bidCid, bid) = do
 -- allocation is not created yet: committed, due by settleBefore, not iterated.
 -- Aborts unless each completes. Needs the principal's authority.
 allocatePrincipalReceipts
-  : AuctionInfo -> AuctionSchedule -> Party -> Map Admin AllocationForAccount -> Map Admin AllocateContext
+  : AuctionInfo -> AuctionSchedule -> Party -> Map Admin AllocationForAccount -> Map Admin (Map Account AllocateContext)
   -> Map Admin [Alloc.TransferLeg] -> Update (Map Admin AllocationForAccount)
 allocatePrincipalReceipts auctionInfo schedule principal principalAllocations allocateContexts legsByAdmin =
   allocateAtSettlementAndExpectCompleted auctionInfo schedule [principal] receivingAccounts allocateContexts
