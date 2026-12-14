@@ -93,18 +93,15 @@ print("Compose separates historical opening and attestation authority, off by de
 
 run_demo = (demo / "run-demo.sh").read_text()
 
-# 4. The ordinary lifecycle is preserved exactly: one proposal chunk, the
-#    approval wait and its 300s default, one milestone chunk, FULL still
-#    explicit, and the 30s source poll untouched.
-assert "start_first_batch proposals" in run_demo
-assert "wait_for_approved_parent" in run_demo
-assert "start_first_batch milestones" in run_demo
-# `${VAR-300}`, not `${VAR:-300}`: only an UNSET variable takes the default, so
-# an explicitly empty value stays a reported configuration error.
-assert "_await_timeout=${BABYCDF_BATCH_APPROVAL_TIMEOUT-300}" in run_demo, \
-    "the 300s approval wait default must be preserved"
-assert "_await_poll=${BABYCDF_BATCH_APPROVAL_POLL-5}" in run_demo, \
-    "the 5s approval poll default must be preserved"
+# 4. Startup is catalogue/services only; source workers are explicit and FULL
+#    remains opt-in. Historical provisioning must not launch source work.
+agents = run_demo.split('start_agents() {', 1)[1].split('\n}', 1)[0]
+for retired in ('start_first_batch', 'wait_for_approved_parent', 'start_batches'):
+    assert retired not in run_demo, retired
+for role in ('cohort-capture', 'round-opener', 'vote-importer', 'historical-attestor'):
+    assert role not in agents, role
+assert 'worker_build_and_run round-opener' in run_demo
+assert 'worker_build_and_run "$_role"' in run_demo
 assert "INTAKE_SOURCE_INTERVAL_MILLIS:-30000" in (compose).read_text(), "the 30s source poll must be preserved"
 assert '"${UP_INTAKE_FULL:-0}" = 1' in run_demo, "FULL must remain opt-in"
 

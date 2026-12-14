@@ -45,28 +45,21 @@ capture_initial_proposal_cohort_under_lifetime_lock() { compose run --rm --no-de
     def test_full_opt_in_runs_full_first_then_services_then_reviewer(self):
         result, calls = self.run_startup(full=True)
         self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual(4, len(calls))
+        self.assertEqual(3, len(calls))
         self.assertIn('--abort-on-container-exit --exit-code-from intake-full intake-full', calls[0])
-        self.assertTrue(calls[1].endswith('cohort-capture'))
-        self.assertIn('--wait', calls[2])
-        self.assertTrue(calls[2].endswith('resolver executor'))
-        self.assertTrue(calls[3].endswith('reviewer intake'))
+        self.assertIn('--wait', calls[1])
+        self.assertTrue(calls[1].endswith('resolver executor'))
+        self.assertTrue(calls[2].endswith('reviewer intake'))
+        self.assertNotIn('cohort-capture', '\n'.join(calls))
 
-    def test_initial_capture_uses_default_chunk_identity_before_consumers(self):
+    def test_startup_never_captures_or_launches_source_workers(self):
         source = (HERE / 'run-demo.sh').read_text()
-        start = source.index('capture_initial_proposal_cohort_under_lifetime_lock() {')
-        function = source[start:source.index('\n}', start) + 2]
-        script = '''set -eu
-BATCH_DEFAULT_SIZE=3
-WORKER_LIFETIME_LOCK=$PWD
-batch_compose_unlocked() {
-  printf '%s|%s|%s|%s|%s|%s\\n' "$INTAKE_BATCH_KIND" "$OPERATOR_BATCH_INDEX" "$OPERATOR_BATCH_SIZE" "$INTAKE_BATCH_INDEX" "$COHORT_NAME" "$*"
-}
-''' + function + '\ncapture_initial_proposal_cohort_under_lifetime_lock\n'
-        result = subprocess.run(['sh', '-c', script], text=True, capture_output=True)
-        self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual('proposals|1|3|0|proposals-1-size-3-item-0|run --rm --no-deps -T cohort-capture',
-                         result.stdout.strip())
+        self.assertNotIn('capture_initial_proposal_cohort_under_lifetime_lock() {', source)
+        for full in (False, True):
+            result, calls = self.run_startup(full=full)
+            self.assertEqual(0, result.returncode, result.stderr)
+            for role in ('cohort-capture','round-opener','vote-importer','historical-attestor'):
+                self.assertNotIn(role, '\n'.join(calls))
 
     def test_up_accepts_only_the_allowlisted_options(self):
         """`--full` and `--historical-decider` are the only accepted options."""
@@ -320,193 +313,64 @@ up_stage intake-full 'Completing Intake FULL catalogue and checkpoint' fail_full
         start = source.index(name + '() {')
         return source[start:source.index('\n}', start) + 2] + '\n'
 
-    def run_batches(self, approval=0, force=0):
-        """The default `up` batch sequence, with run_batch and the wait stubbed.
+    def run_retired_batch(self, *arguments):
+        return subprocess.run(['sh',str(HERE/'run-demo.sh'),'batch',*arguments],text=True,capture_output=True)
 
-        The real start_batches and start_first_batch run; only the container
-        invocation and the ledger read are replaced, so the ORDER and the
-        non-fatal handling are the actual ones.
-        """
-        script = '''set -eu
-BATCH_LAST_LOG=""
-run_batch() { printf 'RAN %s %s\\n' "$1" "$2" >> "$ORDER"; BATCH_LAST_LOG=$LOGF; return "$FORCE"; }
-wait_for_approved_parent() { return "$APPROVAL"; }
-''' + self.function('start_first_batch') + self.function('start_batches') + '\nstart_batches\n'
-        with tempfile.TemporaryDirectory() as directory:
-            order = Path(directory) / 'order'
-            order.touch()
-            result = subprocess.run(['sh', '-c', script], text=True, capture_output=True,
-                                    env=dict(os.environ, ORDER=str(order),
-                                             APPROVAL=str(approval), FORCE=str(force),
-                                             LOGF=str(Path(directory) / 'batch.log')))
-            return result, order.read_text().splitlines()
+    def test_batch_is_retired_for_both_source_kinds(self):
+        for kind in ('proposals','milestones'):
+            result=self.run_retired_batch(kind,'1')
+            self.assertEqual(2,result.returncode)
+            self.assertIn('batch is retired',result.stderr)
 
-    def test_default_up_runs_only_chunk_one_of_each_kind(self):
-        """The default `up` runs exactly ONE proposal and ONE milestone chunk, index 1."""
-        result, ran = self.run_batches()
-        self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual(['RAN proposals 1', 'RAN milestones 1'], ran)
-        # The milestone batch must come after the approval wait, never before.
-        self.assertLess(ran.index('RAN proposals 1'), ran.index('RAN milestones 1'))
-        # No newest/Nth chunk may be run by the default up.
-        for line in ran:
-            self.assertTrue(line.endswith(' 1'), line)
-
-    def test_default_up_never_runs_a_second_chunk_of_either_kind(self):
-        """Guards the index-1-only intent against a reintroduced newest-chunk run."""
+    def test_default_up_never_runs_any_source_chunk(self):
         source = (HERE / 'run-demo.sh').read_text()
-        batches = self.function('start_batches') + self.function('start_first_batch')
-        self.assertNotIn('batch_count_from_log', source)
-        self.assertNotIn('start_batch_pair', source)
-        # Exactly one run_batch call, with a literal index 1, per kind.
-        self.assertEqual(1, batches.count('run_batch '), batches)
-        self.assertIn('run_batch "$_batch_kind" 1', batches)
-        self.assertEqual(1, batches.count('start_first_batch proposals'))
-        self.assertEqual(1, batches.count('start_first_batch milestones'))
+        for retired in ('start_batches() {', 'start_first_batch() {', 'run_batch() {'):
+            self.assertNotIn(retired, source)
+        for full in (False, True):
+            result, calls = self.run_startup(full=full)
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertFalse(any('batch' in call or 'cohort' in call for call in calls))
 
-    def test_approval_timeout_skips_milestone_batches_without_failing_up(self):
-        result, ran = self.run_batches(approval=2)
+    def test_no_approval_wait_is_needed_to_start_services(self):
+        result, calls = self.run_startup()
         self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual(['RAN proposals 1'], ran)
-        self.assertIn('Milestone batches SKIPPED', result.stderr)
-        self.assertIn('not a failure', result.stderr)
+        self.assertTrue(calls[0].endswith('resolver executor'))
+        self.assertNotIn('wait_for_approved_parent', self.function('start_agents'))
 
-    def test_failing_batch_is_reported_without_crashing_up(self):
-        result, ran = self.run_batches(force=3)
-        self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual(['RAN proposals 1', 'RAN milestones 1'], ran)
-        self.assertIn('exited 3; continuing', result.stderr)
+    def test_retired_batch_returns_failure_instead_of_silent_success(self):
+        result=self.run_retired_batch('proposals','1')
+        self.assertEqual(2,result.returncode)
+        self.assertIn('worker round-opener',result.stderr)
 
-    def test_batches_run_after_the_bounded_agents_bring_up(self):
-        """Batches must not consume the service-readiness bound."""
+    def test_source_workers_are_not_part_of_bounded_agents_bring_up(self):
         source = (HERE / 'run-demo.sh').read_text()
-        up = source.split('  up)', 1)[1].split('  batch)', 1)[0]
-        self.assertLess(up.index('    worker_lifetime_run start_agents'), up.index('    start_batches'))
+        up = source.split('  up)', 1)[1].split('  cataloguer)', 1)[0]
+        self.assertIn('worker_lifetime_run start_agents', up)
+        self.assertNotIn('start_batches', up)
         agents = self.function('start_agents')
-        self.assertNotIn('run_batch', agents)
-        self.assertNotIn('start_batches', agents)
+        for role in ('round-opener','vote-importer','historical-attestor','cohort-capture'):
+            self.assertNotIn(role, agents)
 
-    def run_approval_wait(self, votes_output, votes_status=0, timeout='1', poll='1'):
-        """T7: the real wait_for_approved_parent against a stubbed ledger.sh.
+    def assert_no_automatic_approval_wait(self):
+        self.assertNotIn('wait_for_approved_parent() {', (HERE/'run-demo.sh').read_text())
+        result, calls = self.run_startup()
+        self.assertEqual(0,result.returncode,result.stderr)
+        self.assertEqual(2,len(calls))
 
-        A stub ledger.sh is placed in a private HERE, so nothing contacts a
-        ledger and the bound is exercised in well under a second.
-        """
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / 'ledger.sh').write_text(
-                '#!/bin/sh\nprintf \'%%s\\n\' "$VOTES_OUTPUT"\nexit %s\n' % votes_status)
-            script = '''set -eu
-HERE=''' + str(root) + '''
-''' + self.function('wait_for_approved_parent') + '''
-rc=0
-wait_for_approved_parent || rc=$?
-printf 'WAIT_RC=%s\\n' "$rc"
-'''
-            return subprocess.run(['sh', '-c', script], text=True, capture_output=True,
-                                  env=dict(os.environ, VOTES_OUTPUT=votes_output,
-                                           BABYCDF_BATCH_APPROVAL_TIMEOUT=timeout,
-                                           BABYCDF_BATCH_APPROVAL_POLL=poll))
+    def test_startup_has_no_automatic_approval_wait(self):
+        self.assert_no_automatic_approval_wait()
 
-    APPROVALS = 'Counts:\n  AgendaProposal         4\n  ApprovedGrantProposal  %s\n'
+    def test_startup_does_not_claim_source_outcomes(self):
+        result, calls = self.run_startup()
+        self.assertEqual(0,result.returncode,result.stderr)
+        for outcome in ('ApprovedGrantProposal','Milestone batches','RAN proposals'):
+            self.assertNotIn(outcome,result.stdout+result.stderr+'\n'.join(calls))
 
-    def test_approval_wait_returns_zero_when_an_approval_exists(self):
-        result = self.run_approval_wait(self.APPROVALS % '2')
-        self.assertIn('WAIT_RC=0', result.stdout)
-        self.assertIn('2 approved grant proposal(s)', result.stdout)
-
-    def test_approval_wait_times_out_on_a_genuine_zero(self):
-        result = self.run_approval_wait(self.APPROVALS % '0', timeout='0')
-        self.assertIn('WAIT_RC=2', result.stdout)
-        self.assertIn('the ledger reported zero', result.stderr)
-
-    def test_approval_wait_distinguishes_a_read_error_from_zero(self):
-        """N5: a failing ledger.sh must not read as "no approval"."""
-        failed = self.run_approval_wait('', votes_status=1)
-        self.assertIn('WAIT_RC=3', failed.stdout)
-        self.assertIn('ledger.sh votes exited 1', failed.stderr)
-        self.assertNotIn('reported zero', failed.stderr)
-        # A successful call whose output carries no usable count is also a read
-        # error, not a zero.
-        unusable = self.run_approval_wait('Counts:\n  AgendaProposal 4\n')
-        self.assertIn('WAIT_RC=3', unusable.stdout)
-        self.assertIn('no usable ApprovedGrantProposal line', unusable.stderr)
-
-    def test_approval_wait_reports_misconfiguration_as_configuration_error(self):
-        """N5: an invalid bound is code 4, never "no approved parent"."""
-        for timeout in ('abc', '', '9999999'):
-            with self.subTest(timeout=timeout):
-                result = self.run_approval_wait(self.APPROVALS % '1', timeout=timeout)
-                self.assertIn('WAIT_RC=4', result.stdout)
-                self.assertIn('BABYCDF_BATCH_APPROVAL_TIMEOUT', result.stderr)
-                self.assertNotIn('No approved grant proposal', result.stderr)
-        bad_poll = self.run_approval_wait(self.APPROVALS % '0', timeout='1', poll='0')
-        self.assertIn('WAIT_RC=4', bad_poll.stdout)
-        self.assertIn('BABYCDF_BATCH_APPROVAL_POLL', bad_poll.stderr)
-
-    def test_start_batches_narrates_each_wait_outcome_distinctly(self):
-        """N5/T7: a read error is a distinct, honest skip message."""
-        for code, expected in ((2, 'no approved parent proposal yet'),
-                               (3, 'could not be read'),
-                               (4, 'misconfigured')):
-            with self.subTest(code=code), tempfile.TemporaryDirectory() as directory:
-                order = Path(directory) / 'order'
-                order.touch()
-                script = '''set -eu
-start_first_batch() { printf 'BATCH %s\\n' "$1" >> "$ORDER"; }
-wait_for_approved_parent() { return ''' + str(code) + ''' ; }
-''' + self.function('start_batches') + '\nstart_batches\n'
-                result = subprocess.run(['sh', '-c', script], text=True, capture_output=True,
-                                        env=dict(os.environ, ORDER=str(order)))
-                self.assertEqual(0, result.returncode, result.stderr)
-                self.assertEqual(['BATCH proposals'], order.read_text().split('\n')[:-1])
-                self.assertIn(expected, result.stderr)
-        # And code 3 must not claim that no approval exists.
-        script = '''set -eu
-start_first_batch() { :; }
-wait_for_approved_parent() { return 3; }
-''' + self.function('start_batches') + '\nstart_batches\n'
-        result = subprocess.run(['sh', '-c', script], text=True, capture_output=True)
-        self.assertIn('UNKNOWN', result.stderr)
-        self.assertIn('not evidence that no approval exists', result.stderr)
-
-    def run_pair_with_log(self, log_text, code=0):
-        """T7: start_first_batch against a real log file written by a stub run_batch."""
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            log = root / 'batch.log'
-            log.write_text(log_text)
-            order = root / 'order'
-            order.touch()
-            script = '''set -eu
-BATCH_LAST_LOG=""
-run_batch() { printf 'RAN %s %s\\n' "$1" "$2" >> "$ORDER"; BATCH_LAST_LOG=$LOGF; return "$CODE"; }
-''' + self.function('start_first_batch') + '\nstart_first_batch proposals\n'
-            result = subprocess.run(['sh', '-c', script], text=True, capture_output=True,
-                                    env=dict(os.environ, ORDER=str(order), LOGF=str(log),
-                                             CODE=str(code)))
-            return result, order.read_text().splitlines()
-
-    def test_a_failing_first_chunk_is_reported_and_runs_nothing_else(self):
-        """T7: a chunk-1 failure is narrated and never triggers another index."""
-        result, ran = self.run_pair_with_log('container died before printing a start line\n',
-                                             code=3)
-        self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual(['RAN proposals 1'], ran)
-        self.assertIn('First proposals batch exited 3; continuing', result.stderr)
-        for line in ran:
-            self.assertNotEqual('RAN proposals ', line)
-            self.assertNotEqual('RAN proposals', line.rstrip())
-
-    def test_empty_partition_is_narrated_as_no_batches_not_as_a_failure(self):
-        """FYI 8: 0 batches is a legitimate state, not an error."""
-        result, ran = self.run_pair_with_log(
-            'INTAKE_BATCH_INDEX 1: no valid batch indexes (0 batches) for kind=milestones\n',
-            code=1)
-        self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual(['RAN proposals 1'], ran)
-        self.assertIn('No proposals batches to run', result.stdout)
-        self.assertNotIn('exited 1; continuing', result.stderr)
+    def test_retired_batch_does_not_report_completion_or_empty_selection(self):
+        result=self.run_retired_batch('milestones','1')
+        self.assertEqual(2,result.returncode)
+        self.assertNotIn('complete',result.stdout)
+        self.assertNotIn('No milestones batches to run',result.stdout)
 
     def run_batch_auth(self, token=None):
         """T7: auth-overlay gating, absent and present."""
@@ -545,46 +409,55 @@ docker() { printf '%s\\n' "$*"; }
         self.assertNotEqual(0, relative.returncode)
         self.assertIn('absolute host path', relative.stderr)
 
-    def test_batch_variables_are_exported_not_prefixed_on_a_function(self):
-        """N3/N4: POSIX leaves a function-prefixed assignment unspecified."""
-        run = self.function('run_batch')
-        environment = self.function('batch_in_chunk_environment')
-        self.assertIn('export INTAKE_BATCH_KIND=', environment)
-        self.assertIn('export INTAKE_BATCH_INDEX=', environment)
-        self.assertIn('export INTAKE_BATCH_SIZE=', environment)
-        self.assertIn('run_cohort_workers', run)
-        self.assertIn('batch_in_chunk_environment', self.function('batch_build_image'))
-        self.assertNotIn('INTAKE_BATCH_KIND="$_bkind" INTAKE_BATCH_INDEX=', run)
-        self.assertIn('run_cohort_workers "$_bkind" "$_bindex" "$_bsize" < /dev/null', run)
-        self.assertIn('-T round-opener < /dev/null', self.function('run_cohort_workers'))
-
-    def run_batch_argument(self, *arguments, holder='', running='running-canton'):
-        """Real run_batch argument validation; docker/compose stubbed out."""
+    def worker_child_environment(self, source, role='vote-importer', mode='run-once', *options):
+        worker = source.split('  worker)',1)[1].split('  cohort)',1)[0].rsplit(';;',1)[0]
         script = '''set -eu
-HERE=/nonexistent
-COMPOSE=/nonexistent/compose.yaml
-BATCH_DEFAULT_SIZE=50
-BATCH_MAX_SIZE=1000
-compose() { printf '%s' "$RUNNING"; }
-docker() { case "$*" in ps*) printf '%s' "$HOLDER" ;; esac; return 0; }
-batch_compose() { echo 'STARTED A CONTAINER'; return 0; }
-''' + self.function('batch_valid_index') + self.function('batch_journal_volume') \
-            + self.function('run_batch') + '\nrun_batch "$@"\n'
-        result = subprocess.run(['sh', '-c', script, 'harness', *arguments],
-                                text=True, capture_output=True,
-                                env=dict(os.environ, HOLDER=holder, RUNNING=running))
-        return result
+worker_lifetime_run() { "$@"; }
+batch_compose_unlocked() {
+  sh -c 'printf "%s|%s|%s|%s\\n" "$1" "${INTAKE_BATCH_KIND-unset}" "${INTAKE_BATCH_INDEX-unset}" "${INTAKE_BATCH_SIZE-unset}"' child "$1"
+}
+case "$1" in worker)
+''' + worker + '\n;; esac\n'
+        script = self.function('worker_build_and_run') + self.function('worker_build_and_run_unlocked') + script
+        environment = dict(os.environ,STATE='/nonexistent-worker-test-state',BABYCDF_OPENER_SELECTION_ID='export-test')
+        for name in ('INTAKE_BATCH_KIND','INTAKE_BATCH_INDEX','INTAKE_BATCH_SIZE'):
+            environment.pop(name,None)
+        return subprocess.run(['sh','-c',script,'harness','worker',role,mode,*options],env=environment,text=True,capture_output=True)
 
-    def test_batch_refuses_non_canonical_index_before_touching_compose(self):
+    def test_worker_variables_are_exported_before_build_and_run(self):
+        source=(HERE/'run-demo.sh').read_text()
+        for mode in ('run-once','watch','start'):
+            result=self.worker_child_environment(source,mode=mode)
+            self.assertEqual(0,result.returncode,result.stderr)
+            self.assertEqual(['build|proposals|0|1','run|proposals|0|1'],result.stdout.splitlines())
+        result=self.worker_child_environment(source,'round-opener','proposals','--limit','2')
+        self.assertEqual(0,result.returncode,result.stderr)
+        self.assertEqual(['build|proposals|0|1','run|proposals|0|1'],[row for row in result.stdout.splitlines() if row.startswith(('build|','run|'))])
+
+    def test_missing_index_or_size_export_is_detected_by_external_child(self):
+        source=(HERE/'run-demo.sh').read_text()
+        original='export INTAKE_BATCH_KIND=proposals INTAKE_BATCH_INDEX=0 INTAKE_BATCH_SIZE=1'
+        self.assertIn(original,source)
+        for name in ('INTAKE_BATCH_INDEX','INTAKE_BATCH_SIZE'):
+            replacement=original.replace(' '+name+'='+('0' if name.endswith('INDEX') else '1'),'')
+            replacement+='\n    '+name+'='+('0' if name.endswith('INDEX') else '1')
+            result=self.worker_child_environment(source.replace(original,replacement))
+            self.assertEqual(0,result.returncode,result.stderr)
+            self.assertNotEqual(['build|proposals|0|1','run|proposals|0|1'],result.stdout.splitlines())
+            self.assertTrue(all('unset' in row for row in result.stdout.splitlines()))
+
+    def run_batch_argument(self, *arguments):
+        return subprocess.run(['sh',str(HERE/'run-demo.sh'),'batch',*arguments],text=True,capture_output=True)
+
+    def test_retired_batch_refuses_old_index_arguments(self):
         for index in ('01', '007', '0', 'abc', '', '-1', '1.0'):
             with self.subTest(index=index):
                 result = self.run_batch_argument('proposals', index)
                 self.assertEqual(2, result.returncode, (index, result.stdout))
                 self.assertNotIn('STARTED A CONTAINER', result.stdout)
-        # The refusal of a leading zero must name the canonical form.
-        self.assertIn('use 1, not 01', self.run_batch_argument('proposals', '01').stderr)
+        self.assertIn('batch is retired',self.run_batch_argument('proposals','01').stderr)
 
-    def test_batch_validates_kind_and_size(self):
+    def test_retired_batch_refuses_old_kind_and_size_arguments(self):
         for kind in ('proposal', 'milestone', 'bogus', ''):
             with self.subTest(kind=kind):
                 result = self.run_batch_argument(kind, '1')
@@ -597,60 +470,32 @@ batch_compose() { echo 'STARTED A CONTAINER'; return 0; }
                 self.assertNotIn('STARTED A CONTAINER', result.stdout)
         self.assertEqual(2, self.run_batch_argument('proposals', '1', '--bogus', '5').returncode)
 
-    def test_batch_requires_a_running_stack(self):
-        result = self.run_batch_argument('proposals', '1', running='')
+    def test_retired_batch_refuses_before_reporting_any_launch(self):
+        result = self.run_batch_argument('proposals', '1')
         self.assertEqual(2, result.returncode)
         self.assertNotIn('STARTED A CONTAINER', result.stdout)
-        self.assertIn('not up', result.stderr)
+        self.assertIn('batch is retired', result.stderr)
 
-    def test_batch_refuses_a_duplicate_run_of_the_same_chunk(self):
-        result = self.run_batch_argument('proposals', '1', holder='existing-batch-container')
-        self.assertEqual(2, result.returncode)
-        self.assertNotIn('STARTED A CONTAINER', result.stdout)
-        self.assertIn('already holds its journal', result.stderr)
-        self.assertIn('babycdf-live_intake-batch-proposals-1-journal', result.stderr)
-
-    def run_batch_exit(self, code, extra='[Intake] batch kind=proposals index=1/37 size=50'):
-        with tempfile.TemporaryDirectory() as directory:
-            script = '''set -eu
-HERE=''' + directory + '''
-COMPOSE=''' + directory + '''/compose.yaml
-BATCH_DEFAULT_SIZE=50
-BATCH_MAX_SIZE=1000
-RAW_DIR=''' + directory + '''/raw
-compose() { echo running-canton; }
-docker() { return 0; }
-batch_compose() {
-  [ "$INTAKE_BATCH_KIND" = proposals ] && [ "$INTAKE_BATCH_SIZE" = 1 ] && [ "$OPERATOR_BATCH_INDEX" = 1 ] && [ -n "$COHORT_NAME" ] || return 99
-  case "$1" in build) return 0 ;; run) printf '%s\\n' "$EXTRA"; return "$RC" ;; *) return 99 ;; esac
-}
-babycdf_build_root() { BABYCDF_BUILD_ROOT=$HERE; }
-''' + self.function('batch_valid_index') + self.function('batch_journal_volume') \
-                + self.function('batch_in_chunk_environment') + self.function('batch_build_image') + self.function('run_cohort_workers') \
-                + self.function('run_batch') + '''
+    def run_worker_exit(self, code):
+        script = 'set -eu\n' + self.function('worker_build_and_run_unlocked') + '''
+batch_compose_unlocked() { case "$1" in build) return 0 ;; run) return "$RC" ;; esac; }
 rc=0
-run_batch proposals 1 || rc=$?
+worker_build_and_run_unlocked vote-importer --rm --no-deps -T || rc=$?
 printf 'RETURNED=%s\\n' "$rc"
-printf 'LOGGED=%s\\n' "$(cat "$BATCH_LAST_LOG")"
 '''
-            return subprocess.run(['sh', '-c', script], text=True, capture_output=True,
-                                  env=dict(os.environ, RC=str(code), EXTRA=extra))
+        return subprocess.run(['sh','-c',script],text=True,capture_output=True,env=dict(os.environ,RC=str(code)))
 
-    def test_batch_returns_the_container_exit_code_unchanged(self):
+    def test_worker_returns_the_container_exit_code_unchanged(self):
         for code in (0, 2, 3, 4, 5):
             with self.subTest(code=code):
-                result = self.run_batch_exit(code)
+                result = self.run_worker_exit(code)
                 self.assertIn('RETURNED=%d' % code, result.stdout)
-                self.assertIn('finished: exit %d' % code, result.stdout)
-        # BATCH_LAST_LOG still names this run's own log, which start_first_batch
-        # greps for the empty-partition message.
-        self.assertIn('index=1/37', self.run_batch_exit(0).stdout)
+                self.assertEqual(0, result.returncode, result.stderr)
 
-    def test_batch_reports_a_lock_exit_as_outside_the_contract(self):
-        result = self.run_batch_exit(1, extra='opener writer already active')
+    def test_worker_preserves_generic_failure_status(self):
+        result = self.run_worker_exit(1)
         self.assertIn('RETURNED=1', result.stdout)
-        self.assertIn('journal lock', result.stderr)
-        self.assertIn('NOT a batch outcome', result.stderr)
+        self.assertEqual(0, result.returncode, result.stderr)
 
     def run_down_tail(self, volumes, leftovers='', running='', gate=0):
         """The real down tail: running-batch refusal, exited cleanup, gate, removal.
@@ -928,7 +773,18 @@ docker() {
             script = '''set -eu
 BATCH_DEFAULT_SIZE=3
 . "$HERE/worker-lifetime.sh"
-compose() { printf 'compose %s\\n' "$*" >> "$LOG"; }
+compose() {
+  printf 'compose %s\\n' "$*" >> "$LOG"
+  if [ "$COMPETING" = 1 ]; then
+    if worker_lifetime_run true 2>/dev/null; then
+      printf 'competing-launch-admitted\\n' >> "$LOG"
+    else
+      printf 'competing-launch-rejected %s\\n' "$?" >> "$LOG"
+    fi
+    [ -d "$STATE/worker-lifetime.lock" ] || printf 'refusal-cleared-lock\\n' >> "$LOG"
+  fi
+  [ "$CAPTURE_FAILURE" = 0 ] || return 7
+}
 up_stage() { shift 2; "$@"; }
 batch_compose_unlocked() {
   if [ -n "${WORKER_LIFETIME_LOCK:-}" ] && [ -d "$STATE/worker-lifetime.lock" ]; then
@@ -946,9 +802,7 @@ batch_compose_unlocked() {
   fi
   [ "$CAPTURE_FAILURE" = 0 ] || return 7
 }
-''' + self.extract(source, 'batch_compose() {') \
-    + self.extract(source, 'capture_initial_proposal_cohort_under_lifetime_lock() {') \
-    + self.extract(source, 'start_agents() {') + '''
+''' + self.extract(source, 'start_agents() {') + '''
 worker_lifetime_run start_agents || printf 'startup-failed %s\\n' "$?" >> "$LOG"
 if [ -d "$STATE/worker-lifetime.lock" ]; then
   printf 'lock-leaked\\n' >> "$LOG"
@@ -965,8 +819,8 @@ fi
             self.assertTrue(log.exists(), result.stderr)
             return result, log.read_text().splitlines()
 
-    def test_full_startup_captures_once_under_one_lock_and_reaches_services(self):
-        """`up --full` must survive the capture and go on to the services."""
+    def test_full_startup_reaches_services_under_one_lock_without_capture(self):
+        """FULL is catalogue-only and startup releases its lifetime lock."""
         result, calls = self.run_full_startup_under_lifetime_lock()
         self.assertEqual(0, result.returncode, result.stderr)
         # The nested acquisition refused with this message and exit 2.
@@ -975,23 +829,22 @@ fi
         self.assertEqual(
             ['compose up --no-deps --build --abort-on-container-exit'
              ' --exit-code-from intake-full intake-full',
-             'capture-under-lock run --rm --no-deps -T cohort-capture',
              'compose up -d --no-deps --build --wait --wait-timeout 180'
              ' resolver executor',
              'compose up -d --no-deps --build reviewer intake',
              'lock-released'],
             calls)
-        self.assertEqual(1, calls.count('capture-under-lock run --rm --no-deps -T cohort-capture'))
+        self.assertFalse(any(call.startswith('capture-') for call in calls))
 
-    def test_initial_capture_holds_the_outer_lock_not_a_second_one(self):
-        """The capture runs INSIDE the startup lock, never unprotected."""
+    def test_startup_has_no_capture_and_leaves_no_lock(self):
+        """Retired capture cannot reappear inside the startup lock."""
         _, calls = self.run_full_startup_under_lifetime_lock()
         capture = [call for call in calls if call.startswith('capture-')]
-        self.assertEqual(['capture-under-lock run --rm --no-deps -T cohort-capture'], capture)
+        self.assertEqual([], capture)
         self.assertNotIn('lock-leaked', calls)
 
-    def test_a_competing_launch_is_rejected_while_the_capture_holds_the_lock(self):
-        """External launches and shutdowns stay locked out during the capture."""
+    def test_a_competing_launch_is_rejected_while_startup_holds_the_lock(self):
+        """External launches and shutdowns stay locked out during startup."""
         result, calls = self.run_full_startup_under_lifetime_lock(competing=True)
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertIn('competing-launch-rejected 2', calls)
@@ -1001,8 +854,8 @@ fi
         self.assertIn('compose up -d --no-deps --build reviewer intake', calls)
         self.assertIn('lock-released', calls)
 
-    def test_a_failed_capture_propagates_releases_the_lock_and_starts_nothing(self):
-        """A capture failure must stop startup, not leave the lock behind."""
+    def test_failed_full_releases_the_lock_and_starts_no_services(self):
+        """A FULL failure stops startup without leaking its lifetime lock."""
         result, calls = self.run_full_startup_under_lifetime_lock(capture_failure=True)
         self.assertIn('startup-failed 7', calls)
         self.assertIn('lock-released', calls)
@@ -1043,22 +896,10 @@ batch_compose config
                  'manual-unprotected config'],
                 log.read_text().splitlines())
 
-    def test_the_startup_capture_helper_refuses_outside_the_lifetime_lock(self):
-        """The unlocked path is private: it fails closed if misused."""
+    def test_retired_startup_capture_has_no_callable_helper(self):
         source = (HERE / 'run-demo.sh').read_text()
-        helper = self.extract(source, 'capture_initial_proposal_cohort_under_lifetime_lock() {')
-        script = '''set -eu
-BATCH_DEFAULT_SIZE=3
-batch_compose_unlocked() { printf 'CAPTURED\\n'; }
-''' + helper + '''
-capture_initial_proposal_cohort_under_lifetime_lock || printf 'refused %s\\n' "$?"
-'''
-        result = subprocess.run(['sh', '-c', script], text=True, capture_output=True,
-                                env=dict(os.environ, WORKER_LIFETIME_LOCK=''))
-        self.assertEqual(0, result.returncode, result.stderr)
-        self.assertIn('refused 2', result.stdout)
-        self.assertNotIn('CAPTURED', result.stdout)
-        self.assertIn('only while the worker lifetime lock is held', result.stderr)
+        self.assertNotIn('capture_initial_proposal_cohort_under_lifetime_lock() {', source)
+        self.assertNotIn('capture_initial_proposal_cohort_under_lifetime_lock', self.extract(source, 'start_agents() {'))
 
 if __name__ == '__main__':
     unittest.main()

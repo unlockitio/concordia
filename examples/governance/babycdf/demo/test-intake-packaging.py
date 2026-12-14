@@ -204,13 +204,23 @@ class IntakePackaging(unittest.TestCase):
         self.assertIn('${INTAKE_GITHUB_TOKEN_FILE:?',auth)
         for forbidden in ('ghp_','github_pat_','LLM_API_KEY'):
             self.assertNotIn(forbidden,overlay+auth)
-        # S8 owns the runner subcommand. The runner now names intake-batch, so
-        # the S7 "must not be wired" check is replaced by the STRICTER contract:
-        # the batch overlay may be loaded only by the batch path, and never by
-        # the agents compose() helper that up, down and the steps all use.
+        # Explicit workers use the isolated overlay; startup never selects it.
         runner=(HERE/'run-demo.sh').read_text()
-        for role in ('cohort-capture','round-opener','vote-importer','historical-attestor'):
-            self.assertIn('run --rm --no-deps -T '+role,runner)
+        self.assertIn('cohort:capture|cohort:status) _operator_service=cohort-$_operator_role',runner)
+        self.assertIn('batch_compose run --rm --no-deps -T "$_operator_service"',runner)
+        self.assertIn('worker_build_and_run round-opener --rm --no-deps -T',runner)
+        self.assertIn('worker_build_and_run "$_role" --rm --no-deps -T',runner)
+        self.assertIn('worker_build_and_run "$_role" -d --rm --no-deps',runner)
+        build=runner.split('worker_build_and_run_unlocked() {',1)[1].split('\n}',1)[0]
+        self.assertLess(build.index('batch_compose_unlocked build'),build.index('batch_compose_unlocked run'))
+        self.assertIn('|| return $?',build)
+        self.assertIn('worker_lifetime_run worker_build_and_run_unlocked',runner)
+        for role in ('vote-importer','historical-attestor'):
+            self.assertIn('name: babycdf-live_'+role+'-rounds-journal',overlay)
+            service=overlay.split('  '+role+':\n',1)[1].split('\n  '+('historical-attestor' if role=='vote-importer' else 'volumes')+':',1)[0]
+            self.assertIn(role+'-journal:/journal',service)
+            self.assertNotIn('- intake-journal:/journal',service)
+        self.assertIn('batch is retired;',runner)
         self.assertNotIn('run --rm --no-deps -T intake-batch',runner)
         self.assertIn('--profile batch',runner)
         # The generic compose() helper must stay free of the batch overlay and
@@ -231,8 +241,12 @@ class IntakePackaging(unittest.TestCase):
         agents=runner.split('start_agents() {',1)[1].split('\n}',1)[0]
         for forbidden in ('intake-batch','run_batch','start_batches'):
             self.assertNotIn(forbidden,agents,forbidden)
-        # A batch journal is never INCREMENTAL's, in the runner either.
-        self.assertIn('babycdf-live_intake-batch-',runner)
+        # Shutdown checks every independent worker journal, never substituting
+        # INCREMENTAL's journal for an opener or consumer volume.
+        self.assertIn('intake-batch-.*-journal',runner)
+        self.assertIn('vote-importer-.*-journal',runner)
+        self.assertIn('historical-attestor-.*-journal',runner)
+        self.assertIn('BABYCDF_JOURNAL_VOLUME=$batch_journal',runner)
         self.assertNotIn('rm -rf',runner)
 
 if __name__=='__main__': unittest.main()

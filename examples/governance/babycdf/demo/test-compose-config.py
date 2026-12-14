@@ -248,14 +248,15 @@ side_by_side = batch_config(dict(batch_environment, INTAKE_BATCH_KIND='proposals
                                  INTAKE_BATCH_INDEX='2'), profiles=both_profiles)
 assert batch_service['build'] == side_by_side['services']['intake']['build']
 coordination = []
-for role in ('intake', 'cohort-capture'):
+for role in ('intake', 'cohort-capture', 'round-opener'):
     service = side_by_side['services'][role]
     assert service['environment']['BABYCDF_CATALOGUE_COORDINATION'] == '/coordination'
     mounts = [v for v in service['volumes'] if v['target'] == '/coordination']
     assert len(mounts) == 1 and not mounts[0].get('read_only', False), mounts
     coordination.append(mounts[0]['source'])
-assert coordination[0] == coordination[1], coordination
-assert not any(v['target'] == '/coordination' for v in batch_service['volumes'])
+assert len(set(coordination)) == 1, coordination
+for role in ('vote-importer',):
+    assert not any(v['target'] == '/coordination' for v in side_by_side['services'][role]['volumes'])
 # Journal isolation: own volume, keyed by kind and index, never INCREMENTAL's.
 def batch_journal(model_json):
     mounts = [v for v in model_json['services']['round-opener']['volumes'] if v['target'] == '/journal']
@@ -293,17 +294,17 @@ run_demo = (demo_root / 'run-demo.sh').read_text()
 def shell_function(source, name):
     start = source.index(name + '() {')
     return source[start:source.index('\n}', start) + 2]
-builder = shell_function(run_demo, 'batch_build_image')
-assert 'build cohort-capture round-opener vote-importer historical-attestor' in builder, 'the batch path must build the batch image'
-# Both the build and the run must go through ONE chunk-environment helper, so the
-# two cannot drift apart again.
-chunk_environment = shell_function(run_demo, 'batch_in_chunk_environment')
-assert 'batch_in_chunk_environment' in builder, 'the build must use the shared chunk environment'
-runner = shell_function(run_demo, 'run_batch')
-assert 'run_cohort_workers' in runner, 'the run must sequence separate bounded cohort workers'
-assert 'export INTAKE_BATCH' not in builder, 'the build must not keep its own copy of the exports'
-assert 'export INTAKE_BATCH' not in runner, 'the run must not keep its own copy of the exports'
-exported = set(re.findall(r'export (INTAKE_[A-Z_]+)=', chunk_environment))
+builder = shell_function(run_demo, 'worker_build_and_run_unlocked')
+assert builder.index('batch_compose_unlocked build') < builder.index('batch_compose_unlocked run')
+assert '|| return $?' in builder, 'failed build must prevent worker launch'
+runner = shell_function(run_demo, 'worker_build_and_run')
+assert 'worker_lifetime_run worker_build_and_run_unlocked' in runner
+assert 'export INTAKE_BATCH' not in builder
+assert 'export INTAKE_BATCH' not in runner
+worker_dispatch = run_demo.split('  worker)', 1)[1].split('  cohort)', 1)[0]
+exported = set()
+for statement in re.findall(r'(?m)^\s*export\s+([^\n;]+)', worker_dispatch):
+    exported.update(re.findall(r'\b(INTAKE_[A-Z_]+)=', statement))
 required = set(re.findall(r'\$\{(INTAKE_[A-Z_]+):\?', (demo_root / 'compose/intake-batch.yaml').read_text()))
 assert required, 'expected intake-batch.yaml to require batch variables'
 assert required <= exported, 'the shared chunk environment is missing: ' + str(sorted(required - exported))
@@ -319,8 +320,8 @@ assert built['services']['round-opener']['environment']['INTAKE_BATCH_KIND'] == 
 assert built['services']['round-opener']['environment']['INTAKE_BATCH_INDEX'] == '1'
 # And the build is reached through the same wrapper as the run, so both see one
 # project, profile and overlay set, including the credential overlay selection.
-assert 'batch_compose "$@"' in chunk_environment, 'the shared helper must delegate to batch_compose'
-print("Batch build resolves the batch overlay under the shared chunk environment")
+assert 'batch_compose_unlocked build' in builder and 'batch_compose_unlocked run' in builder
+print("Worker build and run resolve the same explicit overlay environment")
 print("Compose lifecycle wiring, separate journals and secret isolation passed")
 
 # Integrated startup has exactly the existing two processes; source rounds add no voter.

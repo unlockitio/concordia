@@ -58,7 +58,7 @@ class WorkerComposeTest(unittest.TestCase):
             cohort = next(v for v in service["volumes"] if v["target"] == "/cohorts")
             journals.append(journal["source"])
             manifests.append(service["environment"]["COHORT_MANIFEST"])
-            self.assertEqual(role != "cohort-capture", cohort.get("read_only", False))
+            self.assertEqual(role in ("vote-importer", "historical-attestor"), cohort.get("read_only", False))
             self.assertEqual("cohort-manifests", cohort["source"])
             self.assertTrue(service["read_only"])
             self.assertEqual(["ALL"], service["cap_drop"])

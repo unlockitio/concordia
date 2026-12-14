@@ -70,12 +70,13 @@ class WorkerDocsTest(unittest.TestCase):
         self.assertIn('explicitly blank selects none', workers)
         self.assertIn('authorization\nCID/delegate only to attestor', workers)
         demo = (HERE / 'DEMO.md').read_text()
-        self.assertIn('explicit milestone batch', demo)
-        self.assertIn('./run-demo.sh batch proposals 2 --size 1', demo)
+        self.assertIn('explicit milestone opening selection', demo)
+        self.assertIn('./run-demo.sh worker round-opener proposals --limit N', demo)
         self.assertIn('catalogue-only', demo)
         self.assertNotIn('./run-demo.sh batch proposals 2 &', demo)
         source = (HERE.parent / 'java' / 'SOURCE-OPENER.md').read_text()
-        self.assertIn('one-based public', source)
+        self.assertIn('worker round-opener KIND --limit N|--all', source)
+        self.assertIn('not a completed current catalogue or an operator cohort', source)
         for obsolete in ('then drains queued openings without recollecting',
                          'Replay is NOT enabled by this flag',
                          'after that wait has timed out no longer needs an operator',
@@ -87,7 +88,8 @@ class WorkerDocsTest(unittest.TestCase):
         self.assertNotIn('FULL collects evidence once per source and drains all', intake)
         self.assertNotIn('INCREMENTAL opens its milestones on the next cycle', intake)
         self.assertNotIn('Intake keeps its existing opening and delegated-cast actions', intake)
-        self.assertIn('WORKERS.md#explicit-historical-handoff', source)
+        self.assertIn('standalone workers validate the structured historical-decider state', source)
+        self.assertIn('No parent-shell export', source)
 
 
 if __name__ == '__main__':

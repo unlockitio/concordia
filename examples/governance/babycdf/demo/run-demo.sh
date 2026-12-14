@@ -1363,6 +1363,8 @@ $worker_running"
     printf '  worker <vote-importer|historical-attestor> <run-once|watch|start|stop>\n'
     printf '  up starts services/catalogue only; no capture/open/import/attest.\n'
     printf '  batch is retired. See WORKERS.md for selection resume and authority.\n'
+    printf '  step 3 R  cast missing votes for an existing proposal round selected by round id or trigger comment id.\n'
+    printf '  step 4 R  cast missing votes for an existing milestone round; an ambiguous default requires an explicit selector.\n'
     exit 0
     ;;
   *) echo 'Unknown command; use help.' >&2; exit 2 ;;

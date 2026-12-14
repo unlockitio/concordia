@@ -118,27 +118,25 @@ STOPPED=0
         above.
         """
         source = (HERE/'run-demo.sh').read_text()
-        start = source.index('run_batch() {')
+        start = source.index('worker_build_and_run_unlocked() {')
         run_batch = source[start:source.index('\n}', start)+2]
-        self.assertIn('batch_build_image', run_batch,
-                      'run_batch must build the batch image before running it')
-        build_at = run_batch.index('batch_build_image')
-        run_at = run_batch.index('run_cohort_workers')
+        self.assertIn('batch_compose_unlocked build', run_batch)
+        self.assertIn('|| return $?', run_batch)
+        build_at = run_batch.index('batch_compose_unlocked build')
+        run_at = run_batch.index('batch_compose_unlocked run')
         self.assertLess(build_at, run_at,
                         'the build must happen BEFORE the batch run, not after it')
-        start = source.index('batch_build_image() {')
+        start = source.index('worker_build_and_run() {')
         builder = source[start:source.index('\n}', start)+2]
-        self.assertIn('build cohort-capture round-opener vote-importer historical-attestor', builder,
-                      'batch_build_image must build every independently selected worker')
+        self.assertIn('worker_lifetime_run worker_build_and_run_unlocked', builder)
         # Both paths must share ONE chunk-environment helper: the overlay requires
         # those variables for `build` as much as for `run`, and a duplicated export
         # list already caused a refused batch once.
-        self.assertIn('batch_in_chunk_environment', builder)
-        self.assertIn('run_cohort_workers', run_batch)
-        worker_start = source.index('run_cohort_workers() {')
-        workers = source[worker_start:source.index('\n}', worker_start)+2]
-        for role in ('cohort-capture','round-opener','vote-importer','historical-attestor'):
-            self.assertIn('run --rm --no-deps -T '+role, workers)
+        self.assertIn('batch_compose_unlocked run "$@" "$_build_role"', run_batch)
+        self.assertIn('worker_build_and_run round-opener --rm --no-deps -T', source)
+        self.assertIn('worker_build_and_run "$_role" --rm --no-deps -T', source)
+        self.assertIn('worker_build_and_run "$_role" -d --rm --no-deps', source)
+        self.assertIn('batch is retired;', source)
         self.assertNotIn('export INTAKE_BATCH', builder)
         self.assertNotIn('export INTAKE_BATCH', run_batch)
         for forbidden in ('mkdir', 'rmdir', 'trap ', 'kill -0', 'pid-', 'batch-image-build.lock'):

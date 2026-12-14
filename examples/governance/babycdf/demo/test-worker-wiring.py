@@ -54,16 +54,27 @@ class WorkerEntrypointTest(unittest.TestCase):
         self.assertEqual(["--worker-role", "cataloguer", "--integrated-demo"],
                          args[args.index("org.concordia.babycdf.Intake") + 1:][:3])
 
-    def test_consumer_roles_share_manifest_but_use_explicit_dispatch(self):
-        for role in ("round-opener", "vote-importer", "historical-attestor"):
-            with self.subTest(role=role):
-                result, args = self.invoke(role)
-                self.assertEqual(0, result.returncode, result.stderr)
-                actual = args[args.index("org.concordia.babycdf.Intake") + 1:]
-                self.assertEqual(["--worker-role", role, "--cohort", "6865", "owner",
-                    PACKAGE, PACKAGE, "governor", "demo-intake",
-                    str(self.directory / "journal"), str(self.directory / "manifest"),
-                    "proposals", "0", "50", "ALL"], actual)
+    def test_consumers_discover_rounds_without_manifest(self):
+        self.environment["COHORT_MANIFEST"] = str(self.directory / "missing")
+        for role in ("vote-importer", "historical-attestor"):
+            for mode in ("run-once", "watch"):
+                with self.subTest(role=role, mode=mode):
+                    self.environment["WORKER_MODE"] = mode
+                    result, args = self.invoke(role)
+                    self.assertEqual(0, result.returncode, result.stderr)
+                    actual = args[args.index("org.concordia.babycdf.Intake") + 1:]
+                    self.assertEqual(["--worker-role", role, "--rounds", "6865", "owner",
+                        PACKAGE, PACKAGE, "governor", "demo-intake",
+                        str(self.directory / "journal"), mode], actual)
+
+    def test_opener_dispatches_finite_selection(self):
+        self.environment.update(OPENER_SELECTION="explicit", OPENER_LIMIT="2")
+        result, args = self.invoke("round-opener")
+        self.assertEqual(0, result.returncode, result.stderr)
+        actual = args[args.index("org.concordia.babycdf.Intake") + 1:]
+        self.assertEqual(["--worker-role", "round-opener", "--selection", "6865", "owner",
+            PACKAGE, PACKAGE, "governor", "demo-intake", str(self.directory / "journal"),
+            str(self.directory / "manifest"), "proposals", "2"], actual)
 
     def test_legacy_intake_refuses_with_migration_guidance(self):
         result, args = self.invoke("intake")
