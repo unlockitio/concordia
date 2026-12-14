@@ -354,9 +354,8 @@ public final class SourceOpenerLedger implements SourceOpenerQueue.Ledger,AutoCl
   for(var e:rpc.active(CREDENTIAL,"SourceObservationCredential")){bytes+=e.getSerializedSize();
    if(++seen>10000||bytes>20_000_000)throw new IOException("bounded opener ACS unavailable");
    var o=CanonicalSourceCredential.decode(e,party).observation();if(o.kind()==(kind.equals("proposal")?SourceObservation.Kind.PROPOSAL:SourceObservation.Kind.MILESTONE))numbers.add(o.number());}
-  // Every eligible catalogued source is returned; the bound is a safety ceiling aligned with the
-  // opener queue bound, not a curated scope.
-  if(numbers.size()>SourceOpenerScheduler.INVENTORY_HARD_BOUND)throw new IOException("automatic inventory batch bound; reconcile inventory partition");return List.copyOf(numbers);
+  // Return the complete bounded ACS inventory; scheduler restrictions precede its queue bound.
+  return List.copyOf(numbers);
  }
  public void retainMilestoneEvidence(SourceEvidenceCollector.Batch batch)throws IOException {
   for(var e:batch.entries())if(!e.type().equals("command")&&!e.type().equals("label"))throw new IOException("unexpected milestone evidence type");

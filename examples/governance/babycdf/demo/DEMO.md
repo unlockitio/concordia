@@ -17,16 +17,26 @@ approval/run/round bindings remain unchanged; no live acceptance is claimed.
 
 ### Startup sequencing
 
-For the explicit role/container map, independent cohort commands, clean-install
-CAP prerequisites and state-preserving upgrade procedure, see
-[WORKERS.md](WORKERS.md). `intake-full` and `intake` are compatibility service
-names for catalogue-only FULL and INCREMENTAL, never the retired bundled intake.
-Capture, status, opener, importer and historical attestor are separate one-shots;
-resolver, executor and reviewer retain their existing long-lived roles. Historical
-attestation requires `--historical-decider`; normal opening and real GitVote
-import do not. These are shared-party application guards, not ledger ACL
-separation. Old live containers require an explicit operator-owned rollout,
-not an automatic agent `up`/`down`.
+Current worker interface: `up` (including `--full` and `--historical-decider`)
+starts infrastructure/bootstrap/catalogue/resolver/executor/reviewer only. It never
+captures, opens, imports, or attests. Explicit opening uses
+`./run-demo.sh worker round-opener proposals --limit N` or
+`./run-demo.sh worker round-opener milestones --all`. Consumers independently use
+`./run-demo.sh worker vote-importer run-once|watch|start|stop` and
+`./run-demo.sh worker historical-attestor run-once|watch|start|stop`.
+`batch` and consumer cohort arguments are retired. See [WORKERS.md](WORKERS.md)
+for current retry, provisioning and authority details. Worker launch rebuilds the
+selected role before running it; a failed build launches nothing. Historical
+submission intents block teardown until the attestor verifies authoritative
+completion and persists matching reconciliation evidence.
+
+`intake-full` and `intake` are compatibility service names for catalogue-only
+FULL and INCREMENTAL. Capture/status remain diagnostics; opener is a finite
+explicit action, while importer and attestor are independent consumers. Resolver,
+executor and reviewer retain their long-lived roles. Historical attestation needs
+validated provisioned authority; ordinary opening and GitVote import do not.
+These are shared-party application guards, not ledger ACL separation. Existing
+containers require an operator-owned rollout, not an automatic agent `up`/`down`.
 
 `up` runs bootstrap, delegation setup and checked publication. **Intake FULL is
 opt-in and does NOT run on the default `up`**: select it with `./run-demo.sh up --full`.
@@ -34,16 +44,16 @@ opt-in and does NOT run on the default `up`**: select it with `./run-demo.sh up 
 once; see [Historical decider provisioning](#historical-decider-provisioning-opt-in)
 for the second. A cold FULL is about 3500 requests and can exceed the
 startup bound, and nothing requires it any more: INCREMENTAL bootstraps its own
-completed INITIAL generation. Capture waits for a stable completed generation;
-batches consume its fixed cohort rather than running a new catalogue sweep. The `intake-full` service stays in the `agents`
-Compose profile, so `down`'s writer stop and journal gate are unaffected.
+completed INITIAL generation. Explicit opening captures one stable completed
+generation rather than triggering a fresh sweep. The `intake-full` service stays
+in the `agents` Compose profile.
 When selected, FULL is a one-shot catalogue-only run. It publishes a completed
 ledger-bound catalogue generation and exits without opening rounds or importing
 votes. INCREMENTAL is also catalogue-only and bootstraps INITIAL discovery when
-needed. Capture selects a completed immutable cohort; round-opener, vote-importer
-and optional historical-attestor then process that cohort independently with
-separate journals. Opening and vote progress belong to those roles, not either
-catalogue lifecycle. Partial or changing catalogue generations return WAIT.
+needed. Round-opener selects a finite immutable catalogue selection. Importer
+and attestor discover committed rounds independently, with separate journals and
+no consumer catalogue selection. Partial or changing generations return WAIT
+for opening; idle consumers wait for receipts rather than catalogue completion.
 Consumer evidence watermarks advance only after complete collection. A changed
 amendment-manifest digest invalidates the relevant consumer evidence. Catalogue
 publication, opening progress and vote evidence are separate checkpoints; none
@@ -65,28 +75,19 @@ Reviewer and Intake INCREMENTAL start together next, side by side. INCREMENTAL d
 not require a FULL checkpoint: with FULL opt-in the ordinary `up` journal has none and
 it bootstraps instead, and when `up --full` ran FULL it consumes that checkpoint.
 INCREMENTAL never opens proposals or milestones and never imports votes. The
-retired bundled admission setting is not an automatic opening loop. Explicit
-fixed-cohort consumers do that work and do not require a Reviewer pass. A late
-parent approval requires an explicit milestone batch; it is not picked up for
-opening by the catalogue worker.
-After that bring-up, `up` runs TWO batch chunks, both index 1: proposal chunk 1,
-then, after a bounded wait for an approval to exist, milestone chunk 1. Chunk 1 is
-the oldest chunk, so the default `up` does a bounded, predictable amount of opening
-work; every other chunk is explicit operator work. Batches open rounds and register
-delegated votes; FULL stays
-catalogue-only. They run after readiness so a cold catalogue sweep cannot consume
-the `BABYCDF_STARTUP_TIMEOUT` bound, each chunk's summary line and exit code are
-narrated, and a non-zero batch is reported rather than failing `up`. An empty
-partition is narrated as "no batches to run", not as a failure. Batch journals retain their ledger-bound progress. `down` checks current and
-legacy workers and refuses unreconciled progress while retaining volumes; `up`
-refuses incompatible stale state. Do not clear journals as a migration strategy. See [INTAKE.md](INTAKE.md#the-default-up-batches).
+retired bundled admission setting is not an automatic opening loop. A late
+parent approval requires another explicit milestone opening selection; the
+cataloguer does not open it. No worker requires a Reviewer pass. After service
+readiness, `up` performs no source opening, vote import or historical attestation.
+`down` checks current and legacy journals and refuses unresolved intents while
+retaining volumes. Do not clear journals as a migration strategy.
 There is no wait for Reviewer's first v1 pass and no per-round review gate:
 a round can resolve before Reviewer sees it. Reviewer only reviews rounds without
 a conclusive ledger decision. This order does not claim live acceptance.
 
 Current long-lived runtime: catalogue INCREMENTAL, Reviewer, Resolver and Executor,
-alongside Canton. Capture/status, round-opener, vote-importer and historical-attestor
-are separate explicit one-shot processes.
+alongside Canton. Capture/status are explicit diagnostics, round-opener is finite,
+and vote-importer/historical-attestor support run-once or independent polling.
 Reviewer retains CanReadAs opener only. Intake, Resolver and Executor each have a dedicated
 CanActAs opener user and separate persistent journal. Resolver never casts or executes;
 Executor never resolves, casts or allocates coupons. Both discover Architecture rules rounds
@@ -331,52 +332,14 @@ sh examples/governance/babycdf/demo/run-demo.sh down
 and 5 are explicit operator commands and are never cast by an aggregate run. It
 refuses unless `bootstrap.json` exists. `help` lists every command.
 
-### Batch chunks: `run-demo.sh batch`
+### Retired batch interface
 
-`up` already runs proposal chunk 1, and milestone chunk 1 once an approval
-exists. Every other chunk is explicit operator work, run ad hoc in its own
-one-shot container:
-
-```sh
-./run-demo.sh batch <proposals|milestones> <index> [--size N]
-```
-
-It needs the stack up, because the batch container joins Canton's network
-namespace with `--no-deps` and so cannot start or wait for it. The index is
-1-based with **no leading zeros**: `01` is refused rather than rewritten,
-because the index is interpolated into the chunk's journal volume name, so `01`
-and `1` would be two journals for one chunk and the exclusive opener lock could
-not prevent a duplicate run. `--size` is 1..1000 and defaults to 1.
-
-The command **returns the container's exit code unchanged**: 0 complete,
-2 uncertain, 3 failed, 4 incomplete, 5 receipt identity mismatch.
-
-Different chunks have separate progress journals, but the host lifetime lock
-serializes synchronous one-shots. A competing launch refuses; retry only after
-the current command finishes. Run sequentially with the same size and advancing
-one-based indexes, preserving the persisted generation seed:
-
-```sh
-./run-demo.sh batch proposals 1 --size 1
-./run-demo.sh batch proposals 2 --size 1
-./run-demo.sh batch milestones 1 --size 1
-```
-
-A second run of the **same** chunk is refused before anything starts, naming the
-container that already holds that journal: two openers on one journal mean all
-but the first die on the lock with exit 1, which is outside the 0/2/3/4/5
-contract. Re-running a chunk **after** the first has finished is supported and
-idempotent, **as long as the stack is still up**: a chunk's journal lives for
-one live network. Milestone chunks only contain milestones whose parent proposal
-is already approved on the ledger, which is why `up` waits for an approval
-first; `BABYCDF_BATCH_APPROVAL_TIMEOUT` (default 300 s) bounds that wait, and a
-timeout, an unreadable approval count or a misconfigured bound each skip the
-milestone chunk with their own message instead of failing. A parent approved
-after that wait has timed out requires an explicit milestone batch by the
-operator. INCREMENTAL only updates the catalogue; it does not open that milestone
-on a later cycle. Use `./run-demo.sh batch milestones INDEX --size N` with the
-same fixed size and the intended one-based index. Full detail is in
-[INTAKE.md](INTAKE.md#run-demosh-batch-the-supported-entry-point).
+The former `batch` command and automatic startup chunks are retired. Use explicit
+finite round opening and independent consumers as described in
+[WORKERS.md](WORKERS.md). A late parent approval requires a fresh explicit
+milestone opening selection. INCREMENTAL never opens that milestone itself.
+Preserve existing journals during migration; do not translate old indexes into
+new consumer scopes or discard uncertain intents.
 
 The following journal-clearing description is retired deployment history, not
 current migration guidance. Current `down` conservatively checks all worker
@@ -1648,18 +1611,16 @@ A milestone round also only ever **opens** once its parent proposal is approved 
 
 ### Whole-catalogue gradual processing
 
-Use a completed catalogue generation from optional FULL or initial INCREMENTAL
-bootstrap before capture; FULL is not mandatory. Advance the one-based public
-`batch proposals INDEX --size N` command sequentially through chunks, not only
-chunk 1; retain the same fixed size and persisted generation seed. Skipped sources still belong to their
-chunk, so advance rather than retrying an ineligible first source forever. Subsequent
-catalogue passes pick up new or updated sources; INCREMENTAL remains a catalogue-only
-writer. New or newly eligible sources still require explicit cohort consumers.
+Use a completed generation from optional FULL or INITIAL bootstrap; FULL is not
+mandatory. Run finite opener selections with `--limit N` or `--all`. Retry the
+printed selection identity to preserve original membership; a fresh invocation
+may select new or newly eligible catalogue sources. INCREMENTAL remains
+catalogue-only. Importer and attestor independently discover committed rounds.
 
 Historical mode and authority remain explicit. An absent `BABYCDF_HISTORICAL_PROPOSALS`
 selects catalogue candidates automatically, an explicitly blank value selects none, and a
 supplied list is only an optional restriction. Actual eligibility and the strict historical
-cutoff are unchanged. Batch historical attestations use the selected chunk and ledger pins.
+cutoff are unchanged. Historical attestations use committed historical round bindings and ledger pins.
 A sufficiently captured closed-never-voted source is catalogue-only `closed without vote`:
 no round, ballot, voting rejection, or grant approval. Existing outcomes are preserved;
 unknown history stays pending. This administrative status is not the zero-reaction GitVote

@@ -31,6 +31,8 @@ public final class DelegatedVoteLedger implements DelegatedVoteService.Ledger {
     private final Set<String> authorizedReadAs;
     private final Rpc rpc;
     private final DelegatedVoteJournal journal;
+    private boolean committedRoundSubjects;
+    DelegatedVoteLedger committedRoundSubjects() { committedRoundSubjects = true; return this; }
     public DelegatedVoteLedger(String opener, String impl, String user, Rpc rpc) {
         this(opener, opener, Set.of(), impl, user, rpc);
     }
@@ -156,6 +158,16 @@ public final class DelegatedVoteLedger implements DelegatedVoteService.Ledger {
         String governorCid = cid(config,"governorCid");
         var ge = one(RULE,"AgendaGovernor",governorCid); var g = ge.getCreateArguments();
         var pe = one(RULE,"AgendaProposal",proposalCid); var p = pe.getCreateArguments();
+    if (committedRoundSubjects) {
+        var receipt = OpenRoundReceipts.linked(OpenRoundReceipts.validated(active(RULE, "AgendaRoundReceipt"), opener, "BallotQuorumV1"),
+                active(RULE, "AgendaAction")).get(text(p, "roundId"));
+        if (receipt == null || !field(receipt, "actionCid").equals(field(p, "actionCid")))
+            throw new IOException("BLOCKED: authoritative ballot round receipt missing or mismatched");
+        var pinned = ValueOuterClass.Record.newBuilder(p).clearFields();
+        for (var entry : p.getFieldsList()) if (!entry.getLabel().equals("sourceSnapshot")) pinned.addFields(entry);
+        pinned.addFields(f("sourceSnapshot", field(receipt, "sourceSnapshot")));
+        p = pinned.build();
+    }
         var expectedSigners = new HashSet<String>(); expectedSigners.add(opener);
         identities(config).forEach(identity -> expectedSigners.add(identity.party()));
         if (!new HashSet<>(ae.getSignatoriesList()).equals(expectedSigners)) throw new IOException("collective signatories mismatch");

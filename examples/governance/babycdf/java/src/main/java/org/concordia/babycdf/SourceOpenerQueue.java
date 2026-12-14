@@ -189,7 +189,7 @@ public final class SourceOpenerQueue implements AutoCloseable {
  }
  private void load()throws IOException {
   Path file=root.resolve("source-opener-v1.json");if(!Files.exists(file,LinkOption.NOFOLLOW_LINKS))return;
-  if(Files.isSymbolicLink(file)||Files.size(file)>4_000_000)throw new IOException("unsafe opener journal");
+  if(Files.isSymbolicLink(file)||Files.size(file)>40_000_000)throw new IOException("unsafe opener journal");
   JsonNode document=JSON.readTree(Files.readAllBytes(file));
   boolean v5=document.isArray()&&document.size()==6&&document.get(0).asText().equals("babycdf-opener/v5");
   boolean v4=v5||(document.isArray()&&document.size()==5&&document.get(0).asText().equals("babycdf-opener/v4"));
@@ -219,7 +219,7 @@ public final class SourceOpenerQueue implements AutoCloseable {
   }
   if(!document.get(2).isObject())throw new IOException("invalid amendment commitment schema");
   var entries=document.get(2).fields();while(entries.hasNext()){var e=entries.next();var c=e.getValue();if(!c.isArray()||c.size()!=8)throw new IOException("invalid amendment commitment");for(int i:new int[]{0,3,4,5,6})if(!c.get(i).isTextual())throw new IOException("invalid amendment commitment text");for(int i:new int[]{1,2,7})if(!c.get(i).isIntegralNumber()||!c.get(i).canConvertToLong()||c.get(i).longValue()<1)throw new IOException("invalid amendment commitment integer");if(!c.get(0).asText().equals(SourceEvidenceCollector.REPO)||c.get(1).asLong()==c.get(2).asLong()||c.get(3).asText().isBlank()||!c.get(6).asText().matches("[0-9a-f]{64}")||c.get(4).asText().length()>131072||c.get(5).asText().length()>131072)throw new IOException("invalid amendment commitment identity");amendmentCommitments.put(e.getKey(),new AmendmentCommitment(c.get(0).asText(),c.get(1).asLong(),c.get(2).asLong(),c.get(3).asText(),c.get(4).asText(),c.get(5).asText(),c.get(6).asText(),c.get(7).asLong()));}
-  if(document.get(1).size()>1000)throw new IOException("opener queue bound");
+  if(document.get(1).size()>10000)throw new IOException("opener queue bound");
   for(var row:document.get(1)){if(!row.isArray()||row.size()!=4||!row.get(1).isTextual()||!row.get(2).isTextual()||!row.get(3).isTextual())throw new IOException("invalid opener row");var b=decode(row.get(0));
    // The capability ORIGIN is restored with the row. An older journal carries none, which loads as
    // ordinary: the pre-existing behaviour, and never a silent historical fallback.
@@ -334,7 +334,7 @@ public final class SourceOpenerQueue implements AutoCloseable {
     if(!old.binding().equals(binding)&&!(binding.kind().equals("milestone")&&sameEvidence(old.binding(),binding)))
      throw new RoundEvidenceConflict("round evidence conflict: round="+binding.roundId()+" fields="+differingFields(old.binding(),binding));
     return;}
-  if(rows.size()>=1000)throw new IOException("opener queue bound");
+  if(rows.size()>=10000)throw new IOException("opener queue bound");
   // The capability ORIGIN travels with the row. A historical-only capability must stay marked so a
   // later cycle, or a restart, cannot open it under the ballot policy once the intent is gone.
   rows.put(binding.roundId(),new Row(binding,State.queued,"",
@@ -344,7 +344,7 @@ public final class SourceOpenerQueue implements AutoCloseable {
   byte[] bytes=batch.manifest();if(bytes.length>2_000_000)throw new IOException("informational evidence bound");
   String hash=SourceEvidence.digest(bytes);Path target=root.resolve("evidence-"+hash+".json");
   if(Files.exists(target,LinkOption.NOFOLLOW_LINKS)){if(Files.isSymbolicLink(target)||!Arrays.equals(Files.readAllBytes(target),bytes))throw new IOException("informational evidence conflict");return;}
-  long count;try(var files=Files.list(root)){count=files.filter(p->p.getFileName().toString().startsWith("evidence-")).count();}if(count>=1000)throw new IOException("informational evidence inventory bound");
+  long count;try(var files=Files.list(root)){count=files.filter(p->p.getFileName().toString().startsWith("evidence-")).count();}if(count>=10000)throw new IOException("informational evidence inventory bound");
   Path temporary=Files.createTempFile(root,"evidence-pending-",".json");try(var channel=FileChannel.open(temporary,StandardOpenOption.WRITE)){var buffer=java.nio.ByteBuffer.wrap(bytes);while(buffer.hasRemaining())channel.write(buffer);channel.force(true);}Files.move(temporary,target,StandardCopyOption.ATOMIC_MOVE);try(var directory=FileChannel.open(root,StandardOpenOption.READ)){directory.force(true);}
  }
  public synchronized void retainBlocked(Binding binding,String category)throws IOException {

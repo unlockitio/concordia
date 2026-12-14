@@ -18,6 +18,14 @@ final class RoundOpenerWorker implements AutoCloseable {
     private final SourceOpenerQueue queue;
     private final SourceOpenerQueue.Ledger ledger;
     private CatalogueCohortManifest.SourceVerifier disposition = source -> false;
+    private int openingBudget = 50;
+    private int newOpenings;
+    int newOpenings() { return newOpenings; }
+    RoundOpenerWorker openingBudget(int budget) {
+        if (budget < 1) throw new IllegalArgumentException("positive opening budget required");
+        openingBudget = budget;
+        return this;
+    }
 
     RoundOpenerWorker administrativeProof(CatalogueCohortManifest.SourceVerifier proof) {
         disposition = Objects.requireNonNull(proof);
@@ -73,10 +81,13 @@ final class RoundOpenerWorker implements AutoCloseable {
                 var scope = queue.snapshot().stream().filter(row -> matches(source, row.binding()))
                         .map(row -> row.binding().roundId()).collect(Collectors.toSet());
                 if (!scope.isEmpty()) {
-                    for (int attempt = 0; attempt < 50; attempt++) {
+                    int opened = 0;
+                    for (int attempt = 0; attempt < 50 && opened < openingBudget; attempt++) {
                         if (queue.snapshot().stream().noneMatch(row -> scope.contains(row.binding().roundId())
                                 && row.state() == SourceOpenerQueue.State.queued)) break;
-                        if (queue.tickScoped(scope).equals("idle")) break;
+                        String outcome = queue.tickScoped(scope);
+                        if (outcome.equals("opened")) { opened++; newOpenings++; }
+                        if (outcome.equals("idle") || outcome.equals("proof-pending")) break;
                     }
                 }
             }

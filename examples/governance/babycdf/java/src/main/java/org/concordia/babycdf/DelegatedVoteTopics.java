@@ -114,6 +114,43 @@ public final class DelegatedVoteTopics implements DelegatedVoteScanner.Topics {
         };
     }
 
+    public DelegatedVoteScanner.Topics committedRounds() {
+        return () -> {
+            var authorization = authorization();
+            if (authorization.isEmpty()) return List.of();
+            var receipts = OpenRoundReceipts.linked(OpenRoundReceipts.validated(rpc.active(DelegatedVoteLedger.RULE,
+                    "AgendaRoundReceipt", delegate, authorizedReadAs), opener, "BallotQuorumV1"),
+                    rpc.active(DelegatedVoteLedger.RULE, "AgendaAction", delegate, authorizedReadAs));
+            var decoder = new DelegatedVoteLedger(opener, delegate, authorizedReadAs, "unused", "unused", rpc);
+            var result = new ArrayList<DelegatedVoteScanner.Topic>();
+            var ambiguous = new java.util.HashSet<String>();
+            var seen = new java.util.HashSet<String>();
+            for (var event : rpc.active(DelegatedVoteLedger.RULE, "AgendaProposal", delegate, authorizedReadAs)) {
+                String round = null;
+                try {
+                    var proposal = event.getCreateArguments();
+                    round = IntakeLedger.text(proposal, "roundId");
+                    if (!seen.add(round)) { ambiguous.add(round); continue; }
+                    var receipt = receipts.get(round);
+                    if (receipt == null || !IntakeLedger.field(proposal, "opener").getParty().equals(opener)
+                            || !IntakeLedger.field(proposal, "actionCid").equals(IntakeLedger.field(receipt, "actionCid"))) continue;
+                    var deadline = ServiceLedgerValues.time(proposal, "closesAt");
+                    if (!rpc.now().isBefore(deadline)) continue;
+                    var pinned = com.daml.ledger.api.v2.ValueOuterClass.Record.newBuilder(proposal)
+                            .clearFields();
+                    for (var field : proposal.getFieldsList())
+                        if (!field.getLabel().equals("sourceSnapshot")) pinned.addFields(field);
+                    pinned.addFields(IntakeLedger.f("sourceSnapshot", IntakeLedger.field(receipt, "sourceSnapshot")));
+                    result.add(new DelegatedVoteScanner.Topic(event.getContractId(), round,
+                            authorization.get(), decoder.subjectOf(pinned.build())));
+                } catch (IOException | RuntimeException invalid) {
+                    if (round != null) ambiguous.add(round);
+                }
+            }
+            return result.stream().filter(topic -> !ambiguous.contains(topic.roundId())).toList();
+        };
+    }
+
     @Override public List<DelegatedVoteScanner.Topic> open() throws IOException {
         var authorization = authorization();
         if (authorization.isEmpty()) return List.of();

@@ -653,8 +653,6 @@ run_opt_step() {
 # other `run --rm` in this script already passes.
 BATCH_OVERLAY="$HERE/compose/intake-batch.yaml"
 BATCH_AUTH_OVERLAY="$HERE/compose/intake-batch-auth.yaml"
-BATCH_DEFAULT_SIZE=1
-BATCH_MAX_SIZE=1000
 
 # Same project, profile pinning and credential handling as compose(), with the
 # two batch overlays appended IN ORDER: intake-batch-auth.yaml names a service
@@ -665,6 +663,19 @@ batch_compose() {
     run) worker_lifetime_run batch_compose_unlocked "$@" ;;
     *) batch_compose_unlocked "$@" ;;
   esac
+}
+
+worker_build_and_run() {
+  _build_role=$1
+  shift
+  worker_lifetime_run worker_build_and_run_unlocked "$_build_role" "$@"
+}
+
+worker_build_and_run_unlocked() {
+  _build_role=$1
+  shift
+  batch_compose_unlocked build "$_build_role" < /dev/null || return $?
+  batch_compose_unlocked run "$@" "$_build_role"
 }
 
 batch_compose_unlocked() {
@@ -682,108 +693,6 @@ batch_compose_unlocked() {
     return $?
   fi
   docker compose -p babycdf-live --profile batch -f "$COMPOSE" -f "$BATCH_OVERLAY" "$@"
-}
-
-# The ONE place the batch chunk environment is set, for every batch compose
-# command. Takes kind, index, size and then the compose command to run.
-#
-# A shared helper rather than a copy of the three exports per call site: the
-# overlay interpolates `${INTAKE_BATCH_KIND:?}` and `${INTAKE_BATCH_INDEX:?}` for
-# EVERY command, `build` as much as `run`, so a call site missing them is refused
-# at interpolation before Docker is reached. That is exactly what a duplicated
-# export list caused once already.
-#
-# Still exported inside a SUBSHELL at each call site, for the reason the run path
-# documents below: compose needs them in its environment, a variable assignment
-# prefixed onto a shell function is not portably exported, and a later compose
-# call in this process must not inherit a stale chunk.
-#
-# Credentials are deliberately NOT handled here. batch_compose already selects
-# intake-batch-auth.yaml from INTAKE_GITHUB_TOKEN_FILE, so both paths inherit the
-# same secret wiring from the one wrapper; nothing here reads a token.
-batch_in_chunk_environment() {
-  export INTAKE_BATCH_KIND="$1"
-  export OPERATOR_BATCH_INDEX="$2"
-  export OPERATOR_BATCH_SIZE="$3"
-  export INTAKE_BATCH_INDEX="$(( ($2 - 1) * $3 ))"
-  export INTAKE_BATCH_SIZE=1
-  export COHORT_NAME="$1-$2-size-$3"
-  shift 3
-  batch_compose "$@"
-}
-
-# Private startup-only helper: the caller must already own the worker lifetime
-# lock taken by worker_lifetime_run, so this invokes batch_compose_unlocked
-# directly. The lifetime lock is deliberately non-reentrant, so going through
-# batch_compose here would try to acquire the same lock twice and refuse.
-# Manual cohort, worker and batch commands keep using locked batch_compose.
-capture_initial_proposal_cohort_under_lifetime_lock() {
-  [ -n "${WORKER_LIFETIME_LOCK:-}" ] && [ -d "$WORKER_LIFETIME_LOCK" ] || {
-    echo 'Refused: initial cohort capture runs only while the worker lifetime lock is held.' >&2
-    return 2
-  }
-  (
-    export INTAKE_BATCH_KIND=proposals OPERATOR_BATCH_INDEX=1
-    export OPERATOR_BATCH_SIZE="$BATCH_DEFAULT_SIZE" INTAKE_BATCH_INDEX=0 INTAKE_BATCH_SIZE=1
-    export COHORT_NAME="proposals-1-size-$BATCH_DEFAULT_SIZE-item-0"
-    batch_compose_unlocked run --rm --no-deps -T cohort-capture < /dev/null
-  )
-}
-
-run_cohort_workers() {
-  _cohort_kind=$1; _cohort_index=$2; _cohort_size=$3
-  _cohort_offset=0
-  while [ "$_cohort_offset" -lt "$_cohort_size" ]; do
-    (
-      export INTAKE_BATCH_KIND="$_cohort_kind" OPERATOR_BATCH_INDEX="$_cohort_index"
-      export OPERATOR_BATCH_SIZE="$_cohort_size"
-      export INTAKE_BATCH_INDEX="$(( ($_cohort_index - 1) * $_cohort_size + _cohort_offset ))"
-      export INTAKE_BATCH_SIZE=1
-      export COHORT_NAME="$_cohort_kind-$_cohort_index-size-$_cohort_size-item-$_cohort_offset"
-      if [ "${INITIAL_PROPOSAL_COHORT_CAPTURED:-0}:$_cohort_kind:$_cohort_index:$_cohort_offset" != '1:proposals:1:0' ]; then
-        batch_compose run --rm --no-deps -T cohort-capture < /dev/null || exit $?
-      fi
-      batch_compose run --rm --no-deps -T round-opener < /dev/null || exit $?
-      batch_compose run --rm --no-deps -T vote-importer < /dev/null || exit $?
-      if [ "${BABYCDF_HISTORICAL_REPLAY_ENABLED:-}" = true ]; then
-        batch_compose run --rm --no-deps -T historical-attestor < /dev/null || exit $?
-      else
-        echo '[batch] Historical attestor disabled: no explicit historical authority selected.'
-      fi
-    ) || return $?
-    _cohort_offset=$(( _cohort_offset + 1 ))
-  done
-}
-
-# The per-chunk journal volume the overlay derives from kind and index. Written
-# here too so the duplicate-run pre-check and the scoped cleanup name the same
-# volume the overlay does, by construction.
-batch_journal_volume() {
-  printf 'babycdf-live_intake-batch-%s-%s-journal\n' "$1" "$2"
-}
-
-# Builds the batch image from the CURRENT sources, before every batch run.
-#
-# intake-batch `extends` the intake service, which shares the build DEFINITION
-# but not the image: Compose names this service's image after the service, so
-# `up --build` rebuilding intake leaves the batch image untouched. Once it
-# exists, `run` reuses it, and a batch then runs whatever code was current when
-# that image was first built rather than the code on disk now.
-#
-# `build cohort-capture round-opener vote-importer historical-attestor` rather than `run --build`: nothing in this demo pins or
-# documents a Compose version, and `run --build` is a later Compose addition,
-# while `build` has been available throughout.
-#
-# Takes kind, index and size and exports them around the build exactly as the run
-# does: intake-batch.yaml interpolates `${INTAKE_BATCH_KIND:?}` and
-# `${INTAKE_BATCH_INDEX:?}` for EVERY compose command, `build` included, so a
-# build without them fails at interpolation before Docker is reached.
-batch_build_image() {
-  _bbkind=$1
-  _bbindex=$2
-  _bbsize=$3
-  # The SAME chunk-environment helper the run uses, so the two cannot drift.
-  ( batch_in_chunk_environment "$_bbkind" "$_bbindex" "$_bbsize" build cohort-capture round-opener vote-importer historical-attestor < /dev/null )
 }
 
 # Normalizes nothing and REFUSES a non-canonical index, deliberately.
@@ -806,246 +715,9 @@ batch_valid_index() {
   return 0
 }
 
-run_batch() {
-  _bkind=${1:-}
-  _bindex=${2:-}
-  _bsize=$BATCH_DEFAULT_SIZE
-  if [ -n "${3:-}" ]; then
-    if [ "$3" != --size ]; then
-      printf 'Unknown batch option %s; only --size N is accepted.\n' "$3" >&2
-      return 2
-    fi
-    _bsize=${4:-}
-  fi
-  case "$_bkind" in
-    proposals | milestones) ;;
-    '') echo 'Usage: ./run-demo.sh batch <proposals|milestones> <index> [--size N]' >&2; return 2 ;;
-    *) printf 'batch kind must be proposals or milestones, not %s.\n' "$_bkind" >&2
-       echo 'The singular inventory tokens (proposal, milestone) are not accepted.' >&2
-       return 2 ;;
-  esac
-  batch_valid_index "$_bindex" || return 2
-  case "$_bsize" in
-    '' | *[!0-9]*| 0* | ?????*)
-      printf 'batch --size must be 1..%s, not %s.\n' "$BATCH_MAX_SIZE" "${_bsize:-empty}" >&2
-      return 2 ;;
-  esac
-  if [ "$_bsize" -lt 1 ] || [ "$_bsize" -gt "$BATCH_MAX_SIZE" ]; then
-    printf 'batch --size must be 1..%s, not %s.\n' "$BATCH_MAX_SIZE" "$_bsize" >&2
-    return 2
-  fi
-  # The overlay runs with --no-deps and network_mode: service:canton, so nothing
-  # starts Canton for a batch and the container has no network of its own. A
-  # stopped stack is therefore a clear refusal, not a container that waits.
-  if [ -z "$(compose ps --status running -q canton 2>/dev/null)" ]; then
-    echo 'Refused batch: the demo stack is not up (canton is not running).' >&2
-    echo 'The batch overlay uses --no-deps and joins canton network namespace,' >&2
-    echo 'so it cannot start or wait for it. Run ./run-demo.sh up first.' >&2
-    return 2
-  fi
-  _bvolume=$(batch_journal_volume "$_bkind" "$_bindex")
-  # Duplicate concurrent run of the SAME chunk: the second container would die
-  # on the exclusive source-opener.lock and exit 1, which is OUTSIDE the
-  # 0/2/3/4/5 batch contract. Detecting the clash before launching reports it as
-  # what it is instead of as a batch outcome. Distinct chunks have distinct
-  # volumes, so this never blocks legitimate concurrency.
-  _bholder=$(docker ps --filter "volume=$_bvolume" --format '{{.Names}}' 2>/dev/null || :)
-  if [ -n "$_bholder" ]; then
-    printf 'Refused batch %s %s: a container already holds its journal %s:\n' \
-      "$_bkind" "$_bindex" "$_bvolume" >&2
-    printf '  %s\n' "$_bholder" >&2
-    echo 'One chunk is one journal and the opener lock is exclusive and fail-fast,' >&2
-    echo 'so a second run of the same chunk would exit 1 on the lock rather than' >&2
-    echo 'return a batch outcome. Run a DIFFERENT chunk concurrently, or wait.' >&2
-    return 2
-  fi
-  if [ -z "$RAW_DIR" ]; then
-    babycdf_build_root "$HERE/.." || return 2
-    RAW_DIR="$BABYCDF_BUILD_ROOT/demo-logs"
-  fi
-  if ! mkdir -p "$RAW_DIR" 2>/dev/null; then
-    printf 'Refused batch: cannot create the raw-log directory %s.\n' "$RAW_DIR" >&2
-    return 2
-  fi
-  # One log per invocation, so a concurrent batch never appends into the log
-  # this run greps for its own lock message and its own start line.
-  _blog="$RAW_DIR/batch-$_bkind-$_bindex-$(date +%Y%m%d-%H%M%S)-$$.log"
-  # Published explicitly: start_first_batch greps THIS log for the empty-partition
-  # message, so the path is part of the contract rather than a leaked local.
-  BATCH_LAST_LOG=$_blog
-  _bstat="$_blog.status"
-  printf '[batch] %s chunk %s (size %s), journal %s\n' "$_bkind" "$_bindex" "$_bsize" "$_bvolume"
-  # Before the run, never after: `run` would otherwise reuse an image built from
-  # older sources, and the batch would report an outcome for code that is no
-  # longer on disk. Every batch caller reaches this one function, so `up`'s
-  # automatic batches and an ad hoc `./run-demo.sh batch ...` are both covered.
-  # Exit 2 deliberately, the same refusal code every other pre-launch check in
-  # this function uses: nothing was opened and no vote was cast, so it must not
-  # look like a batch outcome (3 failed) or a catalogue wait timing out (4).
-  if ! batch_build_image "$_bkind" "$_bindex" "$_bsize"; then
-    printf 'Refused batch %s %s: building the batch image failed (exit 2, before any batch ran).\n' \
-      "$_bkind" "$_bindex" >&2
-    return 2
-  fi
-  # POSIX sh has no pipefail, so the container status is carried out through a
-  # status file exactly as render_step does; the pipeline's own status would be
-  # tee's and a failed batch would look successful.
-  # The three batch variables are EXPORTED inside a subshell rather than
-  # prefixed onto the call. POSIX leaves it unspecified whether a variable
-  # assignment preceding a shell FUNCTION is exported to that function's
-  # children, and compose needs them in its environment for `${VAR:?}`
-  # interpolation. The subshell also keeps them out of this shell, so a later
-  # compose call in the same process cannot inherit a stale chunk.
-  #
-  # `< /dev/null` matches every other run/exec in this file: a one-shot
-  # container must never consume the runner's stdin.
-  { { _binner=0
-      (
-        run_cohort_workers "$_bkind" "$_bindex" "$_bsize" < /dev/null 2>&1
-      ) || _binner=$?
-      printf '%s\n' "$_binner" > "$_bstat"; } | tee "$_blog"; }
-  _bstatus=$(cat "$_bstat" 2>/dev/null || echo 1)
-  rm -f -- "$_bstat"
-  case "$_bstatus" in '' | *[!0-9]*) _bstatus=1 ;; esac
-  if [ "$_bstatus" -eq 1 ] && grep -q 'opener writer already active' "$_blog" 2>/dev/null; then
-    printf '[batch] %s %s exited 1 on the journal lock %s, NOT a batch outcome.\n' \
-      "$_bkind" "$_bindex" "$_bvolume" >&2
-    echo '[batch] Another opener holds that chunk journal. Exit 1 is outside the' >&2
-    echo '[batch] 0/2/3/4/5 contract; nothing was opened and no vote was cast.' >&2
-  fi
-  printf '[batch] %s chunk %s finished: exit %s (0 complete, 2 uncertain/pre-launch refusal (including build failure), 3 failed, 4 incomplete/catalogue wait timed out (start up or INCREMENTAL), 5 receipt identity mismatch)\n' \
-    "$_bkind" "$_bindex" "$_bstatus"
-  printf '[batch] Full batch log: %s\n' "$_blog"
-  return "$_bstatus"
-}
 
-# Bounded wait for an approval to exist before the MILESTONE batches.
-#
-# A milestone batch partitions only milestones whose parent proposal is already
-# APPROVED on the demo ledger, so with no approval its chunks are empty and the
-# run opens nothing. `ledger.sh votes` is the existing read-only count; nothing
-# new queries the ledger here. A timeout SKIPS the milestone batches with a
-# clear message: no approval yet is a state of the demo, not a startup failure.
-#
-# Return codes are distinct on purpose, so the caller can narrate the actual
-# reason instead of collapsing every outcome into "no approval":
-#   0  at least one approval exists
-#   2  the bound elapsed with the ledger readable and reporting zero
-#   3  the ledger read itself failed or returned an unusable count
-#   4  BABYCDF_BATCH_APPROVAL_TIMEOUT is not a valid configuration value
-wait_for_approved_parent() {
-  # `${VAR-default}` rather than `${VAR:-default}`: only an UNSET variable may
-  # take the default. An explicitly EMPTY value is a configuration error, not a
-  # silent fallback to 300 s, so a broken export is reported instead of
-  # changing the bound behind the operator's back.
-  _await_timeout=${BABYCDF_BATCH_APPROVAL_TIMEOUT-300}
-  case "$_await_timeout" in
-    '' | *[!0-9]* | ??????*)
-      printf '[up] BABYCDF_BATCH_APPROVAL_TIMEOUT must be a non-negative integer number of seconds, not %s.\n' \
-        "${BABYCDF_BATCH_APPROVAL_TIMEOUT:-empty}" >&2
-      return 4 ;;
-  esac
-  _await_poll=${BABYCDF_BATCH_APPROVAL_POLL-5}
-  case "$_await_poll" in
-    '' | *[!0-9]* | 0 | ?????*)
-      printf '[up] BABYCDF_BATCH_APPROVAL_POLL must be a positive integer number of seconds, not %s.\n' \
-        "${BABYCDF_BATCH_APPROVAL_POLL:-empty}" >&2
-      return 4 ;;
-  esac
-  _await_deadline=$(( $(date +%s) + _await_timeout ))
-  printf '[up] Waiting up to %ss for at least one approved grant proposal before the milestone batches.\n' \
-    "$_await_timeout"
-  while :; do
-    # The read status is captured SEPARATELY from the parsed count, so an
-    # unreachable or failing ledger is never reported as a legitimate zero.
-    _await_raw=''
-    _await_read=0
-    _await_raw=$(sh "$HERE/ledger.sh" votes 2>/dev/null) || _await_read=$?
-    if [ "$_await_read" -ne 0 ]; then
-      printf '[up] Could not read the approval count: ledger.sh votes exited %s.\n' "$_await_read" >&2
-      return 3
-    fi
-    _await_count=$(printf '%s\n' "$_await_raw" \
-      | awk '$1 == "ApprovedGrantProposal" { print $2; exit }')
-    case "$_await_count" in
-      '' | *[!0-9]*)
-        printf '[up] Could not read the approval count: no usable ApprovedGrantProposal line (got %s).\n' \
-          "${_await_count:-empty}" >&2
-        return 3 ;;
-    esac
-    if [ "$_await_count" -gt 0 ]; then
-      printf '[up] %s approved grant proposal(s) on the ledger; milestone batches can open rounds.\n' \
-        "$_await_count"
-      return 0
-    fi
-    if [ "$(date +%s)" -ge "$_await_deadline" ]; then
-      printf '[up] No approved grant proposal within %ss (the ledger reported zero).\n' "$_await_timeout" >&2
-      return 2
-    fi
-    sleep "$_await_poll"
-  done
-}
 
-# ONE batch chunk of a kind, index 1, for the default `up`.
-#
-# Deliberately the FIRST chunk only, and deliberately AFTER start_agents. Chunk
-# 1 is the oldest by catalogue `updated_at`, so the default `up` always exercises
-# the same, lowest-numbered slice of the catalogue: a bounded, predictable amount
-# of opening work. Every other chunk is explicit operator work through
-# `./run-demo.sh batch <kind> <index>`, which is unchanged.
-#
-# After the agents because a cold catalogue sweep per batch can exceed the
-# 180..1800 s startup bound that bounds service readiness; this run is narrated
-# work after the stack is ready, and its exit code is never allowed to crash `up`.
-start_first_batch() {
-  _batch_kind=$1
-  BATCH_LAST_LOG=''
-  _batch_code=0
-  run_batch "$_batch_kind" 1 || _batch_code=$?
-  if [ "$_batch_code" -ne 0 ]; then
-    # An EMPTY partition is not a failure of the run. Java raises
-    # "no valid batch indexes (0 batches)" when nothing of that kind is
-    # eligible, which for milestones is the ordinary state when approvals
-    # exist but no approved-parent milestone does. Detecting that exact
-    # message keeps a legitimate emptiness out of the failure narration.
-    if grep -q 'no valid batch indexes' "${BATCH_LAST_LOG:-/dev/null}" 2>/dev/null; then
-      printf '[up] No %s batches to run: the catalogue holds no eligible source of that kind.\n' \
-        "$_batch_kind"
-      return 0
-    fi
-    printf '[up] First %s batch exited %s; continuing.\n' "$_batch_kind" "$_batch_code" >&2
-  fi
-  return 0
-}
 
-start_batches() {
-  echo '[up] Batches open rounds and register delegated votes; FULL stays catalogue-only.'
-  echo '[up] The default up runs ONE proposal chunk and ONE milestone chunk, both index 1.'
-  echo '[up] Every other chunk is explicit: ./run-demo.sh batch <proposals|milestones> <index>'
-  echo '[up] INCREMENTAL only updates the catalogue; it never opens milestones.'
-  echo '[up] After later parent approval, run an explicit milestone cohort batch.'
-  echo '[up] Batch journals live for ONE live network: down clears them, behind the'
-  echo '[up] same unresolved-intent gate as the other writer journals.'
-  start_first_batch proposals
-  _batches_wait=0
-  wait_for_approved_parent || _batches_wait=$?
-  case "$_batches_wait" in
-    0) start_first_batch milestones ;;
-    2) echo '[up] Milestone batches SKIPPED: no approved parent proposal yet, so every' >&2
-       echo '[up] milestone chunk would be empty. This is not a failure. Approve a' >&2
-       echo '[up] proposal, then explicitly run its milestone cohort workers.' >&2
-       echo '[up] Catalogue INCREMENTAL does not open rounds or register votes.' >&2
-       echo '[up] To open a whole chunk at once instead, run it explicitly:' >&2
-       echo '[up]   ./run-demo.sh batch milestones <index>' >&2 ;;
-    3) echo '[up] Milestone batches SKIPPED: the approval count could not be read, so' >&2
-       echo '[up] whether a parent is approved is UNKNOWN. Failing closed to a skip;' >&2
-       echo '[up] this is not evidence that no approval exists.' >&2 ;;
-    *) echo '[up] Milestone batches SKIPPED: the approval wait is misconfigured. Fix' >&2
-       echo '[up] BABYCDF_BATCH_APPROVAL_TIMEOUT/_POLL and run the milestone chunks' >&2
-       echo '[up] explicitly with: ./run-demo.sh batch milestones <index>' >&2 ;;
-  esac
-  return 0
-}
 
 # Intake FULL is OPT-IN: `up --full` runs it, the default `up` does not.
 #
@@ -1065,11 +737,9 @@ start_batches() {
 start_agents() {
   if [ "${UP_INTAKE_FULL:-0}" = 1 ]; then
     up_stage intake-full 'Completing Intake FULL catalogue and checkpoint' compose up --no-deps --build --abort-on-container-exit --exit-code-from intake-full intake-full || return $?
-    capture_initial_proposal_cohort_under_lifetime_lock || return $?
-    export INITIAL_PROPOSAL_COHORT_CAPTURED=1
   fi
   up_stage services 'Waiting for Resolver and Executor first-cycle readiness' compose up -d --no-deps --build --wait --wait-timeout "${BABYCDF_STARTUP_TIMEOUT:-600}" resolver executor || return $?
-  up_stage agents 'Starting Reviewer and catalogue-only INCREMENTAL (bounded cohort workers follow)' compose up -d --no-deps --build reviewer intake
+  up_stage agents 'Starting Reviewer and catalogue-only INCREMENTAL' compose up -d --no-deps --build reviewer intake
 }
 
 case "${1:-help}" in
@@ -1405,9 +1075,6 @@ if not isinstance(package,str) or not re.fullmatch('[0-9a-f]{64}',package):
 (state/'executable-package').write_text(package+'\n')
 PY
     worker_lifetime_run start_agents
-    # Batches run after the bring-up is ready, so a cold catalogue sweep cannot
-    # consume the service-readiness bound, and no batch exit code crashes `up`.
-    start_batches
     ;;
   cataloguer)
     case "${2:-}" in
@@ -1415,7 +1082,45 @@ PY
       incremental) worker_lifetime_run compose up -d --no-deps --build intake ;;
       *) echo 'Usage: ./run-demo.sh cataloguer <full|incremental>' >&2; exit 2 ;;
     esac ;;
-  cohort|worker)
+  worker)
+    _role=${2:-}; _mode=${3:-}
+    if [ "$_mode" != stop ] && { [ "$_role" = historical-attestor ] || { [ "$_role" = round-opener ] && [ -f "$STATE/historical-decider.json" ]; }; }; then
+      _historical_ids=$(python3 "$HERE/historical-worker-identifiers.py" "$STATE") || exit 2
+      BABYCDF_HISTORICAL_DECIDER_PARTY=$(printf '%s\n' "$_historical_ids" | sed -n '1p')
+      BABYCDF_HISTORICAL_DECIDER_CREDENTIAL_CID=$(printf '%s\n' "$_historical_ids" | sed -n '2p')
+      BABYCDF_HISTORICAL_AUTHORIZATION_CID=$(printf '%s\n' "$_historical_ids" | sed -n '3p')
+      BABYCDF_HISTORICAL_AUTHORIZED_DELEGATE=$(printf '%s\n' "$_historical_ids" | sed -n '4p')
+      export BABYCDF_HISTORICAL_DECIDER_PARTY BABYCDF_HISTORICAL_DECIDER_CREDENTIAL_CID
+      export BABYCDF_HISTORICAL_AUTHORIZATION_CID BABYCDF_HISTORICAL_AUTHORIZED_DELEGATE
+      export BABYCDF_HISTORICAL_OPENING_ENABLED=true BABYCDF_HISTORICAL_REPLAY_ENABLED=true
+    fi
+    export INTAKE_BATCH_KIND=proposals INTAKE_BATCH_INDEX=0 INTAKE_BATCH_SIZE=1 OPERATOR_BATCH_INDEX=independent COHORT_NAME=independent
+    case "$_role" in
+      vote-importer|historical-attestor)
+        [ "$#" -eq 3 ] || { echo 'Consumers take run-once|watch|start|stop only; cohort arguments are retired.' >&2; exit 2; }
+        case "$_mode" in run-once|watch|start|stop) ;; *) echo 'Consumer mode must be run-once|watch|start|stop' >&2; exit 2 ;; esac
+        export WORKER_MODE=$_mode
+        case "$_mode" in
+          start) export WORKER_MODE=watch; worker_build_and_run "$_role" -d --rm --no-deps --name "babycdf-live-$_role-continuous" ;;
+          stop) docker stop "babycdf-live-$_role-continuous" ;;
+          *) worker_build_and_run "$_role" --rm --no-deps -T < /dev/null ;;
+        esac ;;
+      round-opener)
+        case "$_mode" in proposals|milestones) export INTAKE_BATCH_KIND=$_mode ;; *) echo 'Explicit proposals or milestones required' >&2; exit 2 ;; esac
+        case "${4:-}" in
+          --all) [ "$#" -eq 4 ] || exit 2; export OPENER_LIMIT=all ;;
+          --limit) [ "$#" -eq 5 ] || exit 2; case "${5:-}" in ''|0*|*[!0-9]*) echo 'Positive canonical --limit required' >&2; exit 2 ;; esac; export OPENER_LIMIT=$5 ;;
+          *) echo 'Use worker round-opener KIND --limit N | --all' >&2; exit 2 ;;
+        esac
+        export OPENER_SELECTION=explicit
+        export OPERATOR_BATCH_INDEX="${BABYCDF_OPENER_SELECTION_ID:-selection-$(date +%Y%m%d%H%M%S)-$$}"
+        case "$OPERATOR_BATCH_INDEX" in ''|*[!a-zA-Z0-9_-]*) echo 'Invalid opener selection identity' >&2; exit 2 ;; esac
+        export COHORT_NAME="$INTAKE_BATCH_KIND-$OPERATOR_BATCH_INDEX"
+        printf '[RoundOpener] selection=%s; retry with BABYCDF_OPENER_SELECTION_ID=%s and the same arguments\n' "$OPERATOR_BATCH_INDEX" "$OPERATOR_BATCH_INDEX"
+        worker_build_and_run round-opener --rm --no-deps -T < /dev/null ;;
+      *) echo 'Unknown worker role' >&2; exit 2 ;;
+    esac ;;
+  cohort)
     _operator_command=$1; shift
     [ "$#" -eq 3 ] || { echo 'Expected ROLE KIND INDEX only' >&2; exit 2; }
     _operator_role=${1:-}; _operator_kind=${2:-}; _operator_index=${3:-}
@@ -1430,7 +1135,7 @@ PY
     export INTAKE_BATCH_INDEX=$(( _operator_index - 1 )) INTAKE_BATCH_SIZE=1
     export COHORT_NAME=$_operator_kind-$_operator_index-size-1-item-0
     batch_compose run --rm --no-deps -T "$_operator_service" < /dev/null ;;
-  batch) shift; run_batch "${1:-}" "${2:-}" "${3:-}" "${4:-}" ;;
+  batch) echo 'batch is retired; use worker round-opener KIND --limit N or --all, then independent consumers' >&2; exit 2 ;;
   logs) compose logs -f --timestamps ;;
   down)
     worker_lifetime_acquire || exit $?
@@ -1562,11 +1267,9 @@ $worker_running"
         docker rm "$leftover" >/dev/null 2>&1 || :
       done
     fi
-    # Per-chunk batch journals, behind the SAME unresolved-intent gate as the
-    # other writer journals. A batch registers delegated votes, so its journal
-    # can hold `babycdf-vote-v1-*.intent` files whose receipt is missing; that
-    # is exactly what check-journal.sh refuses on, and an uncertain cast in a
-    # batch journal must block `down` just as it does for Intake.
+    # All worker journals share the unresolved-intent gate. Historical intents
+    # require matching durable completion written only after authoritative
+    # attestation reconciliation; absent or corrupt evidence retains volumes.
     #
     # BABYCDF_JOURNAL_VOLUME is set for every iteration deliberately:
     # journal-reader.yaml defaults it to babycdf-live_intake-journal when it is
@@ -1655,104 +1358,12 @@ $worker_running"
     exit $?
     ;;
   help)
-    printf 'Usage: sh %s {up [--full] [--historical-decider]|logs|down|step N|batch K I|all|help}\n' "$0"
-    printf '  up        build, start Canton, bootstrap and start the offline agents,\n'
-    printf '            then run ONE proposal batch (chunk 1) and, once an approval\n'
-    printf '            exists, ONE milestone batch (chunk 1). Every other chunk is\n'
-    printf '            explicit: ./run-demo.sh batch <kind> <index>\n'
-    printf '            A milestone whose parent is approved AFTER that wait is opened\n'
-    printf '            by INCREMENTAL itself under admit=new, at most ten per cycle;\n'
-    printf '            the explicit milestone batch remains available.\n'
-    printf '  up --historical-decider\n'
-    printf '            also provision the synthetic historical decider and enable\n'
-    printf '            historical OPENING for this run. Opt-in: without it no\n'
-    printf '            decider exists and the demo opens exactly the rounds it\n'
-    printf '            always did. It grants authority to ATTEST a public record\n'
-    printf '            and nothing else: the party is dedicated and disjoint from\n'
-    printf '            the seven-member electorate, receives no voting right and no\n'
-    printf '            committee membership, and the existing seven rights are\n'
-    printf '            unchanged. A historical round records a public Foundation\n'
-    printf '            outcome replayed and attested by synthetic demo parties; no\n'
-    printf '            member votes on it.\n'
-    printf '            It does NOT enable replay. Replay requires explicit authority;\n'
-    printf '            BABYCDF_HISTORICAL_PROPOSALS is an optional target filter:\n'
-    printf '            absent discovers candidates; explicit empty selects none.\n'
-    printf '  up --full also run the one-shot Intake FULL catalogue lifecycle first.\n'
-    printf '            NOT part of the default up: a cold FULL is about 3500 requests\n'
-    printf '            and can exceed the startup bound. INCREMENTAL bootstraps its\n'
-    printf '            own checkpoint without it, and any completed catalogue sweep,\n'
-    printf '            INCREMENTAL own or a batch one, lets INCREMENTAL establish its\n'
-    printf '            admission boundary.\n'
-    printf '  batch <proposals|milestones> <index> [--size N]\n'
-    printf '            run ONE batch chunk in its own one-shot container and return\n'
-    printf '            its exit code unchanged: 0 complete, 2 uncertain, 3 failed,\n'
-    printf '            4 incomplete, 5 receipt identity mismatch. Needs the stack up.\n'
-    printf '            The index is 1-based with no leading zeros (01 is refused, not\n'
-    printf '            rewritten: it would name a second journal for one chunk).\n'
-    printf '            --size is 1..1000, default 1; each source has an immutable cohort.\n'
-    printf '            Several DIFFERENT chunks can run at once, each in its own\n'
-    printf '            shell; each chunk has its own journal volume, so they never\n'
-    printf '            contend and coordinate through the ledger instead:\n'
-    printf '              ./run-demo.sh batch proposals 1 &\n'
-    printf '              ./run-demo.sh batch proposals 7 &\n'
-    printf '              ./run-demo.sh batch milestones 1 &\n'
-    printf '              wait\n'
-    printf '            A second run of the SAME chunk is refused before launching:\n'
-    printf '            the opener lock is exclusive, so it would exit 1 outside the\n'
-    printf '            0/2/3/4/5 contract.\n'
-    printf '            Re-running a chunk is idempotent only WHILE THE STACK IS UP:\n'
-    printf '            its journal lives for one live network and down clears it.\n'
-    printf '  logs      follow Canton and agent logs (terminal 1)\n'
-    printf '  step N    run one step, N in 2..5 (terminal 2)\n'
-    printf '  step 3 R  run step 3 against one explicit round R, with the same\n'
-    printf '            selector semantics as step 4 below.\n'
-    printf '  step 4 R  run step 4 against one explicit round R: a full round id\n'
-    printf '            or the bare trigger comment id. Without R, step 4 proceeds\n'
-    printf '            only when exactly one round is eligible and otherwise\n'
-    printf '            refuses with every candidate and its first failing check.\n'
-    printf '  recover-step4-marker\n'
-    printf '            clear ONLY the step-4 attempt marker, and only after proof\n'
-    printf '            that step 4 refused before any ledger submission. Refuses on\n'
-    printf '            any uncertainty. Not a reset and not an automatic retry.\n'
-    printf '  opt-step N  run one OPTIONAL round, N in 1..5 (not part of all)\n'
-    printf '  all       run the Architecture rule-vote journey only; source votes and the coupon allocation require explicit step 3/4/5 commands\n'
-    printf '  down      stop everything and clear demo state, including the per-chunk\n'
-    printf '            batch journals (babycdf-live_intake-batch-*-journal). Each is\n'
-    printf '            checked for unresolved intents first, exactly like the Intake,\n'
-    printf '            Resolver and Executor journals, so an uncertain delegated cast\n'
-    printf '            in a batch journal refuses the shutdown and retains everything.\n'
-    printf '            A batch journal is NOT kept across down: it carries no ledger\n'
-    printf '            identity, so against the next ledger its rounds would be\n'
-    printf '            reported as already open and the chunk would open nothing.\n'
-    printf '            A still-running batch container refuses down and is named.\n'
-    printf 'Startup: quiet stage summaries plus visible step-1 setup; VERBOSE=1 shows full stage logs.\n'
-    printf 'Steps: 2 rule vote; 3 existing PR184 round; 4 existing milestone540 round; 5 coupon allocation.\n'
-    printf 'Step 5 refuses a step-4 handoff from another run: its run id must equal the run id recorded by up.\n'
-    printf 'Step 5 needs step 4 to have produced an executable approval: it reads step-4.json, re-binds that\n'
-    printf '  exact approval on the ledger and refuses if it is absent, archived, mismatched or ambiguous.\n'
-    printf '  A blocked or incomplete step-4 review carries no approval, so step 5 refuses rather than citing\n'
-    printf '  an illustrative milestone. The refusal is prevalidated read-only before any marker is written.\n'
-    printf '  It allocates a sandbox Development Fund coupon: NOT a mint and NOT a payment.\n'
-    printf 'Optionals 2-5 need only bootstrap, run independently in any order, and never advance the main anchor.\n'
-    printf '  2 credentials (group mismatch vs lookup privacy), 3 no quorum (Lapsed),\n'
-    printf '  4 double vote (consumed and already cast), 5 outsider (visibility and proposer authorization).\n'
-    printf 'Steps 3/4 never open rounds: cast missing votes, return PENDING, then explicitly resume after the existing deadline. Ledger evidence checks prerequisites.\n'
-    printf 'Optional round 1 (after step 2): a rule change written against the superseded v1.\n'
-    printf '  It is proposed, voted and APPROVED, then REFUSED at execution because the\n'
-    printf '  agenda pinned registry v1 while the live registry is already v2. The vote is\n'
-    printf '  not undone; only the application is refused. It does not advance the run,\n'
-    printf '  so the main journey continues normally afterwards.\n'
-    printf 'Steps 4 and 5 each hold their own exclusive process lock for the whole run, so a second run of that step,\n'
-    printf '  or a recovery, cannot overlap it. Step 5 needs this to stay one-shot: without it two simultaneous step-5\n'
-    printf '  commands could both allocate a coupon from the same approval.\n'
-    printf 'Those locks are cooperative and process-scoped: they serialize runner commands, which is the supported case,\n'
-    printf '  and cannot prevent an external ledger client from submitting, which is not supported.\n'
-    printf 'recover-step4-marker is step 4 ONLY; it never clears a step-5 marker or lock. An uncertain step 5 stays\n'
-    printf '  blocked until down.\n'
-    printf 'A lock left behind by a dead run is reported as stale and never broken automatically.\n'
-    printf 'Every step stays one-shot: an attempt marker is written before the script runs and is never cleared automatically.\n'
-    printf 'A step-4 refusal that happened before any ledger submission is recoverable with recover-step4-marker, which proves no submission first.\n'
-    printf 'After any attempt that may have submitted, the marker is permanent: reconcile read-only. Only down clears markers wholesale, and it destroys the network.\n'
+    printf 'Usage: sh %s {up [--full] [--historical-decider]|worker ROLE MODE|cohort capture/status KIND INDEX|logs|down|step N|all|help}\n' "$0"
+    printf '  worker round-opener <proposals|milestones> --limit N | --all\n'
+    printf '  worker <vote-importer|historical-attestor> <run-once|watch|start|stop>\n'
+    printf '  up starts services/catalogue only; no capture/open/import/attest.\n'
+    printf '  batch is retired. See WORKERS.md for selection resume and authority.\n'
+    exit 0
     ;;
   *) echo 'Unknown command; use help.' >&2; exit 2 ;;
 esac

@@ -113,20 +113,18 @@ Use `BABYCDF_HTTP_VIA=host ./ledger.sh http contracts` or `BABYCDF_HTTP_VIA=host
 ## Current startup and delegation
 
 `up` bootstraps, runs synthetic stakeholder delegation setup and publishes the
-checked identity mapping and governor pin. FULL is opt-in with `up --full`;
-when selected, it catalogues once and exits before service startup, then captures
-the first proposal cohort under the same worker lifetime lock that holds for the
-whole bring-up, so that capture takes no second lock. Default `up`
-does not run FULL. Resolver and Executor start next; bounded health checks require
-a durable first successful cycle in each service's own journal, including when
-there are no rounds. Reviewer and catalogue INCREMENTAL start together next.
-INCREMENTAL automatically bootstraps INITIAL discovery when needed. Both catalogue
-lifecycles use the same image, dedicated user and persistent catalogue journal;
-neither opens rounds or imports votes. Default startup then sequences the first
-bounded proposal cohort and, after its approval wait, the first milestone cohort.
-Further batches are manual. Capture, opener, importer and optional historical
-attestor are separate one-shots. See [WORKERS.md](demo/WORKERS.md) for verified
-commands, capability boundaries and nondestructive migration guidance.
+checked identity mapping and governor pin. FULL is opt-in with `up --full` and
+remains catalogue-only. Resolver and Executor start next with bounded first-cycle
+readiness; Reviewer and catalogue INCREMENTAL follow. INCREMENTAL bootstraps INITIAL
+discovery when needed. No startup variant captures cohorts, opens rounds, imports
+votes, or attests historical outcomes.
+
+Opening is explicit: `worker round-opener proposals --limit N` or
+`worker round-opener milestones --all` captures a finite selection. Importer and
+historical attestor independently discover committed round receipts through
+`worker ROLE run-once|watch|start|stop`, without operator cohorts. `batch` is retired.
+See [WORKERS.md](demo/WORKERS.md) for resume identities, authority boundaries and
+state-preserving operator commands. Offline tests do not establish live acceptance.
 
 There is no per-round review gate. A round can resolve before Reviewer sees it;
 Reviewer only reviews rounds without a conclusive ledger decision. Resolver owns

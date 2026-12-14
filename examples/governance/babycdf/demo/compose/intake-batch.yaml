@@ -40,10 +40,13 @@ services:
     command: [round-opener]
     volumes: !override
       - ./state:/state:ro
-      - cohort-manifests:/cohorts:ro
+      - cohort-manifests:/cohorts
       - intake-batch-journal:/journal
+      - catalogue-coordination:/coordination
     environment:
       <<: *batch-environment
+      OPENER_SELECTION: ${OPENER_SELECTION:-}
+      OPENER_LIMIT: ${OPENER_LIMIT:-}
       BABYCDF_HISTORICAL_OPENING_ENABLED: ${BABYCDF_HISTORICAL_OPENING_ENABLED:-}
       BABYCDF_HISTORICAL_DECIDER_PARTY: ${BABYCDF_HISTORICAL_DECIDER_PARTY:-}
       BABYCDF_HISTORICAL_DECIDER_CREDENTIAL_CID: ${BABYCDF_HISTORICAL_DECIDER_CREDENTIAL_CID:-}
@@ -61,6 +64,7 @@ services:
       - vote-importer-journal:/journal
     environment:
       <<: *batch-environment
+      WORKER_MODE: ${WORKER_MODE:-run-once}
       INTAKE_DELEGATED_IDENTITY_FILE: /state/delegated-identities.json
       INTAKE_GOVERNOR_CID_FILE: /state/delegated-governor
   historical-attestor:
@@ -75,6 +79,7 @@ services:
       - historical-attestor-journal:/journal
     environment:
       <<: *batch-environment
+      WORKER_MODE: ${WORKER_MODE:-run-once}
       BABYCDF_HISTORICAL_OPENING_ENABLED: ${BABYCDF_HISTORICAL_OPENING_ENABLED:-}
       BABYCDF_HISTORICAL_DECIDER_PARTY: ${BABYCDF_HISTORICAL_DECIDER_PARTY:-}
       BABYCDF_HISTORICAL_DECIDER_CREDENTIAL_CID: ${BABYCDF_HISTORICAL_DECIDER_CREDENTIAL_CID:-}
@@ -92,6 +97,6 @@ volumes:
     # Preserve the existing opener journal volume; never reset old progress.
     name: babycdf-live_intake-batch-${INTAKE_BATCH_KIND:?Set INTAKE_BATCH_KIND}-${OPERATOR_BATCH_INDEX:?Set 1-based OPERATOR_BATCH_INDEX}-journal
   vote-importer-journal:
-    name: babycdf-live_vote-importer-${COHORT_NAME:?Set COHORT_NAME}-journal
+    name: babycdf-live_vote-importer-rounds-journal
   historical-attestor-journal:
-    name: babycdf-live_historical-attestor-${COHORT_NAME:?Set COHORT_NAME}-journal
+    name: babycdf-live_historical-attestor-rounds-journal

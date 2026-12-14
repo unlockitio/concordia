@@ -1,4 +1,48 @@
-# Independent catalogue and cohort workers
+# Explicit opening and independent round consumers
+
+The supported worker API is:
+
+```sh
+./run-demo.sh worker round-opener proposals --limit 3
+./run-demo.sh worker round-opener milestones --all
+./run-demo.sh worker vote-importer run-once
+./run-demo.sh worker vote-importer start
+./run-demo.sh worker historical-attestor watch
+./run-demo.sh worker vote-importer stop
+```
+
+Consumers accept `run-once`, foreground `watch`, detached `start`, and role-only
+`stop`. They discover committed round receipts, not operator cohorts or current
+catalogue positions. Empty discovery is successful idle work. Importer selects
+ballot-policy rounds before their deadline; attestor selects historical-policy
+receipts with the exact provisioned binding. Journals and volumes survive stop.
+One process owns each consumer role journal. A held round does not stop the rest.
+
+Opening captures one finite completed catalogue selection. `--limit N` counts
+eligible proven openings, not the first N catalogue entries; `--all` visits the
+captured selection only. The command prints its selection identity. Retry with
+`BABYCDF_OPENER_SELECTION_ID=IDENTITY` and the same kind and limit to preserve the
+original selection and intents. A fresh invocation gets a new identity and may
+select new sources. Catalogue changes can hold an old selected source, never
+silently replace its binding. Shortfall, held, skipped, and failed counts are
+reported separately. There is no automatic conversion of historical rounds.
+
+`up`, including `--full` and `--historical-decider`, starts infrastructure,
+bootstrap, catalogue, resolver, executor, and reviewer only. It never captures,
+opens, imports, or attests. `batch` is retired and exits nonzero with migration
+guidance. Low-level `cohort capture/status` remain diagnostics, not consumer inputs.
+
+Standalone historical workers load `state/historical-decider.json` through the
+validator against `bootstrap.json`. They never source shell exports or reprovision.
+The artifacts must belong to the current network; offline file validation is not
+live ledger proof. Only opener and attestor receive opening identity; replay
+credentials reach only attestor. GitHub credentials remain source-read credentials.
+
+## Previous cohort interface (retired)
+
+The material below documents the previous interface and migration history. Its
+cohort consumer and batch command examples are no longer supported.
+
 
 From this directory, the catalogue-only commands are:
 

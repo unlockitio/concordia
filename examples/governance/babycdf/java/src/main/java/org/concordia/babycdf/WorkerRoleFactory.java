@@ -101,11 +101,22 @@ final class WorkerRoleFactory {
     }
     DelegatedVoteLedger.Rpc delegated(DelegatedVoteLedger.Rpc rpc) {
         var known = new java.util.HashMap<String, String>();
+        var activeKnown = new java.util.HashSet<String>();
         return new DelegatedVoteLedger.Rpc() {
             public java.time.Instant now() { return rpc.now(); }
             public java.util.List<EventOuterClass.CreatedEvent> active(String module, String entity, String actor, Set<String> readers) throws IOException {
                 policy.authorizeRead(actor, readers);
-                return rpc.active(module, entity, actor, readers);
+                var rows = rpc.active(module, entity, actor, readers);
+                if (module.equals(DelegatedVoteLedger.RULE) && entity.equals("AgendaProposal")) {
+                    for (var event : rows) {
+                        String round = IntakeLedger.text(event.getCreateArguments(), "roundId");
+                        if (!event.getContractId().isBlank()) {
+                            known.put(event.getContractId(), round);
+                            activeKnown.add(event.getContractId());
+                        }
+                    }
+                }
+                return rows;
             }
             public java.util.List<EventOuterClass.CreatedEvent> knownProposals(Set<String> rounds, String actor, Set<String> readers) throws IOException {
                 policy.authorizeRead(actor, readers);
@@ -122,10 +133,11 @@ final class WorkerRoleFactory {
                 policy.authorizeRead(actor, readers);
                 String round = known.get(cid);
                 if (round == null) throw new IOException("proposal not discovered in validated cohort");
-                var rows = rpc.knownProposals(Set.of(round), actor, readers);
+                var rows = activeKnown.contains(cid) ? rpc.proposal(cid, actor, readers)
+                        : rpc.knownProposals(Set.of(round), actor, readers);
                 for (var event : rows)
                     if (!round.equals(IntakeLedger.text(event.getCreateArguments(), "roundId")))
-                        throw new IOException("cohort proposal round changed");
+                        throw new IOException("discovered proposal round changed");
                 return rows.stream().filter(event -> event.getContractId().equals(cid)).toList();
             }
             public void submit(CommandServiceOuterClass.SubmitAndWaitRequest request) throws IOException {

@@ -61,6 +61,16 @@ public final class IntakeLedger implements Intake.Transport, AutoCloseable {
             throw new IOException("BLOCKED: invalid source journal marker");
         persist(journal,name,payload);
     }
+    static void recordSelectionMarker(java.nio.file.Path journal,String name,byte[] payload) throws IOException {
+        if(!name.matches("babycdf-selection-v1-[0-9a-f]{64}"))
+            throw new IOException("BLOCKED: invalid selection journal marker");
+        persist(journal,name,payload);
+    }
+    static void recordHistoricalMarker(java.nio.file.Path journal,String name,byte[] payload) throws IOException {
+        if(!name.matches("babycdf-historical-consumer-v1-[0-9a-f]{64}[.](intent|receipt)"))
+            throw new IOException("BLOCKED: invalid historical consumer journal marker");
+        persist(journal,name,payload);
+    }
     static void recordServiceOperationMarker(java.nio.file.Path journal,String name,byte[] payload) throws IOException {
         if(!name.matches("babycdf-(resolve|execute)-v1-[0-9a-f]{64}[.](intent|receipt)"))
             throw new IOException("BLOCKED: invalid service operation journal marker");

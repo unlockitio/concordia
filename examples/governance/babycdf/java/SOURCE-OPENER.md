@@ -1,37 +1,37 @@
 # S3 durable source opener
 
-## S5 two independent opener actions (Java wired; live acceptance pending)
+## Independent source roles (Java wired; live acceptance pending)
 
 Production composition is entered through explicit worker roles. Catalogue
 lifecycles use `Intake --worker-role cataloguer --integrated-demo ...` or the
-corresponding `--automatic-source` configuration. Fixed-scope consumers use
-`Intake --worker-role round-opener --cohort ...`,
-`Intake --worker-role vote-importer --cohort ...`, or
-`Intake --worker-role historical-attestor --cohort ...`. Bare
+corresponding `--automatic-source` configuration. Explicit opening uses
+`worker round-opener KIND --limit N|--all`; its captured selection is finite and
+retry identity preserves the original sources and intents. Independent consumers
+use `worker vote-importer run-once|watch|start|stop` and
+`worker historical-attestor run-once|watch|start|stop`. Their Java `--rounds`
+entrypoint discovers committed policy-filtered receipts, not operator manifests.
+Empty scans succeed; watch polls for later rounds. `up` never invokes these roles.
+The old batch dispatcher rejects with migration guidance. Bare
 `Intake --integrated-demo` and `Intake --automatic-source` are retired bundled
 entrypoints and are rejected. Each role constructs only its permitted action;
 the shared party/user provides application capability guards, not separate
 ledger ACL isolation. See [operator commands and migration](../demo/WORKERS.md).
 
-`IntakeActions` runs the opener's two actions in one bounded sequential cycle and
-isolates each failure. Action 1 is the existing catalogue/open path and is
-independent of delegation: missing, expired or invalid credentials never gate
-cataloguing or topic opening, and the composition still returns a working Action 1
-whose vote action reports the reason. Action 2 (`DelegatedVoteScanner`) scans
-EXISTING OPEN topics discovered from the ledger and registers missing delegated
-votes from real per-round evidence captured by `DelegatedVoteEvidence`, which
-reuses the existing `SourceEvidenceCollector` capture path and the existing GitVote
-closure-table parser. Neither action can starve the other, and one failing topic
-cannot starve the rest. No Daml, DAR or packaging change accompanies this slice;
-no threading framework is introduced. Stage 8 Brani/KB alignment remains a separate
-pending obligation.
+Catalogue, finite opening, vote import and historical attestation have separate
+role entrypoints. Missing delegation gates only delegated registration, never
+cataloguing or opening. The importer scans existing open ballot-policy topics
+from committed receipts and captures real per-round evidence through
+`DelegatedVoteEvidence` and the existing GitVote closure parser. A held topic does
+not starve others. The former bundled `IntakeActions` composition is legacy code,
+not the operator lifecycle. No Daml, DAR or packaging change accompanies this
+slice. Stage 8 Brani/KB alignment remains a separate pending obligation.
 
 Configuration is validated against the ACTUAL pinned governor electorate before the
 vote service is constructed: `IntakeComposition.validateAgainstLedger` reads the
 pinned governor, checks its opener and signatories, and requires the configured
 mapping to equal its permanent plus alternate parties. A mapping that does not
 match the ledger, or a configured governor pin that differs from the running
-governor, never reaches a cast path and withholds Action 2 only.
+governor, never reaches a cast path and withholds vote import only.
 
 `DelegatedVoteTopics` discovers open rounds and the active collective by template,
 governor pin, mapping digest and delegate, never by hardcoded contract ID or a
@@ -163,35 +163,31 @@ delegate is the opener, matching what the service transport actually accepts:
 `actAs=[opener]` with an EMPTY `readAs` and nothing else (`ServiceLedgerRpc.submit`). A
 distinct delegate party is refused with a reason rather than emulated.
 
-The flagged startup enables both opening and replay in its own child process;
-those exports do not persist in the caller's shell. Before a later standalone
-worker command, follow the JSON-validated identifier exports in
-[WORKERS.md](../demo/WORKERS.md#explicit-historical-handoff-for-a-later-shell-command).
-Do not source an environment artifact or evaluate generated shell text. When `BABYCDF_HISTORICAL_PROPOSALS` is absent, candidates come from the
+The flagged startup provisions authority but runs no source workers. Later
+standalone workers validate the structured historical-decider state against
+bootstrap state and load only their role's identifiers. No parent-shell export
+handoff is required. Do not source an environment artifact or evaluate generated
+shell text. When `BABYCDF_HISTORICAL_PROPOSALS` is absent, candidates come from the
 catalogue and the existing complete-capture classifier decides eligibility. An explicitly
 blank value selects nothing. A supplied comma-separated list restricts candidates;
 malformed or duplicate entries fail closed. No manually curated list is required.
 
-Consumers require a completed catalogue generation from optional FULL or the
-initial INCREMENTAL bootstrap; FULL is not mandatory and a partial sweep returns
-WAIT. Use the one-based public commands, not raw internal environment indexes:
+Finite opening requires a completed catalogue generation from optional FULL or
+INITIAL bootstrap; partial capture returns WAIT. Consumers need committed open
+round receipts, not a completed current catalogue or an operator cohort.
 
 ```sh
-./run-demo.sh cohort capture proposals 1
-./run-demo.sh cohort status proposals 1
-./run-demo.sh worker round-opener proposals 1
-./run-demo.sh worker historical-attestor proposals 1
-./run-demo.sh batch proposals 2 --size 1
+./run-demo.sh worker round-opener proposals --limit 2
+./run-demo.sh worker historical-attestor watch
+./run-demo.sh worker vote-importer start
 ```
 
-The standalone historical commands require the validated parent-shell handoff
-linked above. Capture and consumers retain the same immutable cohort identity.
-Advance manual batch indexes sequentially with the same fixed size and persisted
-generation seed, including skipped sources; retry interrupted work using the
-same identity. Internal zero-based cohort indexes are not an operator interface.
-Existing exact bindings and attestations are reconciled rather than blindly
-resubmitted. These instructions neither run FULL automatically nor authorize a
-live rollout.
+Standalone historical workers validate structured provisioning state against the
+bootstrap artifact. Retry an opener with its printed selection identity and the
+same arguments; fresh selection is explicit. Existing bindings and attestations
+are reconciled, never blindly resubmitted. Historical intents block teardown
+until authoritative completion is durably reconciled. These commands do not
+run FULL automatically or authorize a live rollout.
 
 A completely captured closed, unmerged source with no assignment or voting history and
 no existing ledger round/decision is recorded as catalogue-only `closed without vote`.

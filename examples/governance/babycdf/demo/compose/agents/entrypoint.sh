@@ -83,6 +83,14 @@ case "${1:-}" in
       case "${INTAKE_LIFECYCLE:-}" in full|incremental) ;; *) fail 'cataloguer requires full or incremental lifecycle' ;; esac
       exec java -Djava.util.logging.config.file=/app/classes/logging.properties -cp '/app/classes:/app/lib/*' org.concordia.babycdf.Intake --worker-role cataloguer --integrated-demo 6865 "$party" "$package" "$demo_package" "$governor" "$user" "$JOURNAL"
     fi
+    case "$role" in
+      vote-importer|historical-attestor)
+        exec java -Djava.util.logging.config.file=/app/classes/logging.properties -cp '/app/classes:/app/lib/*' org.concordia.babycdf.Intake --worker-role "$role" --rounds 6865 "$party" "$package" "$demo_package" "$governor" "$user" "$JOURNAL" "${WORKER_MODE:-run-once}" ;;
+      round-opener)
+        if [ "${OPENER_SELECTION:-}" = explicit ]; then
+          exec java -Djava.util.logging.config.file=/app/classes/logging.properties -cp '/app/classes:/app/lib/*' org.concordia.babycdf.Intake --worker-role round-opener --selection 6865 "$party" "$package" "$demo_package" "$governor" "$user" "$JOURNAL" "$COHORT_MANIFEST" "$INTAKE_BATCH_KIND" "$OPENER_LIMIT"
+        fi ;;
+    esac
     MANIFEST=${COHORT_MANIFEST:-}
     case "$role" in
       cohort-capture|cohort-status) [ -n "$MANIFEST" ] || fail 'explicit cohort manifest path required' ;;

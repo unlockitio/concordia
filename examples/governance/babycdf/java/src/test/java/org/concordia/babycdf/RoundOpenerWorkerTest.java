@@ -134,12 +134,26 @@ class RoundOpenerWorkerTest {
         }
     }
 
-    @Test void allExplicitConsumersRejectMissingManifestConfiguration() {
+    @Test void explicitOpeningBudgetRejectsZero() throws Exception {
+        var context = new CatalogueCohortManifest.Context(SourceEvidenceCollector.REPO, "gov", "owner",
+                "a".repeat(64), "b".repeat(64), "proposals", 0, 1, "ALL");
+        var manifest = CatalogueCohortManifest.create(context, new CatalogueGenerationView.Cohort(
+                new CatalogueGenerationView.Checkpoint("cp", 1, "c".repeat(64), false, true), List.of()));
+        var ledger = new SourceOpenerQueueTest.Ledger();
+        try (var queue = new SourceOpenerQueue(root.toRealPath(), ledger);
+             var worker = new RoundOpenerWorker(root.resolve("budget.progress"), manifest, source -> true,
+                     source -> fail("empty selection"), queue, ledger, null)) {
+            assertThrows(IllegalArgumentException.class, () -> worker.openingBudget(0));
+            worker.openingBudget(1).step(1);
+            assertEquals(0, worker.newOpenings());
+        }
+    }
+
+    @Test void explicitRolesRejectMissingConfigurationBeforeConnections() {
         for (String role : List.of("round-opener", "vote-importer", "historical-attestor")) {
             var failure = assertThrows(java.io.IOException.class,
                     () -> Intake.main(new String[]{"--worker-role", role}));
-            assertTrue(failure.getMessage().contains("--cohort"));
-            assertTrue(failure.getMessage().contains("deprecated bundled Intake is unavailable"));
+            assertTrue(failure.getMessage().contains(role.equals("round-opener") ? "--cohort" : "--rounds"));
         }
     }
 

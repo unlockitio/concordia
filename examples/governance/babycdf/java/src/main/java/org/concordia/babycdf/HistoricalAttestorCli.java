@@ -17,9 +17,99 @@ final class HistoricalAttestorCli {
         configured(args, environment, execution);
     }
     static void run(String[] args, Map<String, String> environment) throws Exception {
-        run(args, environment, (manifest, journal, factory) -> live(args, environment, manifest, journal, factory));
+        consumer(args, environment, new Connections() {
+            public SourceCatalogueLedger catalogue(int p, String o, String i, String d, String u, Path j) {
+                return new SourceCatalogueLedger(p, o, i, d, u, j);
+            }
+            public ServiceLedgerRpc service(WorkerRoleFactory factory, int port, String owner, String impl) {
+                return factory.service(port, owner, impl);
+            }
+        });
+    }
+    private static void consumer(String[] args, Map<String, String> environment, Connections connections) throws Exception {
+        var configuration = RoundConsumerConfiguration.parse(args);
+        var factory = configuration.factory(WorkerRole.HISTORICAL_ATTESTOR);
+        var identity = HistoricalOpeningConfig.configured(environment);
+        if (identity == null) throw new IOException("explicit historical decider identity required");
+        var clock = connections.clock();
+        try (var ownership = new ConsumerOwner(configuration.journal(), WorkerRole.HISTORICAL_ATTESTOR);
+             var rpc = connections.service(factory, configuration.port(), configuration.owner(), configuration.implementationPackage())) {
+            var governors = rpc.active("AgendaGovernor").stream()
+                    .filter(event -> event.getContractId().equals(configuration.governor())).toList();
+            if (governors.size() != 1) throw new IOException("configured governor missing or ambiguous");
+            var members = new java.util.HashSet<String>();
+            for (var name : java.util.List.of("permanent", "alternates")) {
+                var group = IntakeLedger.field(governors.getFirst().getCreateArguments(), name);
+                for (var entry : IntakeLedger.field(group.getRecord(), "map").getGenMap().getEntriesList()) {
+                    if (!entry.getKey().hasParty() || !members.add(entry.getKey().getParty()))
+                        throw new IOException("malformed governor electorate");
+                }
+            }
+            identity.requireDisjoint(configuration.owner(), members);
+            var collector = connections.collector(environment, clock);
+            var guarded = new ServiceLedgerRpc(configuration.owner(), configuration.implementationPackage()) {
+                @Override java.util.List<com.daml.ledger.api.v2.EventOuterClass.CreatedEvent> active(String module, String entity) throws IOException {
+                    return rpc.active(module, entity);
+                }
+                @Override java.util.List<com.daml.ledger.api.v2.EventOuterClass.CreatedEvent> active(String entity) throws IOException {
+                    return rpc.active(entity);
+                }
+                @Override void submit(byte[] command) throws IOException {
+                    HistoricalConsumerJournal.beforeSubmit(configuration.journal(), command);
+                    rpc.submit(command);
+                }
+            };
+            if (!"true".equals(environment.get(HistoricalDecisionReplay.ENABLED)))
+                throw new IOException("historical attestation must be explicitly enabled");
+            AgentPolling.run(configuration.watch() ? Intake.sourceInterval(environment) : 0, () -> {
+                HistoricalConsumerJournal.reconcile(configuration.journal(), rpc, configuration.owner(), members);
+                var receipts = OpenRoundReceipts.linked(OpenRoundReceipts.validated(rpc.active("AgendaRoundReceipt"),
+                        configuration.owner(), "HistoricalDeciderV1"), rpc.active("AgendaAction"));
+                var bindings = rpc.active("HistoricalRoundBinding");
+                for (var entry : receipts.entrySet()) {
+                    try {
+                        var expected = ServiceLedgerValues.optionalValue(entry.getValue(), "historicalIdentity");
+                        if (!expected.getOptional().hasValue()) continue;
+                        var pinned = expected.getOptional().getValue().getRecord();
+                        var found = bindings.stream().filter(event -> {
+                            try { return IntakeLedger.text(event.getCreateArguments(), "roundId").equals(entry.getKey()); }
+                            catch (IOException invalid) { return false; }
+                        }).toList();
+                        if (found.size() != 1 || !ServiceLedgerValues.record(found.getFirst().getCreateArguments(), "deciderIdentity").equals(pinned)
+                                || !ServiceLedgerValues.party(pinned, "deciderParty").equals(identity.deciderParty())
+                                || IntakeLedger.number(pinned, "deciderGithubId") != identity.deciderGithubId()
+                                || !IntakeLedger.field(pinned, "credentialCid").getContractId().equals(identity.credentialCid())) continue;
+                        var snapshot = ServiceLedgerValues.optionalValue(entry.getValue(), "sourceSnapshot").getOptional().getValue().getRecord();
+                        long number = IntakeLedger.number(ServiceLedgerValues.record(snapshot, "observation"), "number");
+                        var source = new CatalogueGenerationView.Source(number,
+                                IntakeLedger.field(snapshot, "sourceCid").getContractId(), IntakeLedger.text(snapshot, "fingerprint"));
+                        if (historicalProof(rpc, source, configuration.owner(), identity) == CatalogueWorkerProgress.Proof.APPLIED) continue;
+                        if (identity.allowlist() == null || identity.allowlist().contains(number)) {
+                            var scopedPins = new ServiceLedgerRpc(configuration.owner(), configuration.implementationPackage()) {
+                                @Override java.util.List<com.daml.ledger.api.v2.EventOuterClass.CreatedEvent> active(String entity) throws IOException {
+                                    if (!entity.equals("AgendaRoundReceipt")) return rpc.active(entity);
+                                    return rpc.active(entity).stream().filter(event -> {
+                                        try { return IntakeLedger.text(event.getCreateArguments(), "roundId").equals(entry.getKey()); }
+                                        catch (IOException invalid) { return false; }
+                                    }).toList();
+                                }
+                            };
+                            var replay = HistoricalDecisionReplay.configured(environment, guarded, configuration.owner(),
+                                    configuration.implementationPackage(), members, collector, clock, System.out::println,
+                                    HistoricalDecisionReplay.ledgerPins(scopedPins, configuration.owner()));
+                            replay.selectedStep(java.util.List.of(number));
+                        }
+                    } catch (IOException | RuntimeException held) {
+                        System.out.println("[HistoricalAttestor] round=" + entry.getKey() + " held=" + held.getMessage());
+                    }
+                }
+                HistoricalConsumerJournal.reconcile(configuration.journal(), rpc, configuration.owner(), members);
+                System.out.println("[HistoricalAttestor] historical-rounds=" + receipts.size());
+            }, connections::sleep);
+        }
     }
     interface Connections {
+        default void sleep(long millis) throws InterruptedException { Thread.sleep(millis); }
         default java.time.Clock clock() { return java.time.Clock.systemUTC(); }
         default SourceEvidenceCollector collector(Map<String, String> environment, java.time.Clock clock) throws IOException {
             return SourceEvidenceCollector.configured(environment, clock);
@@ -28,6 +118,10 @@ final class HistoricalAttestorCli {
         ServiceLedgerRpc service(WorkerRoleFactory factory, int port, String owner, String impl) throws IOException;
     }
     static void run(String[] args, Map<String, String> environment, Connections connections) throws Exception {
+        if (args.length > 0 && args[0].equals("--rounds")) {
+            consumer(args, environment, connections);
+            return;
+        }
         configured(args, environment, (manifest, journal, factory) -> live(args, environment, manifest, journal, factory, connections));
     }
     private static void live(String[] args, Map<String, String> environment,

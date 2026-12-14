@@ -22,6 +22,8 @@ final class SourceOpenerRealProofFixture {
     private static final Instant NOW=Instant.parse("2026-11-23T00:00:00Z");
     private static final Duration WINDOW=Duration.ofDays(21);
     private final Path root;
+    private long sourceNumber = 184;
+    SourceOpenerRealProofFixture sourceNumber(long number) { sourceNumber = number; return this; }
     private final Map<String,List<EventOuterClass.CreatedEvent>> rows=new HashMap<>();
     private final List<CommandServiceOuterClass.SubmitAndWaitRequest> sent=new ArrayList<>();
     private SourceOpenerQueue.Binding opened;
@@ -58,7 +60,7 @@ final class SourceOpenerRealProofFixture {
                     var source=IntakeLedger.field(args,"source").getOptional().getValue().getRecord();
                     pin=IntakeLedger.field(source,"pin");
                     previousRound=IntakeLedger.field(source,"previousRound");
-                    number=round.endsWith("/185")?185:184;
+                    number=sourceNumber == 184 ? (round.endsWith("/185")?185:184) : sourceNumber;
                 } else {
                     throw new IOException("unexpected choice: "+exercise.getChoice());
                 }
@@ -75,7 +77,7 @@ final class SourceOpenerRealProofFixture {
                         "pin",pin,"roundId",text(round),
                         "originalProposal",integer(number),
                         "previousRound",previousRound);
-                String action="action-"+sent.size();
+                String action="action-"+sent.size()+(sourceNumber==184?"":"-"+sourceNumber);
                 add("AgendaRoundReceipt",event("receipt-"+sent.size(),record("opener",party(),"proposer",party(),
                         "roundId",text(round),"baseVersion",integer(0),"agenda",IntakeLedger.field(args,"agenda"),
                         "actionCid",cid(action),"sourceSnapshot",some(snapshot))));
@@ -97,7 +99,7 @@ final class SourceOpenerRealProofFixture {
         rows.put(entity,existing);
     }
 
-    private static String url() { return "https://github.com/"+SourceEvidenceCollector.REPO+"/pull/184"; }
+    private String url() { return "https://github.com/"+SourceEvidenceCollector.REPO+"/pull/"+sourceNumber; }
 
     private SourceEvidenceCollector.Ready ready;
     private SourceEvidenceCollector collector;
@@ -114,7 +116,7 @@ final class SourceOpenerRealProofFixture {
             return new SourceEvidenceFetch.Response(200,body.getBytes(java.nio.charset.StandardCharsets.UTF_8),"","",Map.of());
         },Clock.fixed(NOW,ZoneOffset.UTC));
         collector=new SourceEvidenceCollector(fetch);
-        ready=collector.readyProposal(184,NOW).orElseThrow();
+        ready=collector.readyProposal(sourceNumber,NOW).orElseThrow();
         return ready;
     }
 
@@ -133,7 +135,7 @@ final class SourceOpenerRealProofFixture {
         // The fixture transport serves no issue "body" field for a pull, so the collector's body
         // digest is the empty-body hash, exactly as SourceOpenerQueueTest's own binding uses.
         bodyDigest=SourceObservation.hash("");
-        var observation=new SourceObservation(184,SourceObservation.Kind.PROPOSAL,url(),"proposal",
+        var observation=new SourceObservation(sourceNumber,SourceObservation.Kind.PROPOSAL,url(),"proposal",
                 bodyDigest,"open",NOW.minusSeconds(172800),NOW,null,"",false,bodyDigest,false);
         wire=observation(observation);
         fingerprint=SourceCatalogueDigest.digest(wire.getRecord());
