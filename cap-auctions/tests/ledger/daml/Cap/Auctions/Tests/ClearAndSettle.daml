@@ -317,7 +317,7 @@ test_clearAndSettle_executorOtherThanAuthorities = do
   checkBalance env.alice env.paymentInstrumentId 968.0
 
 
--- Testing clearLegs: awardSingleLot, tradeOfAward and tradeLegs (Harness)
+-- Testing clearLegs: clearSingleLot (Harness)
 -------------------------
 
 -- The expected legs, listed in order and grouped by admin as clearLegs groups

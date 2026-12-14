@@ -85,7 +85,7 @@ template DutchAuction
             price = dutchClockPrice singleLotTerms.direction lotTerms.reservePrice
               clock schedule.biddingOpensAt now
             rest = remaining - amount
-            payment = price * amount
+            paymentAmount = price * amount
             bidderAccount = basicAccount bidder
             bidderAccounts = Map.fromList [(lot.admin, bidderAccount), (singleLotTerms.payment.admin, bidderAccount)]
         require "the bidder is not the principal" (bidder /= principal)
@@ -93,7 +93,7 @@ template DutchAuction
         require "the amount is at most what remains" (rest >= 0.0)
         -- A payment that rounds to 0 has no payment leg: the bidder would get
         -- the lot for nothing.
-        require "the payment is positive" (payment > 0.0)
+        require "the payment is positive" (paymentAmount > 0.0)
 
         -- The trade proposal requires a forward auction.
         let legsByAdmin = tradeLegs Trade with
@@ -103,7 +103,7 @@ template DutchAuction
               lotInstrumentId = lot
               lotAmount = amount
               paymentInstrumentId = singleLotTerms.payment
-              paymentAmount = payment
+              paymentAmount
 
         -- The sides authorized in the claim: the bidder's allocation under
         -- each admin, funded from its holdings of the payment, and the

@@ -2,6 +2,7 @@
 
 module Cap.Auctions.Tests.Harness where
 
+import DA.List (sortOn)
 import DA.Map (Map)
 import qualified DA.Map as Map
 import DA.Optional (fromSomeNote)
@@ -137,13 +138,15 @@ ignoreInvalidTestBids auctionInfo schedule singleLotTerms principalAccounts = ap
   , ignoreFailing [] [distinctAccountsAmongBids]
   ]
 
--- | Clears the lot and returns the legs of every trade.
+-- | Clears the lot and returns the legs of every trade, each admin's sorted by
+-- leg id: clearSingleLot keys them by bid, so they come in contract-id order.
 clearLegs
   : (HasToInterface t Bid, HasSingleLotQuotes t)
   => PricingRule -> SingleLotAuctionTerms -> Map Admin Account -> Contracts t
   -> Map Admin [Alloc.TransferLeg]
 clearLegs pricingRule singleLotTerms principalAccounts bids =
-  unionLegsByAdmin $ map (tradeLegs . tradeOfAward singleLotTerms principalAccounts) (awardSingleLot pricingRule singleLotTerms bids)
+  fmap (sortOn (.transferLegId)) $
+    unionLegsByAdmin (Map.values (clearSingleLot pricingRule singleLotTerms principalAccounts bids))
 
 -- | Clears the lot, settles it from allocations created before settlement,
 -- each in its last iteration, and cancels those that no batch settled.

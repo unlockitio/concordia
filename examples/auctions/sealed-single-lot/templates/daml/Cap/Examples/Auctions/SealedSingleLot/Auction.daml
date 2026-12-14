@@ -81,12 +81,9 @@ template SingleLotAuction
         presentedBids <- fetchBids this self auctionInfo bidCids
         (keptBids, ignoredBids) <- ignoreConflictingBids principalAccounts presentedBids
 
-        -- Pick the winners, then build their trades and then build their legs.
-        let awards = awardSingleLot pricingRule singleLotTerms keptBids
-            trades = map (tradeOfAward singleLotTerms principalAccounts) awards
-            legsPerAward = map tradeLegs trades
-            legsPerBid = Map.fromList (zip (map (.bidCid) awards) legsPerAward)
-            allLegs = unionLegsByAdmin legsPerAward
+        -- Clear the lot into the legs of the winners' trades.
+        let legsPerBid = clearSingleLot pricingRule singleLotTerms principalAccounts keptBids
+            allLegs = unionLegsByAdmin (Map.values legsPerBid)
 
         -- Create the receiving allocations: Bid_Close for each bid, then the
         -- principal's.

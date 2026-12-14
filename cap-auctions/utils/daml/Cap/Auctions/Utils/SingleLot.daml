@@ -2,7 +2,7 @@
 
 -- | For auctions with exactly one lot whose bids have an instance of
 -- HasSingleLotQuotes: the checks on a bid's quotes and on the allocations
--- they need, awarding the lot among the bids, and the trades of the awards.
+-- they need, and clearing the lot into the trades of the awarded bids.
 -- A format composes these checks at submission and at the close, according
 -- to how its bids send and receive. Each pricing rule is a module under
 -- Cap.Auctions.Mechanisms, which imports only this module.
@@ -26,9 +26,7 @@ module Cap.Auctions.Utils.SingleLot
   , validateAllocationCoversQuotes
 
     -- * Clearing
-  , SingleLotAward (..)
-  , awardSingleLot
-  , tradeOfAward
+  , clearSingleLot
 
     -- * From Cap.Auctions.Utils.Clearing, for the pricing rules
   , Award (..)
@@ -39,6 +37,7 @@ import DA.Map (Map)
 import qualified DA.Map as Map
 import DA.Optional (fromOptional, fromSomeNote, isSome)
 
+import qualified Splice.Api.Token.AllocationV2 as Alloc
 import Splice.Api.Token.HoldingV2 (Account, InstrumentId)
 
 import Cap.Core.Checks (Contracts, Unmet)
@@ -49,7 +48,7 @@ import Cap.Auctions.BidV1 (Bid)
 import Cap.Auctions.SingleLotQuotesV1 (SingleLotQuotesBid)
 import Cap.Auctions.Utils.Allocations (AllocationsCheck, validateReservedAmounts)
 import Cap.Auctions.Utils.Bids (bidAccounts)
-import Cap.Auctions.Utils.Clearing (Award (..), Trade (..), awardAmountPerQuote)
+import Cap.Auctions.Utils.Clearing (Award (..), Trade (..), awardAmountPerQuote, tradeLegs)
 
 
 -- Single-lot quotes
@@ -203,7 +202,7 @@ validateAllocationCoversQuotes terms bid =
 
 -- | A pricing rule returns what each awarded bid pays, or is paid in a reverse
 -- auction. It identifies each bid by an Int, its position among the bids
--- passed to awardSingleLot. When the remaining supply is shared among quotes at
+-- passed to clearSingleLot. When the remaining supply is shared among quotes at
 -- the same price and a step is left over after rounding, the lower position
 -- gets it.
 type PricingRule =
@@ -213,62 +212,42 @@ type PricingRule =
 -- Clearing
 -----------
 
--- | What one bid is awarded when the lot clears.
-data SingleLotAward t = SingleLotAward
-  with
-    position : Int
-    -- ^ The bid's position among the bids passed to awardSingleLot. The
-    -- pricing rule breaks ties by it.
-    bidCid : ContractId t
-    bid : t
-    amount : Decimal
-    -- ^ The amount of the lot awarded to the bid, more than 0.
-    payment : Decimal
-    -- ^ What the bid pays, or is paid in a reverse auction. It can be 0.
-
--- | Clears the lot: awards amounts to the quotes and prices the awards with
--- the pricing rule. Returns the bids awarded an amount, in the order they
--- were passed. It creates no transfer legs: tradeOfAward turns an award into
--- a trade, and tradeLegs (Cap.Auctions.Utils.Clearing) builds its legs.
+-- | Clears the lot: awards amounts to the quotes, prices the awards with the
+-- pricing rule and returns the transfer legs (tradeLegs) of the trade of each
+-- bid awarded an amount, keyed by the bid. A trade is between the principal's
+-- accounts and the bid's (bidAccounts): the principal sells in a forward
+-- auction and buys in a reverse one. What a bid pays, or is paid in a reverse
+-- auction, can be 0, and then its trade has no payment leg.
 --
--- Bids are identified by their position in bids. When the remaining supply is
--- shared among quotes at the same price, a step left over after rounding goes
--- to the bid that comes first. The party that passes the bids, usually the
--- resolver, decides who gets it, and it also decides which bids take part.
--- How the order and the set of bids are chosen is handled by the
--- implementation.
-awardSingleLot
-  : HasSingleLotQuotes t
-  => PricingRule -> SingleLotAuctionTerms -> Contracts t -> [SingleLotAward t]
-awardSingleLot pricingRule terms bids =
-  [ SingleLotAward with
-      position; bidCid; bid; amount
-      payment = fromOptional 0.0 (Map.lookup position payments)
-  | (position, (bidCid, bid)) <- zip [0 .. length bids - 1] bids
-  , Some amount <- [Map.lookup position amounts]
+-- Bids are identified by their position in bids, which is also the trade id,
+-- so the leg ids are unique among the trades of one clearing. When the
+-- remaining supply is shared among quotes at the same price, a step left over
+-- after rounding goes to the bid that comes first. The party that passes the
+-- bids, usually the resolver, decides who gets it, and it also decides which
+-- bids take part. How the order and the set of bids are chosen is handled by
+-- the implementation.
+clearSingleLot
+  : (HasToInterface t Bid, HasSingleLotQuotes t)
+  => PricingRule -> SingleLotAuctionTerms -> Map Admin Account -> Contracts t
+  -> Map (ContractId t) (Map Admin [Alloc.TransferLeg])
+clearSingleLot pricingRule terms principalAccounts bids = Map.fromList
+  [ (bidCid, tradeLegs Trade with
+      tradeId = show position
+      sellerAccounts
+      buyerAccounts
+      lotInstrumentId = terms.lotInstrumentId
+      lotAmount
+      paymentInstrumentId = terms.payment
+      paymentAmount = fromOptional 0.0 (Map.lookup position payments))
+  | (position, (bidCid, bid)) <- positioned
+  , Some lotAmount <- [Map.lookup position amounts]
+  , let (sellerAccounts, buyerAccounts) = case terms.direction of
+          Forward -> (principalAccounts, bidAccounts bid)
+          Reverse -> (bidAccounts bid, principalAccounts)
   ]
   where
-    quotesPerBid = [(position, singleLotQuotesOf bid) | (position, (_, bid)) <- zip [0 .. length bids - 1] bids]
+    positioned = zip [0 .. length bids - 1] bids
+    quotesPerBid = [(position, singleLotQuotesOf bid) | (position, (_, bid)) <- positioned]
     awards = awardAmountPerQuote terms.direction terms.lotTerms quotesPerBid
     amounts = Map.fromListWithR (+) [(award.bidId, award.amount) | award <- awards]
     payments = pricingRule terms quotesPerBid awards
-
--- | The trade of an award between the principal's accounts and the bid's
--- (bidAccounts). The principal sells in a forward auction and buys in a
--- reverse one. The trade id is the bid's position, so the leg ids are unique
--- among the awards of one clearing.
-tradeOfAward
-  : HasToInterface t Bid
-  => SingleLotAuctionTerms -> Map Admin Account -> SingleLotAward t -> Trade
-tradeOfAward terms principalAccounts award =
-  let (sellerAccounts, buyerAccounts) = case terms.direction of
-        Forward -> (principalAccounts, bidAccounts award.bid)
-        Reverse -> (bidAccounts award.bid, principalAccounts)
-  in Trade with
-    tradeId = show award.position
-    sellerAccounts
-    buyerAccounts
-    lotInstrumentId = terms.lotInstrumentId
-    lotAmount = award.amount
-    paymentInstrumentId = terms.payment
-    paymentAmount = award.payment
