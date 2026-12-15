@@ -27,15 +27,29 @@ select new sources. Catalogue changes can hold an old selected source, never
 silently replace its binding. Shortfall, held, skipped, and failed counts are
 reported separately. There is no automatic conversion of historical rounds.
 
-`up`, including `--full` and `--historical-decider`, starts infrastructure,
-bootstrap, catalogue, resolver, executor, and reviewer only. It never captures,
-opens, imports, or attests. `batch` is retired and exits nonzero with migration
-guidance. Low-level `cohort capture/status` remain diagnostics, not consumer inputs.
+`up` starts infrastructure, bootstrap, catalogue, resolver, executor, reviewer,
+and the detached continuous vote importer. `--full` completes FULL before service
+readiness; `--historical-decider` additionally starts the continuous historical
+attestor after validated provisioning. Consumers start only after core startup
+succeeds, rebuild their selected role, and use the existing single lifetime lock.
+Neither mode captures selections, opens rounds, casts ordinary votes, or attests
+unopened sources. `batch` is retired and exits nonzero with migration guidance.
+Low-level `cohort capture/status` remain diagnostics, not consumer inputs.
+
+`up` is fresh bootstrap, not resume: existing networks and volumes are refused.
+Startup failure returns nonzero without rolling back earlier stages. Inspect any
+partially started services and named consumers before retrying. Before `down`,
+explicitly stop the importer with `./run-demo.sh worker vote-importer stop` and,
+when started, the attestor with `./run-demo.sh worker historical-attestor stop`.
+Their names are `babycdf-live-vote-importer-continuous` and
+`babycdf-live-historical-attestor-continuous`; `down` retains its running-worker
+refusal and journal checks.
 
 Standalone historical workers load `state/historical-decider.json` through the
 validator against `bootstrap.json`. They never source shell exports or reprovision.
 The artifacts must belong to the current network; offline file validation is not
-live ledger proof. Only opener and attestor receive opening identity; replay
+live ledger proof. Only opener and attestor receive historical identity, including the identity-enable
+flag required by the attestor validator; this does not launch opening. Replay
 credentials reach only attestor. GitHub credentials remain source-read credentials.
 
 ## Previous cohort interface (retired)
@@ -59,21 +73,22 @@ partial generation. It does not force the operator to select FULL. Do not run bo
 writers concurrently: the compatibility services `intake-full` and `intake`
 share the existing catalogue journal and its exclusive writer lock.
 
-For an explicit one-source proposal cohort, capture once, inspect locally,
-then run each consumer independently:
+For an explicit bounded proposal opening, select a finite catalogue snapshot.
+Consumers already started by `up` discover the resulting receipts independently:
 
 ```sh
-./run-demo.sh cohort capture proposals 1
-./run-demo.sh cohort status proposals 1
-./run-demo.sh worker round-opener proposals 1
-./run-demo.sh worker vote-importer proposals 1
-# Historical attestation additionally requires the explicit shell handoff below.
-./run-demo.sh worker historical-attestor proposals 1
+./run-demo.sh worker round-opener proposals --limit 1
+# Optional standalone one-pass consumption instead of the continuous role:
+./run-demo.sh worker vote-importer stop
+./run-demo.sh worker vote-importer run-once
 ```
 
-The last command requires explicit historical provisioning authority. Ordinary
-startup leaves it disabled. `up --historical-decider` validates the provisioning
-result and wires its authorization CID and delegate only to the attestor;
+Capture/status are diagnostics only; consumer cohort arguments are retired.
+A standalone historical attestor additionally requires validated provisioning.
+
+Ordinary startup leaves historical attestation disabled. `up --historical-decider`
+validates the provisioning result, starts the attestor, and wires its authorization
+CID and delegate only to that consumer;
 opening identity goes to the opener and attestor. No voting member actAs grant
 is added. These remain application capability boundaries, not distinct ledger
 ACL isolation: source roles currently use the existing intake ledger user.
@@ -223,10 +238,11 @@ intentional blank filter. No externally approved proposal list is required.
 FULL and INCREMENTAL are catalogue lifecycles, not worker roles. `intake-full`
 is the one-shot FULL compatibility service; `intake` is the long-lived
 INCREMENTAL compatibility service. Both are catalogue-only. Resolver, executor
-and reviewer remain long-lived services. `cohort-capture`, `cohort-status`,
-`round-opener`, `vote-importer` and `historical-attestor` are separate one-shots.
-Catalogue readiness alone must never open the whole catalogue: opening starts
-only at the explicit opener stage of the bounded startup cohort or manual batch.
+and reviewer remain long-lived services. `cohort-capture` and `cohort-status`
+are diagnostic one-shots; `round-opener` is finite and explicit. `vote-importer`
+and `historical-attestor` support one-pass or continuous consumption, with `up`
+starting the continuous importer and conditionally the attestor. Catalogue
+readiness alone never opens rounds; use the explicit opener API above.
 
 Use `./run-demo.sh up` for the default staged startup, or
 `./run-demo.sh up --full` to opt into FULL first. Historical attestation is

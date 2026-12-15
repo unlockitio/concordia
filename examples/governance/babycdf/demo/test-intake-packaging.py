@@ -131,7 +131,7 @@ class IntakePackaging(unittest.TestCase):
         self.assertLess(runner.index('up_stage readback-publication'),runner.index('    worker_lifetime_run start_agents'))
         self.assertIn('--abort-on-container-exit --exit-code-from intake-full intake-full',runner)
         self.assertIn('resolver executor || return $?',runner)
-        self.assertIn('--build reviewer intake\n',runner)
+        self.assertIn('--build reviewer intake || return $?',runner)
         # Intake FULL is OPT-IN: present in the runner, but only behind `up --full`,
         # never in the unconditional agents bring-up.
         agents_full=runner.split('start_agents() {',1)[1].split('\n}',1)[0]

@@ -7,9 +7,10 @@ import tempfile
 import unittest
 
 HERE = Path(__file__).resolve().parent
+tempfile.tempdir = os.environ.get('BABYCDF_BUILD_ROOT', tempfile.gettempdir())
 
 class StartupSequencing(unittest.TestCase):
-    def run_startup(self, failure='', full=False):
+    def run_startup(self, failure='', full=False, historical=False):
         source = (HERE / 'run-demo.sh').read_text()
         start = source.index('start_agents() {')
         function = source[start:source.index('\n}', start) + 2]
@@ -21,14 +22,17 @@ compose() {
   case "$FAIL:$*" in
     full:*--exit-code-from*) return 17 ;;
     readiness:up*resolver*) echo 'first-cycle readiness timeout: resolver/executor' >&2; return 18 ;;
+    agents:up*reviewer*) return 19 ;;
   esac
 }
+start_up_consumer() { printf 'consumer %s\\n' "$*" >> "$LOG"; [ "$FAIL" != "$1" ] || return 20; }
 up_stage() { shift 2; "$@"; }
 capture_initial_proposal_cohort_under_lifetime_lock() { compose run --rm --no-deps -T cohort-capture; }
 '''+function+'\nstart_agents\n'
             result = subprocess.run(['sh', '-c', script], text=True, capture_output=True,
                                     env=dict(os.environ, LOG=str(log), FAIL=failure,
                                              UP_INTAKE_FULL='1' if full else '0',
+                                             UP_HISTORICAL_DECIDER='1' if historical else '0',
                                              BABYCDF_STARTUP_TIMEOUT='180'))
             return result, log.read_text().splitlines()
 
@@ -36,7 +40,7 @@ capture_initial_proposal_cohort_under_lifetime_lock() { compose run --rm --no-de
         """Intake FULL is OPT-IN: the default bring-up must not run it."""
         result, calls = self.run_startup()
         self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual(2, len(calls))
+        self.assertEqual(3, len(calls))
         self.assertNotIn('intake-full', '\n'.join(calls))
         self.assertIn('--wait', calls[0])
         self.assertTrue(calls[0].endswith('resolver executor'))
@@ -45,21 +49,126 @@ capture_initial_proposal_cohort_under_lifetime_lock() { compose run --rm --no-de
     def test_full_opt_in_runs_full_first_then_services_then_reviewer(self):
         result, calls = self.run_startup(full=True)
         self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual(3, len(calls))
+        self.assertEqual(4, len(calls))
         self.assertIn('--abort-on-container-exit --exit-code-from intake-full intake-full', calls[0])
         self.assertIn('--wait', calls[1])
         self.assertTrue(calls[1].endswith('resolver executor'))
         self.assertTrue(calls[2].endswith('reviewer intake'))
         self.assertNotIn('cohort-capture', '\n'.join(calls))
 
-    def test_startup_never_captures_or_launches_source_workers(self):
+    def test_startup_never_captures_or_opens_rounds(self):
         source = (HERE / 'run-demo.sh').read_text()
         self.assertNotIn('capture_initial_proposal_cohort_under_lifetime_lock() {', source)
         for full in (False, True):
             result, calls = self.run_startup(full=full)
             self.assertEqual(0, result.returncode, result.stderr)
-            for role in ('cohort-capture','round-opener','vote-importer','historical-attestor'):
+            self.assertEqual('consumer vote-importer', calls[-1])
+            for role in ('cohort-capture','round-opener','historical-attestor'):
                 self.assertNotIn(role, '\n'.join(calls))
+
+    def test_all_startup_modes_order_consumers_after_core(self):
+        for full in (False, True):
+            for historical in (False, True):
+                with self.subTest(full=full, historical=historical):
+                    result, calls = self.run_startup(full=full, historical=historical)
+                    self.assertEqual(0, result.returncode, result.stderr)
+                    expected = ['consumer vote-importer']
+                    if historical:
+                        expected.append('consumer historical-attestor')
+                    self.assertEqual(expected, calls[3 if full else 2:])
+                    self.assertTrue(calls[2 if full else 1].endswith('reviewer intake'))
+                    self.assertNotIn('round-opener', '\n'.join(calls))
+                    self.assertNotIn('cohort-capture', '\n'.join(calls))
+
+    def test_core_and_consumer_failures_prevent_later_starts(self):
+        for failure, code, last in [('agents', 19, 'reviewer intake'),
+                                    ('vote-importer', 20, 'consumer vote-importer'),
+                                    ('historical-attestor', 20, 'consumer historical-attestor')]:
+            with self.subTest(failure=failure):
+                result, calls = self.run_startup(failure, historical=True)
+                self.assertEqual(code, result.returncode, result.stderr)
+                self.assertTrue(calls[-1].endswith(last))
+                self.assertFalse(any('stop' in call or 'down' in call for call in calls))
+
+    def test_real_consumer_helper_build_run_environment_and_lock(self):
+        import json
+        source = (HERE / 'run-demo.sh').read_text()
+        begin = source.index('start_up_consumer() (')
+        helper = source[begin:source.index('\n)', begin) + 2]
+        functions = self.extract(source, 'worker_build_and_run_unlocked() {')
+        functions += '\n' + self.extract(source, 'start_agents() {') + '\n' + helper
+        for full in (False, True):
+            for historical in (False, True):
+                for failure in ('', 'readiness', 'agents', 'build:vote-importer',
+                                'run:vote-importer', 'build:historical-attestor',
+                                'run:historical-attestor'):
+                    if not historical and 'historical-attestor' in failure:
+                        continue
+                    with self.subTest(full=full, historical=historical, failure=failure), tempfile.TemporaryDirectory() as directory:
+                        state = Path(directory)
+                        log = state / 'calls'
+                        child = state / 'child.py'
+                        child.write_text('import json,os,sys\n'
+                            'keys=["INTAKE_BATCH_KIND","INTAKE_BATCH_INDEX","INTAKE_BATCH_SIZE","OPERATOR_BATCH_INDEX","COHORT_NAME","WORKER_MODE"]\n'
+                            'env={k:v for k,v in os.environ.items() if k in keys or k.startswith("BABYCDF_HISTORICAL_")}\n'
+                            'with open(os.environ["LOG"],"a") as f: f.write(json.dumps({"args":sys.argv[1:],"env":env})+"\\n")\n')
+                        script = '''set -eu
+. "$HERE/worker-lifetime.sh"
+up_stage() { shift 2; "$@"; }
+compose() {
+  case "$FAIL:$*" in readiness:*resolver*) return 18 ;; agents:*reviewer*) return 19 ;; esac
+}
+batch_compose_unlocked() {
+  [ -d "$STATE/worker-lifetime.lock" ] || return 22
+  if worker_lifetime_run true 2>/dev/null; then return 23; fi
+  python3 "$CHILD" "$@"
+  case "$FAIL:$*" in
+    build:vote-importer:build\\ vote-importer|run:vote-importer:run*vote-importer|build:historical-attestor:build\\ historical-attestor|run:historical-attestor:run*historical-attestor) return 24 ;;
+  esac
+}
+''' + functions + '\nworker_lifetime_run start_agents\n'
+                        env = dict(os.environ, HERE=str(HERE), STATE=str(state), LOG=str(log),
+                                   CHILD=str(child), FAIL=failure, UP_INTAKE_FULL=str(int(full)),
+                                   UP_HISTORICAL_DECIDER=str(int(historical)))
+                        authority = {'BABYCDF_HISTORICAL_OPENING_ENABLED': 'true',
+                                     'BABYCDF_HISTORICAL_REPLAY_ENABLED': 'true',
+                                     'BABYCDF_HISTORICAL_DECIDER_PARTY': 'decider',
+                                     'BABYCDF_HISTORICAL_DECIDER_CREDENTIAL_CID': 'credential',
+                                     'BABYCDF_HISTORICAL_AUTHORIZATION_CID': 'authorization',
+                                     'BABYCDF_HISTORICAL_AUTHORIZED_DELEGATE': 'opener'}
+                        env.update(authority)
+                        env['BABYCDF_HISTORICAL_PROPOSALS'] = '184'
+                        env['BABYCDF_HISTORICAL_CUTOFF'] = '2026-04-28T00:00:00Z'
+                        result = subprocess.run(['sh', '-c', script], env=env, text=True, capture_output=True)
+                        self.assertEqual(0 if not failure else 18 if failure == 'readiness' else 19 if failure == 'agents' else 24,
+                                         result.returncode, result.stderr)
+                        self.assertFalse((state / 'worker-lifetime.lock').exists())
+                        records = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+                        if failure in ('readiness', 'agents'):
+                            self.assertEqual([], records)
+                            continue
+                        expected_roles = ['vote-importer'] + (['historical-attestor'] if historical else [])
+                        expected = []
+                        for role in expected_roles:
+                            expected.append(['build', role])
+                            if failure == 'build:' + role:
+                                break
+                            expected.append(['run', '-d', '--rm', '--no-deps', '--name', 'babycdf-live-' + role + '-continuous', role])
+                            if failure == 'run:' + role:
+                                break
+                        self.assertEqual(expected, [record['args'] for record in records])
+                        for record in records:
+                            values = record['env']
+                            self.assertEqual(['proposals', '0', '1', 'independent', 'independent', 'watch'],
+                                [values[key] for key in ('INTAKE_BATCH_KIND', 'INTAKE_BATCH_INDEX', 'INTAKE_BATCH_SIZE', 'OPERATOR_BATCH_INDEX', 'COHORT_NAME', 'WORKER_MODE')])
+                            historical_values = {k:v for k,v in values.items() if k.startswith('BABYCDF_HISTORICAL_')}
+                            if record['args'][-1] == 'vote-importer':
+                                self.assertEqual({}, historical_values)
+                            else:
+                                for key, value in authority.items():
+                                    self.assertEqual(value, historical_values[key])
+                                self.assertEqual('184', historical_values['BABYCDF_HISTORICAL_PROPOSALS'])
+                                self.assertEqual('2026-04-28T00:00:00Z', historical_values['BABYCDF_HISTORICAL_CUTOFF'])
 
     def test_up_accepts_only_the_allowlisted_options(self):
         """`--full` and `--historical-decider` are the only accepted options."""
@@ -342,20 +451,22 @@ up_stage intake-full 'Completing Intake FULL catalogue and checkpoint' fail_full
         self.assertEqual(2,result.returncode)
         self.assertIn('worker round-opener',result.stderr)
 
-    def test_source_workers_are_not_part_of_bounded_agents_bring_up(self):
+    def test_consumers_but_not_opening_are_part_of_bring_up(self):
         source = (HERE / 'run-demo.sh').read_text()
         up = source.split('  up)', 1)[1].split('  cataloguer)', 1)[0]
         self.assertIn('worker_lifetime_run start_agents', up)
         self.assertNotIn('start_batches', up)
         agents = self.function('start_agents')
-        for role in ('round-opener','vote-importer','historical-attestor','cohort-capture'):
+        for role in ('round-opener','cohort-capture'):
             self.assertNotIn(role, agents)
+        self.assertIn('start_up_consumer vote-importer', agents)
+        self.assertIn('start_up_consumer historical-attestor', agents)
 
     def assert_no_automatic_approval_wait(self):
         self.assertNotIn('wait_for_approved_parent() {', (HERE/'run-demo.sh').read_text())
         result, calls = self.run_startup()
         self.assertEqual(0,result.returncode,result.stderr)
-        self.assertEqual(2,len(calls))
+        self.assertEqual(3,len(calls))
 
     def test_startup_has_no_automatic_approval_wait(self):
         self.assert_no_automatic_approval_wait()
@@ -759,7 +870,7 @@ docker() {
                                              competing=False):
         """The REAL lifetime lock composed with the REAL startup path.
 
-        No container runs: compose and the batch one-shot are shell stubs. The
+        No container runs: compose and the consumer launcher are shell stubs. The
         lock is the real mkdir sidecar on a pinned STATE directory, so a second
         acquisition refuses exactly as it does on a live host. This is what the
         nested-call regression needed: each function passed its own unit test
@@ -803,6 +914,10 @@ batch_compose_unlocked() {
   [ "$CAPTURE_FAILURE" = 0 ] || return 7
 }
 ''' + self.extract(source, 'start_agents() {') + '''
+start_up_consumer() {
+  [ -d "$STATE/worker-lifetime.lock" ] || return 21
+  printf 'consumer-under-lock %s\\n' "$1" >> "$LOG"
+}
 worker_lifetime_run start_agents || printf 'startup-failed %s\\n' "$?" >> "$LOG"
 if [ -d "$STATE/worker-lifetime.lock" ]; then
   printf 'lock-leaked\\n' >> "$LOG"
@@ -832,6 +947,7 @@ fi
              'compose up -d --no-deps --build --wait --wait-timeout 180'
              ' resolver executor',
              'compose up -d --no-deps --build reviewer intake',
+             'consumer-under-lock vote-importer',
              'lock-released'],
             calls)
         self.assertFalse(any(call.startswith('capture-') for call in calls))

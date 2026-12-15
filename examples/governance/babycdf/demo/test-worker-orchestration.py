@@ -60,10 +60,12 @@ worker_build_and_run "$ROLE" $FLAGS
         self.assertEqual(2,result.returncode)
         self.assertIn('batch is retired',result.stderr)
 
-    def test_no_consumer_chain_remains(self):
+    def test_automatic_consumers_do_not_restore_cohort_opening_chain(self):
         self.assertNotIn('run_cohort_workers() {',SOURCE)
         agents=function('start_agents')
-        for role in ('round-opener','vote-importer','historical-attestor','cohort-capture'):
+        for role in ('round-opener','cohort-capture'):
             self.assertNotIn(role,agents)
+        self.assertIn('start_up_consumer vote-importer',agents)
+        self.assertIn('start_up_consumer historical-attestor',agents)
 
 if __name__=='__main__': unittest.main()

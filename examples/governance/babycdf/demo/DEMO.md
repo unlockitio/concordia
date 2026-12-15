@@ -17,9 +17,11 @@ approval/run/round bindings remain unchanged; no live acceptance is claimed.
 
 ### Startup sequencing
 
-Current worker interface: `up` (including `--full` and `--historical-decider`)
-starts infrastructure/bootstrap/catalogue/resolver/executor/reviewer only. It never
-captures, opens, imports, or attests. Explicit opening uses
+Current worker interface: `up` starts infrastructure/bootstrap/catalogue/resolver/
+executor/reviewer, then the detached continuous vote importer. `--full` retains
+FULL-before-readiness ordering; `--historical-decider` additionally starts the
+continuous historical attestor using validated provisioned authority. Neither mode
+captures selections or opens rounds. Explicit opening uses
 `./run-demo.sh worker round-opener proposals --limit N` or
 `./run-demo.sh worker round-opener milestones --all`. Consumers independently use
 `./run-demo.sh worker vote-importer run-once|watch|start|stop` and
@@ -29,6 +31,12 @@ for current retry, provisioning and authority details. Worker launch rebuilds th
 selected role before running it; a failed build launches nothing. Historical
 submission intents block teardown until the attestor verifies authoritative
 completion and persists matching reconciliation evidence.
+
+`up` remains fresh bootstrap and refuses existing networks or volumes; it is not
+resume. A failed stage returns nonzero without rolling back earlier starts. Inspect
+partial startup before retrying. Explicitly run `worker vote-importer stop` and,
+if enabled, `worker historical-attestor stop` before `down`, whose running-worker
+refusal and journal checks remain in force.
 
 `intake-full` and `intake` are compatibility service names for catalogue-only
 FULL and INCREMENTAL. Capture/status remain diagnostics; opener is a finite
@@ -78,7 +86,9 @@ INCREMENTAL never opens proposals or milestones and never imports votes. The
 retired bundled admission setting is not an automatic opening loop. A late
 parent approval requires another explicit milestone opening selection; the
 cataloguer does not open it. No worker requires a Reviewer pass. After service
-readiness, `up` performs no source opening, vote import or historical attestation.
+readiness and successful Reviewer/INCREMENTAL startup, `up` starts continuous vote
+import and, with `--historical-decider`, continuous historical attestation. It
+never captures a selection or opens a source round.
 `down` checks current and legacy journals and refuses unresolved intents while
 retaining volumes. Do not clear journals as a migration strategy.
 There is no wait for Reviewer's first v1 pass and no per-round review gate:

@@ -8,13 +8,16 @@ import unittest
 HERE = Path(__file__).resolve().parent
 
 class IndependentWorkers(unittest.TestCase):
-    def test_startup_has_no_automatic_workers(self):
+    def test_startup_has_consumers_without_automatic_opening(self):
         source = (HERE / 'run-demo.sh').read_text()
         startup = source.split('start_agents() {', 1)[1].split('\n}\n', 1)[0]
         self.assertNotIn('capture_initial_proposal_cohort_under_lifetime_lock', startup)
         self.assertNotIn('    start_batches\n', source)
         self.assertIn('resolver executor', startup)
         self.assertIn('reviewer intake', startup)
+        self.assertIn('start_up_consumer vote-importer', startup)
+        self.assertIn('start_up_consumer historical-attestor', startup)
+        self.assertNotIn('round-opener', startup)
 
     def test_retired_batch_and_cohort_consumers_fail_without_services(self):
         for args in [('batch', 'proposals', '1'), ('worker', 'vote-importer', 'proposals', '1')]:

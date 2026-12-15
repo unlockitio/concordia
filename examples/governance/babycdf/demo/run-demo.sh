@@ -739,8 +739,25 @@ start_agents() {
     up_stage intake-full 'Completing Intake FULL catalogue and checkpoint' compose up --no-deps --build --abort-on-container-exit --exit-code-from intake-full intake-full || return $?
   fi
   up_stage services 'Waiting for Resolver and Executor first-cycle readiness' compose up -d --no-deps --build --wait --wait-timeout "${BABYCDF_STARTUP_TIMEOUT:-600}" resolver executor || return $?
-  up_stage agents 'Starting Reviewer and catalogue-only INCREMENTAL' compose up -d --no-deps --build reviewer intake
+  up_stage agents 'Starting Reviewer and catalogue-only INCREMENTAL' compose up -d --no-deps --build reviewer intake || return $?
+  up_stage vote-importer 'Starting continuous vote importer' start_up_consumer vote-importer || return $?
+  if [ "${UP_HISTORICAL_DECIDER:-0}" = 1 ]; then
+    up_stage historical-attestor 'Starting continuous historical attestor' start_up_consumer historical-attestor || return $?
+  fi
 }
+
+start_up_consumer() (
+  export INTAKE_BATCH_KIND=proposals INTAKE_BATCH_INDEX=0 INTAKE_BATCH_SIZE=1
+  export OPERATOR_BATCH_INDEX=independent COHORT_NAME=independent WORKER_MODE=watch
+  if [ "$1" = vote-importer ]; then
+    unset BABYCDF_HISTORICAL_OPENING_ENABLED
+    unset BABYCDF_HISTORICAL_DECIDER_PARTY BABYCDF_HISTORICAL_DECIDER_CREDENTIAL_CID
+    unset BABYCDF_HISTORICAL_REPLAY_ENABLED BABYCDF_HISTORICAL_AUTHORIZATION_CID
+    unset BABYCDF_HISTORICAL_AUTHORIZED_DELEGATE BABYCDF_HISTORICAL_PROPOSALS
+    unset BABYCDF_HISTORICAL_CUTOFF
+  fi
+  worker_build_and_run_unlocked "$1" -d --rm --no-deps --name "babycdf-live-$1-continuous"
+)
 
 case "${1:-help}" in
   up)
@@ -1191,14 +1208,17 @@ $worker_running"
       fi
     done
     if [ -n "$batch_running" ]; then
-      echo 'Refused down: a batch container is still running; all journals retained.' >&2
+      echo 'Refused down: a worker container is still running; all journals retained.' >&2
       printf '%s\n' "$batch_running" | while read -r running_batch; do
         [ -n "$running_batch" ] || continue
         printf '  %s\n' "$running_batch" >&2
       done
-      echo 'A batch holds its journal lock and may have a submission in flight.' >&2
+      echo 'A running worker holds its journal lock and may have a submission in flight.' >&2
       echo 'Nothing was stopped; the agents are still running.' >&2
-      echo 'Wait for it to finish, then run down again.' >&2
+      echo 'Continuous consumers do not finish on their own:' >&2
+      echo '  babycdf-live-vote-importer-continuous: ./run-demo.sh worker vote-importer stop' >&2
+      echo '  If running, babycdf-live-historical-attestor-continuous: ./run-demo.sh worker historical-attestor stop' >&2
+      echo 'Wait only for finite workers to finish. After explicitly stopping continuous consumers, retry down.' >&2
       exit 2
     fi
     # Stop every writer before inspecting any journal or deleting project volumes.
@@ -1361,7 +1381,9 @@ $worker_running"
     printf 'Usage: sh %s {up [--full] [--historical-decider]|worker ROLE MODE|cohort capture/status KIND INDEX|logs|down|step N|all|help}\n' "$0"
     printf '  worker round-opener <proposals|milestones> --limit N | --all\n'
     printf '  worker <vote-importer|historical-attestor> <run-once|watch|start|stop>\n'
-    printf '  up starts services/catalogue only; no capture/open/import/attest.\n'
+    printf '  up bootstraps fresh services/catalogue and continuous vote import; --historical-decider also starts attestation.\n'
+    printf '  No automatic capture or round opening. Existing networks/volumes are refused; up is not resume.\n'
+    printf '  On partial startup failure, inspect workers; stop consumers explicitly before down. See WORKERS.md.\n'
     printf '  batch is retired. See WORKERS.md for selection resume and authority.\n'
     printf '  step 3 R  cast missing votes for an existing proposal round selected by round id or trigger comment id.\n'
     printf '  step 4 R  cast missing votes for an existing milestone round; an ambiguous default requires an explicit selector.\n'

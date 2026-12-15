@@ -64,6 +64,12 @@ class WorkerDocsTest(unittest.TestCase):
             self.assertNotEqual(0, result.returncode)
             self.assertEqual('', result.stdout)
 
+    def test_startup_docs_do_not_deny_automatic_consumers(self):
+        demo = ' '.join((HERE / 'DEMO.md').read_text().split())
+        self.assertNotIn('`up` performs no source opening, vote import or historical attestation', demo)
+        self.assertIn('`up` starts continuous vote import and, with `--historical-decider`, continuous historical attestation', demo)
+        self.assertIn('never captures a selection or opens a source round', demo)
+
     def test_supported_role_guidance(self):
         workers = (HERE / 'WORKERS.md').read_text()
         self.assertIn('exports do not persist in your parent shell', workers)

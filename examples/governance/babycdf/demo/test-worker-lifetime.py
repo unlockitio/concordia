@@ -49,6 +49,26 @@ docker() {
                 self.assertEqual(2,result.returncode,result.stdout+result.stderr)
                 self.assertNotIn('STOPPED_OR_DELETED',result.stdout)
                 self.assertIn('Nothing was stopped',result.stderr)
+    def test_continuous_down_refusal_gives_explicit_stop_commands(self):
+        start=SOURCE.index("    batch_running=''")
+        end=SOURCE.index('\n    fi',SOURCE.index('if [ -n "$batch_running" ]',start))+len('\n    fi')
+        guard=SOURCE[start:end]
+        for role in ('vote-importer','historical-attestor'):
+            with self.subTest(role=role):
+                script='''set -eu
+docker() {
+  case "$*" in *"label=com.docker.compose.service=$ACTIVE "*) printf 'id babycdf-live-%s-continuous\\n' "$ACTIVE" ;; esac
+}
+'''+guard+'\necho STOPPED_OR_DELETED\n'
+                result=subprocess.run(['sh','-c',script],env=dict(os.environ,ACTIVE=role),text=True,capture_output=True)
+                self.assertEqual(2,result.returncode,result.stdout+result.stderr)
+                self.assertNotIn('STOPPED_OR_DELETED',result.stdout)
+                self.assertIn('babycdf-live-'+role+'-continuous',result.stderr)
+                self.assertIn('./run-demo.sh worker '+role+' stop',result.stderr)
+                self.assertIn('Nothing was stopped',result.stderr)
+                self.assertNotIn('Wait for it to finish',result.stderr)
+                self.assertIn('finite workers',result.stderr)
+
     def test_down_acquires_before_observation_and_batch_run_uses_same_lock(self):
         down=SOURCE.split('  down)\n',1)[1]
         self.assertLess(down.index('worker_lifetime_acquire'),down.index('batch_running='))

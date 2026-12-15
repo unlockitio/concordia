@@ -6,9 +6,13 @@ After bootstrap, synthetic delegation setup and publication, `up --full` runs In
 once with live discovery. **The default `up` does NOT run FULL**; see
 [Intake FULL is opt-in](#intake-full-is-opt-in). FULL is catalogue-only: it publishes
 a completed generation without opening rounds or importing votes. INCREMENTAL is
-also catalogue-only and bootstraps INITIAL discovery when needed. Explicit cohort
-capture, round-opener, vote-importer and optional historical-attestor own the
-separate consumer stages and independent journals.
+also catalogue-only and bootstraps INITIAL discovery when needed. After core startup
+succeeds, `up` starts the detached continuous vote importer; `--historical-decider`
+also starts the historical attestor using validated provisioned authority. These
+consumers retain independent journals. Capture and round opening remain explicit;
+startup never opens rounds or casts ordinary votes. `up` is fresh bootstrap, not
+resume, and refuses existing networks or volumes. Partial startup is not rolled
+back: inspect it and explicitly stop consumers before `down` (see [WORKERS.md](WORKERS.md)).
 INCREMENTAL reports `collected=N unchanged_skipped=M`. Durable per-source
 catalogue `updated_at` watermarks skip unchanged settled rounds (`proven_open`,
 `completed`), blocked rounds and skipped sources. Rounds waiting to open are
@@ -48,11 +52,10 @@ failure stops `up`. Resolver and Executor start first on a default `up`; bounded
 requires their first successful cycle, even with no rounds, before the remaining
 agents start. Reviewer and Intake INCREMENTAL then start together, side by side;
 INCREMENTAL never waits for a review pass.
-After that bring-up, `up` runs TWO batches: proposal chunk 1, then,
-after a bounded wait for an approval, milestone chunk 1. See
-[the default `up` batches](#the-default-up-batches). They run after readiness so a cold
-catalogue sweep cannot consume the startup bound, and a non-zero batch is reported
-rather than failing `up`.
+After that bring-up, `up` starts the continuous vote importer and, with
+`--historical-decider`, the continuous historical attestor. Consumer startup
+failure fails `up` without rolling back earlier starts. Capture and opening stay
+explicit; see the supported API in [WORKERS.md](WORKERS.md).
 INCREMENTAL continuously catalogues only: no opening, vote registration or
 historical attestation. It does not require FULL; initial INCREMENTAL bootstraps
 a completed generation. Explicit consumers select fixed cohorts and own their
@@ -65,17 +68,14 @@ round; Reviewer only reviews rounds without a conclusive ledger decision.
 Startup fails closed on FULL failure or bounded service-readiness failure.
 No live acceptance has been performed.
 
-## Explicit bounded batch orchestration
+## Explicit opening and independent consumers
 
-The supported operator entrypoint is `./run-demo.sh batch KIND INDEX [--size N]`.
-`KIND` is `proposals` or `milestones`; the public `INDEX` is positive, 1-based
-and has no leading zeroes. Size defaults to 1 and is bounded to 1..1000. The
-wrapper derives internal zero-based one-source cohort indexes from a persisted
-batch generation seed. Capture, opener, importer and optional historical attestor
-run as separate one-shots, not a bundled `intake-batch` service. Keep the same
-size for successive manual indexes. See [WORKERS.md](WORKERS.md) for role
-commands, read-only cohort mounts, distinct progress journals and host lifetime
-serialization. The legacy environment and raw Compose examples below describe
+`batch` and consumer cohort arguments are retired. Use
+`./run-demo.sh worker round-opener proposals --limit N` or
+`./run-demo.sh worker round-opener milestones --all` for finite explicit opening.
+`up` starts independent continuous consumers; standalone consumers support
+`run-once|watch|start|stop`. See [WORKERS.md](WORKERS.md) for the supported API,
+separate journals, host lifetime serialization, and explicit stops before `down`. The legacy environment and raw Compose examples below describe
 the retired bundled implementation, not supported commands; use the wrapper.
 
 The host lifetime lock serializes synchronous one-shot commands, including
@@ -701,15 +701,15 @@ service keeps `babycdf-live_intake-journal` and automatically bootstraps INITIAL
 discovery when needed; it never maintains rounds, opens proposals or imports
 votes. Those actions belong to their explicit fixed-cohort consumers.
 
-### `run-demo.sh batch`, the supported entry point
+### Independent workers replace `run-demo.sh batch`
 
-The raw bundled Compose invocations above are retired. The supported wrapper
-validates scope, checks the stack and takes the host lifetime lock before
-sequencing capture, opener, importer and optional attestor:
-
-```sh
-./run-demo.sh batch <proposals|milestones> <index> [--size N]
-```
+`batch` and the raw bundled Compose invocations above are retired and are not
+operator instructions. Use `worker round-opener proposals --limit N` (or
+`milestones --all`) for explicit finite opening. `up` starts the continuous vote
+importer and, with `--historical-decider`, the historical attestor. Consumers also
+support standalone `run-once|watch|start|stop`, without cohort arguments. See
+[WORKERS.md](WORKERS.md) for the current API and explicit consumer stops before
+`down`. The batch contract below is retained as historical context only.
 
 It loads the same two overlays, in that order, passes `-T` like every other `run --rm` in the
 runner, handles `INTAKE_GITHUB_TOKEN_FILE` exactly as `up` does, and **returns the container's exit
@@ -780,9 +780,13 @@ depends on it any more:
   completed sweep; a batch records nothing, because it never touches `IntakeLifecycleState`.
 
 FULL publishes a completed catalogue generation only. It never drains openings;
-use explicit fixed-cohort consumers or sequential manual batches for that work.
+use the explicit round-opener and independent consumers in [WORKERS.md](WORKERS.md).
 
-## The default `up` batches
+## Historical default `up` batches (retired)
+
+The following describes the retired startup design, not current operator
+instructions. Current `up` starts independent consumers and never captures or
+opens rounds; `batch` is retired. See [WORKERS.md](WORKERS.md) for the supported API.
 
 After the bring-up (bounded Resolver/Executor readiness, then Reviewer and INCREMENTAL), `up` runs
 exactly TWO batches, both chunk **1**:
@@ -1019,8 +1023,10 @@ round-opener and historical-attestor, not the catalogue services, with
 disabled defaults for ordinary mode; catalogue lifecycles open no rounds.
 Explicit historical startup validates authority and enables only the scoped
 opener/attestor settings. `./run-demo.sh up --historical-decider` provisions the
-synthetic decider, validates provisioning JSON and enables opening plus replay;
-see [DEMO.md](DEMO.md) for role-scoped authority and the explicit later-shell handoff.
+synthetic decider, validates provisioning JSON and starts the continuous historical
+attestor after the importer. Opening remains an explicit worker command; startup
+does not capture or open rounds. The importer receives no historical configuration.
+See [DEMO.md](DEMO.md) for role-scoped authority and the explicit later-shell handoff.
 
 Current selection: successful `up --historical-decider` validates JSON, derives
 identity and authority and enables opening plus replay. An absent

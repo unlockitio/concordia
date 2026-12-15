@@ -93,13 +93,15 @@ print("Compose separates historical opening and attestation authority, off by de
 
 run_demo = (demo / "run-demo.sh").read_text()
 
-# 4. Startup is catalogue/services only; source workers are explicit and FULL
-#    remains opt-in. Historical provisioning must not launch source work.
+# 4. Startup runs independent consumers, never capture/opening; FULL remains opt-in.
 agents = run_demo.split('start_agents() {', 1)[1].split('\n}', 1)[0]
 for retired in ('start_first_batch', 'wait_for_approved_parent', 'start_batches'):
     assert retired not in run_demo, retired
-for role in ('cohort-capture', 'round-opener', 'vote-importer', 'historical-attestor'):
+for role in ('cohort-capture', 'round-opener'):
     assert role not in agents, role
+assert 'start_up_consumer vote-importer' in agents
+assert 'start_up_consumer historical-attestor' in agents
+assert '"${UP_HISTORICAL_DECIDER:-0}" = 1' in agents
 assert 'worker_build_and_run round-opener' in run_demo
 assert 'worker_build_and_run "$_role"' in run_demo
 assert "INTAKE_SOURCE_INTERVAL_MILLIS:-30000" in (compose).read_text(), "the 30s source poll must be preserved"
@@ -190,12 +192,14 @@ for required in ("electorateSize') == 7", "permanentSize') == 5", "alternateSize
 
 # 7. Default up provisions nothing. The historical block must appear only under
 #    the flag, so the step list of an ordinary run is unchanged.
-gated = run_demo.index('"${UP_HISTORICAL_DECIDER:-0}" = 1')
-step = run_demo.index("HistoricalDeciderSetup:provisionHistoricalDecider")
+historical_start = run_demo.index('    # Opt-in only: ordinary startup provisions no historical decider authority.')
+gated = run_demo.index('"${UP_HISTORICAL_DECIDER:-0}" = 1', historical_start)
+step = run_demo.index("HistoricalDeciderSetup:provisionHistoricalDecider", historical_start)
 assert gated < step, "provisioning must sit inside the gated block"
 
 # 8. No secret or token is read or echoed by the historical path.
-historical_block = run_demo[gated:step + 4000]
+historical_end = run_demo.index('    up_inspect_demo() {', step)
+historical_block = run_demo[historical_start:historical_end]
 for leak in ("TOKEN", "API_KEY", "Authorization", "Bearer"):
     assert leak not in historical_block, "the historical path must not touch secrets: " + leak
 
