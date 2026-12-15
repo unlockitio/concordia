@@ -85,15 +85,7 @@ class VoteTopicResourceTest {
         given().get(path(Kind.EXTERNAL_ACTION)).then().statusCode(503);
         given().get(path(Kind.VOTE_RECORD)+"/p/vote-records").then().statusCode(503);
         given().get(path(Kind.VOTE_RECORD)+"/p/action").then().statusCode(404);
-        given().get(path(Kind.BID)+"/p/single-lot-quotes").then().statusCode(503);
-    }
-    @Test void facet() {
-        when(queries.find(Kind.BID,42,"p")).thenReturn(Optional.of(new Contract("p",null)));
-        when(queries.find(Kind.SINGLE_LOT_QUOTES,42,"p")).thenReturn(Optional.of(new Contract("p",new SingleLotQuotes(null))));
-        given().get(path(Kind.BID)+"/p/single-lot-quotes").then().statusCode(200).body("contractId",equalTo("p"));
-        when(queries.find(Kind.SINGLE_LOT_QUOTES,42,"p")).thenReturn(Optional.empty());
-        given().get(path(Kind.BID)+"/p/single-lot-quotes").then().statusCode(404);
-        given().get(path(Kind.BID)+"/missing/single-lot-quotes").then().statusCode(404);
+        given().get(path(Kind.BID)+"/p/quotes").then().statusCode(404);
     }
     @Test void servedContract() {
         var json = given().queryParam("format","json").get("/q/openapi").then().statusCode(200).extract().jsonPath();
@@ -108,7 +100,7 @@ class VoteTopicResourceTest {
             assertNotNull(json.get("paths.'"+path(k)+"/{contractId}'.get.responses.'404'"));
             assertNotNull(json.get("components.schemas."+k.name()+"View"));
         }
-        for (String p : List.of(path(Kind.VOTE_RECORD)+"/{contractId}/vote-records",path(Kind.BID)+"/{contractId}/single-lot-quotes"))
+        for (String p : List.of(path(Kind.VOTE_RECORD)+"/{contractId}/vote-records"))
             assertNotNull(json.get("paths.'"+p+"'.get.responses.'404'"));
         assertEquals("string",json.getString("components.schemas.Page.properties.snapshot.type"));
         for (Kind k : Kind.values()) {

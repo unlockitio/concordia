@@ -13,7 +13,7 @@ import qualified Splice.Api.Token.AllocationV2 as Alloc
 import Splice.TokenStandard.Utils (basicAccount)
 
 import Cap.Auctions.SettlementV1
-import Cap.Auctions.Utils.Settlement (batchesByAdmin, finalizeAllocation, unsettledAllocations, validateAccountsOnLegsAllocated, validateSendersAllocatedBeforeSettlement)
+import Cap.Auctions.Utils.Common.Batches (batchesByAdmin, finalizeAllocation, unsettledAllocations, validateAccountsOnLegsAllocated, validateSendersAllocatedBeforeSettlement)
 
 import Cap.Auctions.Tests.Fixtures (AllocationStandIn (..), aliceParty, bobParty, carolParty, lotAdminParty, paymentAdminParty, principalParty)
 

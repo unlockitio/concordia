@@ -34,7 +34,7 @@ What the request must contain depends on the registry:
   fetches every config in the context and only requires those it needs.
   Because the allocate context depends on the authorizer, the choices that
   allocate at settlement take one context per account under each admin,
-  `Map Admin (Map Account AllocateContext)`, which `getAllocateContexts`
+  `Map (Admin, Account) AllocateContext`, which `getAllocateContexts`
   requests per account.
 
 One gap remains:

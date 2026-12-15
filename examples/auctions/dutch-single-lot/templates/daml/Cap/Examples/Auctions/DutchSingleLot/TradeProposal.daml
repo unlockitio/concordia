@@ -10,15 +10,13 @@ module Cap.Examples.Auctions.DutchSingleLot.TradeProposal
 
 import qualified DA.Map as Map
 import qualified DA.Set as Set
-import DA.Time (subTime)
 
 import Splice.Api.Token.MetadataV1 (emptyMetadata)
 
 import Cap.Core.Checks (requireMet)
-import Cap.Auctions.AuctionV1 (AuctionInfo (..), AuctionSchedule (..), AuctionTerms (..), Direction (..), PriceClock)
-import Cap.Auctions.Mechanisms.SingleLot (payAsBidName)
+import Cap.Auctions.AuctionV1 (AuctionInfo (..), AuctionSchedule (..), AuctionTerms (..), PriceClock)
 import Cap.Auctions.TradeProposalV1
-import Cap.Auctions.Utils
+import Cap.Auctions.Utils.Dutch.AllocateAtSettle
 
 import Cap.Examples.Auctions.DutchSingleLot.Auction (DutchAuction (..))
 
@@ -36,25 +34,9 @@ template DutchTradeProposal
     signatory Set.toList auctionInfo.resolverId.authorities
     observer principal
 
-    -- A claim settles at once, so each pays its own price (pay-as-bid), and
-    -- the principal sends the lot (forward). The reserve price is positive, so
-    -- every claim has a payment leg, and the clock must reach it before bidding
-    -- closes. The executors settle and cancel with the authority of the
-    -- auction, so they are among the authorities. The clock starts at
-    -- biddingOpensAt, so the principal accepts before then.
-    ensure
-      auctionInfo.mechanism == payAsBidName
-        && terms.direction == Forward
-        && all (`Set.member` auctionInfo.resolverId.authorities) auctionInfo.settlement.executors
-        && acceptBefore <= schedule.biddingOpensAt
-        && null (validAuctionInfo auctionInfo <> validAuctionTerms terms <> validAuctionSchedule schedule)
-        && case Map.toList terms.lots of
-             [(lot, lotTerms)] ->
-               lotTerms.reservePrice > 0.0
-                 && null (validDutchClock terms.direction lotTerms.reservePrice clock
-                   <> validDutchClockDeadline terms.direction lotTerms.reservePrice clock
-                        (subTime schedule.biddingClosesAt schedule.biddingOpensAt))
-             _ -> False
+    -- A claim settles at once, so each pays its own price, and the principal
+    -- sells: validDutchTradeProposal lists every condition.
+    ensure null (validDutchTradeProposal auctionInfo terms schedule clock acceptBefore)
 
     interface instance TradeProposal for DutchTradeProposal where
       view = TradeProposalView with
@@ -72,11 +54,10 @@ template DutchTradeProposal
         requireMet (validateAccountsSignedBy "the trade proposal" [principal] (accountsOf arg.allocations))
         fetchedAllocations <- fetchAllocations arg.allocations
         requireMet (validPrincipalAllocations auctionInfo terms schedule arg.allocations fetchedAllocations)
-        singleLotTerms <- expectSingleLot terms
         auctionCid <- create DutchAuction with
           principal; auctionInfo; terms; schedule; clock
           principalAllocations = arg.allocations
-          remaining = singleLotTerms.lotTerms.supply
+          remaining = terms.lotTerms.supply
         pure TradeProposal_AcceptResult with auction = coerceContractId auctionCid; meta = emptyMetadata
 
       tradeProposal_rejectImpl _ arg = do

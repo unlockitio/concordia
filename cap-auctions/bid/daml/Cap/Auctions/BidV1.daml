@@ -1,5 +1,12 @@
 -- SPDX-License-Identifier: Apache-2.0
 
+-- | Bids and bid proposals. A bid is the contract a bidder keeps in a format
+-- whose outcome is fixed at the close, such as sealed bid, English, ascending
+-- clock and uniform-price Dutch: it holds the bidder's quotes and the
+-- allocations that back them, and the close reads it. Whether other bidders
+-- see it is up to the template's observers. A format whose outcome is fixed
+-- at a claim, such as pay-as-bid Dutch, has no bid contract: the claim is the
+-- bid (docs/auctions/settlement.md, section 2).
 module Cap.Auctions.BidV1 where
 
 import DA.Map (Map)
@@ -10,7 +17,7 @@ import Splice.Api.Token.AllocationV2 (Allocation, TransferLegSide)
 import Splice.Api.Token.AllocationInstructionV2 (AllocationInstructionResult)
 import Splice.Api.Token.HoldingV2 (Account)
 
-import Cap.Auctions.AuctionV1 (Admin, AllocateContext, AllocationForAccount, AuctionInfo, AuctionSchedule, AuctionTerms)
+import Cap.Auctions.AuctionV1 (Admin, AllocateContext, AllocationForAccount, AuctionInfo, AuctionSchedule, AuctionTerms, Quote)
 
 -- | Who may accept a bid proposal.
 data BidderAccess
@@ -96,6 +103,12 @@ data Bid_SetAllocationsResult = Bid_SetAllocationsResult
     meta : Metadata
   deriving (Eq, Show)
 
+data Bid_QuoteResult = Bid_QuoteResult
+  with
+    bid : ContractId Bid
+    meta : Metadata
+  deriving (Eq, Show)
+
 data Bid_WithdrawResult = Bid_WithdrawResult
   with
     bid : Optional (ContractId Bid)
@@ -123,9 +136,11 @@ data BidView = BidView
     terms : AuctionTerms
     schedule : AuctionSchedule
     allocations : Map Admin AllocationForAccount
-    -- ^ The bid's account under each admin it trades, and its allocation if
-    -- created before settlement. Under an admin without one, Bid_Close
+    -- ^ The bid's account under each admin it trades, and when its
+    -- allocation is made. Under an admin where it is AtSettlement, Bid_Close
     -- creates the receiving allocation.
+    quotes : [Quote]
+    -- ^ The bid's offers on the lot: each is an amount at a price.
     rights : Map BidRight [[Party]]
     meta : Metadata
   deriving (Eq, Show)
@@ -135,6 +150,8 @@ interface Bid where
   viewtype BidView
 
   bid_setAllocationsImpl : ContractId Bid -> Bid_SetAllocations -> Update Bid_SetAllocationsResult
+
+  bid_quoteImpl : ContractId Bid -> Bid_Quote -> Update Bid_QuoteResult
 
   bid_withdrawImpl : ContractId Bid -> Bid_Withdraw -> Update Bid_WithdrawResult
 
@@ -152,6 +169,20 @@ interface Bid where
       extraArgs : ExtraArgs
     controller actors
     do bid_setAllocationsImpl this self arg
+
+  -- | Replaces the bid's quotes. Separate from Bid_SetAllocations because a
+  -- format such as English changes its quotes many times without
+  -- allocating again. A format that does not let a bid quote again leaves
+  -- BR_Quote out of its rights. Implementations MUST require that the actors
+  -- are entitled to BR_Quote and that the bidding window is open
+  -- (validBidQuote).
+  choice Bid_Quote : Bid_QuoteResult
+    with
+      actors : [Party]
+      quotes : [Quote]
+      extraArgs : ExtraArgs
+    controller actors
+    do bid_quoteImpl this self arg
 
   -- | Implementations MUST require that the actors are entitled to
   -- BR_Withdraw and that bidding has not closed (validBidWithdraw).
@@ -175,7 +206,7 @@ interface Bid where
       receivedLegSides : Map Admin [TransferLegSide]
       -- ^ The bid's receiver sides under each admin where its allocation is
       -- not created yet. Empty for a bid that receives nothing.
-      allocateContexts : Map Admin (Map Account AllocateContext)
+      allocateContexts : Map (Admin, Account) AllocateContext
       -- ^ The allocation factory and its context for the bid's receiving
       -- account under each admin of receivedLegSides.
       extraArgs : ExtraArgs

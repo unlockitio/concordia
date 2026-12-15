@@ -808,79 +808,6 @@
         }
       }
     },
-    "/v1/auctions/single-lot-quotes-bids": {
-      "get": {
-        "parameters": [
-          {
-            "name": "limit",
-            "in": "query",
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 100,
-              "default": 20
-            }
-          },
-          {
-            "name": "cursor",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Active interface state",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Page"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "PQS unavailable or snapshot pruned"
-          },
-          "400": {
-            "description": "Invalid pagination or context"
-          }
-        }
-      }
-    },
-    "/v1/auctions/single-lot-quotes-bids/{contractId}": {
-      "get": {
-        "parameters": [
-          {
-            "name": "contractId",
-            "in": "path",
-            "schema": {
-              "type": "string"
-            },
-            "required": true
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Active interface state",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SINGLE_LOT_QUOTESContract"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "PQS unavailable or snapshot pruned"
-          },
-          "404": {
-            "description": "Contract or facet unavailable"
-          }
-        }
-      }
-    },
     "/v1/auctions/settlements": {
       "get": {
         "parameters": [
@@ -1075,38 +1002,6 @@
           },
           "404": {
             "description": "Parent unavailable"
-          }
-        }
-      }
-    },
-    "/v1/auctions/bids/{contractId}/single-lot-quotes": {
-      "get": {
-        "parameters": [
-          {
-            "name": "contractId",
-            "in": "path",
-            "schema": {
-              "type": "string"
-            },
-            "required": true
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Active interface state",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SINGLE_LOT_QUOTESContract"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "PQS unavailable or snapshot pruned"
-          },
-          "404": {
-            "description": "Contract or facet unavailable"
           }
         }
       }
@@ -1473,6 +1368,7 @@
           "terms": {},
           "schedule": {},
           "allocations": {},
+          "quotes": {},
           "rights": {},
           "meta": {}
         },
@@ -1481,6 +1377,7 @@
           "terms",
           "schedule",
           "allocations",
+          "quotes",
           "rights",
           "meta"
         ]
@@ -1497,30 +1394,6 @@
           },
           "view": {
             "$ref": "#/components/schemas/BIDView"
-          }
-        }
-      },
-      "SINGLE_LOT_QUOTESView": {
-        "type": "object",
-        "properties": {
-          "quotes": {}
-        },
-        "required": [
-          "quotes"
-        ]
-      },
-      "SINGLE_LOT_QUOTESContract": {
-        "type": "object",
-        "required": [
-          "contractId",
-          "view"
-        ],
-        "properties": {
-          "contractId": {
-            "type": "string"
-          },
-          "view": {
-            "$ref": "#/components/schemas/SINGLE_LOT_QUOTESView"
           }
         }
       },
@@ -1653,9 +1526,6 @@
                 },
                 {
                   "$ref": "#/components/schemas/BIDContract"
-                },
-                {
-                  "$ref": "#/components/schemas/SINGLE_LOT_QUOTESContract"
                 },
                 {
                   "$ref": "#/components/schemas/SETTLEMENTContract"

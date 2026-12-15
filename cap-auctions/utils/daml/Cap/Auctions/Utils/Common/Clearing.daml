@@ -1,0 +1,245 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | Clearing one lot from its bids' quotes: the amount awarded to each quote,
+-- what each winner pays under a pricing rule, and the transfer legs of each
+-- winner's trade. Every function is pure.
+--
+-- An award is a (bidId, Quote): the quote's price, and the amount of the lot
+-- it is awarded. A pricing rule takes the auction's direction and the lot's
+-- terms, every bid's quotes, and the awards, and returns what each awarded
+-- bid pays, or is paid in a reverse auction.
+module Cap.Auctions.Utils.Common.Clearing
+  ( -- * Awarding
+    awardAmountPerQuote
+  , assignAmountsByPrice
+
+    -- * Pricing rules
+  , payAsBid
+  , uniformPrice
+  , vickrey
+
+    -- * Names of the pricing rules
+  , payAsBidName
+  , uniformPriceName
+  , vickreyName
+  , capPricingRules
+
+    -- * Clearing
+  , clearQuotes
+  ) where
+
+import DA.Foldable (maximum, minimum)
+import DA.List (dedup, mapAccumL, sortOn)
+import DA.Map (Map)
+import qualified DA.Map as Map
+import DA.Optional (fromOptional, fromSomeNote)
+
+import Splice.Api.Token.MetadataV1 (emptyMetadata)
+import qualified Splice.Api.Token.AllocationV2 as Alloc
+import Splice.Api.Token.HoldingV2 (Account)
+
+import Cap.Auctions.AuctionV1 (Admin, AuctionTerms (..), Direction (..), LotTerms (..), Quote (..))
+
+
+-- Awarding
+-----------
+-- Assigns amounts from a lot's supply to the quotes, best price first. The
+-- caller chooses the bid ids, which break ties (bid order, contract id).
+
+-- | Returns the amount awarded to each quote of the lot. Quotes outside the
+-- reserve price are dropped (below it in forward auctions, above it in
+-- reverse auctions). The rest are grouped by price (highest price first in
+-- forward auctions, lowest price first in reverse auctions), and given
+-- amounts from the lot's supply by assignAmountsByPrice.
+awardAmountPerQuote : Ord bidId => Direction -> LotTerms -> [(bidId, [Quote])] -> [(bidId, Quote)]
+awardAmountPerQuote direction lotTerms quotesPerBid =
+  assignAmountsByPrice lotTerms.amountStep lotTerms.supply quotesByPrice
+  where
+    quotesByPrice = case direction of
+      Forward -> reverse (Map.values quotesPerPrice)
+      Reverse -> Map.values quotesPerPrice
+
+    quotesPerPrice = Map.fromListWithR (<>)
+      [(quote.price, [(bidId, quote)]) | (bidId, quotes) <- quotesPerBid, quote <- quotes, withinReserve quote.price]
+
+    withinReserve price = case direction of
+      Forward -> price >= lotTerms.reservePrice
+      Reverse -> price <= lotTerms.reservePrice
+
+-- | Assigns each quote an amount from the remaining supply. The quotes are
+-- grouped by price, best price first. If demand fits the remaining supply,
+-- each price is awarded in full. At the first price where it does not, the
+-- remaining supply is split in proportion to the quotes' amounts, rounded
+-- down to the amount step, and later prices get nothing. The units lost to
+-- rounding go one step at a time to the quotes with the largest rounding
+-- loss, and between equal losses to the lower bid id. A quote awarded
+-- nothing is left out.
+assignAmountsByPrice
+  : Ord bidId => Decimal -> Decimal -> [[(bidId, Quote)]] -> [(bidId, Quote)]
+assignAmountsByPrice _ _ [] = []
+assignAmountsByPrice step remaining (quotesAtPrice :: worsePrices)
+  | remaining <= 0.0 = []
+  | demandAtCurrentPrice <= remaining =
+      [(bidId, quote) | (bidId, quote) <- quotesAtPrice, quote.amount > 0.0]
+        <> assignAmountsByPrice step (remaining - demandAtCurrentPrice) worsePrices
+  | otherwise =
+      let exactShare quote = remaining * quote.amount / demandAtCurrentPrice
+          lossOf quote = exactShare quote - roundDown (exactShare quote)
+          shares =
+            [ (bidId, quote with amount = roundDown (exactShare quote))
+            | (bidId, quote) <- sortOn (\(bidId, quote) -> (negate (lossOf quote), bidId)) quotesAtPrice
+            ]
+          remainder = remaining - sum [share.amount | (_, share) <- shares]
+      in filter (\(_, award) -> award.amount > 0.0) (snd (mapAccumL assignStep remainder shares))
+  where
+    demandAtCurrentPrice = sum [quote.amount | (_, quote) <- quotesAtPrice]
+
+    -- Rounds value down to the nearest multiple of step.
+    roundDown value =
+      intToDecimal (floor (value / step)) * step
+
+    assignStep remainder (bidId, award) =
+      if remainder >= step
+      then (remainder - step, (bidId, award with amount = award.amount + step))
+      else (remainder, (bidId, award))
+
+
+-- Pricing rules
+----------------
+-- The awarded amounts are the same for every rule; the rules differ in what
+-- each winner pays. A rule identifies each bid by an Int, its position among
+-- the bids passed to clearQuotes.
+
+-- | Each awarded quote pays its own price.
+payAsBid : Direction -> LotTerms -> [(Int, [Quote])] -> [(Int, Quote)] -> Map Int Decimal
+payAsBid _ _ _ awards =
+  Map.fromListWithR (+) [(bidId, award.price * award.amount) | (bidId, award) <- awards]
+
+-- | Every winner pays the price of the worst awarded quote: the lowest in a
+-- forward auction, the highest in a reverse auction.
+uniformPrice : Direction -> LotTerms -> [(Int, [Quote])] -> [(Int, Quote)] -> Map Int Decimal
+uniformPrice direction _ _ awards =
+  case [award.price | (_, award) <- awards] of
+    [] -> Map.empty
+    prices ->
+      let clearingPrice = case direction of
+            Forward -> minimum prices
+            Reverse -> maximum prices
+      in Map.fromListWithR (+) [(bidId, clearingPrice * award.amount) | (bidId, award) <- awards]
+
+-- | Each winner pays the welfare the other bids lose because of it: what the
+-- other bids would be awarded without it, minus what they are awarded with
+-- it, where unawarded supply counts at the reserve price.
+vickrey : Direction -> LotTerms -> [(Int, [Quote])] -> [(Int, Quote)] -> Map Int Decimal
+vickrey direction lotTerms quotesPerBid awards =
+  let welfare as =
+        sum [award.price * award.amount | (_, award) <- as]
+          + lotTerms.reservePrice * (lotTerms.supply - sum [award.amount | (_, award) <- as])
+      valueOf bidId = sum [award.price * award.amount | (otherId, award) <- awards, otherId == bidId]
+      awardsWithout bidId =
+        awardAmountPerQuote direction lotTerms (filter (\(otherId, _) -> otherId /= bidId) quotesPerBid)
+  in Map.fromList
+      [ (bidId, welfare (awardsWithout bidId) - (welfare awards - valueOf bidId))
+      | bidId <- dedup (map fst awards)
+      ]
+
+
+-- Names of the pricing rules
+-----------------------------
+-- A format looks up the rule that its AuctionInfo.mechanism names in the
+-- rules it supports, so that the rule that runs is the one the principal and
+-- the bidders agreed to.
+
+payAsBidName : Text
+payAsBidName = "cap-auctions/single-lot/pay-as-bid"
+
+uniformPriceName : Text
+uniformPriceName = "cap-auctions/single-lot/uniform-price"
+
+vickreyName : Text
+vickreyName = "cap-auctions/single-lot/vickrey"
+
+-- | The pricing rules that CAP provides, by the name an AuctionInfo uses to
+-- select one as its mechanism.
+capPricingRules : [(Text, Direction -> LotTerms -> [(Int, [Quote])] -> [(Int, Quote)] -> Map Int Decimal)]
+capPricingRules =
+  [ (payAsBidName, payAsBid)
+  , (uniformPriceName, uniformPrice)
+  , (vickreyName, vickrey)
+  ]
+
+
+-- Clearing
+-----------
+
+-- | Clears the lot: awards amounts to the quotes, prices the awards with the
+-- pricing rule, and returns the transfer legs of the trade of each bid
+-- awarded an amount, keyed by the bid. Each bid is given as its key, its
+-- account under each admin, and its quotes. A trade is between the
+-- principal's accounts and the bid's: the principal sells in a forward
+-- auction and buys in a reverse one. What a bid pays, or is paid in a
+-- reverse auction, can be 0, and then its trade has no payment leg.
+--
+-- Bids are identified by their position in bids, which is also the trade id,
+-- so the leg ids are unique among the trades of one clearing. When the
+-- remaining supply is shared among quotes at the same price, a step left over
+-- after rounding goes to the bid that comes first. The party that passes the
+-- bids, usually the resolver, decides who gets it, and it also decides which
+-- bids take part.
+clearQuotes
+  : Ord k
+  => (Direction -> LotTerms -> [(Int, [Quote])] -> [(Int, Quote)] -> Map Int Decimal)
+  -> AuctionTerms -> Map Admin Account -> [(k, Map Admin Account, [Quote])]
+  -> Map k (Map Admin [Alloc.TransferLeg])
+clearQuotes pricingRule terms principalAccounts bids = Map.fromList
+  [ (bidKey, legsOfTrade (show position) sellerAccounts buyerAccounts lotAmount paymentAmount)
+  | (position, (bidKey, bidAccounts, _)) <- positioned
+  , Some lotAmount <- [Map.lookup position amounts]
+  , let paymentAmount = fromOptional 0.0 (Map.lookup position payments)
+        (sellerAccounts, buyerAccounts) = case terms.direction of
+          Forward -> (principalAccounts, bidAccounts)
+          Reverse -> (bidAccounts, principalAccounts)
+  ]
+  where
+    lot = terms.lot
+    lotTerms = terms.lotTerms
+    positioned = zip [0 .. length bids - 1] bids
+    quotesPerBid = [(position, quotes) | (position, (_, _, quotes)) <- positioned]
+    awards = awardAmountPerQuote terms.direction lotTerms quotesPerBid
+    amounts = Map.fromListWithR (+) [(position, award.amount) | (position, award) <- awards]
+    payments = pricingRule terms.direction lotTerms quotesPerBid awards
+
+    -- The legs of one trade by admin: the lot from the seller to the buyer,
+    -- and the payment back if it is above 0. Both are under one admin when
+    -- the admin issues both instruments. The leg ids are the trade id
+    -- followed by "/lot" and "/payment".
+    legsOfTrade tradeId sellerAccounts buyerAccounts lotAmount paymentAmount =
+      Map.fromListWithR (<>)
+        ( [ ( terms.payment.admin
+            , [ Alloc.TransferLeg with
+                  transferLegId = tradeId <> "/payment"
+                  sender = accountOf "buyer" tradeId terms.payment.admin buyerAccounts
+                  receiver = accountOf "seller" tradeId terms.payment.admin sellerAccounts
+                  amount = paymentAmount
+                  instrumentId = terms.payment.id
+                  meta = emptyMetadata
+              ]
+            )
+          | paymentAmount > 0.0
+          ]
+        <> [ ( lot.admin
+             , [ Alloc.TransferLeg with
+                   transferLegId = tradeId <> "/lot"
+                   sender = accountOf "seller" tradeId lot.admin sellerAccounts
+                   receiver = accountOf "buyer" tradeId lot.admin buyerAccounts
+                   amount = lotAmount
+                   instrumentId = lot.id
+                   meta = emptyMetadata
+               ]
+             )
+           ]
+        )
+
+    accountOf role tradeId admin accounts =
+      fromSomeNote ("the " <> role <> " of trade " <> tradeId <> " has no account under admin " <> show admin)
+        (Map.lookup admin accounts)

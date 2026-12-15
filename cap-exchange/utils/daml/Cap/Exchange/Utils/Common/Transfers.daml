@@ -1,0 +1,101 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | Sending a transfer leg by transfer: the sender's
+-- TransferFactory_Transfer moves the transfer leg's amount to the receiver
+-- and covers both sides of the transfer leg, so the transfer leg needs no
+-- allocation and no batch.
+--
+-- The steps return the registry's result, whatever it is, so that an app
+-- decides what a pending or failed transfer means for it: accept it now
+-- (acceptPendingTransfer), abort (expectTransferCompleted), or keep the
+-- pending transfer in a contract of its own.
+-- sendTransferLegAndExpectCompleted takes all three steps, for
+-- an acceptance that settles or aborts.
+module Cap.Exchange.Utils.Common.Transfers
+  ( -- * The steps
+    sendTransferLeg
+  , acceptPendingTransfer
+  , expectTransferCompleted
+
+    -- * All the steps, for an acceptance that settles or aborts
+  , sendTransferLegAndExpectCompleted
+  ) where
+
+import Splice.Api.Token.MetadataV1 (emptyMetadata)
+import qualified Splice.Api.Token.AllocationV2 as Alloc
+import Splice.Api.Token.HoldingV2 (Holding, InstrumentId (..))
+import qualified Splice.Api.Token.TransferInstructionV2 as TI
+
+import Cap.Exchange.ExchangeV1 (TransferContext (..))
+import Cap.Exchange.Utils.Common.Terms (expectAccountOwner)
+
+
+-- The steps
+------------
+
+-- | Transfers the transfer leg from its sender to its receiver under the
+-- context's admin, as the owner of the sending account
+-- (expectAccountOwner), funded from the holdings, executing before
+-- executeBefore. Returns the registry's result: completed, pending for the
+-- receiver, or failed. A context of another admin fails at the registry.
+-- Needs the sender's authority.
+sendTransferLeg
+  : Time -> TransferContext -> [ContractId Holding] -> Alloc.TransferLeg
+  -> Update TI.TransferInstructionResult
+sendTransferLeg executeBefore context inputHoldingCids transferLeg = do
+  sender <- expectAccountOwner transferLeg.sender
+  now <- getTime
+  exercise context.factoryCid TI.TransferFactory_Transfer with
+    transfer = TI.Transfer with
+      sender = transferLeg.sender
+      receiver = transferLeg.receiver
+      amount = transferLeg.amount
+      instrumentId = InstrumentId with admin = context.admin; id = transferLeg.instrumentId
+      requestedAt = now
+      executeBefore
+      inputHoldingCids
+      meta = emptyMetadata
+    actors = [sender]
+    extraArgs = context.extraArgs
+
+-- | When the registry left the transfer pending for its receiver, accepts it
+-- as the owner of the receiving account, with the context's
+-- acceptExtraArgs, and returns the acceptance's result. Returns any other
+-- result as it is. Needs the receiver's authority when the transfer is
+-- pending.
+acceptPendingTransfer
+  : TransferContext -> Alloc.TransferLeg -> TI.TransferInstructionResult
+  -> Update TI.TransferInstructionResult
+acceptPendingTransfer context transferLeg result = case result.output of
+  TI.TransferInstructionResult_Pending instructionCid -> do
+    receiver <- expectAccountOwner transferLeg.receiver
+    exercise instructionCid TI.TransferInstruction_Accept with
+      actors = [receiver]
+      extraArgs = context.acceptExtraArgs
+  _ -> pure result
+
+-- | Returns the result if the transfer of the transfer leg completed, and
+-- aborts otherwise: a pending transfer can be withdrawn by its sender, so it
+-- does not settle the transfer leg.
+expectTransferCompleted : Alloc.TransferLeg -> TI.TransferInstructionResult -> Update TI.TransferInstructionResult
+expectTransferCompleted transferLeg result = case result.output of
+  TI.TransferInstructionResult_Completed _ -> pure result
+  output -> abort ("the transfer of transfer leg " <> transferLeg.transferLegId <> " did not complete: " <> show output)
+
+
+-- All the steps
+----------------
+
+-- | Sends the transfer leg by transfer (sendTransferLeg),
+-- accepts the transfer as the receiver if the registry left it pending
+-- (acceptPendingTransfer), and aborts unless it then completed
+-- (expectTransferCompleted). Needs the sender's authority, and the
+-- receiver's when the registry waits for it; an offer's acceptance has
+-- both.
+sendTransferLegAndExpectCompleted
+  : Time -> TransferContext -> [ContractId Holding] -> Alloc.TransferLeg
+  -> Update TI.TransferInstructionResult
+sendTransferLegAndExpectCompleted executeBefore context inputHoldingCids transferLeg = do
+  result <- sendTransferLeg executeBefore context inputHoldingCids transferLeg
+  accepted <- acceptPendingTransfer context transferLeg result
+  expectTransferCompleted transferLeg accepted

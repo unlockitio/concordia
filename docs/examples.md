@@ -2,7 +2,7 @@
 
 ## Must cover
 
-- The current examples: `examples/dec-name-registry`, `examples/auctions/sealed-single-lot` and `examples/auctions/dutch-single-lot`.
+- The current examples: `examples/dec-name-registry`, `examples/auctions/sealed-single-lot`, `examples/auctions/dutch-single-lot` and `examples/exchange/otc-offer`.
 - What each current example shows, which packages it uses and which pages it illustrates.
 - How to run the demo and end-to-end scripts of each example.
 

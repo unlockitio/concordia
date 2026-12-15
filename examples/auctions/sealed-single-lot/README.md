@@ -10,7 +10,7 @@ Each party locks in advance only what it sends: the principal the lot, each bidd
 
 ## Pricing rules
 
-`auctionInfo.mechanism` names the rule, from `capPricingRules` (`Cap.Auctions.Mechanisms.SingleLot`):
+`auctionInfo.mechanism` names the rule, from `capPricingRules` (`Cap.Auctions.Utils.Sealed.AllocateAtSettle`):
 
 | Mechanism | What a winner pays |
 | --- | --- |
@@ -27,12 +27,12 @@ The lot goes to the best quotes first. Every quote is at or above the reserve pr
 | `SingleLotTradeProposal` | authorities | the `TradeProposal` interface |
 | `SingleLotAuction` | authorities, principal | `SingleLotAuction_Close` by the authorities |
 | `SingleLotBidProposal` | authorities | the `BidProposal` interface |
-| `SingleLotBid` | authorities, bidder | the `Bid` and `SingleLotQuotesBid` interfaces |
+| `SingleLotBid` | authorities, bidder | the `Bid` interface |
 
 - **The authorities** are `auctionInfo.resolverId.authorities`. They propose the auction, invite the bidders and close it. They are also the executors of `auctionInfo.settlement`.
 - **The trade proposal** carries the terms and the schedule. Accepting it with the principal's allocation of the lot and an account for the payment creates the auction. It requires every account to be the principal's (`validateAccountsSignedBy`) and the allocations to pass `validPrincipalAllocations`.
 - **The bid proposal** invites a list of bidders. Each accepts it once and gets an empty `SingleLotBid`, which only the bidder and the authorities see.
-- **Every change to a bid runs `validSealedBid`.** The example composes it from the library's checks, when the bidder sets its allocations and when it quotes. A bid without allocations cannot quote. The close therefore runs only `ignoreConflictingBids`.
+- **Every change to a bid runs `validSealedBid`.** The library's leaf, `Cap.Auctions.Utils.Sealed.AllocateAtSettle`, composes it from the library's checks. The bid runs it when the bidder sets its allocations and when it quotes. A bid without allocations cannot quote. The close therefore runs only `ignoreConflictingBids`.
 - **The close ignores conflicting bids.** A bid that uses one of the principal's accounts, or shares an account with another bid, is ignored. Its allocations stay locked until their settlement deadline, and `Bid_Expire` archives it once it expires.
 - **The close ends every kept bid.** `Bid_Close` creates the receiving allocation of a winner and archives the bid. The close creates the principal's receiving allocation, because the principal signs the auction. `settleAtClose` settles one batch per admin and cancels the allocations that no batch settles.
 - **The close settles or aborts.** There is no `Settlement` contract, so every receiving allocation must complete in the close. The authorities pass an allocate context and a settle context for each admin, and a cancel context for each allocation that no batch settles ([considerations.md](../../../docs/auctions/considerations.md#choice-contexts-are-fetched-before-the-legs-exist)).
@@ -42,7 +42,7 @@ The lot goes to the best quotes first. Every quote is at or above the reserve pr
 1. **Accept the bid proposal.** Exercise `BidProposal_Accept` while bidding is open. You get an empty bid.
 2. **Allocate what you send.** Create a committed allocation for `auctionInfo.settlement` with no transfer legs, iterated settlement enabled (`nextIterationFunding` set) and a deadline no earlier than `settleBefore`. It must reserve what your quotes can need: the price times the amount of every quote in a forward auction.
 3. **Set the bid's allocations.** Exercise `Bid_SetAllocations` with that allocation, and with an account for what you receive, or an allocation of it.
-4. **Quote.** Exercise `SingleLotQuotesBid_Quote` with one or more quotes, each an amount and a price.
+4. **Quote.** Exercise `Bid_Quote` with one or more quotes, each an amount and a price.
 
 You do not take part in the close. If you win, the close creates your receiving allocation and settles. If you lose, the close cancels your allocation, which returns what it reserved.
 

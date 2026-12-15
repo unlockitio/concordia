@@ -123,6 +123,7 @@ concordia/
 ├── cap-core/              # shared types and helpers
 ├── cap-governance/        # decisions, votes and their execution
 ├── cap-auctions/          # auctions, settled with the Token Standard V2
+├── cap-exchange/          # exchanges of two assets, settled with the Token Standard V2
 ├── dec-operator/          # the rules of a decentralized operator and its automation
 ├── examples/              # reference apps and demos (docs/examples.md)
 ├── docs/                  # documentation (docs/README.md is the page map)

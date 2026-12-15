@@ -17,7 +17,7 @@ import Splice.Testing.Tokens.TestTokenV2 (AccountConfig (..), PartyConfig (..))
 import qualified Splice.Testing.Registries.TestTokenV2_RegistryV2 as TestTokenV2Registry
 import Splice.Testing.Utils (discloseMany', emptyExtraArgs)
 
-import Cap.Auctions.AuctionV1 (Admin, AllocationForAccount (..))
+import Cap.Auctions.AuctionV1 (Admin, AllocationForAccount (..), AllocationMode (..))
 import Cap.Auctions.BidV1
 
 import Cap.Auctions.Tests.Env
@@ -81,11 +81,11 @@ test_bidClose_factoryOfAnotherAdmin : Script ()
 test_bidClose_factoryOfAnotherAdmin = do
   (env, bidCid) <- setupReceivingBid "receipts-other-factory"
   (paymentContexts, disclosures) <- getAllocateContexts env [Map.fromList [(env.paymentAdmin, receivingBasicAccount env.alice)]]
-  let paymentContext = fromSomeNote "no payment context" (Map.lookup env.paymentAdmin paymentContexts >>= Map.lookup (basicAccount env.alice))
+  let paymentContext = fromSomeNote "no payment context" (Map.lookup (env.paymentAdmin, basicAccount env.alice) paymentContexts)
   submitMustFail (actAs env.authority <> discloseMany' disclosures) $ exerciseCmd bidCid Bid_Close with
     actors = [env.authority]
     receivedLegSides = Map.fromList [(env.lotAdmin, [lotSide env])]
-    allocateContexts = Map.fromList [(env.lotAdmin, Map.fromList [(basicAccount env.alice, paymentContext)])]
+    allocateContexts = Map.fromList [((env.lotAdmin, basicAccount env.alice), paymentContext)]
     extraArgs = emptyExtraArgs
 
 -- A bid that is not awarded gets no receiving allocation.
@@ -132,7 +132,7 @@ test_bidClose_providerAccountNeedsItsOwnContext = do
     account = providerAccount
     ownerConfig = PartyConfig with canInitiate = True; mustApprove = True
     providerConfig = PartyConfig with canInitiate = False; mustApprove = False
-  let aliceAllocations = Map.fromList [(env.lotAdmin, AllocationForAccount with account = providerAccount; allocationCid = None)]
+  let aliceAllocations = Map.fromList [(env.lotAdmin, AllocationForAccount with account = providerAccount; allocation = AtSettlement)]
       principalAllocations = Map.fromList [(env.lotAdmin, receivingBasicAccount env.principal)]
   bidCid <- toInterfaceContractId @Bid <$> submit env.alice (createCmd env.bidWithoutAllocations with
     allocations = aliceAllocations
@@ -144,9 +144,9 @@ test_bidClose_providerAccountNeedsItsOwnContext = do
         allocateContexts = contexts
         extraArgs = emptyExtraArgs
       principalContext = fromSomeNote "no principal context"
-        (Map.lookup env.lotAdmin allocateContexts >>= Map.lookup (basicAccount env.principal))
+        (Map.lookup (env.lotAdmin, basicAccount env.principal) allocateContexts)
   submitMustFail (actAs env.authority <> discloseMany' disclosures) $
-    close (Map.fromList [(env.lotAdmin, Map.fromList [(providerAccount, principalContext)])])
+    close (Map.fromList [((env.lotAdmin, providerAccount), principalContext)])
   result <- submit (actAs env.authority <> discloseMany' disclosures) $ close allocateContexts
   [(_, AllocationInstructionResult with output = AllocationInstructionResult_Completed allocationCid)] <-
     pure (Map.toList result.receivedAllocations)

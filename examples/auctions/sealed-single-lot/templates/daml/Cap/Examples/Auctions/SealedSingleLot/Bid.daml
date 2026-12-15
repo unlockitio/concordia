@@ -13,7 +13,6 @@
 module Cap.Examples.Auctions.SealedSingleLot.Bid
   ( SingleLotBidProposal (..)
   , SingleLotBid (..)
-  , validSealedBid
   ) where
 
 import DA.Map (Map)
@@ -24,14 +23,13 @@ import qualified DA.Set as Set
 
 import Splice.Api.Token.MetadataV1 (emptyMetadata)
 
-import Cap.Core.Checks (Unmet, requireMet)
+import Cap.Core.Checks (requireMet)
 import Cap.Core.Fetch (HasCheckedFetch (..))
 import Cap.Core.Optional (singleOptional)
 import Cap.Core.Time (phaseAt, validateIsOpen)
 import Cap.Auctions.AuctionV1 (Admin, AllocationForAccount, AuctionInfo, AuctionSchedule, AuctionTerms, Quote)
 import Cap.Auctions.BidV1
-import Cap.Auctions.SingleLotQuotesV1
-import Cap.Auctions.Utils
+import Cap.Auctions.Utils.Sealed.AllocateAtSettle
 
 
 template SingleLotBidProposal
@@ -91,7 +89,7 @@ template SingleLotBid
 
     interface instance Bid for SingleLotBid where
       view = BidView with
-        auctionInfo; terms; schedule; allocations
+        auctionInfo; terms; schedule; allocations; quotes
         rights = Map.fromList
           [ (BR_SetAllocations, [[bidder]])
           , (BR_Quote, [[bidder]])
@@ -104,11 +102,19 @@ template SingleLotBid
         now <- getTime
         requireMet (validBidSetAllocations (view (toInterface @Bid this)) arg.actors now)
         let newBid = this with allocations = arg.allocations
-        singleLotTerms <- expectSingleLot terms
         fetchedAllocations <- fetchAllocations newBid.allocations
-        requireMet (validSealedBid auctionInfo schedule singleLotTerms newBid fetchedAllocations)
+        requireMet (validSealedBid auctionInfo terms schedule newBid fetchedAllocations)
         bid <- create newBid
         pure Bid_SetAllocationsResult with bid = toInterfaceContractId bid; meta = emptyMetadata
+
+      bid_quoteImpl _ arg = do
+        now <- getTime
+        requireMet (validBidQuote (view (toInterface @Bid this)) arg.actors now)
+        let newBid = this with quotes = arg.quotes
+        fetchedAllocations <- fetchAllocations newBid.allocations
+        requireMet (validSealedBid auctionInfo terms schedule newBid fetchedAllocations)
+        bid <- toInterfaceContractId <$> create newBid
+        pure Bid_QuoteResult with bid; meta = emptyMetadata
 
       bid_withdrawImpl self arg = do
         now <- getTime
@@ -128,44 +134,6 @@ template SingleLotBid
         requireMet (validBidExpiry (view (toInterface @Bid this)) now)
         archive (fromInterfaceContractId @SingleLotBid self)
         pure Bid_ExpireResult with meta = emptyMetadata
-
-    interface instance SingleLotQuotesBid for SingleLotBid where
-      view = SingleLotQuotesView with quotes
-
-      singleLotQuotesBid_quoteImpl _ arg = do
-        now <- getTime
-        requireMet (validBidQuote (view (toInterface @Bid this)) arg.actors now)
-        let newBid = this with quotes = arg.quotes
-        singleLotTerms <- expectSingleLot terms
-        fetchedAllocations <- fetchAllocations newBid.allocations
-        requireMet (validSealedBid auctionInfo schedule singleLotTerms newBid fetchedAllocations)
-        bid <- toInterfaceContractId <$> create newBid
-        pure SingleLotQuotesBid_QuoteResult with bid; meta = emptyMetadata
-
--- | Requires the bid to pass every check that does not depend on other bids:
--- it is for this auction, the signer of every account signed it, its quotes
--- are valid, it has an allocation of what it sends and an account for what it
--- receives, and
--- its allocations meet the allocation terms, have empty transfer legs and
--- reserve what the quotes can need. The bid runs it whenever its
--- allocations or quotes change.
-validSealedBid
-  : AuctionInfo -> AuctionSchedule -> SingleLotAuctionTerms
-  -> SingleLotBid -> Map Admin FetchedAllocation -> Unmet
-validSealedBid auctionInfo schedule singleLotTerms bid fetchedAllocations =
-  concat
-    [ validBidAuction auctionInfo bid
-    , validBidSignatory bid
-    , validSingleLotQuotes singleLotTerms bid
-    , validateSentAllocation singleLotTerms bid
-    , validateReceivedAllocationOrAccount singleLotTerms bid
-    , validAllocationTerms auctionInfo schedule bid fetchedAllocations
-    , validateTransferLegsAreEmpty bid fetchedAllocations
-    , validateAllocationCoversQuotes singleLotTerms bid fetchedAllocations
-    ]
-
-instance HasSingleLotQuotes SingleLotBid where
-  singleLotQuotesOf = (.quotes)
 
 -- | A bid belongs to the auction it names, so that fetchBids aborts on a bid
 -- of another auction.

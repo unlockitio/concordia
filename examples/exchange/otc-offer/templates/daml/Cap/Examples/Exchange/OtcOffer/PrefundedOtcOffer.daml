@@ -1,0 +1,99 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | PrefundedOtcOffer: an over-the-counter offer that both parties fund in
+-- advance. The maker allocates its sides of both transfer legs before it
+-- offers, and the taker allocates its sides before it accepts, one
+-- allocation per admin and account (allocationSpecificationsOf). The
+-- acceptance creates nothing: it settles both transfer legs, one batch per
+-- admin, and the registry aborts unless the allocations cover them exactly.
+module Cap.Examples.Exchange.OtcOffer.PrefundedOtcOffer
+  ( PrefundedOtcOffer (..)
+  , PrefundedOtcOffer_Accept (..)
+  , PrefundedOtcOffer_Reject (..)
+  , PrefundedOtcOffer_Withdraw (..)
+  , PrefundedOtcOffer_Expire (..)
+  ) where
+
+import DA.Map (Map)
+
+import Splice.Api.Token.MetadataV1 (ExtraArgs)
+import qualified Splice.Api.Token.AllocationV2 as Alloc
+
+import Cap.Core.Checks (requireMet, require, validateAreDistinct)
+import Cap.Core.Time (phaseAt, validateIsClosed, validateIsOpen)
+import Cap.Exchange.ExchangeV1 (Exchange (..), SettleBatchContext)
+import Cap.Exchange.Utils.Common.Allocations (expectCancelAllocations, fetchAllocations)
+import Cap.Exchange.Utils.Common.Settlement (settleExchangeNonIterated)
+import Cap.Exchange.Utils.Common.Terms
+  ( acceptanceWindow, validDeadlines, validExchangeTerms, validSettlementByMaker, validateAccountsOwnedBy )
+
+
+template PrefundedOtcOffer
+  with
+    maker : Party
+    taker : Party
+    exchange : Exchange
+    -- ^ The terms and both parties' accounts.
+    settlement : Alloc.SettlementInfo
+    -- ^ The settlement of the exchange. Its only executor is the maker.
+    makerAllocations : [ContractId Alloc.Allocation]
+    -- ^ The maker's allocations, made in advance: one per admin and account
+    -- of its sides of both transfer legs.
+    acceptBefore : Time
+    settleBefore : Time
+    -- ^ The settlement deadline of every allocation, no earlier than
+    -- acceptBefore.
+  where
+    signatory maker
+    observer taker
+    ensure null
+      ( validExchangeTerms exchange.terms
+          <> [ "the maker is the taker" | maker == taker ]
+          <> validateAccountsOwnedBy maker exchange.makerAccounts
+          <> validateAccountsOwnedBy taker exchange.takerAccounts
+          <> validSettlementByMaker maker settlement
+          <> validDeadlines acceptBefore settleBefore
+          <> validateAreDistinct "the maker's allocations" makerAllocations
+      )
+
+    -- | The taker accepts with its allocations, made in advance, before
+    -- acceptBefore. Settles both transfer legs, one batch per admin of the
+    -- instruments, with that admin's settle batch context.
+    choice PrefundedOtcOffer_Accept : [Alloc.SettlementFactory_SettleBatchResult]
+      with
+        takerAllocations : [ContractId Alloc.Allocation]
+        settleBatchContexts : [SettleBatchContext]
+        -- ^ The settlement factory and context of each admin of the
+        -- instruments.
+      controller taker
+      do
+        now <- getTime
+        requireMet (validateIsOpen "the offer" (phaseAt now (acceptanceWindow acceptBefore)))
+        makerAllocationViews <- fetchAllocations makerAllocations
+        takerAllocationViews <- fetchAllocations takerAllocations
+        settleExchangeNonIterated settlement settleBatchContexts exchange (makerAllocationViews <> takerAllocationViews)
+
+    -- | The taker rejects the offer.
+    choice PrefundedOtcOffer_Reject : ()
+      controller taker
+      do pure ()
+
+    -- | The maker withdraws the offer and cancels its allocations.
+    choice PrefundedOtcOffer_Withdraw : [ContractId Alloc.Allocation]
+      with
+        cancelContexts : Map (ContractId Alloc.Allocation) ExtraArgs
+      controller maker
+      do expectCancelAllocations settlement cancelContexts makerAllocations
+
+    -- | Once acceptBefore has passed, the maker or the taker expires the
+    -- offer, which cancels the maker's allocations.
+    choice PrefundedOtcOffer_Expire : [ContractId Alloc.Allocation]
+      with
+        actor : Party
+        cancelContexts : Map (ContractId Alloc.Allocation) ExtraArgs
+      controller actor
+      do
+        require "the actor is the maker or the taker" (actor `elem` [maker, taker])
+        now <- getTime
+        requireMet (validateIsClosed "the offer" (phaseAt now (acceptanceWindow acceptBefore)))
+        expectCancelAllocations settlement cancelContexts makerAllocations

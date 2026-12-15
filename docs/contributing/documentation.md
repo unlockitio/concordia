@@ -9,4 +9,4 @@
 
 ## Flagged
 
-- `cap-auctions/bid/daml/Cap/Auctions/BidV1.daml:3`, `cap-auctions/trade-proposal/daml/Cap/Auctions/TradeProposalV1.daml:3`, `cap-auctions/settlement/daml/Cap/Auctions/SettlementV1.daml:3` and `cap-auctions/single-lot-quotes/daml/Cap/Auctions/SingleLotQuotesV1.daml:3`: no module comment precedes `module`.
+- `cap-auctions/trade-proposal/daml/Cap/Auctions/TradeProposalV1.daml:3` and `cap-auctions/settlement/daml/Cap/Auctions/SettlementV1.daml:3`: no module comment precedes `module`.

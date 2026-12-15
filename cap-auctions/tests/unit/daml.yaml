@@ -17,7 +17,6 @@ data-dependencies:
 - ../../../cap-core/utils/.daml/dist/cap-core-utils-0.1.0.dar
 - ../../auction/.daml/dist/cap-auctions-auction-v1-0.1.0.dar
 - ../../bid/.daml/dist/cap-auctions-bid-v1-0.1.0.dar
-- ../../single-lot-quotes/.daml/dist/cap-auctions-single-lot-quotes-v1-0.1.0.dar
 - ../../trade-proposal/.daml/dist/cap-auctions-trade-proposal-v1-0.1.0.dar
 - ../../settlement/.daml/dist/cap-auctions-settlement-v1-0.1.0.dar
 - ../../utils/.daml/dist/cap-auctions-utils-0.1.0.dar

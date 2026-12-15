@@ -1,0 +1,104 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | TransferOtcOffer: an over-the-counter offer that settles both transfer
+-- legs by transfer as the taker accepts. Nothing is locked before: the
+-- maker names the holdings it sends from, and an acceptance after the maker
+-- spent them aborts. The acceptance transfers the taker's transfer leg from
+-- the taker's holdings and the maker's from the maker's, with the maker's
+-- authority that the offer carries. When a registry leaves a transfer
+-- pending, its receiver accepts it in the same transaction, and the
+-- acceptance aborts unless each transfer completes.
+module Cap.Examples.Exchange.OtcOffer.TransferOtcOffer
+  ( TransferOtcOffer (..)
+  , TransferOtcOffer_Accept (..)
+  , TransferOtcOffer_Reject (..)
+  , TransferOtcOffer_Withdraw (..)
+  , TransferOtcOffer_Expire (..)
+  ) where
+
+import qualified Splice.Api.Token.AllocationV2 as Alloc
+import Splice.Api.Token.HoldingV2 (Holding)
+import Splice.Api.Token.TransferInstructionV2 (TransferInstructionResult)
+
+import Cap.Core.Checks (requireMet, require)
+import Cap.Core.Time (phaseAt, validateIsClosed, validateIsOpen)
+import Cap.Exchange.ExchangeV1 (Exchange (..), TransferContext)
+import Cap.Exchange.Utils.Common.Terms
+  ( acceptanceWindow, validDeadlines, validExchangeTerms, validSettlementByMaker
+  , validateAccountsOwnedBy, validateMakerTransferContext, validateTakerTransferContext
+  )
+import Cap.Exchange.Utils.Common.TransferLegs (makerSendingTransferLegOf, takerSendingTransferLegOf)
+import Cap.Exchange.Utils.Common.Transfers (sendTransferLegAndExpectCompleted)
+
+
+template TransferOtcOffer
+  with
+    maker : Party
+    taker : Party
+    exchange : Exchange
+    -- ^ The terms and both parties' accounts.
+    settlement : Alloc.SettlementInfo
+    -- ^ The settlement of the exchange. Its only executor is the maker.
+    makerInputHoldingCids : [ContractId Holding]
+    -- ^ The maker's holdings of what it sends, which its transfer spends.
+    acceptBefore : Time
+    settleBefore : Time
+    -- ^ The time before which both transfers execute, no earlier than
+    -- acceptBefore.
+  where
+    signatory maker
+    observer taker
+    ensure null
+      ( validExchangeTerms exchange.terms
+          <> [ "the maker is the taker" | maker == taker ]
+          <> validateAccountsOwnedBy maker exchange.makerAccounts
+          <> validateAccountsOwnedBy taker exchange.takerAccounts
+          <> validSettlementByMaker maker settlement
+          <> validDeadlines acceptBefore settleBefore
+      )
+
+    -- | The taker accepts with its holdings before acceptBefore. Transfers
+    -- both transfer legs, each with the context of the admin of its
+    -- instrument and of its sender, and returns the taker's transfer and the
+    -- maker's.
+    choice TransferOtcOffer_Accept : (TransferInstructionResult, TransferInstructionResult)
+      with
+        takerInputHoldingCids : [ContractId Holding]
+        -- ^ The taker's holdings of what it sends.
+        takerTransferContext : TransferContext
+        makerTransferContext : TransferContext
+      controller taker
+      do
+        now <- getTime
+        let takerSendingTransferLeg = takerSendingTransferLegOf exchange
+            makerSendingTransferLeg = makerSendingTransferLegOf exchange
+        requireMet
+          ( validateIsOpen "the offer" (phaseAt now (acceptanceWindow acceptBefore))
+              <> validateTakerTransferContext exchange takerTransferContext
+              <> validateMakerTransferContext exchange makerTransferContext
+          )
+        takerTransferResult <- sendTransferLegAndExpectCompleted settleBefore takerTransferContext takerInputHoldingCids takerSendingTransferLeg
+        makerTransferResult <- sendTransferLegAndExpectCompleted settleBefore makerTransferContext makerInputHoldingCids makerSendingTransferLeg
+        pure (takerTransferResult, makerTransferResult)
+
+    -- | The taker rejects the offer.
+    choice TransferOtcOffer_Reject : ()
+      controller taker
+      do pure ()
+
+    -- | The maker withdraws the offer. Nothing is locked, so nothing is
+    -- cancelled.
+    choice TransferOtcOffer_Withdraw : ()
+      controller maker
+      do pure ()
+
+    -- | Once acceptBefore has passed, the maker or the taker expires the
+    -- offer.
+    choice TransferOtcOffer_Expire : ()
+      with
+        actor : Party
+      controller actor
+      do
+        require "the actor is the maker or the taker" (actor `elem` [maker, taker])
+        now <- getTime
+        requireMet (validateIsClosed "the offer" (phaseAt now (acceptanceWindow acceptBefore)))

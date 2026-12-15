@@ -1,0 +1,113 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | Settling transfer legs by allocation. The Token Standard settles in
+-- batches, one per instrument admin: a batch settles that admin's transfer
+-- legs with the allocations under it, all at once.
+--
+-- settleBatch is the Token Standard's batch as it is: the caller finalizes
+-- each allocation (FinalizedAllocation), with the transfer leg sides this
+-- iteration adds and the funding to reserve for the next one, so it serves
+-- iterated allocations too.
+--
+-- The NonIterated helpers settle each allocation once, with exactly the
+-- sides it states (nonIteratedAllocation). That is how an exchange settles:
+-- both transfer legs are known when it is agreed, so every allocation
+-- carries exactly its sides. settleBatchNonIterated settles one admin's
+-- batch, settleSingleTransferLegNonIterated one transfer leg in a batch of
+-- its own, and settleExchangeNonIterated both transfer legs of an exchange.
+--
+-- Both transfer legs under one admin settle in one batch, not two: a party
+-- that uses one account under that admin allocates both its sides in one
+-- allocation, which settling consumes, and a batch of one transfer leg
+-- would not cover all that allocation authorizes.
+module Cap.Exchange.Utils.Common.Settlement
+  ( expectSettleBatchContextForAdmin
+  , settleBatch
+  , settleBatchNonIterated
+  , settleSingleTransferLegNonIterated
+  , settleExchangeNonIterated
+  ) where
+
+import DA.List (dedup)
+
+import qualified Splice.Api.Token.AllocationV2 as Alloc
+import Splice.TokenStandard.Utils (nonIteratedAllocation)
+
+import Cap.Exchange.ExchangeV1 (Admin, Exchange (..), SettleBatchContext (..))
+import Cap.Exchange.Utils.Common.TransferLegs (makerSendingTransferLegOf, takerSendingTransferLegOf)
+
+
+-- | The settle batch context of the admin, from the contexts an acceptance
+-- carries, one per admin. Aborts if there is none or several: the submitter
+-- supplies the contexts.
+expectSettleBatchContextForAdmin : [SettleBatchContext] -> Admin -> Update SettleBatchContext
+expectSettleBatchContextForAdmin contexts admin =
+  case [c | c <- contexts, c.admin == admin] of
+    [c] -> pure c
+    [] -> abort ("no settle batch context for admin " <> show admin)
+    _ -> abort ("several settle batch contexts for admin " <> show admin)
+
+-- | Settles the transfer legs, all under the context's admin, in one batch,
+-- as the settlement's executors, with the finalized allocations: each with
+-- the transfer leg sides this iteration adds and the funding to reserve for
+-- the next iteration (None ends it). The registry aborts unless the
+-- allocations cover exactly the transfer legs.
+settleBatch
+  : Alloc.SettlementInfo -> SettleBatchContext -> [Alloc.TransferLeg] -> [Alloc.FinalizedAllocation]
+  -> Update Alloc.SettlementFactory_SettleBatchResult
+settleBatch settlement context transferLegs allocations =
+  exercise context.factoryCid Alloc.SettlementFactory_SettleBatch with
+    settlement
+    transferLegs
+    allocations
+    actors = settlement.executors
+    extraArgs = context.extraArgs
+
+-- | Settles the transfer legs in one batch under the context's admin
+-- (settleBatch), with every allocation whose view states that admin, each
+-- settled once with exactly the sides it states (nonIteratedAllocation).
+-- Pass every party's allocations with their views (fetchAllocations).
+settleBatchNonIterated
+  : Alloc.SettlementInfo -> SettleBatchContext -> [Alloc.TransferLeg]
+  -> [(ContractId Alloc.Allocation, Alloc.AllocationView)]
+  -> Update Alloc.SettlementFactory_SettleBatchResult
+settleBatchNonIterated settlement context transferLegs allocations =
+  settleBatch settlement context transferLegs
+    (map nonIteratedAllocation (dedup [cid | (cid, v) <- allocations, v.allocation.admin == context.admin]))
+
+-- | Settles one transfer leg by allocation, in a batch of its own under the
+-- context's admin (settleBatchNonIterated). Its sender's and its receiver's
+-- allocations must authorize this transfer leg and nothing else.
+settleSingleTransferLegNonIterated
+  : Alloc.SettlementInfo -> SettleBatchContext -> Alloc.TransferLeg
+  -> [(ContractId Alloc.Allocation, Alloc.AllocationView)]
+  -> Update Alloc.SettlementFactory_SettleBatchResult
+settleSingleTransferLegNonIterated settlement context transferLeg allocations =
+  settleBatchNonIterated settlement context [transferLeg] allocations
+
+-- | Settles both transfer legs of the exchange by allocation, each
+-- allocation once with exactly its sides (settleBatchNonIterated). The
+-- Token Standard settles a batch per instrument admin, so the admins of the
+-- two instruments in the terms decide: one batch with both transfer legs
+-- when they are one admin, and one batch each otherwise, each with the
+-- context of its admin (expectSettleBatchContextForAdmin).
+settleExchangeNonIterated
+  : Alloc.SettlementInfo -> [SettleBatchContext] -> Exchange
+  -> [(ContractId Alloc.Allocation, Alloc.AllocationView)]
+  -> Update [Alloc.SettlementFactory_SettleBatchResult]
+settleExchangeNonIterated settlement contexts exchange allocations = do
+  let makerAdmin = exchange.terms.makerSends.instrument.admin
+      takerAdmin = exchange.terms.takerSends.instrument.admin
+      makerSendingTransferLeg = makerSendingTransferLegOf exchange
+      takerSendingTransferLeg = takerSendingTransferLegOf exchange
+  if makerAdmin == takerAdmin
+    then do
+      settleBatchContext <- expectSettleBatchContextForAdmin contexts makerAdmin
+      settled <- settleBatchNonIterated settlement settleBatchContext [makerSendingTransferLeg, takerSendingTransferLeg] allocations
+      pure [settled]
+    else do
+      makerSettleBatchContext <- expectSettleBatchContextForAdmin contexts makerAdmin
+      takerSettleBatchContext <- expectSettleBatchContextForAdmin contexts takerAdmin
+      makerSettled <- settleBatchNonIterated settlement makerSettleBatchContext [makerSendingTransferLeg] allocations
+      takerSettled <- settleBatchNonIterated settlement takerSettleBatchContext [takerSendingTransferLeg] allocations
+      pure [makerSettled, takerSettled]

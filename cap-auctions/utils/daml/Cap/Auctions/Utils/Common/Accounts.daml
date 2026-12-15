@@ -1,0 +1,51 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | The accounts of a party: one account under each admin, as its
+-- AllocationForAccount map states them, and the check that the party that
+-- states an account consents for it.
+module Cap.Auctions.Utils.Common.Accounts
+  ( accountsOf
+  , receivingAccountsOf
+  , accountSigner
+  , validateAccountsSignedBy
+  ) where
+
+import DA.Map (Map)
+import qualified DA.Map as Map
+
+import Splice.Api.Token.HoldingV2 (Account (..))
+
+import Cap.Core.Checks (Unmet)
+import Cap.Auctions.AuctionV1 (Admin, AllocationForAccount (..), AllocationMode (..))
+
+
+-- | The account of a party under each admin. Legs are built from them.
+accountsOf : Map Admin AllocationForAccount -> Map Admin Account
+accountsOf = fmap (.account)
+
+-- | The accounts under the admins where the party's allocation is made
+-- AtSettlement: the settling transaction creates it.
+receivingAccountsOf : Map Admin AllocationForAccount -> Map Admin Account
+receivingAccountsOf allocations =
+  Map.fromList [(admin, a.account) | (admin, a) <- Map.toList allocations, a.allocation == AtSettlement]
+
+-- | The party that consents for the account: its owner, or its provider if
+-- it has no owner. None for an account with neither.
+accountSigner : Account -> Optional Party
+accountSigner account = case account.owner of
+  Some owner -> Some owner
+  None -> account.provider
+
+-- | Requires the signer of every account (accountSigner) to be one of the
+-- parties, so that no party puts another party's account in the contract.
+-- The contract is what the parties signed, such as "the bid". An account
+-- with neither an owner nor a provider is reported. Pass the account under
+-- each admin (accountsOf).
+validateAccountsSignedBy : Text -> [Party] -> Map Admin Account -> Unmet
+validateAccountsSignedBy contract signers accounts =
+  [ "account " <> show account <> " under admin " <> show admin <> " did not sign " <> contract
+  | (admin, account) <- Map.toList accounts
+  , case accountSigner account of
+      None -> True
+      Some signer -> signer `notElem` signers
+  ]

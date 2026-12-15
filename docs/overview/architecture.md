@@ -74,7 +74,7 @@ A client that exercises an interface choice relies on the code of the template t
 
 The code outside an app that works through the interfaces includes `cap-governance-automation`, which closes decisions and runs pending effects, the DecOperator service of each member, wallets, and the Java reader in `api/`, which serves the interface views from PQS. [Read CAP contracts from a client](../integration/reading-contracts.md), [Run closing and pending-effect automation](../integration/automation.md) and the [CAP query API](../../api/README.md) describe this side.
 
-The helpers take type classes where they can, rather than the interfaces: `IsVoteRecord`, `HasVoteActions`, `HasActionId`, `HasWeights` and `HasState` in cap-governance, `HasSingleLotQuotes` in cap-auctions, and `HasCheckedFetch` and `HasActingParties` in cap-core. A template uses the helpers whether or not it implements an interface. The utility packages give the instances for the interfaces, such as `HasSingleLotQuotes` for `SingleLotQuotesBid` and `HasWeights` for `VotingRights`.
+The helpers take type classes where they can, rather than the interfaces: `IsVoteRecord`, `HasVoteActions`, `HasActionId`, `HasWeights` and `HasState` in cap-governance, and `HasCheckedFetch` and `HasActingParties` in cap-core. A template uses the helpers whether or not it implements an interface. The utility packages give the instances for the interfaces, such as `HasWeights` for `VotingRights`. The cap-auctions helpers define no class and no data type. Those on a bid take a contract of the `Bid` interface, which a bid template implements, and the others take values of the interface types, such as a `[Quote]`.
 
 ## How an app composes CAP
 

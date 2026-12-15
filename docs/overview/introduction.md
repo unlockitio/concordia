@@ -27,7 +27,7 @@ Your app writes the templates of its workflow. CAP gives it three things:
 
 CAP defines an interface only where code must work with a contract whose template it does not know when it is compiled. If no such code reads or exercises your contracts, a plain template is enough, and implementing a CAP interface adds nothing.
 
-The helpers work through type classes, such as `IsVoteRecord` and `HasSingleLotQuotes`, so that you can write instances of them for your own templates without depending on the interfaces. 
+The helpers work through type classes, such as `IsVoteRecord`, or through the interfaces and plain values of their types, such as a bid's `[Quote]`, so that you can write instances of them for your own templates without depending on the interfaces. 
 
 ## What CAP leaves out
 

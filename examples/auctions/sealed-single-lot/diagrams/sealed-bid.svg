@@ -89,7 +89,7 @@
 <rect x="740.0" y="793.0" width="321.1" height="17" fill="#f8f9fb"/>
 <text x="744.0" y="804.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">award the lot, build the trades and their legs</text>
 <rect x="740.0" y="809.0" width="315.1" height="17" fill="#f8f9fb"/>
-<text x="744.0" y="820.0" font-size="12" font-weight="400" fill="#9a4a00" text-anchor="start" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace">clearSingleLot</text>
+<text x="744.0" y="820.0" font-size="12" font-weight="400" fill="#9a4a00" text-anchor="start" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace">clearBids</text>
 <line x1="704.0" y1="856" x2="886.0" y2="856" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
 <rect x="735.4" y="836.0" width="121.2" height="18" fill="#f8f9fb"/>
 <text x="796.0" y="848.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">close each bid</text>

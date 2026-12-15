@@ -18,7 +18,7 @@ import Splice.Testing.Utils (discloseMany', emptyExtraArgs, queryDisclosure')
 import Splice.Testing.Tokens.TestTokenV2.Allocation (TokenAllocationV2)
 import Splice.Testing.TokenStandard.WalletClientV2 (checkBalance, listAllocationsV2, listUnlockedHoldingCidsFor)
 
-import Cap.Auctions.AuctionV1 (PriceClock (..))
+import Cap.Auctions.AuctionV1 (AllocationMode (..), PriceClock (..))
 import Cap.Auctions.TradeProposalV1
 
 import Cap.Examples.Auctions.DutchSingleLot.Auction
@@ -68,7 +68,7 @@ dutchSingleLotPayAsBid = do
       Some auctionC <- queryContractId operator auctionCid
       inputHoldingCids <- listUnlockedHoldingCidsFor (basicAccount bidderP) bidderP env.paymentInstrumentId
       auctionDisclosure <- queryDisclosure' @DutchAuction operator auctionCid
-      principalDisclosures <- forA [cid | a <- Map.values auctionC.principalAllocations, Some cid <- [a.allocationCid]] $ \cid ->
+      principalDisclosures <- forA [cid | a <- Map.values auctionC.principalAllocations, InAdvance cid <- [a.allocation]] $ \cid ->
         queryDisclosure' @TokenAllocationV2 operator (coerceContractId cid)
       -- The claim allocates from the bidder's accounts and into the
       -- principal's receiving accounts, and settles legs between the

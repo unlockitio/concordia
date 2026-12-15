@@ -68,11 +68,11 @@ interface TradeProposal where
     with
       actors : [Party]
       allocations : Map Admin AllocationForAccount
-      -- ^ The principal's account under each admin of the instruments the auction trades, and
-      -- its allocation if created before settlement. The principal SHOULD allocate the sending side. 
-      -- 
-      -- If allocation is None, the auction can create the
-      -- receiving allocation at settlement.
+      -- ^ The principal's account under each admin of the instruments the
+      -- auction trades, and when its allocation is made. The principal SHOULD
+      -- allocate what it sends InAdvance. Under an admin where it only
+      -- receives, AtSettlement lets the auction create the receiving
+      -- allocation at settlement.
       extraArgs : ExtraArgs
     controller actors
     do tradeProposal_acceptImpl this self arg

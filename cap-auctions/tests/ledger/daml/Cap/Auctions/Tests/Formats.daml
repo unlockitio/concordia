@@ -51,7 +51,7 @@ test_providerAccount_settles = do
     committed = True
     meta = emptyMetadata
   aliceUsd <- case result.output of
-    AllocationInstructionResult_Completed allocation -> pure AllocationForAccount with account = providerAccount; allocationCid = Some allocation
+    AllocationInstructionResult_Completed allocation -> pure AllocationForAccount with account = providerAccount; allocation = InAdvance allocation
     output -> fail ("the allocation was not created: " <> show output)
   let principalAllocations = Map.fromList [(env.lotAdmin, principalLot), (env.paymentAdmin, principalUsd)]
       aliceAllocations = Map.fromList [(env.lotAdmin, aliceLot), (env.paymentAdmin, aliceUsd)]

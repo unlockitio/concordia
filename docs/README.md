@@ -87,6 +87,12 @@ have no content yet.
 | [Build an auction format](auctions/build-a-format.md) | How-to, *outline* | A sealed format and a clock format, with their checks |
 | [Interface rules](auctions/interface-rules.md) | Reference, *outline* | The rules of each auction interface and the shared types |
 
+### cap-exchange
+
+| Page | Type | What it covers |
+| --- | --- | --- |
+| [cap-exchange](exchange/overview.md) | Explanation | Exchanges of two assets on the Token Standard V2: the types, and the building blocks a template calls to settle one |
+
 ### Decentralized operator
 
 | Page | Type | What it covers |

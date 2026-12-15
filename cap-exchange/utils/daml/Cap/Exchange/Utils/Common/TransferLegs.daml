@@ -1,0 +1,41 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | The two transfer legs of an exchange. A Token Standard transfer leg
+-- names no admin: the container it settles in, a transfer, an allocation or
+-- a batch, states the admin, and so does its context, which an acceptance
+-- checks against the admin of the instrument in the terms. So a transfer
+-- leg here is a bare Alloc.TransferLeg. Every function is pure.
+module Cap.Exchange.Utils.Common.TransferLegs
+  ( makerSendingTransferLegOf
+  , takerSendingTransferLegOf
+  ) where
+
+import Splice.Api.Token.MetadataV1 (emptyMetadata)
+import qualified Splice.Api.Token.AllocationV2 as Alloc
+
+import Cap.Exchange.ExchangeV1 (Exchange (..))
+
+
+-- | The transfer leg the maker sends (transfer leg id "maker"), from the
+-- maker's sending account to the taker's receiving account. It settles
+-- under the admin of exchange.terms.makerSends.instrument.
+makerSendingTransferLegOf : Exchange -> Alloc.TransferLeg
+makerSendingTransferLegOf exchange = Alloc.TransferLeg with
+  transferLegId = "maker"
+  sender = exchange.makerAccounts.sendingAccount
+  receiver = exchange.takerAccounts.receivingAccount
+  amount = exchange.terms.makerSends.amount
+  instrumentId = exchange.terms.makerSends.instrument.id
+  meta = emptyMetadata
+
+-- | The transfer leg the taker sends (transfer leg id "taker"), from the
+-- taker's sending account to the maker's receiving account. It settles
+-- under the admin of exchange.terms.takerSends.instrument.
+takerSendingTransferLegOf : Exchange -> Alloc.TransferLeg
+takerSendingTransferLegOf exchange = Alloc.TransferLeg with
+  transferLegId = "taker"
+  sender = exchange.takerAccounts.sendingAccount
+  receiver = exchange.makerAccounts.receivingAccount
+  amount = exchange.terms.takerSends.amount
+  instrumentId = exchange.terms.takerSends.instrument.id
+  meta = emptyMetadata

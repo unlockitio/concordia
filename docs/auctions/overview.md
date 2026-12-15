@@ -65,6 +65,8 @@ Auctions differ along several dimensions:
   take from the other bidders.
 - Lots and quantities. An auction can trade one item, a divisible quantity of
   one asset, or several lots at once. A quote can ask for part of the supply.
+  `auction-v1` trades one lot (`AuctionTerms.lot`), which can be an item or a
+  divisible quantity. Several lots need their own terms and quotes.
 - Reserve price. Quotes below the reserve price (above it, in a reverse
   auction) do not win.
 

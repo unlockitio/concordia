@@ -19,7 +19,7 @@ import Cap.Auctions.Tests.Env
 import Cap.Auctions.Tests.Harness
 
 
--- Testing settleAtBid, through claimAndSettle, the claim a format composes (Harness)
+-- Testing settleClaim, through claimAndSettle, the claim a format composes (Harness)
 --------------------------------------------------------------------------------
 
 -- A probe that the authority and the principal own, so that a claim has the
@@ -80,8 +80,8 @@ prepareClaim env principalAllocations principalNextFunding bidder amount price =
 -- allocation that keeps the 6 that remain, and its USD receiving account stays
 -- without an allocation. Bob claims the 6 at 7 in the last iteration, which
 -- leaves no allocation of any party.
-test_settleAtBid_carriesOverUntilTheLastClaim : Script ()
-test_settleAtBid_carriesOverUntilTheLastClaim = do
+test_settleClaim_carriesOverUntilTheLastClaim : Script ()
+test_settleClaim_carriesOverUntilTheLastClaim = do
   (env, probe) <- setupClaims "claims-carry-over"
   principalLot <- allocateForThisLot env env.principal env.lotInstrumentId 10.0
   let principalAllocations = Map.fromList
@@ -91,8 +91,8 @@ test_settleAtBid_carriesOverUntilTheLastClaim = do
   Map.keys next === Map.keys principalAllocations
   Some nextLot <- pure (Map.lookup env.lotAdmin next)
   nextLot.account === principalLot.account
-  nextLot.allocationCid =/= principalLot.allocationCid
-  nextLot.allocationCid =/= None
+  nextLot.allocation =/= principalLot.allocation
+  nextLot.allocation =/= AtSettlement
   Map.lookup env.paymentAdmin next === Some (receivingBasicAccount env.principal)
   checkBalance env.alice env.lotInstrumentId 104.0
   checkBalance env.alice env.paymentInstrumentId 968.0
@@ -118,8 +118,8 @@ test_settleAtBid_carriesOverUntilTheLastClaim = do
 -- The principal receives the payment with an allocation created before
 -- settlement. Both of its allocations carry over to the next claim, each to a
 -- new allocation, and the last claim settles both.
-test_settleAtBid_carriesOverEveryAllocationOfThePrincipal : Script ()
-test_settleAtBid_carriesOverEveryAllocationOfThePrincipal = do
+test_settleClaim_carriesOverEveryAllocationOfThePrincipal : Script ()
+test_settleClaim_carriesOverEveryAllocationOfThePrincipal = do
   (env, probe) <- setupClaims "claims-every-allocation"
   principalLot <- allocateForThisLot env env.principal env.lotInstrumentId 10.0
   principalUsd <- allocateForThisLot env env.principal env.paymentInstrumentId 0.0
@@ -129,8 +129,8 @@ test_settleAtBid_carriesOverEveryAllocationOfThePrincipal = do
   forA_ (Map.toList principalAllocations) $ \(admin, allocation) -> do
     Some carried <- pure (Map.lookup admin next)
     carried.account === allocation.account
-    carried.allocationCid =/= allocation.allocationCid
-    carried.allocationCid =/= None
+    carried.allocation =/= allocation.allocation
+    carried.allocation =/= AtSettlement
   checkBalance env.principal env.paymentInstrumentId 1032.0
 
   last <- claim env probe next None env.bob 6.0 7.0
@@ -142,8 +142,8 @@ test_settleAtBid_carriesOverEveryAllocationOfThePrincipal = do
 
 -- A claim with a payment of 0 has no payment leg, so the principal's USD
 -- allocation is in no batch and the claim aborts.
-test_settleAtBid_allocationInNoBatchAborts : Script ()
-test_settleAtBid_allocationInNoBatchAborts = do
+test_settleClaim_allocationInNoBatchAborts : Script ()
+test_settleClaim_allocationInNoBatchAborts = do
   (env, probe) <- setupClaims "claims-no-batch"
   principalLot <- allocateForThisLot env env.principal env.lotInstrumentId 10.0
   principalUsd <- allocateForThisLot env env.principal env.paymentInstrumentId 0.0
@@ -154,8 +154,8 @@ test_settleAtBid_allocationInNoBatchAborts = do
 
 -- A settlement factory of another admin aborts the claim: the factory checks
 -- the batch's admin against its own (docs/auctions/trust.md).
-test_settleAtBid_factoryOfAnotherAdminAborts : Script ()
-test_settleAtBid_factoryOfAnotherAdminAborts = do
+test_settleClaim_factoryOfAnotherAdminAborts : Script ()
+test_settleClaim_factoryOfAnotherAdminAborts = do
   (env, probe) <- setupClaims "claims-other-factory"
   principalLot <- allocateForThisLot env env.principal env.lotInstrumentId 10.0
   let principalAllocations = Map.fromList

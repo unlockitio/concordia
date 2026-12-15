@@ -34,7 +34,6 @@ not the older `gov-interfaces` example model.
 | governance | voting-rights | cap-governance/voting-rights |
 | governance | action-confirmations, action-confirmation-rules | cap-governance/confirmation |
 | auctions | bid-proposals, bids | cap-auctions/bid |
-| auctions | single-lot-quotes-bids | cap-auctions/single-lot-quotes |
 | auctions | settlements | cap-auctions/settlement |
 | auctions | trade-proposals | cap-auctions/trade-proposal |
 
@@ -62,9 +61,8 @@ GET `/v1/governance/vote-records/{contractId}/vote-records` groups active record
 by the entire structural JSONB `decision`, including `resolverId` (authorities
 and name), `mechanism`, `id` and `trackingCid`. It does not imply parentage or
 that the parent created the other records. Array encodings must agree.
-GET `/v1/auctions/bids/{contractId}/single-lot-quotes` reads the same-contract
-facet after requiring a visible active Bid. Both relationships pin parent and
-children to one PQS offset; missing parents/facets return 404.
+The relationship pins parent and children to one PQS offset; a missing parent
+returns 404. A bid's quotes are part of its view (`/v1/auctions/bids`).
 
 ## Pagination and errors
 

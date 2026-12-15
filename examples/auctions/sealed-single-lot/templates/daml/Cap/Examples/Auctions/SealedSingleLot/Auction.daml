@@ -13,8 +13,6 @@ module Cap.Examples.Auctions.SealedSingleLot.Auction
   ) where
 
 import DA.Map (Map)
-import qualified DA.Map as Map
-import DA.Optional (fromOptional, fromSomeNote)
 import qualified DA.Set as Set
 
 import Splice.Api.Token.MetadataV1 (ExtraArgs)
@@ -22,13 +20,11 @@ import qualified Splice.Api.Token.AllocationV2 as Alloc
 import Splice.Api.Token.HoldingV2 (Account)
 
 import Cap.Core.AuthenticIdV1 (AuthenticId)
-import Cap.Core.Checks (Ignored, requireMet)
+import Cap.Core.Checks (Ignored)
 import Cap.Core.Fetch (HasCheckedFetch (..))
-import Cap.Core.Time (phaseAt, validateIsClosed)
 import Cap.Auctions.AuctionV1 (Admin, AllocateContext, AllocationForAccount, AuctionInfo (..), AuctionSchedule, AuctionTerms)
 import Cap.Auctions.SettlementV1 (SettleBatchContext)
-import Cap.Auctions.Mechanisms.SingleLot (capPricingRules)
-import Cap.Auctions.Utils
+import Cap.Auctions.Utils.Sealed.AllocateAtSettle
 
 import Cap.Examples.Auctions.SealedSingleLot.Bid (SingleLotBid)
 
@@ -48,7 +44,7 @@ template SingleLotAuction
     principal : Party
     auctionInfo : AuctionInfo
     -- ^ Its resolverId identifies the auction and lists its authorities.
-    terms : AuctionTerms
+    auctionTerms : AuctionTerms
     schedule : AuctionSchedule
     principalAllocations : Map Admin AllocationForAccount
     -- ^ The principal's account under each admin, and its allocation if
@@ -63,7 +59,7 @@ template SingleLotAuction
     choice SingleLotAuction_Close : SingleLotAuction_CloseResult
       with
         bidCids : [ContractId SingleLotBid]
-        allocateContexts : Map Admin (Map Account AllocateContext)
+        allocateContexts : Map (Admin, Account) AllocateContext
         -- ^ Allocation factory and context, for each receiving account
         -- under each admin.
         settleBatchContexts : Map Admin SettleBatchContext
@@ -72,33 +68,9 @@ template SingleLotAuction
         -- ^ Context to cancel each allocation that is not settled.
       controller Set.toList auctionInfo.resolverId.authorities
       do
-        now <- getTime
-        requireMet (validateIsClosed "the bidding window" (phaseAt now (biddingWindow schedule)))
-        singleLotTerms <- expectSingleLot terms
-        let pricingRule = fromSomeNote ("the mechanism " <> auctionInfo.mechanism <> " is not supported")
-              (lookup auctionInfo.mechanism capPricingRules)
-            principalAccounts = accountsOf principalAllocations
-        presentedBids <- fetchBids this self auctionInfo bidCids
-        (keptBids, ignoredBids) <- ignoreConflictingBids principalAccounts presentedBids
-
-        -- Clear the lot into the legs of the winners' trades.
-        let legsPerBid = clearSingleLot pricingRule singleLotTerms principalAccounts keptBids
-            allLegs = unionLegsByAdmin (Map.values legsPerBid)
-
-        -- Create the receiving allocations: Bid_Close for each bid, then the
-        -- principal's.
-        bidReceiptAllocations <- forA keptBids $ \bid@(cid, _) ->
-          closeBidAndExpectReceipts (Set.toList auctionInfo.resolverId.authorities) allocateContexts
-            (fromOptional Map.empty (Map.lookup cid legsPerBid)) bid
-        principalReceiptAllocations <- allocatePrincipalReceipts auctionInfo schedule principal
-          principalAllocations allocateContexts allLegs
-
-        -- Settle the trades and cancel the unused allocations.
-        result <- settleAtClose auctionInfo settleBatchContexts cancelContexts
-          (principalAllocations :: map ((.allocations) . snd) keptBids)
-          (principalReceiptAllocations :: bidReceiptAllocations)
-          allLegs
-        pure SingleLotAuction_CloseResult with settled = result.settled; cancelled = result.cancelled; ignoredBids
+        (settled, cancelled, ignoredBids) <- closeSealedAuction this self auctionInfo auctionTerms schedule
+          principal principalAllocations bidCids allocateContexts settleBatchContexts cancelContexts
+        pure SingleLotAuction_CloseResult with settled; cancelled; ignoredBids
 
 -- | Fetches check the auction against its resolverId.
 instance HasCheckedFetch SingleLotAuction AuthenticId where

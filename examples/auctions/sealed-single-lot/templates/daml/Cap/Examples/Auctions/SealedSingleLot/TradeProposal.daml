@@ -9,16 +9,14 @@ module Cap.Examples.Auctions.SealedSingleLot.TradeProposal
   ) where
 
 import qualified DA.Map as Map
-import DA.Optional (isSome)
 import qualified DA.Set as Set
 
 import Splice.Api.Token.MetadataV1 (emptyMetadata)
 
 import Cap.Core.Checks (requireMet)
 import Cap.Auctions.AuctionV1 (AuctionInfo (..), AuctionSchedule, AuctionTerms (..))
-import Cap.Auctions.Mechanisms.SingleLot (capPricingRules)
 import Cap.Auctions.TradeProposalV1
-import Cap.Auctions.Utils
+import Cap.Auctions.Utils.Sealed.AllocateAtSettle
 
 import Cap.Examples.Auctions.SealedSingleLot.Auction (SingleLotAuction (..))
 
@@ -36,10 +34,7 @@ template SingleLotTradeProposal
     signatory Set.toList auctionInfo.resolverId.authorities
     observer principal
 
-    ensure
-      Map.size terms.lots == 1
-        && isSome (lookup auctionInfo.mechanism capPricingRules)
-        && null (validAuctionInfo auctionInfo <> validAuctionTerms terms <> validAuctionSchedule schedule)
+    ensure null (validSealedTradeProposal auctionInfo terms schedule)
 
     interface instance TradeProposal for SingleLotTradeProposal where
       view = TradeProposalView with
@@ -58,7 +53,8 @@ template SingleLotTradeProposal
         fetchedAllocations <- fetchAllocations arg.allocations
         requireMet (validPrincipalAllocations auctionInfo terms schedule arg.allocations fetchedAllocations)
         auctionCid <- create SingleLotAuction with
-          principal; auctionInfo; terms; schedule
+          principal; auctionInfo; schedule
+          auctionTerms = terms
           principalAllocations = arg.allocations
         pure TradeProposal_AcceptResult with auction = coerceContractId auctionCid; meta = emptyMetadata
 

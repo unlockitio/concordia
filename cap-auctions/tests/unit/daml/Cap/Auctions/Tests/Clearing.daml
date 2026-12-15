@@ -5,22 +5,25 @@ module Cap.Auctions.Tests.Clearing where
 import DA.Assert ((===))
 import DA.Foldable (forA_)
 import DA.List (sortOn)
+import DA.Map (Map)
 import qualified DA.Map as Map
 import Daml.Script
 
 import Splice.Api.Token.MetadataV1 (emptyMetadata)
 import qualified Splice.Api.Token.AllocationV2 as Alloc
+import Splice.Api.Token.HoldingV2 (Account, InstrumentId (..))
 import Splice.TokenStandard.Utils (basicAccount)
 
 import Cap.Auctions.AuctionV1
-import Cap.Auctions.Utils
+import Cap.Auctions.Utils.Common.Batches (unionLegsByAdmin)
+import Cap.Auctions.Utils.Common.Clearing
 
 import Cap.Auctions.Tests.Fixtures
-  (aliceParty, checkCase, clearingCases, lotAdminParty, paymentAdminParty, principalParty, singleLotTerms)
+  (aliceParty, bobParty, checkCase, clearingCases, lotAdminParty, lotInstrument, paymentAdminParty, principalParty, withLot)
 
 
-sorted : [Award Int] -> [Award Int]
-sorted = sortOn (\a -> (a.bidId, a.price))
+sorted : [(Int, Quote)] -> [(Int, Quote)]
+sorted = sortOn (\(bidId, award) -> (bidId, award.price))
 
 
 -- Testing assignAmountsByPrice
@@ -35,9 +38,9 @@ test_assignAmountsByPrice_splitsSupplyAmongEqualQuotes = do
         , (2, [(Quote with price = 5.0; amount = 5.0)])
         ]
   sorted awards ===
-    [ (Award with bidId = 0; price = 5.0; amount = 4.0)
-    , (Award with bidId = 1; price = 5.0; amount = 3.0)
-    , (Award with bidId = 2; price = 5.0; amount = 3.0)
+    [ (0, Quote with price = 5.0; amount = 4.0)
+    , (1, Quote with price = 5.0; amount = 3.0)
+    , (2, Quote with price = 5.0; amount = 3.0)
     ]
 
 -- Each price whose demand fits the remaining supply is filled in full before the next price gets something.
@@ -49,9 +52,9 @@ test_assignAmountsByPrice_fillsPricesThatFit = do
         , (2, [(Quote with price = 7.0; amount = 6.0)])
         ]
   sorted awards ===
-    [ (Award with bidId = 0; price = 9.0; amount = 3.0)
-    , (Award with bidId = 1; price = 8.0; amount = 4.0)
-    , (Award with bidId = 2; price = 7.0; amount = 3.0)
+    [ (0, Quote with price = 9.0; amount = 3.0)
+    , (1, Quote with price = 8.0; amount = 4.0)
+    , (2, Quote with price = 7.0; amount = 3.0)
     ]
 
 -- Once the supply is shared at one price, worse prices get nothing.
@@ -63,8 +66,8 @@ test_assignAmountsByPrice_nothingAfterTheSplit = do
         , (2, [(Quote with price = 8.0; amount = 5.0)])
         ]
   sorted awards ===
-    [ (Award with bidId = 0; price = 9.0; amount = 5.0)
-    , (Award with bidId = 1; price = 9.0; amount = 4.0)
+    [ (0, Quote with price = 9.0; amount = 5.0)
+    , (1, Quote with price = 9.0; amount = 4.0)
     ]
 
 -- The leftover step goes to the quote that lost the most to rounding, even when it has the highest bid id.
@@ -77,9 +80,9 @@ test_assignAmountsByPrice_remainderToLargestLoss = do
           ]
         ]
   sorted awards ===
-    [ (Award with bidId = 0; price = 1.0; amount = 1.0)
-    , (Award with bidId = 1; price = 1.0; amount = 2.0)
-    , (Award with bidId = 2; price = 1.0; amount = 4.0)
+    [ (0, Quote with price = 1.0; amount = 1.0)
+    , (1, Quote with price = 1.0; amount = 2.0)
+    , (2, Quote with price = 1.0; amount = 4.0)
     ]
 
 -- Between equal rounding losses the leftover step goes to the lowest bid id, whatever the list order.
@@ -92,9 +95,9 @@ test_assignAmountsByPrice_remainderTieByBidId = do
           ]
         ]
   sorted awards ===
-    [ (Award with bidId = 0; price = 1.0; amount = 4.0)
-    , (Award with bidId = 1; price = 1.0; amount = 3.0)
-    , (Award with bidId = 2; price = 1.0; amount = 3.0)
+    [ (0, Quote with price = 1.0; amount = 4.0)
+    , (1, Quote with price = 1.0; amount = 3.0)
+    , (2, Quote with price = 1.0; amount = 3.0)
     ]
 
 -- Quotes left with nothing, by rounding or by a zero amount, are not in the result.
@@ -105,20 +108,20 @@ test_assignAmountsByPrice_noZeroAwards = do
           , (1, (Quote with price = 5.0; amount = 1.0))
           ]
         ]
-  awards === [(Award with bidId = 0; price = 5.0; amount = 1.0)]
+  awards === [(0, Quote with price = 5.0; amount = 1.0)]
   assignAmountsByPrice 1.0 10.0
     [ [ (0, (Quote with price = 5.0; amount = 0.0))
       , (1, (Quote with price = 5.0; amount = 2.0))
       ]
     ]
-    === [(Award with bidId = 1; price = 5.0; amount = 2.0)]
+    === [(1, Quote with price = 5.0; amount = 2.0)]
 
 -- In every clearing case the total awarded is at most the supply.
 test_assignAmountsByPrice_neverExceedsSupply : Script ()
 test_assignAmountsByPrice_neverExceedsSupply =
   forA_ clearingCases $ \c -> do
     let awards = awardAmountPerQuote c.direction c.lotTerms c.bids
-    checkCase c.name (sum (map (.amount) awards) <= c.lotTerms.supply)
+    checkCase c.name (sum [award.amount | (_, award) <- awards] <= c.lotTerms.supply)
 
 -- In every clearing case each award is not negative, is a multiple of the step, and is at most what the bid quoted at that price.
 test_assignAmountsByPrice_awardsWithinQuoteAndStep : Script ()
@@ -131,12 +134,12 @@ test_assignAmountsByPrice_awardsWithinQuoteAndStep =
           , quote <- quotes
           , quote.price == price
           ]
-        awardedAt bidId price = sum [a.amount | a <- awards, a.bidId == bidId, a.price == price]
-    forA_ awards $ \a -> do
+        awardedAt bidId price = sum [a.amount | (otherId, a) <- awards, otherId == bidId, a.price == price]
+    forA_ awards $ \(bidId, a) -> do
       checkCase (c.name <> ": an award is negative") (a.amount >= 0.0)
       checkCase (c.name <> ": an award is not a multiple of the step") (isMultipleOf c.lotTerms.amountStep a.amount)
       checkCase (c.name <> ": a bid is awarded more than it quoted at a price")
-        (awardedAt a.bidId a.price <= quoted a.bidId a.price)
+        (awardedAt bidId a.price <= quoted bidId a.price)
   where
     isMultipleOf step value = intToDecimal (floor (value / step)) * step == value
 
@@ -150,7 +153,7 @@ test_assignAmountsByPrice_usesWholeSupply =
           , quote <- quotes
           , withinReserve c.direction c.lotTerms quote
           ]
-    sum (map (.amount) awards) === min c.lotTerms.supply eligible
+    sum [award.amount | (_, award) <- awards] === min c.lotTerms.supply eligible
   where
     withinReserve Forward lotTerms quote = quote.price >= lotTerms.reservePrice
     withinReserve Reverse lotTerms quote = quote.price <= lotTerms.reservePrice
@@ -164,8 +167,8 @@ test_assignAmountsByPrice_largeQuoteAtTheMargin = do
         , (1, [(Quote with price = 1.0; amount = 1.0)])
         ]
   sorted awards ===
-    [ (Award with bidId = 0; price = 1.0; amount = 9999999999.0)
-    , (Award with bidId = 1; price = 1.0; amount = 1.0)
+    [ (0, Quote with price = 1.0; amount = 9999999999.0)
+    , (1, Quote with price = 1.0; amount = 1.0)
     ]
 
 
@@ -179,7 +182,7 @@ test_awardAmountPerQuote_forwardHighestFirst = do
           [ (0, [(Quote with price = 6.0; amount = 5.0)])
           , (1, [(Quote with price = 9.0; amount = 5.0)])
           ]
-  awards === [(Award with bidId = 1; price = 9.0; amount = 5.0)]
+  awards === [(1, Quote with price = 9.0; amount = 5.0)]
 
 -- In a reverse auction the lowest ask is filled first.
 test_awardAmountPerQuote_reverseLowestFirst : Script ()
@@ -188,7 +191,7 @@ test_awardAmountPerQuote_reverseLowestFirst = do
           [ (0, [(Quote with price = 6.0; amount = 5.0)])
           , (1, [(Quote with price = 3.0; amount = 5.0)])
           ]
-  awards === [(Award with bidId = 1; price = 3.0; amount = 5.0)]
+  awards === [(1, Quote with price = 3.0; amount = 5.0)]
 
 -- In a forward auction a quote just below the reserve gets nothing and a quote at the reserve can win.
 test_awardAmountPerQuote_forwardReserveBoundary : Script ()
@@ -199,8 +202,8 @@ test_awardAmountPerQuote_forwardReserveBoundary = do
         , (2, [(Quote with price = 6.0; amount = 10.0)])
         ]
   sorted awards ===
-    [ (Award with bidId = 1; price = 5.0; amount = 10.0)
-    , (Award with bidId = 2; price = 6.0; amount = 10.0)
+    [ (1, Quote with price = 5.0; amount = 10.0)
+    , (2, Quote with price = 6.0; amount = 10.0)
     ]
 
 -- In a reverse auction an ask just above the reserve gets nothing and an ask at the reserve can win.
@@ -212,8 +215,8 @@ test_awardAmountPerQuote_reverseReserveBoundary = do
         , (2, [(Quote with price = 4.0; amount = 10.0)])
         ]
   sorted awards ===
-    [ (Award with bidId = 1; price = 5.0; amount = 10.0)
-    , (Award with bidId = 2; price = 4.0; amount = 10.0)
+    [ (1, Quote with price = 5.0; amount = 10.0)
+    , (2, Quote with price = 4.0; amount = 10.0)
     ]
 
 -- In every clearing case reversing the order of the bids changes no award.
@@ -231,13 +234,13 @@ test_awardAmountPerQuote_singleItemToBestQuote = do
     , (1, [(Quote with price = 8.0; amount = 1.0)])
     , (2, [(Quote with price = 6.0; amount = 1.0)])
     ]
-    === [(Award with bidId = 0; price = 10.0; amount = 1.0)]
+    === [(0, Quote with price = 10.0; amount = 1.0)]
   awardAmountPerQuote Reverse (LotTerms with supply = 1.0; amountStep = 1.0; reservePrice = 10.0)
     [ (0, [(Quote with price = 3.0; amount = 1.0)])
     , (1, [(Quote with price = 4.0; amount = 1.0)])
     , (2, [(Quote with price = 6.0; amount = 1.0)])
     ]
-    === [(Award with bidId = 0; price = 3.0; amount = 1.0)]
+    === [(0, Quote with price = 3.0; amount = 1.0)]
 
 -- With no supply nothing is awarded.
 test_awardAmountPerQuote_zeroSupply : Script ()
@@ -252,68 +255,104 @@ test_awardAmountPerQuote_splitsAcrossBids = do
           , (1, [(Quote with price = 5.0; amount = 8.0)])
           ]
   sorted awards ===
-    [ (Award with bidId = 0; price = 5.0; amount = 2.0)
-    , (Award with bidId = 1; price = 5.0; amount = 4.0)
+    [ (0, Quote with price = 5.0; amount = 2.0)
+    , (1, Quote with price = 5.0; amount = 4.0)
     ]
 
 
--- Testing tradeLegs
---------------------
+-- Testing the legs of clearQuotes
+---------------------------------------
 
-trade : Trade
-trade = Trade with
-  tradeId = "7"
-  sellerAccounts = Map.fromList [(lotAdminParty, basicAccount principalParty), (paymentAdminParty, basicAccount principalParty)]
-  buyerAccounts = Map.fromList [(lotAdminParty, basicAccount aliceParty), (paymentAdminParty, basicAccount aliceParty)]
-  lotInstrumentId = singleLotTerms.lotInstrumentId
-  lotAmount = 4.0
-  paymentInstrumentId = singleLotTerms.payment
-  paymentAmount = 20.0
+principalAccounts : Map Admin Account
+principalAccounts = Map.fromList [(lotAdminParty, basicAccount principalParty), (paymentAdminParty, basicAccount principalParty)]
 
--- The payment goes from the buyer to the seller and the lot the other way, each under its instrument's admin.
-test_tradeLegs_paymentAndLot : Script ()
-test_tradeLegs_paymentAndLot =
-  tradeLegs trade === Map.fromList
-    [ ( paymentAdminParty
-      , pure Alloc.TransferLeg with
-          transferLegId = "7/payment"
-          sender = basicAccount aliceParty
-          receiver = basicAccount principalParty
-          amount = 20.0
-          instrumentId = "USD"
-          meta = emptyMetadata
-      )
-    , ( lotAdminParty
-      , pure Alloc.TransferLeg with
-          transferLegId = "7/lot"
-          sender = basicAccount principalParty
-          receiver = basicAccount aliceParty
-          amount = 4.0
-          instrumentId = "LOT"
-          meta = emptyMetadata
+aliceAccounts : Map Admin Account
+aliceAccounts = Map.fromList [(lotAdminParty, basicAccount aliceParty), (paymentAdminParty, basicAccount aliceParty)]
+
+noReserve : LotTerms
+noReserve = LotTerms with supply = 10.0; amountStep = 1.0; reservePrice = 0.0
+
+-- In a forward auction the payment goes from the bid to the principal and the
+-- lot the other way, each under its instrument's admin. The trade id is the
+-- bid's position.
+test_clearQuotes_forwardPaymentAndLot : Script ()
+test_clearQuotes_forwardPaymentAndLot =
+  clearQuotes payAsBid (withLot lotInstrument noReserve) principalAccounts
+    [("alice", aliceAccounts, [Quote with price = 5.0; amount = 4.0])]
+    === Map.fromList
+      [ ( "alice"
+        , Map.fromList
+            [ ( paymentAdminParty
+              , pure Alloc.TransferLeg with
+                  transferLegId = "0/payment"
+                  sender = basicAccount aliceParty
+                  receiver = basicAccount principalParty
+                  amount = 20.0
+                  instrumentId = "USD"
+                  meta = emptyMetadata
+              )
+            , ( lotAdminParty
+              , pure Alloc.TransferLeg with
+                  transferLegId = "0/lot"
+                  sender = basicAccount principalParty
+                  receiver = basicAccount aliceParty
+                  amount = 4.0
+                  instrumentId = "LOT"
+                  meta = emptyMetadata
+              )
+            ]
+        )
+      ]
+
+-- In a reverse auction the principal buys: the lot goes from the bid to the
+-- principal, and the payment the other way.
+test_clearQuotes_reverseSwapsSenders : Script ()
+test_clearQuotes_reverseSwapsSenders = do
+  let legs = clearQuotes payAsBid ((withLot lotInstrument (noReserve with reservePrice = 10.0)) with direction = Reverse)
+        principalAccounts [("alice", aliceAccounts, [Quote with price = 5.0; amount = 4.0])]
+  fmap (fmap (map (\leg -> (leg.transferLegId, leg.sender, leg.receiver)))) legs === Map.fromList
+    [ ( "alice"
+      , Map.fromList
+          [ (paymentAdminParty, [("0/payment", basicAccount principalParty, basicAccount aliceParty)])
+          , (lotAdminParty, [("0/lot", basicAccount aliceParty, basicAccount principalParty)])
+          ]
       )
     ]
 
--- A trade with a payment of 0 has only the lot leg, and needs no account under the payment's admin.
-test_tradeLegs_zeroPaymentLotOnly : Script ()
-test_tradeLegs_zeroPaymentLotOnly =
-  fmap (map (.transferLegId))
-    (tradeLegs trade with
-      paymentAmount = 0.0
-      buyerAccounts = Map.fromList [(lotAdminParty, basicAccount aliceParty)])
-    === Map.fromList [(lotAdminParty, ["7/lot"])]
+-- A trade with a payment of 0 has only the lot leg, and needs no account
+-- under the payment's admin.
+test_clearQuotes_zeroPaymentLotOnly : Script ()
+test_clearQuotes_zeroPaymentLotOnly =
+  fmap (fmap (map (.transferLegId)))
+    (clearQuotes payAsBid (withLot lotInstrument noReserve) principalAccounts
+      [("alice", Map.fromList [(lotAdminParty, basicAccount aliceParty)], [Quote with price = 0.0; amount = 4.0])])
+    === Map.fromList [("alice", Map.fromList [(lotAdminParty, ["0/lot"])])]
 
 -- When one admin issues the lot and the payment, both legs are under that
 -- admin: neither is dropped.
-test_tradeLegs_sharedAdminKeepsBothLegs : Script ()
-test_tradeLegs_sharedAdminKeepsBothLegs =
-  fmap (map (.transferLegId))
-    (tradeLegs trade with
-      paymentInstrumentId = singleLotTerms.payment with admin = lotAdminParty)
-    === Map.fromList [(lotAdminParty, ["7/payment", "7/lot"])]
+test_clearQuotes_sharedAdminKeepsBothLegs : Script ()
+test_clearQuotes_sharedAdminKeepsBothLegs =
+  fmap (fmap (map (.transferLegId)))
+    (clearQuotes payAsBid (withLot (InstrumentId with admin = paymentAdminParty; id = "LOT") noReserve)
+      principalAccounts [("alice", aliceAccounts, [Quote with price = 5.0; amount = 4.0])])
+    === Map.fromList [("alice", Map.fromList [(paymentAdminParty, ["0/payment", "0/lot"])])]
+
+-- A bid awarded nothing has no trade.
+test_clearQuotes_noTradeWithoutAward : Script ()
+test_clearQuotes_noTradeWithoutAward =
+  Map.keys (clearQuotes payAsBid (withLot lotInstrument (noReserve with supply = 4.0)) principalAccounts
+    [ ("alice", aliceAccounts, [Quote with price = 6.0; amount = 4.0])
+    , ("bob", aliceAccounts, [Quote with price = 5.0; amount = 4.0])
+    ])
+    === ["alice"]
 
 -- Two trades under the same admins keep the legs of both.
 test_unionLegsByAdmin_keepsEveryTrade : Script ()
-test_unionLegsByAdmin_keepsEveryTrade =
-  fmap (map (.transferLegId)) (unionLegsByAdmin [tradeLegs trade, tradeLegs trade with tradeId = "8"])
-    === Map.fromList [(lotAdminParty, ["7/lot", "8/lot"]), (paymentAdminParty, ["7/payment", "8/payment"])]
+test_unionLegsByAdmin_keepsEveryTrade = do
+  let bobAccounts = Map.fromList [(lotAdminParty, basicAccount bobParty), (paymentAdminParty, basicAccount bobParty)]
+      legsPerBid = clearQuotes payAsBid (withLot lotInstrument noReserve) principalAccounts
+        [ ("alice", aliceAccounts, [Quote with price = 5.0; amount = 4.0])
+        , ("bob", bobAccounts, [Quote with price = 5.0; amount = 4.0])
+        ]
+  fmap (map (.transferLegId)) (unionLegsByAdmin (Map.values legsPerBid))
+    === Map.fromList [(lotAdminParty, ["0/lot", "1/lot"]), (paymentAdminParty, ["0/payment", "1/payment"])]

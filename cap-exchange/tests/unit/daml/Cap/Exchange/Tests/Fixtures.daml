@@ -1,0 +1,8 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | The fixtures the unit tests share: parties, instruments, terms and
+-- accounts.
+--
+-- Placeholder: to be written for the current cap-exchange types and the
+-- example templates.
+module Cap.Exchange.Tests.Fixtures where

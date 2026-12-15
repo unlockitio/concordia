@@ -36,7 +36,7 @@ dpm build --all
 dpm test --package-root examples/auctions/dutch-single-lot/demo
 ```
 
-`dutchSingleLotPayAsBid` runs the sequence below: Alice claims 6 at 8 and Bob claims 4 at 7, which sells the lot. The ledger tests of `settleAtBid` are in `cap-auctions/tests/ledger` (`Cap.Auctions.Tests.Claims`).
+`dutchSingleLotPayAsBid` runs the sequence below: Alice claims 6 at 8 and Bob claims 4 at 7, which sells the lot. The ledger tests of `settleClaim` are in `cap-auctions/tests/ledger` (`Cap.Auctions.Tests.Claims`).
 
 
 ## Limits

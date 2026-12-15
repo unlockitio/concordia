@@ -35,10 +35,7 @@ public class VoteTopicResource {
             @QueryParam("cursor") String cursor, @Context UriInfo uri) {
         Kind k = kind(domain,collection);
         if (k == Kind.VOTE_RECORD && relation.equals("vote-records")) return page(Kind.VOTE_RECORD,k,id,limit,cursor,uri);
-        if (k != Kind.BID || !relation.equals("single-lot-quotes")) throw new NotFoundException();
-        long s = snapshot();
-        require(k,s,id);
-        return require(Kind.SINGLE_LOT_QUOTES,s,id);
+        throw new NotFoundException();
     }
     private Page page(Kind k, Kind parentKind, String parentId, String requested, String token, UriInfo uri) {
         int limit;

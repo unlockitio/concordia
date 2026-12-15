@@ -17,8 +17,7 @@ public final class Interfaces {
     public record ActionConfirmationRules(JsonNode resolverId, JsonNode threshold, JsonNode confirmationTimeout, JsonNode meta) {}
     public record Reason(String url, String body) {}
     public record BidProposal(JsonNode authorities, JsonNode auctionInfo, JsonNode terms, JsonNode rights, JsonNode meta) {}
-    public record Bid(JsonNode auctionInfo, JsonNode terms, JsonNode schedule, JsonNode allocations, JsonNode rights, JsonNode meta) {}
-    public record SingleLotQuotes(JsonNode quotes) {}
+    public record Bid(JsonNode auctionInfo, JsonNode terms, JsonNode schedule, JsonNode allocations, JsonNode quotes, JsonNode rights, JsonNode meta) {}
     public record Settlement(JsonNode authorities, JsonNode auctionInfo, JsonNode settlers, JsonNode cancellers, String opensAt, String cancelAfter, String expiresAt, JsonNode batches, JsonNode allocations, JsonNode meta) {}
     public record TradeProposal(JsonNode auctionInfo, JsonNode terms, JsonNode schedule, String acceptBefore, JsonNode rights, JsonNode meta) {}
     public record Contract(String contractId, Object view) {}
@@ -36,7 +35,6 @@ public final class Interfaces {
         ACTION_CONFIRMATION_RULES("governance", "action-confirmation-rules", "cap-governance-confirmation-v1:Cap.Governance.ConfirmationV1:ActionConfirmationRules", ActionConfirmationRules.class),
         BID_PROPOSAL("auctions", "bid-proposals", "cap-auctions-bid-v1:Cap.Auctions.BidV1:BidProposal", BidProposal.class),
         BID("auctions", "bids", "cap-auctions-bid-v1:Cap.Auctions.BidV1:Bid", Bid.class),
-        SINGLE_LOT_QUOTES("auctions", "single-lot-quotes-bids", "cap-auctions-single-lot-quotes-v1:Cap.Auctions.SingleLotQuotesV1:SingleLotQuotesBid", SingleLotQuotes.class),
         SETTLEMENT("auctions", "settlements", "cap-auctions-settlement-v1:Cap.Auctions.SettlementV1:Settlement", Settlement.class),
         TRADE_PROPOSAL("auctions", "trade-proposals", "cap-auctions-trade-proposal-v1:Cap.Auctions.TradeProposalV1:TradeProposal", TradeProposal.class);
         public final String domain;

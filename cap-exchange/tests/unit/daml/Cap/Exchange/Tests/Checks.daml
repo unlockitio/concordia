@@ -1,0 +1,9 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | Unit tests of the pure building blocks of cap-exchange-utils: the checks
+-- of Common.Terms, the transfer legs of Common.TransferLegs and the context
+-- checks.
+--
+-- Placeholder: to be written for the current cap-exchange types and the
+-- example templates.
+module Cap.Exchange.Tests.Checks where

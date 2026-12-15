@@ -26,7 +26,7 @@ import Cap.Core.Fetch (HasCheckedFetch (..), fetchChecked, fetchCheckedAny)
 import Cap.Core.Identity (Identity)
 import Cap.Core.Time (Window (..), requireOpen)
 import Cap.Auctions.AuctionV1 (Direction (..), PriceClock (..))
-import Cap.Auctions.Utils (validDutchClockDeadline)
+import Cap.Auctions.Utils.Common.Clock (validDutchClockDeadline)
 import Cap.Governance.ExecutionV1 (ActionId, ExecutionTiming (..))
 import Cap.Governance.Mechanisms.Splice (spliceMechanism, spliceMechanismName)
 import Cap.Governance.Utils

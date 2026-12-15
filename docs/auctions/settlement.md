@@ -180,17 +180,20 @@ registries the auction supports (section 2).
 ## 4. How cap-auctions handles this
 
 cap-auctions does not fix a sequence of steps. Its interfaces describe the
-transfer leg sides of every party in one way, and `cap-auctions-utils` exports one helper
-per kind of step. A format composes the helpers that its registries allow.
-The helpers cover the steps that authorize a transfer leg side with an allocation.
+transfer leg sides of every party in one way, and `cap-auctions-utils`
+gives each format and each settlement type one module, a leaf, that exports
+every helper that combination needs. A format imports its leaf and nothing
+else from `cap-auctions-utils`. The helpers cover the steps that authorize a
+transfer leg side with an allocation.
 
 
 ### 4.1. What the interfaces fix
 
 - **`AllocationForAccount`** (`auction-v1`) gives a party's account under
-  one admin. When the party allocated in advance, `allocationCid` is `Some`
-  allocation. `None` means the party only receives under that
-  admin, and the close or the claim creates its allocation. The principal
+  one admin, and when its allocation is made (`AllocationMode`):
+  `InAdvance` with the allocation, or `AtSettlement` when the party only
+  receives under that admin and the close or the claim creates its
+  allocation. The principal
   (`TradeProposal_Accept.allocations`) and the bidders
   (`BidView.allocations`) use the same type, as a `Map Admin
   AllocationForAccount`.
@@ -212,19 +215,49 @@ The helpers cover the steps that authorize a transfer leg side with an allocatio
   instructions it waits for, and `Settlement_Settle.completedAllocations`
   takes the allocations that they created.
 
-### 4.2. Helpers
+### 4.2. One module per format and settlement type
 
-| Step | Helpers | Module |
-|---|---|---|
-| Build the legs of a trade from the accounts | `Trade`, `tradeLegs`, `unionLegsByAdmin` | `Cap.Auctions.Utils.Clearing` |
-| Check allocations made in advance | `fetchAllocations`, `validAllocationTerms`, `validateTransferLegsAreEmpty`, `validateReservedAmounts`, `validPrincipalAllocations` | `Cap.Auctions.Utils.Allocations` |
-| Check a single-lot bid's allocations | `validateSentAllocation`, `validateReceivedAllocation`, `validateReceivedAllocationOrAccount`, `validateAllocationCoversQuotes` | `Cap.Auctions.Utils.SingleLot` |
-| Allocate at settlement | `allocateAtSettlement`, `expectCompletedAllocations`, `allocateAtSettlementAndExpectCompleted` | `Cap.Auctions.Utils.Allocations` |
-| Create a bid's receipts in `Bid_Close` | `allocateBidReceipts` | `Cap.Auctions.Utils.Bids` |
-| Close a bid, or allocate the principal's receipts, and require `Completed` | `closeBidAndExpectReceipts`, `allocatePrincipalReceipts` | `Cap.Auctions.Utils.Settlement` |
-| Settle every trade of a close | `settleAtClose` | `Cap.Auctions.Utils.Settlement` |
-| Settle one trade at bid time | `settleAtBid` | `Cap.Auctions.Utils.Settlement` |
-| Cancel allocations that no batch settled | `cancelAllocations` | `Cap.Auctions.Utils.Settlement` |
+A leaf is named after the format and after how the bidder or the claimant
+authorizes its transfer leg sides (section 1). The principal always
+allocates what it sends in advance.
+
+| Format | Allocated in advance | Allocated at settlement | Transfer | Admin action |
+|---|---|---|---|---|
+| Sealed, single lot (outcome fixed at the close) | `Sealed.AllocateInAdvance`: every transfer leg side, receipts included | `Sealed.AllocateAtSettle`: senders in advance, receipts created at the close | Not possible (section 3.1) | Not provided |
+| Dutch, single lot, pay-as-bid (outcome fixed at a claim) | Not needed: the claimant locks nothing (section 3.2) | `Dutch.AllocateAtSettle`: the claimant allocates both its transfer leg sides in the claim | Not provided yet | Not provided yet |
+
+Every module name starts with `Cap.Auctions.Utils.`. A leaf's export list
+is grouped by the choice that uses each helper, in the order the choice
+uses them, so it reads as the format's checklist. Every helper takes and
+returns types of the `-v1` interface packages, of the Token Standard or of
+the standard library: `cap-auctions-utils` defines no data type. An award,
+for example, is a `(bidId, Quote)`, and an allocation made in advance is
+fetched as the `AllocationForAccount` the party stated with the
+`AllocationView` the ledger holds.
+
+The leaves import their helpers from two layers, which a format does not
+import directly:
+
+| Module | Helpers |
+|---|---|
+| `Common.Terms` | Checks on the auction info, terms and schedule, and its windows |
+| `Common.Choices` | The checks that the MUST rules of the interface choices name |
+| `Common.Accounts` | A party's accounts, and the check that it signs them |
+| `Common.Allocations` | Fetch and check allocations made in advance, allocate at settlement, cancel |
+| `Common.Bid` | Checks on one bid, its quotes and its allocations, `Bid_Close` receipts, fetch bids, ignore invalid ones at the close (`ignoreInvalidBids`), and clear the lot among them (`clearBids`) |
+| `Common.Batches` | Batches by admin, `settleAtClose`, `cancelUnusedAllocations` |
+| `Common.Clock` | Dutch and English clock prices and their checks |
+| `Common.Lot` | Checks on an amount of the lot, on quotes and on allocations, on plain values |
+| `Common.Clearing` | Awards, the pricing rules and their names, `clearQuotes` on plain values |
+
+A module named after an interface, such as `Common.Bid`, holds the helpers
+that take a contract of that interface. The sealed leaves export these bid-level helpers, so a format
+passes its bids as they are.
+
+A helper is shared in these layers when it is a rule that every format must
+apply the same way. A step that only looks alike across formats, such as
+building the legs of a trade or settling one claim, is written in the leaf
+that uses it.
 
 The helpers enforce the rules of sections 2 and 3:
 
@@ -233,36 +266,36 @@ The helpers enforce the rules of sections 2 and 3:
   transfer leg sides.
 - `settleAtClose` requires every sender to have an allocation made in
   advance, so an allocation that the close creates is always a receipt. It
-  settles the allocations made in advance in their last iteration and
-  cancels those that no batch settled.
-- `settleAtBid` settles one trade while the principal's allocations made in
-  advance carry over to the next iteration, and returns the next
-  allocations.
+  settles the allocations made in advance in their last iteration.
+  `cancelUnusedAllocations` then cancels those that no batch settled.
+- `settleClaim` (`Dutch.AllocateAtSettle`) settles one trade while
+  the principal's allocations made in advance carry over to the next
+  iteration, and returns the next allocations.
 
 ### 4.3. Two compositions
 
-Here are two examples of compositions allowed by `Cap.Auctions.Utils`.
-
 **Settle at the close** (`SingleLotAuction_Close`,
-`examples/auctions/sealed-single-lot`):
+`examples/auctions/sealed-single-lot`, `Sealed.AllocateAtSettle`):
 
 1. At submission, check the bid's quotes, the allocation of what it sends,
-   and the account or allocation of what it receives.
-2. At the close, fetch the bids and ignore the conflicting ones.
-3. Award the lot, and turn the awards into trades and the trades into legs.
+   and the account or allocation of what it receives (`validSealedBid`).
+2. At the close, fetch the bids and ignore the conflicting ones
+   (`fetchBids`, `ignoreConflictingBids`).
+3. Award the lot and turn the awards into legs (`clearBids`).
 4. Exercise `Bid_Close` on each bid and require its receipts to complete
    (`closeBidAndExpectReceipts`).
 5. Allocate the principal's receipts (`allocatePrincipalReceipts`).
-6. Settle every trade and cancel the unused allocations (`settleAtClose`).
+6. Settle every trade (`settleAtClose`) and cancel the unused allocations
+   (`cancelUnusedAllocations`).
 
 **Settle at the claim** (`DutchAuction_Claim`,
-`examples/auctions/dutch-single-lot`):
+`examples/auctions/dutch-single-lot`, `Dutch.AllocateAtSettle`):
 
-1. Compute the clock price, and build the claim's one trade and its legs.
-2. Allocate the claimant's transfer leg sides and the principal's receipts in the claim,
-   and require each to complete (`allocateAtSettlementAndExpectCompleted`,
+1. Compute the clock price, check the claim and build its legs
+   (`dutchClockPrice`, `validDutchClaim`, `claimLegs`).
+2. Allocate the claimant's transfer leg sides and the principal's receipts
+   in the claim, and require each to complete (`allocateClaimantSides`,
    `allocatePrincipalReceipts`).
-3. Settle with the principal's allocations iterated (`settleAtBid`).
+3. Settle with the principal's allocations iterated (`remainingLotFunding`,
+   `settleClaim`).
 4. Create the auction again with the supply that remains.
-
-

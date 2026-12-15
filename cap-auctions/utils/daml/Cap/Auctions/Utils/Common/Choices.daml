@@ -1,0 +1,166 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | The checks that the MUST rules of the interface choices name: one per
+-- choice of TradeProposal, BidProposal, Bid and Settlement. An implementation passes the current time where the check
+-- needs it, and calls requireMet on the check of its choice first. Every
+-- format uses them, whatever its settlement.
+module Cap.Auctions.Utils.Common.Choices
+  ( -- * TradeProposal choices
+    validTradeProposalAccept
+  , validTradeProposalReject
+  , validTradeProposalWithdraw
+  , validTradeProposalExpiry
+
+    -- * BidProposal choices
+  , validBidProposalAccept
+  , validBidProposalWithdraw
+
+    -- * Bid choices
+  , validBidSetAllocations
+  , validBidQuote
+  , validBidWithdraw
+  , validBidClose
+  , validBidExpiry
+
+    -- * Settlement choices
+  , validSettlementSettle
+  , validSettlementCancel
+  , validSettlementExpiry
+  ) where
+
+import DA.Map (Map)
+import qualified DA.Map as Map
+
+import qualified Splice.Api.Token.AllocationV2 as Alloc
+
+import Cap.Core.Authorization (validActors, validateActorsForRights)
+import Cap.Core.Checks (Unmet)
+import Cap.Core.Time (Window (..), phaseAt, validateIsClosed, validateIsOpen)
+import Cap.Auctions.AuctionV1 (Admin)
+import Cap.Auctions.BidV1
+import Cap.Auctions.SettlementV1 (SettlementView (..))
+import Cap.Auctions.TradeProposalV1 (TradeProposalRight (..), TradeProposalView (..))
+import Cap.Auctions.Utils.Common.Accounts (receivingAccountsOf)
+import Cap.Auctions.Utils.Common.Terms (biddingWindow, validAuctionInfo, validAuctionSchedule, validAuctionTerms, windowBefore)
+
+
+-- TradeProposal choices
+------------------------
+
+-- | For TradeProposal_Accept: the actors are entitled to accept, the
+-- proposal has not expired, and its auction info, terms and schedule are
+-- valid.
+validTradeProposalAccept : TradeProposalView -> [Party] -> Time -> Unmet
+validTradeProposalAccept proposal actors now =
+  validateActorsForRights proposal.rights TPR_Accept actors
+    <> validateIsOpen "the acceptance window" (phaseAt now (windowBefore proposal.acceptBefore))
+    <> validAuctionInfo proposal.auctionInfo
+    <> validAuctionTerms proposal.terms
+    <> validAuctionSchedule proposal.schedule
+
+-- | For TradeProposal_Reject.
+validTradeProposalReject : TradeProposalView -> [Party] -> Unmet
+validTradeProposalReject proposal = validateActorsForRights proposal.rights TPR_Reject
+
+-- | For TradeProposal_Withdraw.
+validTradeProposalWithdraw : TradeProposalView -> [Party] -> Unmet
+validTradeProposalWithdraw proposal = validateActorsForRights proposal.rights TPR_Withdraw
+
+-- | For TradeProposal_Expire: the acceptance deadline has passed.
+validTradeProposalExpiry : TradeProposalView -> Time -> Unmet
+validTradeProposalExpiry proposal now =
+  validateIsClosed "the trade proposal" (phaseAt now (windowBefore proposal.acceptBefore))
+
+
+-- BidProposal choices
+----------------------
+
+-- | For BidProposal_Accept: the actors are one party, which the proposal's
+-- bidderAccess admits.
+validBidProposalAccept : BidProposalView -> [Party] -> Unmet
+validBidProposalAccept proposal actors = case actors of
+  [bidder] ->
+    [ "the bidder " <> show bidder <> " is not permitted to accept"
+    | Permissioned bidders <- [proposal.bidderAccess]
+    , bidder `notElem` bidders
+    ]
+  _ -> ["a bid proposal is accepted by one bidder, not by " <> show actors]
+
+-- | For BidProposal_Withdraw.
+validBidProposalWithdraw : BidProposalView -> [Party] -> Unmet
+validBidProposalWithdraw proposal = validateActorsForRights proposal.rights BPR_Withdraw
+
+
+-- Bid choices
+---------------
+
+-- | For Bid_SetAllocations: the actors are entitled to set the allocations,
+-- and the bidding window is open.
+validBidSetAllocations : BidView -> [Party] -> Time -> Unmet
+validBidSetAllocations bid actors now =
+  validateActorsForRights bid.rights BR_SetAllocations actors
+    <> validateIsOpen "the bidding window" (phaseAt now (biddingWindow bid.schedule))
+
+-- | For Bid_Quote: the actors are entitled to quote, and the
+-- bidding window is open.
+validBidQuote : BidView -> [Party] -> Time -> Unmet
+validBidQuote bid actors now =
+  validateActorsForRights bid.rights BR_Quote actors
+    <> validateIsOpen "the bidding window" (phaseAt now (biddingWindow bid.schedule))
+
+-- | For Bid_Withdraw: the actors are entitled to withdraw, and bidding has
+-- not closed.
+validBidWithdraw : BidView -> [Party] -> Time -> Unmet
+validBidWithdraw bid actors now =
+  validateActorsForRights bid.rights BR_Withdraw actors
+    <> validateIsOpen "the withdrawal window" (phaseAt now (windowBefore bid.schedule.biddingClosesAt))
+
+-- | For Bid_Close: the actors are entitled to close, and every side to
+-- allocate is a receiver side under an admin where the bid's allocation is
+-- not created yet (receivingAccountsOf).
+validBidClose : BidView -> [Party] -> Map Admin [Alloc.TransferLegSide] -> Unmet
+validBidClose bid actors receivedLegSides =
+  validateActorsForRights bid.rights BR_Close actors
+    <> [ "admin " <> show admin <> " is not an admin the bid receives from at settlement"
+       | admin <- Map.keys receivedLegSides
+       , not (Map.member admin (receivingAccountsOf bid.allocations))
+       ]
+    <> [ "the leg side " <> side.transferLegId <> " under admin " <> show admin <> " is not a receiver side"
+       | (admin, sides) <- Map.toList receivedLegSides
+       , side <- sides
+       , side.side /= Alloc.ReceiverSide
+       ]
+
+-- | For Bid_Expire: the bid has expired.
+validBidExpiry : BidView -> Time -> Unmet
+validBidExpiry bid now = validateIsClosed "the bid" (phaseAt now (windowBefore bid.schedule.expiresAt))
+
+
+-- Settlement choices
+---------------------
+
+-- | Settlement_Settle: the settlement window is open and the actors are a settler.
+validSettlementSettle : SettlementView -> [Party] -> Time -> Unmet
+validSettlementSettle settlement actors now =
+  validateIsOpen "the settlement window" (phaseAt now (settlementWindow settlement))
+    <> validActors "settle" settlement.settlers actors
+
+-- | Settlement_Cancel: cancelAfter is not before opensAt, the cancellation
+-- window is open and the actors are a canceller.
+validSettlementCancel : SettlementView -> [Party] -> Time -> Unmet
+validSettlementCancel settlement actors now =
+  [ "the cancellation window opens at " <> show settlement.cancelAfter
+      <> ", before the settlement window opens at " <> show settlement.opensAt
+  | settlement.cancelAfter < settlement.opensAt
+  ]
+    <> validateIsOpen "the cancellation window" (phaseAt now cancellation)
+    <> validActors "cancel" settlement.cancellers actors
+  where
+    cancellation = Window with opensAt = Some settlement.cancelAfter; closesAt = None
+
+-- | Settlement_Expire: the settlement has expired.
+validSettlementExpiry : SettlementView -> Time -> Unmet
+validSettlementExpiry settlement now = validateIsClosed "the settlement" (phaseAt now (settlementWindow settlement))
+
+settlementWindow : SettlementView -> Window
+settlementWindow settlement = Window with opensAt = Some settlement.opensAt; closesAt = settlement.expiresAt

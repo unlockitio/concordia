@@ -12,7 +12,7 @@ import Splice.Api.Token.HoldingV2 (Account)
 import Cap.Auctions.AuctionV1 (Admin, AuctionInfo)
 
 -- | The legs of one settlement batch, all under one instrument admin, and the
--- allocations they use. batchesByAdmin in Cap.Auctions.Utils.Settlement builds them.
+-- allocations they use. batchesByAdmin in Cap.Auctions.Utils.Common.Batches builds them.
 data Batch = Batch
   with
     admin : Admin

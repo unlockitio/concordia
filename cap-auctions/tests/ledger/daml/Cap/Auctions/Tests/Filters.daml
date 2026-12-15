@@ -15,7 +15,7 @@ import Splice.Testing.Utils (discloseMany', expectMessageContains, expectUnmetRe
 import Splice.Testing.TokenStandard.WalletClientV2 (allocateV2)
 
 import Cap.Auctions.AuctionV1
-import Cap.Auctions.SingleLotQuotesV1
+import Cap.Auctions.BidV1 (Bid)
 
 import Cap.Auctions.Tests.Env
 import Cap.Auctions.Tests.Harness
@@ -226,10 +226,10 @@ test_ignoreInvalidTestBids_eachCheck = do
     committed = True
     meta = emptyMetadata
   otherSettlementUsd <- case otherSettlement.output of
-    AllocationInstructionResult_Completed allocation -> pure AllocationForAccount with account = basicAccount env.alice; allocationCid = Some allocation
+    AllocationInstructionResult_Completed allocation -> pure AllocationForAccount with account = basicAccount env.alice; allocation = InAdvance allocation
     output -> fail ("the allocation was not created: " <> show output)
   withLegSidesUsd <- case withLegSides.output of
-    AllocationInstructionResult_Completed allocation -> pure AllocationForAccount with account = basicAccount env.alice; allocationCid = Some allocation
+    AllocationInstructionResult_Completed allocation -> pure AllocationForAccount with account = basicAccount env.alice; allocation = InAdvance allocation
     output -> fail ("the allocation was not created: " <> show output)
   let bid = env.bidWithoutAllocations with
         allocations = Map.fromList [(env.paymentAdmin, aliceUsd), (env.lotAdmin, aliceLot)]
@@ -271,7 +271,7 @@ test_ignoreInvalidTestBids_eachCheck = do
     , (secondSharedCid, "account " <> show carolLot.account <> " is used under admin " <> show env.lotAdmin <> " by another bid")
     ]
 
--- A resolver that knows only the interface gets the same result from SingleLotQuotesBid contract ids, including the signatory check.
+-- A resolver that knows only the interface gets the same result from Bid contract ids, including the signatory check.
 test_ignoreInvalidTestBids_interfaceIds : Script ()
 test_ignoreInvalidTestBids_interfaceIds = do
   env <- setupTest "interface-ids"
@@ -280,9 +280,9 @@ test_ignoreInvalidTestBids_interfaceIds = do
   let bid = env.bidWithoutAllocations with
         allocations = Map.fromList [(env.paymentAdmin, aliceUsd), (env.lotAdmin, aliceLot)]
         quotes = [Quote with price = 6.0; amount = 4.0]
-  validCid <- toInterfaceContractId @SingleLotQuotesBid <$> submit env.alice (createCmd bid)
-  unsignedCid <- toInterfaceContractId @SingleLotQuotesBid <$> submit env.carol (createCmd bid with signatories = [env.carol])
-  (kept, ignored) <- submit env.authority $ exerciseCmd env.probe Probe_FetchAndIgnoreInvalidSingleLotQuotesBids with
+  validCid <- toInterfaceContractId @Bid <$> submit env.alice (createCmd bid)
+  unsignedCid <- toInterfaceContractId @Bid <$> submit env.carol (createCmd bid with signatories = [env.carol])
+  (kept, ignored) <- submit env.authority $ exerciseCmd env.probe Probe_FetchAndIgnoreInvalidBidsByInterface with
     auctionInfo = env.auctionInfo
     terms = env.terms
     schedule = env.schedule

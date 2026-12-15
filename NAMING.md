@@ -112,6 +112,19 @@ Naming conventions for the Daml packages in this repository.
 - When the subject is plural, such as a list or the values of a map, use
   `validateAre<Condition>`: `validateAreDistinct`,
   `validateAreDistinctNodes`.
+- Put what a helper takes right after its verb, so that the name says how
+  raw its input is:
+  - a value of the interface types: the value (`validQuotes terms quotes`,
+    `validateSentAllocation terms allocations`, `clearQuotes`);
+  - a contract or view of an interface: the interface (`validBidQuotes terms
+    bid`, `validTradeProposalAccept view`, `clearBids`). Put these
+    helpers in a module named after the interface (`Common.Bid`);
+  - a format's input, composed from the helpers above: the format and the
+    thing (`validSealedBid`, `validDutchTradeProposal`, `validDutchClaim`).
+    These helpers live in the format's leaf module.
+
+  Name a helper that acts in `Update` after its action, with no such noun
+  (`fetchBids`, `allocateClaimantSides`, `settleAtClose`).
 - Word each unmet condition as what is wrong, not as the condition that
   should hold: "the vote timeout 0s is not positive", not "the vote timeout
   0s is positive". Name the values involved, and every party or identity
@@ -124,6 +137,23 @@ Naming conventions for the Daml packages in this repository.
 - Name a function that does something and aborts when a condition fails for
   both: `<action><Thing>Matching<Condition>` or
   `<action><Thing>Without<Condition>`. Do not use a `Checked` suffix; 
+- When a call to a registry returns a status, such as a transfer that
+  completes or stays pending, keep the call free of any decision on that
+  status: it returns the registry's result. Name the function that aborts
+  unless the result has the status `expect<Thing><Status>`
+  (`expectTransferCompleted`, `expectAllocationCompleted`), and the
+  function that makes the call and then expects the status
+  `<action>AndExpect<Status>`
+  (`sendTransferLegAndExpectCompleted`). An app that handles
+  the other statuses, for example by keeping a pending transfer in a
+  contract, uses the call without the expectation. When a format may
+  rather ignore the status than abort, write a check instead
+  (`validateAllocationIsCancelled`), which the format requires or ignores.
+- Prefer a choice argument per context (`takerTransferContext`) to a list
+  of contexts. When a choice does receive a list, name the function that
+  picks one context out of it, and aborts if there is none or several,
+  `expect<Context>For<Key>` (`expectSettleBatchContextForAdmin`), and pass the helpers that use it
+  that one context.
 
 ## Filters and fetches
 

@@ -21,11 +21,14 @@ packages:
 - ./cap-auctions/auction
 - ./cap-auctions/bid
 - ./cap-auctions/trade-proposal
-- ./cap-auctions/single-lot-quotes
 - ./cap-auctions/settlement
 - ./cap-auctions/utils
 - ./cap-auctions/tests/unit
 - ./cap-auctions/tests/ledger
+- ./cap-exchange/exchange
+- ./cap-exchange/utils
+- ./cap-exchange/tests/unit
+- ./cap-exchange/tests/ledger
 - ./examples/dec-name-registry/names
 - ./examples/dec-name-registry/auction
 - ./examples/dec-name-registry/governance
@@ -35,5 +38,6 @@ packages:
 - ./examples/auctions/sealed-single-lot/demo
 - ./examples/auctions/dutch-single-lot/templates
 - ./examples/auctions/dutch-single-lot/demo
+- ./examples/exchange/otc-offer/templates
 - ./examples/governance/private-majority-vote/templates
 - ./examples/governance/private-majority-vote/demo

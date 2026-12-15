@@ -18,8 +18,7 @@ import Splice.Testing.TokenStandard.WalletClientV2 (checkBalance, listAllocation
 
 import Cap.Auctions.AuctionV1 (Quote (..))
 import Cap.Auctions.BidV1
-import Cap.Auctions.Mechanisms.SingleLot (uniformPriceName)
-import Cap.Auctions.SingleLotQuotesV1
+import Cap.Auctions.Utils.Sealed.AllocateAtSettle (uniformPriceName)
 import Cap.Auctions.TradeProposalV1
 
 import Cap.Examples.Auctions.SealedSingleLot.Auction (SingleLotAuction, SingleLotAuction_Close (..))
@@ -88,8 +87,7 @@ sealedSingleLotUniformPrice = do
       allocations
       extraArgs = emptyExtraArgs
     quoted <- submit bidderP $
-      exerciseCmd (toInterfaceContractId @SingleLotQuotesBid (fromInterfaceContractId @SingleLotBid allocated.bid))
-        SingleLotQuotesBid_Quote with
+      exerciseCmd allocated.bid Bid_Quote with
           actors = [bidderP]
           quotes = [Quote with price; amount]
           extraArgs = emptyExtraArgs

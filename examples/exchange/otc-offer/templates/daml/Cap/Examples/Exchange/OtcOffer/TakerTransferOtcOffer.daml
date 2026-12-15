@@ -1,0 +1,128 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | TakerTransferOtcOffer: an over-the-counter offer whose taker pays as it
+-- accepts. The maker allocates its side of the transfer leg it sends before
+-- it offers, so what it sends is locked. The acceptance transfers the
+-- taker's transfer leg, allocates the taker's receipt of the maker's, each
+-- aborting unless it completes, and settles the maker's transfer leg in a
+-- batch of its own, in one transaction.
+module Cap.Examples.Exchange.OtcOffer.TakerTransferOtcOffer
+  ( TakerTransferOtcOffer (..)
+  , TakerTransferOtcOffer_Accept (..)
+  , TakerTransferOtcOffer_Reject (..)
+  , TakerTransferOtcOffer_Withdraw (..)
+  , TakerTransferOtcOffer_Expire (..)
+  ) where
+
+import DA.Map (Map)
+
+import Splice.Api.Token.MetadataV1 (ExtraArgs)
+import qualified Splice.Api.Token.AllocationV2 as Alloc
+import Splice.Api.Token.HoldingV2 (Holding)
+import Splice.Api.Token.TransferInstructionV2 (TransferInstructionResult)
+
+import Cap.Core.Checks (requireMet, require, validateAreDistinct)
+import Cap.Core.Time (phaseAt, validateIsClosed, validateIsOpen)
+import Cap.Exchange.ExchangeV1 (AllocateContext, Exchange (..), SettleBatchContext, TransferContext)
+import Cap.Exchange.Utils.Common.Allocations (allocateReceiptAndExpectCompleted, expectCancelAllocations, fetchAllocations)
+import Cap.Exchange.Utils.Common.Settlement (settleSingleTransferLegNonIterated)
+import Cap.Exchange.Utils.Common.Terms
+  ( acceptanceWindow, validDeadlines, validExchangeTerms, validSettlementByMaker, validateAccountsOwnedBy
+  , validateMakerSettleBatchContext, validateTakerReceiptContext, validateTakerTransferContext
+  )
+import Cap.Exchange.Utils.Common.TransferLegs (makerSendingTransferLegOf, takerSendingTransferLegOf)
+import Cap.Exchange.Utils.Common.Transfers (sendTransferLegAndExpectCompleted)
+
+
+template TakerTransferOtcOffer
+  with
+    maker : Party
+    taker : Party
+    exchange : Exchange
+    -- ^ The terms and both parties' accounts.
+    settlement : Alloc.SettlementInfo
+    -- ^ The settlement of the exchange. Its only executor is the maker.
+    makerAllocations : [ContractId Alloc.Allocation]
+    -- ^ The maker's allocation of its side of the transfer leg it sends.
+    acceptBefore : Time
+    settleBefore : Time
+    -- ^ The settlement deadline of every allocation and the time before
+    -- which the taker's transfer executes, no earlier than acceptBefore.
+  where
+    signatory maker
+    observer taker
+    ensure null
+      ( validExchangeTerms exchange.terms
+          <> [ "the maker is the taker" | maker == taker ]
+          <> validateAccountsOwnedBy maker exchange.makerAccounts
+          <> validateAccountsOwnedBy taker exchange.takerAccounts
+          <> validSettlementByMaker maker settlement
+          <> validDeadlines acceptBefore settleBefore
+          <> validateAreDistinct "the maker's allocations" makerAllocations
+      )
+
+    -- | The taker accepts with its holdings before acceptBefore. Each
+    -- context must be of the admin of its transfer leg's instrument and of
+    -- the account it names. Returns the taker's transfer and the batch that
+    -- settles the maker's transfer leg.
+    choice TakerTransferOtcOffer_Accept : (TransferInstructionResult, Alloc.SettlementFactory_SettleBatchResult)
+      with
+        inputHoldingCids : [ContractId Holding]
+        -- ^ The taker's holdings of what it sends.
+        takerTransferContext : TransferContext
+        -- ^ The transfer factory and context of the taker's transfer leg.
+        takerReceiptContext : AllocateContext
+        -- ^ The allocation factory and context of the taker's receipt of the
+        -- maker's transfer leg, for the taker's receiving account.
+        settleBatchContext : SettleBatchContext
+        -- ^ The settlement factory and context of the admin of the maker's
+        -- transfer leg.
+      controller taker
+      do
+        now <- getTime
+        let makerSendingTransferLeg = makerSendingTransferLegOf exchange
+            takerSendingTransferLeg = takerSendingTransferLegOf exchange
+        requireMet
+          ( validateIsOpen "the offer" (phaseAt now (acceptanceWindow acceptBefore))
+              <> validateTakerTransferContext exchange takerTransferContext
+              <> validateTakerReceiptContext exchange takerReceiptContext
+              <> validateMakerSettleBatchContext exchange settleBatchContext
+          )
+
+        -- The maker's transfer leg settles by allocation: the maker's, made in advance.
+        makerAllocationViews <- fetchAllocations makerAllocations
+
+        -- The taker's transfer leg settles by transfer, which covers both its sides.
+        takerTransferResult <- sendTransferLegAndExpectCompleted settleBefore takerTransferContext inputHoldingCids takerSendingTransferLeg
+
+        -- The taker's receipt of the maker's transfer leg, made now.
+        takerReceiptCid <- allocateReceiptAndExpectCompleted settlement settleBefore taker takerReceiptContext makerSendingTransferLeg
+        takerReceipts <- fetchAllocations [takerReceiptCid]
+
+        settled <- settleSingleTransferLegNonIterated settlement settleBatchContext makerSendingTransferLeg (makerAllocationViews <> takerReceipts)
+        pure (takerTransferResult, settled)
+
+    -- | The taker rejects the offer.
+    choice TakerTransferOtcOffer_Reject : ()
+      controller taker
+      do pure ()
+
+    -- | The maker withdraws the offer and cancels its allocations.
+    choice TakerTransferOtcOffer_Withdraw : [ContractId Alloc.Allocation]
+      with
+        cancelContexts : Map (ContractId Alloc.Allocation) ExtraArgs
+      controller maker
+      do expectCancelAllocations settlement cancelContexts makerAllocations
+
+    -- | Once acceptBefore has passed, the maker or the taker expires the
+    -- offer, which cancels the maker's allocations.
+    choice TakerTransferOtcOffer_Expire : [ContractId Alloc.Allocation]
+      with
+        actor : Party
+        cancelContexts : Map (ContractId Alloc.Allocation) ExtraArgs
+      controller actor
+      do
+        require "the actor is the maker or the taker" (actor `elem` [maker, taker])
+        now <- getTime
+        requireMet (validateIsClosed "the offer" (phaseAt now (acceptanceWindow acceptBefore)))
+        expectCancelAllocations settlement cancelContexts makerAllocations

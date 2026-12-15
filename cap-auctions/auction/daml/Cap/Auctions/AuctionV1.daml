@@ -14,11 +14,11 @@ module Cap.Auctions.AuctionV1
   , AuctionTerms (..)
   , AuctionSchedule (..)
   , AllocationForAccount (..)
+  , AllocationMode (..)
   , AllocateContext (..)
   , PriceClock (..)
   ) where
 
-import DA.Map (Map)
 import DA.Time (RelTime)
 
 import Splice.Api.Token.MetadataV1 (ExtraArgs)
@@ -51,27 +51,38 @@ data Direction
   = Forward
   | Reverse
   deriving (Eq, Show)
-
--- | A bid's offer to trade an amount of one lot at a price.
-data Quote = Quote
+  
+-- | What the auction trades: an amount of one lot for the payment. In a
+-- forward auction the principal sells the lot, in a reverse auction it buys
+-- it.
+data AuctionTerms = AuctionTerms
   with
-    price : Decimal
-    -- ^ Units of the payment instrument per unit of the lot.
-    amount : Decimal
-    -- ^ Amount of the lot.
-  deriving (Eq, Show, Ord)
+    direction : Direction
+    lot : InstrumentId
+    -- ^ The instrument the auction trades. It is not the payment instrument.
+    lotTerms : LotTerms
+    payment : InstrumentId
+  deriving (Eq, Show)
 
--- | The allocation of a party's account under an admin: created before
--- settlement, or created by the closing (allocateAtSettlement). A party has
--- one account and at most one allocation under each admin. Under an admin
--- where it sends and receives, one allocation covers both.
+
+-- | A party's account under an admin, and when its allocation is made. A
+-- party has one account and at most one allocation under each admin. Under
+-- an admin where it sends and receives, one allocation covers both.
 data AllocationForAccount = AllocationForAccount
   with
     account : Account
-    allocationCid : Optional (ContractId Allocation)
-    -- ^ Some: created before settlement, and committed. Required under an
-    -- admin whose instrument the party sends. None: the party only receives
-    -- under this admin, and the closing creates the allocation.
+    allocation : AllocationMode
+  deriving (Eq, Show)
+
+-- | When a party's allocation under an admin is made
+data AllocationMode
+  = InAdvance (ContractId Allocation)
+    -- ^ Made before the outcome is known, and committed. Required under an
+    -- admin whose instrument the party sends and whose settling transaction
+    -- it does not submit.
+  | AtSettlement
+    -- ^ Not made yet: the settling transaction makes it, with the party's
+    -- authority. At the close this is a receipt only.
   deriving (Eq, Show)
 
 -- | The allocation factory of an admin and the context of one allocation, as
@@ -79,13 +90,12 @@ data AllocationForAccount = AllocationForAccount
 -- registry may build the context from the authorizer, such as TestTokenV2,
 -- which needs the config of an account with a provider, so the context of one
 -- account does not serve another: choices that allocate take one context per
--- account under each admin, a Map Admin (Map Account AllocateContext).
+-- account under each admin, a Map (Admin, Account) AllocateContext.
 data AllocateContext = AllocateContext
   with
     factoryCid : ContractId AllocationFactory
     extraArgs : ExtraArgs
   deriving (Eq, Show)
-
 
 data LotTerms = LotTerms
   with
@@ -96,13 +106,6 @@ data LotTerms = LotTerms
     -- ^ Units of the payment instrument per unit of the lot.
   deriving (Eq, Show)
 
-
-data AuctionTerms = AuctionTerms
-  with
-    direction : Direction
-    lots : Map InstrumentId LotTerms
-    payment : InstrumentId
-  deriving (Eq, Show)
 
 data AuctionSchedule = AuctionSchedule
   with
@@ -116,7 +119,17 @@ data AuctionSchedule = AuctionSchedule
     -- ^ When the bids expire.
   deriving (Eq, Show)
 
--- | The price clock of a clock auction (Cap.Auctions.Utils.Clearing). The clock
+-- | A bid's offer to trade an amount of the lot at a price.
+data Quote = Quote
+  with
+    price : Decimal
+    -- ^ Units of the payment instrument per unit of the lot.
+    amount : Decimal
+    -- ^ Amount of the lot.
+  deriving (Eq, Show, Ord)
+
+
+-- | The price clock of a clock auction (Cap.Auctions.Utils.Common.Clock). The clock
 -- formats store it in their templates.
 data PriceClock = PriceClock
   with

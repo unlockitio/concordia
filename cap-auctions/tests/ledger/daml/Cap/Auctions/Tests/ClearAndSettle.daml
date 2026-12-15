@@ -19,7 +19,7 @@ import Splice.Testing.TokenStandard.WalletClientV2 (checkBalance, listAllocation
 import qualified Splice.Testing.Registries.TestTokenV2_RegistryV2 as TestTokenV2Registry
 
 import Cap.Auctions.AuctionV1
-import Cap.Auctions.Mechanisms.SingleLot
+import Cap.Auctions.Utils.Common.Clearing
 
 import Cap.Auctions.Tests.Env
 import Cap.Auctions.Tests.Harness
@@ -226,7 +226,7 @@ test_clearAndSettle_sharedAdmin : Script ()
 test_clearAndSettle_sharedAdmin = do
   env <- setupTest "shared-admin"
   let sharedLot = InstrumentId with admin = env.paymentAdmin; id = "LOT"
-      terms = env.terms with lots = Map.fromList [(sharedLot, LotTerms with supply = 10.0; amountStep = 1.0; reservePrice = 5.0)]
+      terms = env.terms with lot = sharedLot; lotTerms = LotTerms with supply = 10.0; amountStep = 1.0; reservePrice = 5.0
   TestTokenV2Registry.mint env.paymentRegistry (basicAccount env.principal) "LOT" 100.0
   principalAllocation <- allocateForThisLot env env.principal sharedLot 10.0
   aliceAllocation <- allocateForThisLot env env.alice env.paymentInstrumentId 32.0
@@ -317,7 +317,7 @@ test_clearAndSettle_executorOtherThanAuthorities = do
   checkBalance env.alice env.paymentInstrumentId 968.0
 
 
--- Testing clearLegs: clearSingleLot (Harness)
+-- Testing clearLegs: clearBids (Harness)
 -------------------------
 
 -- The expected legs, listed in order and grouped by admin as clearLegs groups
@@ -433,7 +433,7 @@ test_clearLegs_reverseLegs = do
 test_clearLegs_zeroChargeLotOnly : Script ()
 test_clearLegs_zeroChargeLotOnly = do
   env <- setupTest "zero-charge"
-  let terms = env.terms with lots = Map.fromList [(env.lotInstrumentId, LotTerms with supply = 10.0; amountStep = 1.0; reservePrice = 0.0)]
+  let terms = env.terms with lot = env.lotInstrumentId; lotTerms = LotTerms with supply = 10.0; amountStep = 1.0; reservePrice = 0.0
   principalLot <- allocateForThisLot env env.principal env.lotInstrumentId 10.0
   principalUsd <- allocateForThisLot env env.principal env.paymentInstrumentId 0.0
   aliceUsd <- allocateForThisLot env env.alice env.paymentInstrumentId 32.0
@@ -460,7 +460,7 @@ test_clearLegs_zeroChargeLotOnly = do
 test_clearLegs_tieToFirstPresented : Script ()
 test_clearLegs_tieToFirstPresented = do
   env <- setupTest "tie-first"
-  let terms = env.terms with lots = Map.fromList [(env.lotInstrumentId, LotTerms with supply = 1.0; amountStep = 1.0; reservePrice = 5.0)]
+  let terms = env.terms with lot = env.lotInstrumentId; lotTerms = LotTerms with supply = 1.0; amountStep = 1.0; reservePrice = 5.0
   principalLot <- allocateForThisLot env env.principal env.lotInstrumentId 1.0
   principalUsd <- allocateForThisLot env env.principal env.paymentInstrumentId 0.0
   [aliceCid, bobCid] <- forA [env.alice, env.bob] $ \bidder -> do
@@ -518,19 +518,3 @@ test_clearLegs_missingAllocation = do
       terms = env.terms
       principalAllocations = Map.fromList [(env.lotAdmin, principalLot)]
       bidCids = [bidCid]
-
-
--- Testing expectSingleLot
---------------------------
-
--- Terms with no lot or with two lots abort, so the single lot helpers never run on them.
-test_expectSingleLot_notOneLot : Script ()
-test_expectSingleLot_notOneLot = do
-  env <- setupTest "not-one-lot"
-  let secondLot = InstrumentId with admin = env.lotAdmin; id = "LOT2"
-  forA_
-    [ env.terms with lots = Map.empty
-    , env.terms with lots = Map.insert secondLot (LotTerms with supply = 1.0; amountStep = 1.0; reservePrice = 1.0) env.terms.lots
-    ] $ \terms ->
-      submitMustFail'' (expectMessageContains "the auction has exactly one lot") (actAs env.authority) $
-        exerciseCmd env.probe Probe_ExpectSingleLot with terms

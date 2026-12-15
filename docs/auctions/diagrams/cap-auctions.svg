@@ -67,7 +67,7 @@
 <g><rect x='872.68' y='214' width='234.64' height='22' rx='4' fill='#ffffff' fill-opacity='0.94'/><text x='990' y='230' font-size='14' fill='#33332f' text-anchor='middle'><tspan>creates · BidProposal_Withdraw</tspan></text></g>
 <g><rect x='633.76' y='354' width='172.48' height='22' rx='4' fill='#ffffff' fill-opacity='0.94'/><text x='720' y='370' font-size='14' fill='#33332f' text-anchor='middle'><tspan>SingleLotAuction_Close</tspan></text></g>
 <g><rect x='1186.08' y='204' width='147.84' height='22' rx='4' fill='#ffffff' fill-opacity='0.94'/><text x='1260' y='220' font-size='14' fill='#33332f' text-anchor='middle'><tspan>BidProposal_Accept</tspan></text></g>
-<g><rect x='1452.56' y='364' width='334.88' height='22' rx='4' fill='#ffffff' fill-opacity='0.94'/><text x='1620' y='380' font-size='14' fill='#33332f' text-anchor='middle'><tspan>Bid_SetAllocations · SingleLotQuotesBid_Quote</tspan></text></g>
+<g><rect x='1452.56' y='364' width='334.88' height='22' rx='4' fill='#ffffff' fill-opacity='0.94'/><text x='1620' y='380' font-size='14' fill='#33332f' text-anchor='middle'><tspan>Bid_SetAllocations · Bid_Quote</tspan></text></g>
 <g><rect x='301.06' y='684' width='117.88' height='22' rx='4' fill='#ffffff' fill-opacity='0.94'/><text x='360' y='700' font-size='14' fill='#33332f' text-anchor='middle'><tspan>Accept creates</tspan></text></g>
 <g><rect x='1201.06' y='534' width='117.88' height='22' rx='4' fill='#ffffff' fill-opacity='0.94'/><text x='1260' y='550' font-size='14' fill='#33332f' text-anchor='middle'><tspan>Accept creates</tspan></text></g>
 <g><rect x='950.94' y='684' width='78.12' height='22' rx='4' fill='#ffffff' fill-opacity='0.94'/><text x='990' y='700' font-size='14' fill='#33332f' text-anchor='middle'><tspan>Bid_Close</tspan></text></g>

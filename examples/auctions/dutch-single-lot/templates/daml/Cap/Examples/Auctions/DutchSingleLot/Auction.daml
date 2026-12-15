@@ -16,11 +16,9 @@ module Cap.Examples.Auctions.DutchSingleLot.Auction
   , DutchAuction_ExpireResult (..)
   ) where
 
-import DA.Foldable (forA_)
 import DA.Map (Map)
 import qualified DA.Map as Map
 import qualified DA.Set as Set
-import qualified DA.TextMap as TextMap
 
 import Splice.Api.Token.MetadataV1 (ExtraArgs (..))
 import qualified Splice.Api.Token.AllocationV2 as Alloc
@@ -28,11 +26,11 @@ import Splice.Api.Token.HoldingV2 (Account, Holding)
 import Splice.TokenStandard.Utils (basicAccount)
 
 import Cap.Core.Authorization (validActors)
-import Cap.Core.Checks (require, requireMet)
+import Cap.Core.Checks (requireMet)
 import Cap.Core.Time (phaseAt, requireClosed, validateIsOpen)
-import Cap.Auctions.AuctionV1 (Admin, AllocationForAccount (..), AllocateContext, AuctionInfo (..), AuctionSchedule, AuctionTerms (..), PriceClock)
+import Cap.Auctions.AuctionV1 (Admin, AllocationForAccount (..), AllocateContext, AuctionInfo (..), AuctionSchedule, AuctionTerms (..), PriceClock, Quote (..))
 import Cap.Auctions.SettlementV1 (SettleBatchContext)
-import Cap.Auctions.Utils
+import Cap.Auctions.Utils.Dutch.AllocateAtSettle
 
 
 template DutchAuction
@@ -69,7 +67,7 @@ template DutchAuction
         inputHoldingCids : [ContractId Holding]
         -- ^ The bidder's holdings of the payment, at least the price times
         -- the amount.
-        allocateContexts : Map Admin (Map Account AllocateContext)
+        allocateContexts : Map (Admin, Account) AllocateContext
         -- ^ The allocation factory and its context for each account under
         -- each admin: the bidder's accounts and the principal's receiving
         -- accounts.
@@ -79,50 +77,26 @@ template DutchAuction
       do
         now <- getTime
         requireMet (validateIsOpen "the bidding window" (phaseAt now (biddingWindow schedule)))
-        singleLotTerms <- expectSingleLot terms
-        let lot = singleLotTerms.lotInstrumentId
-            lotTerms = singleLotTerms.lotTerms
-            price = dutchClockPrice singleLotTerms.direction lotTerms.reservePrice
-              clock schedule.biddingOpensAt now
+        let price = dutchClockPrice terms.direction terms.lotTerms.reservePrice clock schedule.biddingOpensAt now
+            claim = Quote with price; amount
             rest = remaining - amount
-            paymentAmount = price * amount
             bidderAccount = basicAccount bidder
-            bidderAccounts = Map.fromList [(lot.admin, bidderAccount), (singleLotTerms.payment.admin, bidderAccount)]
-        require "the bidder is not the principal" (bidder /= principal)
-        requireMet (validateLotAmount lotTerms amount)
-        require "the amount is at most what remains" (rest >= 0.0)
-        -- A payment that rounds to 0 has no payment leg: the bidder would get
-        -- the lot for nothing.
-        require "the payment is positive" (paymentAmount > 0.0)
+        requireMet (validDutchClaim principal bidder terms.lotTerms remaining claim)
 
-        -- The trade proposal requires a forward auction.
-        let legsByAdmin = tradeLegs Trade with
-              tradeId = "claim"
-              sellerAccounts = accountsOf principalAllocations
-              buyerAccounts = bidderAccounts
-              lotInstrumentId = lot
-              lotAmount = amount
-              paymentInstrumentId = singleLotTerms.payment
-              paymentAmount
-
-        -- The sides authorized in the claim: the bidder's allocation under
-        -- each admin, funded from its holdings of the payment, and the
-        -- principal's receipts. 
-        bidderAllocations <- allocateAtSettlementAndExpectCompleted auctionInfo schedule [bidder]
-          bidderAccounts allocateContexts
-          (Map.fromList [(singleLotTerms.payment.admin, inputHoldingCids)])
-          (transferLegSidesOfAccounts bidderAccounts legsByAdmin)
+        -- The claim's trade, then the sides authorized in the claim: the
+        -- bidder's allocation under each admin, funded from its holdings of
+        -- the payment, and the principal's receipt of the payment.
+        let legsByAdmin = claimLegs terms principalAllocations bidderAccount claim
+        bidderAllocations <- allocateClaimantSides auctionInfo schedule bidder bidderAccount allocateContexts
+          (Map.fromList [(terms.payment.admin, inputHoldingCids)]) legsByAdmin
         principalReceiptAllocations <- allocatePrincipalReceipts auctionInfo schedule principal
           principalAllocations allocateContexts legsByAdmin
 
-        -- Settling: the principal's allocations created before settlement
-        -- carry over to the next claim, the lot allocation with what remains.
-        -- The last claim settles them in their last iteration.
-        let nextFunding
-              | rest == 0.0 = None
-              | otherwise = Some (Map.fromList [(lot.admin, TextMap.fromList [(lot.id, rest)])])
-        nextAllocations <- settleAtBid auctionInfo settleBatchContexts principalAllocations nextFunding
-          [principalReceiptAllocations, bidderAllocations] legsByAdmin
+        -- Settling: the principal's allocations made in advance carry over
+        -- to the next claim, the lot allocation with what remains. The last
+        -- claim settles them in their last iteration.
+        nextAllocations <- settleClaim auctionInfo settleBatchContexts principalAllocations
+          (remainingLotFunding terms rest) [principalReceiptAllocations, bidderAllocations] legsByAdmin
 
         auction <- case nextAllocations of
           None -> pure None
@@ -143,10 +117,7 @@ template DutchAuction
       do
         requireMet (validActors "expire" [[principal], Set.toList auctionInfo.resolverId.authorities] actors)
         requireClosed "the bidding window" (biddingWindow schedule)
-        results <- cancelAllocations auctionInfo cancelContexts
-          [cid | allocation <- Map.values principalAllocations, Some cid <- [allocation.allocationCid]]
-        forA_ results $ \result ->
-          require "the allocation is cancelled" (result.output == Alloc.AllocationResult_Cancelled)
+        cancelPrincipalAllocations auctionInfo cancelContexts principalAllocations
         pure DutchAuction_ExpireResult with unsold = remaining
 
 data DutchAuction_ClaimResult = DutchAuction_ClaimResult

@@ -1,0 +1,188 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | Settlement batches: one per admin, with the legs under that admin and
+-- the allocations of the accounts on them. settleAtClose settles every trade
+-- of a close; the formats that settle one trade at a time build on
+-- batchesByAdmin and settleBatches in their own module.
+module Cap.Auctions.Utils.Common.Batches
+  ( -- * Legs
+    unionLegsByAdmin
+
+    -- * Settling at the close
+  , settleAtClose
+  , cancelUnusedAllocations
+
+    -- * Steps
+  , batchesByAdmin
+  , validateAccountsOnLegsAllocated
+  , validateSendersAllocatedBeforeSettlement
+  , settleBatches
+  , finalizeAllocation
+  , unsettledAllocations
+  ) where
+
+import DA.List (dedup)
+import DA.Map (Map)
+import qualified DA.Map as Map
+import DA.Optional (fromOptional, fromSomeNote)
+import qualified DA.TextMap as TextMap
+
+import Splice.Api.Token.MetadataV1 (ExtraArgs)
+import qualified Splice.Api.Token.AllocationV2 as Alloc
+import Splice.Api.Token.HoldingV2 (Account)
+import Splice.TokenStandard.Utils (transferLegSidesWithAuthorizer)
+
+import Cap.Core.Checks (Unmet, requireMet)
+import Cap.Auctions.AuctionV1 (Admin, AllocationForAccount (..), AuctionInfo (..))
+import Cap.Auctions.SettlementV1 (Batch (..), SettleBatchContext (..))
+import Cap.Auctions.Utils.Common.Allocations (allocationsByAdminAndAccount, cancelAllocations)
+
+
+-- Legs
+-------
+
+-- | The legs of several trades by admin, keeping every leg under an admin
+-- that several trades share. Map.union would keep the legs of one trade only.
+unionLegsByAdmin : [Map Admin [Alloc.TransferLeg]] -> Map Admin [Alloc.TransferLeg]
+unionLegsByAdmin = foldl (Map.unionWith (<>)) Map.empty
+
+
+-- Settling at the close
+------------------------
+
+-- | Settles every trade of a close, one batch per admin. The allocations made
+-- in advance settle in their last iteration. Aborts if two parties have an
+-- allocation of one account under an admin, if an account on the legs has no
+-- allocation, or if a sender has no allocation made in advance: the
+-- allocations made at the close are receipts, which cannot send. Then call
+-- cancelUnusedAllocations.
+settleAtClose
+  : AuctionInfo
+  -> Map Admin SettleBatchContext
+  -> [Map Admin AllocationForAccount]
+  -- ^ The allocations of each party made in advance. Those not made are
+  -- left out.
+  -> [Map Admin AllocationForAccount]
+  -- ^ The allocations of each party made at the close.
+  -> Map Admin [Alloc.TransferLeg]
+  -> Update [Alloc.SettlementFactory_SettleBatchResult]
+settleAtClose auctionInfo settleBatchContexts allocationsMadeInAdvance allocationsMadeAtClose legsByAdmin = do
+  inAdvance <- allocationsByAdminAndAccount allocationsMadeInAdvance
+  allAllocations <- allocationsByAdminAndAccount (allocationsMadeInAdvance <> allocationsMadeAtClose)
+  requireMet (validateSendersAllocatedBeforeSettlement inAdvance legsByAdmin
+    <> validateAccountsOnLegsAllocated allAllocations legsByAdmin)
+  let lastIteration = Map.fromList [(cid, None) | byAccount <- Map.values inAdvance, cid <- Map.values byAccount]
+  settleBatches lastIteration auctionInfo settleBatchContexts (batchesByAdmin allAllocations legsByAdmin)
+
+-- | Cancels, as the settlement's executors, the allocations made in advance
+-- whose account is on no leg under their admin: settleAtClose put them in no
+-- batch. Returns them.
+cancelUnusedAllocations
+  : AuctionInfo
+  -> Map (ContractId Alloc.Allocation) ExtraArgs
+  -> [Map Admin AllocationForAccount]
+  -- ^ The allocations of each party made in advance.
+  -> Map Admin [Alloc.TransferLeg]
+  -> Update [ContractId Alloc.Allocation]
+cancelUnusedAllocations auctionInfo cancelContexts allocationsMadeInAdvance legsByAdmin = do
+  inAdvance <- allocationsByAdminAndAccount allocationsMadeInAdvance
+  let unused = unsettledAllocations inAdvance (batchesByAdmin inAdvance legsByAdmin)
+  _ <- cancelAllocations auctionInfo cancelContexts unused
+  pure unused
+
+
+-- Steps
+--------
+
+-- | One batch per admin with legs, with its legs and the allocations of the
+-- accounts on them.
+batchesByAdmin
+  : Map Admin (Map Account (ContractId Alloc.Allocation))
+  -> Map Admin [Alloc.TransferLeg]
+  -> [Batch]
+batchesByAdmin allocations legsByAdmin =
+  [ Batch with
+      admin; legs
+      allocations = Map.filterWithKey (\account _ -> account `elem` accountsOnLegs legs) byAccount
+      pendingInstructionCids = []
+  | (admin, legs) <- Map.toList legsByAdmin
+  , not (null legs)
+  , let byAccount = fromOptional Map.empty (Map.lookup admin allocations)
+  ]
+
+-- | Requires every account on the legs to have an allocation under the legs'
+-- admin. Without one, the registry would reject the batch.
+validateAccountsOnLegsAllocated : Map Admin (Map Account (ContractId Alloc.Allocation)) -> Map Admin [Alloc.TransferLeg] -> Unmet
+validateAccountsOnLegsAllocated allocations legsByAdmin =
+  [ "the account " <> show account <> " has no allocation under admin " <> show admin
+  | (admin, legs) <- Map.toList legsByAdmin
+  , let byAccount = fromOptional Map.empty (Map.lookup admin allocations)
+  , account <- accountsOnLegs legs
+  , not (Map.member account byAccount)
+  ]
+
+-- | Requires every sender on the legs to have an allocation made in advance
+-- under the legs' admin. A receipt made at settlement has no funding, so it
+-- cannot authorize a sender side, and the registry would reject the batch.
+validateSendersAllocatedBeforeSettlement : Map Admin (Map Account (ContractId Alloc.Allocation)) -> Map Admin [Alloc.TransferLeg] -> Unmet
+validateSendersAllocatedBeforeSettlement allocationsMadeInAdvance legsByAdmin =
+  [ "the account " <> show account <> " sends under admin " <> show admin
+      <> " without an allocation created before settlement"
+  | (admin, legs) <- Map.toList legsByAdmin
+  , let byAccount = fromOptional Map.empty (Map.lookup admin allocationsMadeInAdvance)
+  , account <- dedup (map (.sender) legs)
+  , not (Map.member account byAccount)
+  ]
+
+accountsOnLegs : [Alloc.TransferLeg] -> [Account]
+accountsOnLegs legs = dedup (concatMap (\leg -> [leg.sender, leg.receiver]) legs)
+
+-- | Settles each batch with the factory and context of its admin, as the
+-- settlement's executors. A factory of another admin aborts
+-- (docs/auctions/trust.md). fundingByAllocation names the allocations made
+-- in advance and what each keeps for its next iteration: None settles it in
+-- its last iteration.
+settleBatches
+  : Map (ContractId Alloc.Allocation) (Optional (TextMap.TextMap Decimal))
+  -> AuctionInfo
+  -> Map Admin SettleBatchContext
+  -> [Batch]
+  -> Update [Alloc.SettlementFactory_SettleBatchResult]
+settleBatches fundingByAllocation auctionInfo contexts batches =
+  forA batches $ \batch -> do
+    let context = fromSomeNote ("no settle batch context for admin " <> show batch.admin) (Map.lookup batch.admin contexts)
+    exercise context.factoryCid Alloc.SettlementFactory_SettleBatch with
+      settlement = auctionInfo.settlement
+      transferLegs = batch.legs
+      allocations = map (finalizeAllocation fundingByAllocation batch.legs) (Map.toList batch.allocations)
+      actors = auctionInfo.settlement.executors
+      extraArgs = context.extraArgs
+
+-- | The FinalizedAllocation of an account's allocation in a batch. An
+-- allocation made in advance (in fundingByAllocation) gets every side of its
+-- account on the legs, and its next funding. An allocation made at
+-- settlement already carries its sides.
+finalizeAllocation
+  : Map (ContractId Alloc.Allocation) (Optional (TextMap.TextMap Decimal))
+  -> [Alloc.TransferLeg] -> (Account, ContractId Alloc.Allocation) -> Alloc.FinalizedAllocation
+finalizeAllocation fundingByAllocation legs (account, allocationCid) = case Map.lookup allocationCid fundingByAllocation of
+  Some nextIterationFunding -> Alloc.FinalizedAllocation with
+    allocationCid
+    extraTransferLegSides =
+      [side | leg <- legs, (authorizer, side) <- transferLegSidesWithAuthorizer leg, authorizer == account]
+    nextIterationFunding
+  None -> Alloc.FinalizedAllocation with
+    allocationCid
+    extraTransferLegSides = []
+    nextIterationFunding = None
+
+-- | The allocations that are in no batch.
+unsettledAllocations : Map Admin (Map Account (ContractId Alloc.Allocation)) -> [Batch] -> [ContractId Alloc.Allocation]
+unsettledAllocations allocations batches =
+  [ cid
+  | byAccount <- Map.values allocations
+  , cid <- Map.values byAccount
+  , cid `notElem` settled
+  ]
+  where
+    settled = [cid | batch <- batches, cid <- Map.values batch.allocations]

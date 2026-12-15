@@ -6,7 +6,7 @@ import DA.Action (unless)
 import DA.Date (Month (..), date)
 import qualified DA.Map as Map
 import DA.Map (Map)
-import DA.Optional (fromSome, fromSomeNote)
+import DA.Optional (fromSome)
 import qualified DA.Set as Set
 import qualified DA.TextMap as TextMap
 import DA.Time (addRelTime, days, hours, time)
@@ -20,7 +20,6 @@ import Splice.TokenStandard.Utils (basicAccount)
 import Cap.Core.AuthenticIdV1 (AuthenticId (..))
 import Cap.Auctions.AuctionV1
 import Cap.Auctions.BidV1
-import Cap.Auctions.Utils
 
 
 -- templates used as data only!
@@ -42,26 +41,24 @@ template TestBid
         terms
         schedule
         allocations
+        quotes
         rights = Map.empty
         meta = emptyMetadata
       bid_setAllocationsImpl _ _ = abort "not used in unit tests"
+      bid_quoteImpl _ _ = abort "not used in unit tests"
       bid_withdrawImpl _ _ = abort "not used in unit tests"
       bid_closeImpl _ _ = abort "not used in unit tests"
       bid_expireImpl _ _ = abort "not used in unit tests"
 
-instance HasSingleLotQuotes TestBid where
-  singleLotQuotesOf bid = bid.quotes
-
 -- The fetched allocation of a test allocation, with the view the test gives it.
-fetched : AllocationForAccount -> Alloc.AllocationView -> FetchedAllocation
-fetched allocation allocationView = FetchedAllocation with
-  account = allocation.account
-  allocationCid = cidOf allocation
-  allocationView
+fetched : AllocationForAccount -> Alloc.AllocationView -> (AllocationForAccount, Alloc.AllocationView)
+fetched allocation allocationView = (allocation, allocationView)
 
 -- The contract id of a test allocation created before settlement.
 cidOf : AllocationForAccount -> ContractId Alloc.Allocation
-cidOf allocation = fromSomeNote "the test allocation is not created" allocation.allocationCid
+cidOf allocation = case allocation.allocation of
+  InAdvance cid -> cid
+  AtSettlement -> error "the test allocation is not created"
 
 -- Gives the checks a contract id to report, since an allocation contract id cannot be built without a ledger.
 template AllocationStandIn
@@ -104,18 +101,22 @@ auction = AuctionInfo with
     cid = None
     meta = emptyMetadata
 
+lotInstrument : InstrumentId
+lotInstrument = InstrumentId with admin = lotAdminParty; id = "LOT"
+
+defaultLotTerms : LotTerms
+defaultLotTerms = LotTerms with supply = 10.0; amountStep = 1.0; reservePrice = 5.0
+
 auctionTerms : AuctionTerms
 auctionTerms = AuctionTerms with
   direction = Forward
-  lots = Map.fromList [((InstrumentId with admin = lotAdminParty; id = "LOT"), LotTerms with supply = 10.0; amountStep = 1.0; reservePrice = 5.0)]
+  lot = lotInstrument
+  lotTerms = defaultLotTerms
   payment = InstrumentId with admin = paymentAdminParty; id = "USD"
 
-singleLotTerms : SingleLotAuctionTerms
-singleLotTerms = SingleLotAuctionTerms with
-  direction = Forward
-  payment = InstrumentId with admin = paymentAdminParty; id = "USD"
-  lotInstrumentId = InstrumentId with admin = lotAdminParty; id = "LOT"
-  lotTerms = LotTerms with supply = 10.0; amountStep = 1.0; reservePrice = 5.0
+-- The auction terms with one lot, of the instrument and the terms given.
+withLot : InstrumentId -> LotTerms -> AuctionTerms
+withLot instrument terms = auctionTerms with lot = instrument; lotTerms = terms
 
 auctionSchedule : AuctionSchedule
 auctionSchedule = AuctionSchedule with

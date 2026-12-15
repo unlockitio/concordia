@@ -1,0 +1,251 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | Everything a single-lot, pay-as-bid Dutch format needs when the claimant
+-- allocates its sides in the claim, in the order its choices use them.
+-- Import only this module.
+--
+-- The outcome is fixed at a claim, which the claimant submits while bidding
+-- is open (docs/auctions/settlement.md, section 3.2):
+--
+-- * The principal allocates the lot in advance, with iterated settlement:
+--   each claim settles part of it, and the rest carries over to the next.
+-- * The claim allocates the claimant's sides, the payment funded from its
+--   holdings and the lot it receives, and the principal's receipt of the
+--   payment, with the principal's authority, which the claim has because
+--   the principal signs the auction. Each allocation must complete: a claim
+--   settles or aborts.
+-- * The auction is forward: the principal sells.
+module Cap.Auctions.Utils.Dutch.AllocateAtSettle
+  ( -- * The trade proposal
+    -- | In its ensure clause, then in TradeProposal_Accept.
+    validDutchTradeProposal
+  , clockMeta
+  , validTradeProposalAccept
+  , validTradeProposalReject
+  , validTradeProposalWithdraw
+  , validTradeProposalExpiry
+  , accountsOf
+  , validateAccountsSignedBy
+  , fetchAllocations
+  , validPrincipalAllocations
+
+    -- * The claim, in order
+  , biddingWindow
+  , dutchClockPrice
+  , validDutchClaim
+  , claimLegs
+  , allocateClaimantSides
+  , allocatePrincipalReceipts
+  , remainingLotFunding
+  , settleClaim
+
+    -- * Expiry
+  , cancelPrincipalAllocations
+  ) where
+
+import DA.Foldable (forA_)
+import DA.Map (Map)
+import qualified DA.Map as Map
+import DA.Optional (fromOptional)
+import qualified DA.Set as Set
+import qualified DA.TextMap as TextMap
+import DA.Time (subTime)
+
+import Splice.Api.Token.MetadataV1 (ExtraArgs, emptyMetadata)
+import qualified Splice.Api.Token.AllocationV2 as Alloc
+import Splice.Api.Token.HoldingV2 (Account, Holding)
+
+import Cap.Core.Checks (Unmet, require, requireMet)
+import Cap.Auctions.AuctionV1
+  ( Admin, AllocateContext, AllocationForAccount (..), AllocationMode (..), AuctionInfo (..), AuctionSchedule (..)
+  , AuctionTerms (..), Direction (..), LotTerms (..), PriceClock, Quote (..) )
+import Cap.Auctions.SettlementV1 (SettleBatchContext)
+import Cap.Auctions.Utils.Common.Accounts (accountsOf, validateAccountsSignedBy)
+import Cap.Auctions.Utils.Common.Allocations
+  ( allocateAtSettlementAndExpectCompleted, allocatePrincipalReceipts, allocationsByAdminAndAccount
+  , cancelAllocations, fetchAllocations, transferLegSidesOfAccounts, validPrincipalAllocations )
+import Cap.Auctions.Utils.Common.Batches
+  ( batchesByAdmin, settleBatches, unsettledAllocations, validateAccountsOnLegsAllocated )
+import Cap.Auctions.Utils.Common.Choices
+import Cap.Auctions.Utils.Common.Clock (clockMeta, dutchClockPrice, validDutchClock, validDutchClockDeadline)
+import Cap.Auctions.Utils.Common.Terms (biddingWindow, validAuctionInfo, validAuctionSchedule, validAuctionTerms)
+import Cap.Auctions.Utils.Common.Clearing (payAsBidName)
+import Cap.Auctions.Utils.Common.Lot (validateLotAmount)
+
+
+-- The trade proposal
+---------------------
+
+-- | Requires:
+--
+-- * the mechanism to be pay-as-bid, because each claim pays its own price;
+-- * a forward auction with a positive reserve price, so that every claim
+--   has a payment leg;
+-- * the executors to be among the authorities, because they settle and
+--   cancel with the authority of the auction;
+-- * acceptance before bidding opens, because the clock starts then;
+-- * valid auction info, terms and schedule, and a valid clock that reaches
+--   the reserve price before bidding closes.
+validDutchTradeProposal
+  : AuctionInfo -> AuctionTerms -> AuctionSchedule -> PriceClock -> Time -> Unmet
+validDutchTradeProposal auctionInfo terms schedule clock acceptBefore =
+  [ "the mechanism " <> auctionInfo.mechanism <> " is not " <> payAsBidName | auctionInfo.mechanism /= payAsBidName ]
+    <> [ "the auction is not forward" | terms.direction /= Forward ]
+    <> [ "the executor " <> show executor <> " is not an authority"
+       | executor <- auctionInfo.settlement.executors
+       , not (Set.member executor auctionInfo.resolverId.authorities)
+       ]
+    <> [ "the proposal can be accepted after bidding opens" | acceptBefore > schedule.biddingOpensAt ]
+    <> validAuctionInfo auctionInfo
+    <> validAuctionTerms terms
+    <> validAuctionSchedule schedule
+    <> [ "the reserve price is not positive" | terms.lotTerms.reservePrice <= 0.0 ]
+    <> validDutchClock terms.direction terms.lotTerms.reservePrice clock
+    <> validDutchClockDeadline terms.direction terms.lotTerms.reservePrice clock
+         (subTime schedule.biddingClosesAt schedule.biddingOpensAt)
+
+
+-- The claim
+------------
+
+-- | Checks a claim of an amount at the clock price, as a Quote: the claimant
+-- is not the principal, the amount is a valid amount of the lot and at most
+-- what remains, and the payment is positive. A payment that rounds to 0 has
+-- no payment leg: the claimant would get the lot for nothing.
+validDutchClaim : Party -> Party -> LotTerms -> Decimal -> Quote -> Unmet
+validDutchClaim principal claimant lotTerms remaining claim =
+  [ "the claimant is the principal" | claimant == principal ]
+    <> validateLotAmount lotTerms claim.amount
+    <> [ "the amount " <> show claim.amount <> " is more than the " <> show remaining <> " that remains"
+       | claim.amount > remaining
+       ]
+    <> [ "the payment is not positive" | claim.price * claim.amount <= 0.0 ]
+
+-- | The legs of the claim's trade, by admin: the lot from the principal to
+-- the claimant, and the payment from the claimant to the principal if it is
+-- above 0, each under the admin of its instrument. The claimant uses one
+-- account under both admins. The leg ids are "claim/lot" and
+-- "claim/payment". validDutchClaim rejects a claim whose payment is 0.
+claimLegs
+  : AuctionTerms -> Map Admin AllocationForAccount -> Account -> Quote -> Map Admin [Alloc.TransferLeg]
+claimLegs terms principalAllocations claimantAccount claim =
+  Map.fromListWithR (<>)
+    ( [ ( terms.payment.admin
+        , [ Alloc.TransferLeg with
+              transferLegId = "claim/payment"
+              sender = claimantAccount
+              receiver = principalAccountUnder terms.payment.admin
+              amount = paymentAmount
+              instrumentId = terms.payment.id
+              meta = emptyMetadata
+          ]
+        )
+      | paymentAmount > 0.0
+      ]
+    <> [ ( lot.admin
+         , [ Alloc.TransferLeg with
+               transferLegId = "claim/lot"
+               sender = principalAccountUnder lot.admin
+               receiver = claimantAccount
+               amount = claim.amount
+               instrumentId = lot.id
+               meta = emptyMetadata
+           ]
+         )
+       ]
+    )
+  where
+    lot = terms.lot
+    paymentAmount = claim.price * claim.amount
+    principalAccountUnder admin = case Map.lookup admin principalAllocations of
+      Some allocation -> allocation.account
+      None -> error ("the principal has no account under admin " <> show admin)
+
+-- | Allocates the claimant's sides of the claim's legs, under each admin
+-- where it has one: the payment funded from its holdings under that admin,
+-- and the lot it receives. Aborts unless each allocation completes. Needs
+-- the claimant's authority, which the claim has because the claimant
+-- exercises it.
+allocateClaimantSides
+  : AuctionInfo -> AuctionSchedule -> Party -> Account -> Map (Admin, Account) AllocateContext
+  -> Map Admin [ContractId Holding] -> Map Admin [Alloc.TransferLeg]
+  -> Update (Map Admin AllocationForAccount)
+allocateClaimantSides auctionInfo schedule claimant claimantAccount allocateContexts inputHoldings legsByAdmin =
+  allocateAtSettlementAndExpectCompleted auctionInfo schedule [claimant] accounts allocateContexts
+    inputHoldings (transferLegSidesOfAccounts accounts legsByAdmin)
+  where
+    accounts = fmap (const claimantAccount) legsByAdmin
+
+-- | What the principal's allocation of the lot keeps for the next claim:
+-- what remains of the lot. None when nothing remains, so that the claim
+-- settles the allocation in its last iteration.
+remainingLotFunding : AuctionTerms -> Decimal -> Optional (Map Admin (TextMap.TextMap Decimal))
+remainingLotFunding terms remaining
+  | remaining == 0.0 = None
+  | otherwise = Some (Map.fromList [(lot.admin, TextMap.fromList [(lot.id, remaining)])])
+  where
+    lot = terms.lot
+
+-- | Settles the claim's trade, one batch per admin, while the principal's
+-- allocations made in advance iterate. Returns the principal's allocations
+-- for the next claim: each allocation made in advance replaced by its next
+-- iteration. None in the last iteration. Aborts if an account on the legs
+-- has no allocation, or if an allocation of the principal is in no batch.
+settleClaim
+  : AuctionInfo
+  -> Map Admin SettleBatchContext
+  -> Map Admin AllocationForAccount
+  -- ^ The principal's allocations.
+  -> Optional (Map Admin (TextMap.TextMap Decimal))
+  -- ^ The principal's funding kept for the next claim (remainingLotFunding).
+  -- None: the last claim.
+  -> [Map Admin AllocationForAccount]
+  -- ^ The allocations of each party made in the claim.
+  -> Map Admin [Alloc.TransferLeg]
+  -> Update (Optional (Map Admin AllocationForAccount))
+settleClaim auctionInfo settleBatchContexts principalAllocations principalNextFunding allocationsMadeInClaim legsByAdmin = do
+  inAdvance <- allocationsByAdminAndAccount [principalAllocations]
+  allAllocations <- allocationsByAdminAndAccount (principalAllocations :: allocationsMadeInClaim)
+  requireMet (validateAccountsOnLegsAllocated allAllocations legsByAdmin)
+  let batches = batchesByAdmin allAllocations legsByAdmin
+      unsettled = unsettledAllocations inAdvance batches
+  require ("every allocation of the principal is in a batch, not " <> show unsettled) (null unsettled)
+  let fundingOf admin = fmap (fromOptional TextMap.empty . Map.lookup admin) principalNextFunding
+      iterations = Map.fromList
+        [ (cid, fundingOf admin)
+        | (admin, a) <- Map.toList principalAllocations
+        , InAdvance cid <- [a.allocation]
+        ]
+  results <- settleBatches iterations auctionInfo settleBatchContexts batches
+  let next = Map.fromList
+        [ (batch.admin, nextCid)
+        | (batch, result) <- zip batches results
+        , ((_, cid), settled) <- zip (Map.toList batch.allocations) result.allocationSettleResults
+        , Map.member cid iterations
+        , Alloc.AllocationResult_Settled (Some nextCid) <- [settled.output]
+        ]
+  case principalNextFunding of
+    None -> pure None
+    Some _ -> do
+      nextAllocations <- forA (Map.toList principalAllocations) $ \(admin, a) -> case a.allocation of
+        AtSettlement -> pure (admin, a)
+        InAdvance _ -> do
+          nextCid <- optional (abort ("the principal's allocation under admin " <> show admin
+            <> " does not carry over to the next iteration")) pure (Map.lookup admin next)
+          pure (admin, a with allocation = InAdvance nextCid)
+      pure (Some (Map.fromList nextAllocations))
+
+
+-- Expiry
+---------
+
+-- | Cancels the principal's allocations made in advance, as the
+-- settlement's executors, which returns the unsold lot. Aborts unless each
+-- is cancelled.
+cancelPrincipalAllocations
+  : AuctionInfo -> Map (ContractId Alloc.Allocation) ExtraArgs -> Map Admin AllocationForAccount -> Update ()
+cancelPrincipalAllocations auctionInfo cancelContexts principalAllocations = do
+  results <- cancelAllocations auctionInfo cancelContexts
+    [cid | a <- Map.values principalAllocations, InAdvance cid <- [a.allocation]]
+  forA_ results $ \result ->
+    require "the allocation is cancelled" (result.output == Alloc.AllocationResult_Cancelled)

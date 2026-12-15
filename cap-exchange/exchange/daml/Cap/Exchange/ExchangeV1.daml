@@ -1,0 +1,111 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | The types of an exchange of two assets on the Token Standard: the maker
+-- sends an amount of one instrument and the taker sends an amount of
+-- another back, atomically, delivery versus payment.
+--
+-- The types follow the Token Standard's split. What belongs to a leg, its
+-- instrument, amount and accounts, is stated per leg. What belongs to a
+-- Token Standard container states its own admin, as the Token Standard's
+-- allocations do: an allocation, and the context to create one, belong to
+-- an admin and an authorizing account; a settlement batch, and its context,
+-- belong to an admin; a transfer, and its context, to an admin and a
+-- sending account. So a party's allocations and the contexts come in
+-- lists, and the utils group the legs by admin, and by admin and account,
+-- to match them. Two legs under one admin settle in one batch, and a
+-- party's sides under one admin and one account go in one allocation.
+module Cap.Exchange.ExchangeV1
+  ( Admin
+  , Exchange (..)
+  , ExchangeTerms (..)
+  , Sending (..)
+  , Accounts (..)
+  , AllocateContext (..)
+  , SettleBatchContext (..)
+  , TransferContext (..)
+  ) where
+
+import Splice.Api.Token.MetadataV1 (ExtraArgs)
+import Splice.Api.Token.AllocationV2 (SettlementFactory)
+import Splice.Api.Token.AllocationInstructionV2 (AllocationFactory)
+import Splice.Api.Token.HoldingV2 (Account, InstrumentId)
+import Splice.Api.Token.TransferInstructionV2 (TransferFactory)
+
+
+-- | The admin of an instrument: the party whose registry holds it, as in
+-- InstrumentId.admin.
+type Admin = Party
+
+-- | An exchange with every party's accounts known, ready to settle: what it
+-- moves and where each party sends from and receives into. Its two transfer
+-- legs follow from it. The terms and the accounts are separate types
+-- because they are not always fixed together: an offer to any taker, a
+-- request for quote or an auction fixes the terms, and the maker's
+-- accounts, before the other party and its accounts are known. Such a
+-- workflow builds the Exchange once they are.
+data Exchange = Exchange
+  with
+    terms : ExchangeTerms
+    makerAccounts : Accounts
+    takerAccounts : Accounts
+  deriving (Eq, Show)
+
+-- | What an exchange moves: the maker sends an amount of one instrument, and the
+-- taker sends an amount of another back. Each is one transfer leg.
+data ExchangeTerms = ExchangeTerms
+  with
+    makerSends : Sending
+    takerSends : Sending
+  deriving (Eq, Show)
+
+-- | What one transfer leg moves: an amount of an instrument. The amount is
+-- positive.
+data Sending = Sending
+  with
+    instrument : InstrumentId
+    amount : Decimal
+  deriving (Eq, Show)
+
+-- | A party's account on each transfer leg: the one it sends from, and the
+-- one it receives into. Under an admin that issues both instruments they may
+-- be one account or two.
+data Accounts = Accounts
+  with
+    sendingAccount : Account
+    receivingAccount : Account
+  deriving (Eq, Show)
+
+-- | The allocation factory of an admin and the context to create the
+-- allocation of one account, as the admin's registry returns them for that
+-- authorizer.
+data AllocateContext = AllocateContext
+  with
+    admin : Admin
+    authorizer : Account
+    factoryCid : ContractId AllocationFactory
+    extraArgs : ExtraArgs
+  deriving (Eq, Show)
+
+-- | The settlement factory of an admin, and the context to settle the batch
+-- of that admin's legs with it.
+data SettleBatchContext = SettleBatchContext
+  with
+    admin : Admin
+    factoryCid : ContractId SettlementFactory
+    extraArgs : ExtraArgs
+  deriving (Eq, Show)
+
+-- | The transfer factory of an admin and the context to transfer from one
+-- sending account, as the admin's registry returns them for that transfer,
+-- and the context for the receiver to accept the transfer in the same
+-- transaction when the registry leaves it pending.
+data TransferContext = TransferContext
+  with
+    admin : Admin
+    sender : Account
+    factoryCid : ContractId TransferFactory
+    extraArgs : ExtraArgs
+    acceptExtraArgs : ExtraArgs
+    -- ^ The context of TransferInstruction_Accept, for a registry whose
+    -- transfers wait for the receiver.
+  deriving (Eq, Show)
