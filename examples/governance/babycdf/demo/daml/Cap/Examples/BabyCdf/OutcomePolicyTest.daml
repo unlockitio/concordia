@@ -25,6 +25,7 @@ policyGovernor label = do
     , label <> "-e", label <> "-f", label <> "-g"]
   governor <- submit opener $ createCmd
     (AgendaGovernor opener label (Set.fromList (take 5 members)) (Set.fromList (drop 5 members)))
+  _ <- submit opener $ createCmd (FreshSourceOpeningScope opener)
   rights <- fixturePrimaryRights opener governor
   pure (opener, governor, rights)
 
@@ -78,7 +79,10 @@ historicalDeciderWithoutEvidenceIsUndecided = script do
     proposalCid = historical; ballotCids = []; closure = HistoricalClosure None
   verdict === Count.Undecided
   executions === []
-  _ <- submit opener $ open BallotQuorumV1 "policy-ballot-control"
+  _ <- submit opener $ exerciseCmd governor ProposeAgenda with
+    proposer = opener; roundId = "policy-ballot-control"; agenda = Grant subject
+    baseVersion = 0; closesAt = addRelTime now (hours 1); policy = BallotQuorumV1
+    source = Some (request with previousRound = Some "policy-decider-round"); primaryRights = rights
   pure ()
 
 -- A replayed historical decision only ever concerns a grant proposal, so the

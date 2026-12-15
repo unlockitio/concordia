@@ -30,6 +30,7 @@ bridgeUsesLedgerTime = script do
   let permanent = Set.fromList (take 5 members); alternates = Set.fromList (drop 5 members)
   governorCid <- submit opener $ createCmd (AgendaGovernor opener "bridge" permanent alternates)
   wrong <- submit other $ createCmd (AgendaGovernor other "wrong" permanent alternates)
+  _ <- submit opener $ createCmd (FreshSourceOpeningScope opener)
   primaryRights <- fixturePrimaryRights opener governorCid
   (source,subject) <- fixtureSource opener False
   request <- submit opener $ createCmd (IntakeRequest opener "bridge" "bridge:round" "proposal-184" 60 0 (Grant subject) source)

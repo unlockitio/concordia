@@ -334,12 +334,6 @@ public final class SourceCatalogueLedger implements JavaSourceIngestion.Ledger, 
         return found;
     }
 
-    void requireCohortContext(CatalogueCohortManifest.Context context) throws IOException {
-        if (!REPOSITORY.equals(context.repository()) || !party.equals(context.owner())
-                || !pkg.equals(context.demoPackage()) || !credentialPackage.equals(context.implementationPackage()))
-            throw new IOException("cohort context differs from catalogue owner/repository/package pins");
-    }
-
     private CatalogueGenerationView.Checkpoint captureCheckpoint;
     private List<CatalogueGenerationView.Source> captureInventory = List.of();
     private int capturePosition;
@@ -449,6 +443,22 @@ public final class SourceCatalogueLedger implements JavaSourceIngestion.Ledger, 
             }
         }
         return captured;
+    }
+
+    public synchronized List<CatalogueGenerationView.Source> openingSources(String kind) throws IOException {
+        if (!Set.of("proposals", "milestones").contains(kind)) throw new IllegalArgumentException("explicit source kind required");
+        var rows = active(end(), "SourceObservationCredential");
+        stored(rows);
+        if (rows.size() > 10000) throw new IOException("opening inventory bound exceeded; no selection performed");
+        var expected = kind.equals("proposals") ? SourceObservation.Kind.PROPOSAL : SourceObservation.Kind.MILESTONE;
+        var selected = new ArrayList<CatalogueGenerationView.Source>();
+        for (var event : rows) {
+            var decoded = CanonicalSourceCredential.decode(event, party);
+            if (decoded.observation().kind() == expected)
+                selected.add(new CatalogueGenerationView.Source(decoded.observation().number(), event.getContractId(),
+                        IntakeLedger.text(event.getCreateArguments(), "fingerprint")));
+        }
+        return selected.stream().sorted(Comparator.comparingLong(CatalogueGenerationView.Source::number)).toList();
     }
 
     public synchronized boolean currentCohortSource(CatalogueGenerationView.Source source) throws IOException {

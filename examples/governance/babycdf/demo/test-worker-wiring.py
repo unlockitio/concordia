@@ -43,10 +43,8 @@ class WorkerEntrypointTest(unittest.TestCase):
         for operation in ('capture','status'):
             with self.subTest(operation=operation):
                 result, args = self.invoke('cohort-'+operation)
-                self.assertEqual(0, result.returncode, result.stderr)
-                actual = args[args.index('org.concordia.babycdf.CatalogueCohortCli') + 1:]
-                self.assertEqual(operation, actual[0])
-                self.assertEqual(str(self.directory / 'manifest'), actual[8])
+                self.assertNotEqual(0, result.returncode)
+                self.assertNotIn('org.concordia.babycdf.CatalogueCohortCli', args)
 
     def test_explicit_cataloguer_dispatch(self):
         result, args = self.invoke("cataloguer")
@@ -68,13 +66,13 @@ class WorkerEntrypointTest(unittest.TestCase):
                         str(self.directory / "journal"), mode], actual)
 
     def test_opener_dispatches_finite_selection(self):
-        self.environment.update(OPENER_SELECTION="explicit", OPENER_LIMIT="2")
+        self.environment.update(OPENER_SELECTION="explicit", OPENER_LIMIT="range", OPENER_BATCH="2", OPENER_SIZE="50")
         result, args = self.invoke("round-opener")
         self.assertEqual(0, result.returncode, result.stderr)
         actual = args[args.index("org.concordia.babycdf.Intake") + 1:]
-        self.assertEqual(["--worker-role", "round-opener", "--selection", "6865", "owner",
+        self.assertEqual(["--worker-role", "round-opener", "--ledger", "6865", "owner",
             PACKAGE, PACKAGE, "governor", "demo-intake", str(self.directory / "journal"),
-            str(self.directory / "manifest"), "proposals", "2"], actual)
+            "proposals", "--batch", "2", "--size", "50"], actual)
 
     def test_legacy_intake_refuses_with_migration_guidance(self):
         result, args = self.invoke("intake")
@@ -82,11 +80,23 @@ class WorkerEntrypointTest(unittest.TestCase):
         self.assertIn("cataloguer", result.stderr)
         self.assertFalse(args)
 
-    def test_missing_manifest_rejected_before_java(self):
-        self.environment["COHORT_MANIFEST"] = str(self.directory / "missing")
+    def test_missing_selection_rejected_before_java(self):
+        self.environment.pop("OPENER_SELECTION", None)
         result, args = self.invoke("round-opener")
         self.assertEqual(2, result.returncode)
+        self.assertIn("explicit ledger opening selection required", result.stderr)
         self.assertFalse(args)
+
+    def test_valid_selection_ignores_nonexistent_manifest(self):
+        self.environment.update(OPENER_SELECTION="explicit", OPENER_LIMIT="range",
+            OPENER_BATCH="2", OPENER_SIZE="50", COHORT_MANIFEST=str(self.directory / "missing"))
+        self.assertFalse(Path(self.environment["COHORT_MANIFEST"]).exists())
+        result, args = self.invoke("round-opener")
+        self.assertEqual(0, result.returncode, result.stderr)
+        actual = args[args.index("org.concordia.babycdf.Intake") + 1:]
+        self.assertEqual(["--worker-role", "round-opener", "--ledger", "6865", "owner",
+            PACKAGE, PACKAGE, "governor", "demo-intake", str(self.directory / "journal"),
+            "proposals", "--batch", "2", "--size", "50"], actual)
 
     def test_unknown_role_rejected_before_java(self):
         result, args = self.invoke("all-workers")

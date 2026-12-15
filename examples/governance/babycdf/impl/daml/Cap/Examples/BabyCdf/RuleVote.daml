@@ -370,6 +370,81 @@ agendaTargets opener agenda baseVersion sourceSnapshot = case agenda of
 -- only WHILE the receipt is active. S3 scheduler MUST NEVER archive receipts.
 -- Mutable head is separate from immutable receipts. Key serialization makes
 -- milestone continuation exactly latest-only; proposal amendments may branch.
+template FreshSourceOpeningScope
+  with opener : Party
+  where
+    signatory opener
+    key opener : Party
+    maintainer key
+
+data SourceAttemptState = SourceAttemptLive | SourceAttemptRetryable | SourceAttemptApproved | SourceAttemptRejected
+  deriving (Eq, Show)
+
+template SourceAttemptOutcome
+  with opener : Party; kind : Text; number : Int; roundId : Text
+       verdict : Count.Verdict RuleVote
+  where
+    signatory opener
+    ensure number > 0 && roundId /= "" && (kind == "proposal" || kind == "milestone")
+    key (opener,kind,number,roundId) : (Party,Text,Int,Text)
+    maintainer key._1
+
+template SourceAttemptLifecycle
+  with opener : Party; kind : Text; number : Int; latest : Text; state : SourceAttemptState
+       verdict : Optional (Count.Verdict RuleVote)
+  where
+    signatory opener
+    ensure number > 0 && latest /= "" && (kind == "proposal" || kind == "milestone")
+      && (case (state,verdict) of
+        (SourceAttemptLive,None) -> True
+        (SourceAttemptApproved,Some (Count.Decided Yes)) -> True
+        (SourceAttemptRejected,Some (Count.Decided No)) -> True
+        (SourceAttemptRetryable,Some Count.Undecided) -> True
+        (SourceAttemptRetryable,Some Count.Lapsed) -> True
+        _ -> False)
+    key (opener,kind,number) : (Party,Text,Int)
+    maintainer key._1
+
+openSourceAttempt : Party -> SourceAgendaSnapshot -> Update ()
+openSourceAttempt opener snapshot = do
+  let kind = case snapshot.observation.kind of
+        Source.SourceProposal -> "proposal"
+        Source.SourceMilestone -> "milestone"
+  existing <- lookupByKey @SourceAttemptLifecycle (opener,kind,snapshot.observation.number)
+  case existing of
+    None -> do
+      _ <- fetchByKey @FreshSourceOpeningScope opener
+      assertMsg "first source attempt must omit predecessor" (snapshot.previousRound == None)
+    Some cid -> do
+      prior <- fetch cid
+      assertMsg "source has a live or completed decision" (prior.state == SourceAttemptRetryable)
+      assertMsg "source successor must link the latest incomplete attempt" (snapshot.previousRound == Some prior.latest)
+      archive cid
+  _ <- create SourceAttemptLifecycle with
+    opener; kind; number = snapshot.observation.number
+    latest = snapshot.roundId; state = SourceAttemptLive; verdict = None
+  pure ()
+
+closeSourceAttempt : Party -> Optional SourceAgendaSnapshot -> Count.Verdict RuleVote -> Update ()
+closeSourceAttempt opener snapshot verdict = case snapshot of
+  None -> pure ()
+  Some copied -> do
+    let kind = case copied.observation.kind of
+          Source.SourceProposal -> "proposal"
+          Source.SourceMilestone -> "milestone"
+    (cid, current) <- fetchByKey @SourceAttemptLifecycle (opener,kind,copied.observation.number)
+    assertMsg "source resolution must close the current live attempt"
+      (current.latest == copied.roundId && current.state == SourceAttemptLive)
+    archive cid
+    let nextState = case verdict of
+          Count.Decided Yes -> SourceAttemptApproved
+          Count.Decided No -> SourceAttemptRejected
+          _ -> SourceAttemptRetryable
+    _ <- create SourceAttemptOutcome with
+      opener; kind; number = copied.observation.number; roundId = copied.roundId; verdict
+    _ <- create current with state = nextState; verdict = Some verdict
+    pure ()
+
 template SourceRoundHead
   with opener : Party; number : Int; latest : Text
   where
@@ -610,6 +685,7 @@ resolveHistorically opener members proposalCid proposal attestationCid = do
         extraArgs = ExtraArgs with context = emptyChoiceContext; meta = emptyMetadata
       pure result.executionCids
     _ -> pure []
+  closeSourceAttempt opener proposal.sourceSnapshot verdict
   archive proposalCid
   pure Resolution with verdict; executions
 
@@ -821,6 +897,7 @@ template AgendaGovernor
                     && prior.observation.kind == copied.observation.kind
                     && prior.observation.number == copied.observation.number
                   None -> False)
+            openSourceAttempt opener copied
             pure (Some copied)
         action <- create AgendaAction with
           opener; members = eligible permanent alternates; agenda; baseVersion; policy
@@ -948,5 +1025,6 @@ template AgendaGovernor
                   extraArgs = ExtraArgs with context = emptyChoiceContext; meta = emptyMetadata
                 pure result.executionCids
               _ -> pure []
+            closeSourceAttempt opener proposal.sourceSnapshot verdict
             archive proposalCid
             pure Resolution with verdict; executions

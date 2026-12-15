@@ -163,7 +163,7 @@ public final class SourceOpenerQueue implements AutoCloseable {
    if(b.kind().equals("milestone")){if(pin.isObject()){
      // The BlockedPin opening policy is available to every milestone, not a fixed issue-number
      // range: the policy itself, the round identity and the lineage below remain enforced.
-     requirePin(pin.size()==3&&pin.path("version").isIntegralNumber()&&pin.path("version").asInt()==1&&pin.path("constructor").asText().equals("BlockedPin")&&pin.path("reason").isTextual()&&!pin.path("reason").asText().isBlank()&&pin.path("reason").asText().length()<=512&&b.roundId().equals(b.repo()+"/issues/"+b.number()+"/comments/"+b.sourceId()),"milestone.blocked_pin");return;
+     requirePin(pin.size()==3&&pin.path("version").isIntegralNumber()&&pin.path("version").asInt()==1&&pin.path("constructor").asText().equals("BlockedPin")&&pin.path("reason").isTextual()&&!pin.path("reason").asText().isBlank()&&pin.path("reason").asText().length()<=512&&(b.roundId().equals(b.repo()+"/issues/"+b.number()+"/comments/"+b.sourceId())||(!b.previousRound().isEmpty()&&b.roundId().equals(b.repo()+"/issues/"+b.number()+"/comments/"+b.sourceId()+"/retry/"+SourceObservation.hash(b.previousRound())))),"milestone.blocked_pin");return;
     }
     requirePin(pin.isArray()&&pin.size()==4,"milestone.tuple");
     requirePin(pin.get(0).asText().matches("[0-9a-f]{40}"),"milestone.delivery_commit");

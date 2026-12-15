@@ -19,7 +19,13 @@ public final class SourceOpenerScheduler {
  /** accepted when this cycle admitted the round, already_known when an identical row existed. */
  private enum Admission { accepted,already_known,conflict,invalid_pin_schema }
  private Admission enqueueObserved(SourceEvidenceCollector.Ready ready,SourceOpenerQueue.Binding binding)throws IOException {
-  boolean known=queue.snapshot().stream().anyMatch(row->row.binding().roundId().equals(binding.roundId()));
+  var attempt=ledger == null ? ready : ledger.attemptCapability(ready);
+  if(!attempt.roundId().equals(ready.roundId())) {
+   if(ready.historicalOnly())ledger.selectHistorical(attempt.roundId(),ready.historicalProof());
+   ready=attempt; binding=ledger.bind(attempt);
+  }
+  final var selectedBinding=binding;
+  boolean known=queue.snapshot().stream().anyMatch(row->row.binding().roundId().equals(selectedBinding.roundId()));
   try{queue.enqueue(ready,binding);return known?Admission.already_known:Admission.accepted;}
   catch(SourceOpenerQueue.RoundEvidenceConflict conflict){log.accept("[Intake] skipped round="+binding.roundId()+" subject="+binding.number()+" reason=round_evidence_conflict "+conflict.getMessage());return Admission.conflict;}
   catch(SourceOpenerQueue.PinSchemaRejection invalid){log.accept("[Intake] skipped round="+binding.roundId()+" subject="+binding.number()+" reason=invalid_pin_schema rule="+invalid.getMessage());return Admission.invalid_pin_schema;}

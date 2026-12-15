@@ -94,15 +94,10 @@ class CatalogueWorkerTest {
             assertTrue(log.stream().anyMatch(line -> line.contains("complete sources=1")));
             assertThrows(InterruptedException.class, () -> worker.run(IntakeLifecycle.INCREMENTAL,
                     journal, 30000, millis -> { throw new InterruptedException("bounded test stop"); }));
-            var context = new CatalogueCohortManifest.Context(SourceCatalogueCodec.REPOSITORY, "governor", "opener",
-                    SourceCatalogueLedgerTest.PKG, SourceCatalogueLedgerTest.PKG, "all", 0, 50, "ALL");
-            var first = worker.captureBatch(journal.resolve("batch"), context, 200).orElseThrow();
-            assertEquals(1, first.cohort().sources().size());
-            assertTrue(worker.held(first).isEmpty());
-            server.active.removeIf(event -> event.getTemplateId().getEntityName().equals("SourceCheckpoint"));
-            server.active.add(SourceCatalogueLedgerTest.created("new-generation", "SourceCheckpoint",
-                    SourceCatalogueLedgerTest.checkpoint(9, "", false, 9, "e".repeat(64), 7)));
-            assertEquals(first, worker.captureBatch(journal.resolve("batch"), context, 200).orElseThrow());
+            assertTrue(server.active.stream().anyMatch(event ->
+                    event.getTemplateId().getEntityName().equals("SourceObservationCredential")));
+            assertTrue(server.active.stream().noneMatch(event ->
+                    event.getTemplateId().getEntityName().equals("AgendaRoundReceipt")));
         }
         onlyCatalogue(server);
     }

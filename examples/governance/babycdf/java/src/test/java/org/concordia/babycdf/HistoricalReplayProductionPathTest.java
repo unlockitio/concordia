@@ -166,13 +166,17 @@ final class HistoricalReplayProductionPathTest {
                 "consortiumId", text("cdf"), "permanent", electorate))));
         ledger.acs.put("AgendaAction", List.of(created("action", record("opener", party(OPENER),
                 "members", electorate, "agenda", agenda, "baseVersion", integer(0),
-                "sourceSnapshot", optional(snapshot)))));
+                "policy", enumeration("HistoricalDeciderV1"), "sourceSnapshot", optional(snapshot)))));
         ledger.acs.put("AgendaProposal", List.of(created("proposal", record(
                 "opener", party(OPENER), "members", electorate, "roundId", text("round"),
                 "actionCid", ServiceLedgerValues.cid("action"), "closesAt", time(closes),
                 "sourceSnapshot", optional(snapshot), "consortiumId", text("cdf"),
                 "primaryRights", ValueOuterClass.Value.newBuilder().setGenMap(rights).build(),
                 "policy", enumeration("HistoricalDeciderV1")))));
+        ledger.acs.put("HistoricalRoundBinding", List.of(created("binding", record("opener", party(OPENER),
+                "roundId", text("round"), "deciderIdentity", record("deciderParty", party(DECIDER),
+                "deciderGithubId", integer(HistoricalDecisionInputs.DECIDER_GITHUB_ID),
+                "credentialCid", ServiceLedgerValues.cid(CREDENTIAL))))));
         ledger.acs.put("AgendaBallot", ballots);
         // Every field AgendaRoundReceipt declares (RuleVote.daml:364-370), including agenda and
         // actionCid, so the production supplier reads a realistic receipt.
@@ -203,26 +207,12 @@ final class HistoricalReplayProductionPathTest {
         ledger.acs.put("AgendaGovernor",List.of(governorEvent.toBuilder().setCreateArguments(governorEvent.getCreateArguments()
                 .toBuilder().addFields(IntakeLedger.f("alternates",PrimaryRightsFixtures.electorate(List.of())))).build()));
         var pin = HistoricalDecisionReplay.ledgerPins(ledger, OPENER).pin(184);
-        var context = new CatalogueCohortManifest.Context(SourceEvidenceCollector.REPO, GOVERNOR, OPENER,
-                PKG, PKG, "proposals", 0, 50, "ALL");
-        var checkpoint = new CatalogueGenerationView.Checkpoint("cp", 1, "d".repeat(64), false, true);
-        var cohort = CatalogueGenerationView.capture(new CatalogueGenerationView.Reader() {
-            public CatalogueGenerationView.Checkpoint checkpoint() { return checkpoint; }
-            public CatalogueGenerationView.Page page(String token, int limit) {
-                return new CatalogueGenerationView.Page(List.of(new CatalogueGenerationView.Source(184, "source", pin.fingerprint())), "");
-            }
-        }, 1).orElseThrow();
-        var manifest = CatalogueCohortManifest.create(context, cohort);
-        CatalogueCohortManifest.persist(root.resolve("shared-historical-cohort"), manifest);
-        manifest = CatalogueCohortManifest.read(root.resolve("shared-historical-cohort"), context);
         var identity = new HistoricalOpeningConfig(DECIDER, CREDENTIAL, HistoricalDecisionInputs.DECIDER_GITHUB_ID);
         var progress = root.resolve("historical.progress");
         for (int run = 0; run < 2; run++) {
-            try (var worker = new HistoricalAttestorWorker(progress, manifest, source -> true,
-                    replay(ledger, new ArrayList<>()),
-                    source -> HistoricalAttestorCli.historicalProof(ledger, source, OPENER, identity), null)) {
-                worker.step(50);
-            }
+            var source = new CatalogueGenerationView.Source(184, "source", pin.fingerprint());
+            if (HistoricalAttestorCli.historicalProof(ledger, source, OPENER, identity) != HistoricalAttestorCli.ReceiptProof.APPLIED)
+                replay(ledger, new ArrayList<>()).selectedStep(List.of(184L));
         }
         assertEquals(1, ledger.sent.size());
         assertEquals(1, ledger.attestations.size());
@@ -242,11 +232,6 @@ final class HistoricalReplayProductionPathTest {
         ledger.acs.put("AgendaGovernor",List.of(governorEvent.toBuilder().setCreateArguments(governorEvent.getCreateArguments()
                 .toBuilder().addFields(IntakeLedger.f("alternates",PrimaryRightsFixtures.electorate(List.of())))).build()));
         var pin = HistoricalDecisionReplay.ledgerPins(ledger, OPENER).pin(184);
-        var context = new CatalogueCohortManifest.Context(SourceEvidenceCollector.REPO,GOVERNOR,OPENER,PKG,PKG,"proposals",0,50,"ALL");
-        var manifest = CatalogueCohortManifest.create(context,new CatalogueGenerationView.Cohort(
-                new CatalogueGenerationView.Checkpoint("cp",1,"d".repeat(64),false,true),List.of(new CatalogueGenerationView.Source(184,"source",pin.fingerprint()))));
-        var file = root.resolve("cohort");
-        CatalogueCohortManifest.persist(file,manifest);
         var server = new SourceCatalogueLedgerTest.Server() {
             public java.util.Iterator<StateServiceOuterClass.GetActiveContractsResponse> active(StateServiceOuterClass.GetActiveContractsRequest request) {
                 assertEquals(Set.of(OPENER),request.getEventFormat().getFiltersByPartyMap().keySet());
@@ -259,7 +244,7 @@ final class HistoricalReplayProductionPathTest {
                 .setTemplateId(IntakeLedger.id(PKG,SourceOpenerLedger.CREDENTIAL,"SourceObservationCredential"))
                 .addSignatories(OPENER).addWitnessParties(OPENER).setCreateArguments(record("opener",party(OPENER),"repo",text(SourceEvidenceCollector.REPO),
                         "observation",observation,"version",integer(pin.version()),"fingerprint",text(pin.fingerprint()),"previousDigest",optional(text(pin.previousDigest()))).getRecord()).build());
-        String[] args = {"--cohort","6865",OPENER,PKG,PKG,GOVERNOR,"user",root.toRealPath().toString(),file.toString(),"proposals","0","50","ALL"};
+        String[] args = {"--rounds","6865",OPENER,PKG,PKG,GOVERNOR,"user",root.toRealPath().toString(),"run-once"};
         var env = Map.of(HistoricalOpeningConfig.ENABLED,"true",HistoricalOpeningConfig.DECIDER_PARTY,DECIDER,
                 HistoricalOpeningConfig.CREDENTIAL_CID,CREDENTIAL,HistoricalDecisionReplay.ENABLED,"true",
                 HistoricalDecisionReplay.AUTHORIZATION_CID,AUTH,HistoricalDecisionReplay.DELEGATE,OPENER,"INTAKE_LIFECYCLE","batch");

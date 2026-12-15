@@ -203,36 +203,23 @@ assert 'intake-batch' not in default_up, default_up
 agents_only = services(('agents',))
 assert 'intake-batch' not in agents_only, agents_only
 assert agents_only == {'intake', 'intake-full', 'reviewer', 'resolver', 'executor', 'canton'}
-assert {'cohort-capture','cohort-status','round-opener','vote-importer'} <= services(('batch',))
+assert {'round-opener','vote-importer'} <= services(('batch',))
 assert 'intake-batch' not in services(('batch',))
 # Required kind and index: a missing OR EMPTY one fails at config time, naming the
 # variable. Empty is checked separately because `${VAR:-default}` would still
 # satisfy a missing-variable check while silently inventing a chunk.
-for missing, present in (('INTAKE_BATCH_KIND', {'INTAKE_BATCH_INDEX': '2'}),
-                         ('INTAKE_BATCH_INDEX', {'INTAKE_BATCH_KIND': 'proposals'})):
-    for supplied in ({}, {missing: ''}):
-        message = batch_refusal(dict(batch_environment, **present, **supplied))
-        assert missing in message, (missing, supplied, message)
-        # The SERVICE environment itself must refuse, not merely the journal name:
-        # a `${VAR:-default}` there would invent a chunk while the volume still
-        # complained, so the run would be refused for the wrong reason.
-        assert 'services.round-opener.environment.' + missing in message, (missing, supplied, message)
-    assert 'intake-batch' not in subprocess.check_output(
-        ['docker', 'compose', '-f', str(compose), 'config', '--services'],
-        text=True, env=batch_environment).split()
+assert 'intake-batch' not in subprocess.check_output(
+    ['docker', 'compose', '-f', str(compose), 'config', '--services'],
+    text=True, env=batch_environment).split()
 batch_selected = ('batch',)
 both_profiles = ('agents', 'batch')
 batch_model = batch_config(dict(batch_environment, INTAKE_BATCH_KIND='proposals', INTAKE_BATCH_INDEX='2'))
-assert set(batch_model['services']) == {'canton','cohort-capture','cohort-status','round-opener','vote-importer'}, set(batch_model['services'])
+assert set(batch_model['services']) == {'canton','round-opener','vote-importer'}, set(batch_model['services'])
 batch_service = batch_model['services']['round-opener']
 assert batch_service['profiles'] == ['batch'], batch_service['profiles']
-assert batch_service['environment']['INTAKE_LIFECYCLE'] == 'batch'
 assert batch_service['environment']['INTAKE_BATCH_KIND'] == 'proposals'
-assert batch_service['environment']['INTAKE_BATCH_INDEX'] == '2'
-# Default chunk size mirrors IntakeBatchPartition.DEFAULT_BATCH_SIZE.
-assert batch_service['environment']['INTAKE_BATCH_SIZE'] == '50'
-assert batch_config(dict(batch_environment, INTAKE_BATCH_KIND='proposals', INTAKE_BATCH_INDEX='2',
-                         INTAKE_BATCH_SIZE='10'))['services']['round-opener']['environment']['INTAKE_BATCH_SIZE'] == '10'
+assert 'COHORT_MANIFEST' not in batch_service['environment']
+assert batch_config(dict(batch_environment, OPENER_BATCH='2', OPENER_SIZE='10'))['services']['round-opener']['environment']['OPENER_SIZE'] == '10'
 # One-shot: the exit code is the run's result, so it must never be restarted.
 assert batch_service['restart'] == 'no'
 assert batch_service['command'] == ['round-opener']
@@ -248,14 +235,14 @@ side_by_side = batch_config(dict(batch_environment, INTAKE_BATCH_KIND='proposals
                                  INTAKE_BATCH_INDEX='2'), profiles=both_profiles)
 assert batch_service['build'] == side_by_side['services']['intake']['build']
 coordination = []
-for role in ('intake', 'cohort-capture', 'round-opener'):
+for role in ('intake',):
     service = side_by_side['services'][role]
     assert service['environment']['BABYCDF_CATALOGUE_COORDINATION'] == '/coordination'
     mounts = [v for v in service['volumes'] if v['target'] == '/coordination']
     assert len(mounts) == 1 and not mounts[0].get('read_only', False), mounts
     coordination.append(mounts[0]['source'])
 assert len(set(coordination)) == 1, coordination
-for role in ('vote-importer',):
+for role in ('vote-importer','round-opener'):
     assert not any(v['target'] == '/coordination' for v in side_by_side['services'][role]['volumes'])
 # Journal isolation: own volume, keyed by kind and index, never INCREMENTAL's.
 def batch_journal(model_json):
@@ -269,13 +256,13 @@ assert batch_journal(side_by_side) != incremental_journal
 observed = {}
 for kind, index in (('proposals', '1'), ('proposals', '2'), ('milestones', '1'), ('milestones', '2')):
     keyed = batch_journal(batch_config(dict(batch_environment, INTAKE_BATCH_KIND=kind, INTAKE_BATCH_INDEX=index)))
-    assert kind in keyed and index in keyed, keyed
+    assert keyed == 'babycdf-live_opener-sources-journal', keyed
     assert keyed != incremental_journal, keyed
     observed[(kind, index)] = keyed
-# Distinct per chunk, so concurrent batches never contend for one opener lock.
-assert len(set(observed.values())) == len(observed), observed
-# Deterministic: the same chunk resolves to the same journal, which is what makes
-# the S5 idempotent re-run reuse it and finish leftover rows.
+# Explicit ranges share one source journal; worker commands are serialized.
+assert len(set(observed.values())) == 1, observed
+# Range and size changes retain the same journal and its uncertain source intents;
+# they must not create an alternate journal that bypasses the ownership lock.
 assert batch_journal(batch_config(dict(batch_environment, INTAKE_BATCH_KIND='proposals',
                                        INTAKE_BATCH_INDEX='2'))) == observed[('proposals', '2')]
 assert batch_journal(batch_config(dict(batch_environment, INTAKE_BATCH_KIND='proposals',
@@ -306,7 +293,7 @@ exported = set()
 for statement in re.findall(r'(?m)^\s*export\s+([^\n;]+)', worker_dispatch):
     exported.update(re.findall(r'\b(INTAKE_[A-Z_]+)=', statement))
 required = set(re.findall(r'\$\{(INTAKE_[A-Z_]+):\?', (demo_root / 'compose/intake-batch.yaml').read_text()))
-assert required, 'expected intake-batch.yaml to require batch variables'
+assert not required, 'selection validation belongs to the explicit CLI before launch'
 assert required <= exported, 'the shared chunk environment is missing: ' + str(sorted(required - exported))
 # Rendered under exactly the variables that helper sets: this must not raise.
 samples = {'INTAKE_BATCH_KIND': 'proposals', 'INTAKE_BATCH_INDEX': '1', 'INTAKE_BATCH_SIZE': '50'}
@@ -317,7 +304,7 @@ for name in exported:
     build_environment[name] = samples.get(name, '1')
 built = batch_config(build_environment)
 assert built['services']['round-opener']['environment']['INTAKE_BATCH_KIND'] == 'proposals'
-assert built['services']['round-opener']['environment']['INTAKE_BATCH_INDEX'] == '1'
+assert 'COHORT_MANIFEST' not in built['services']['round-opener']['environment']
 # And the build is reached through the same wrapper as the run, so both see one
 # project, profile and overlay set, including the credential overlay selection.
 assert 'batch_compose_unlocked build' in builder and 'batch_compose_unlocked run' in builder

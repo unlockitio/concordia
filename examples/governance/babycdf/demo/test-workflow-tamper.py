@@ -92,6 +92,7 @@ print(f'{len(cases) + 1}/{len(cases) + 1} baseline and tamper cases passed; no l
 
 # Launcher mode is a source lifecycle boundary, not an implicit offline fallback.
 integrated_entrypoint=(pathlib.Path(__file__).resolve().parent/'compose/agents/entrypoint.sh').read_text()
-assert 'Intake --integrated-demo' in integrated_entrypoint
+assert 'Intake --worker-role cataloguer --integrated-demo' in integrated_entrypoint
+assert 'Intake --integrated-demo' not in integrated_entrypoint
 assert "EVIDENCE_FLAGS='--integrated-agenda'" in integrated_entrypoint
 assert 'AGENT_EVIDENCE_MODE:-}' in integrated_entrypoint

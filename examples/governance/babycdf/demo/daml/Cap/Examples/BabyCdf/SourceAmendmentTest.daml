@@ -15,6 +15,7 @@ crossPrAmendments = script do
  opener <- allocateParty "amendment-opener"
  members <- mapA allocateParty ["a","b","c","d","e","f","g"]
  governor <- submit opener $ createCmd (AgendaGovernor opener "amendments" (Set.fromList (take 5 members)) (Set.fromList (drop 5 members)))
+ _ <- submit opener $ createCmd (FreshSourceOpeningScope opener)
  primaryRights <- fixturePrimaryRights opener governor
  (original,subject) <- fixtureSource opener False
  now <- getTime

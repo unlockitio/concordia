@@ -316,12 +316,22 @@ public final class SourceOpenerLedger implements SourceOpenerQueue.Ledger,AutoCl
    }
    approved.add(number);
   }
+  var rejected=new HashSet<Long>();
+  for(var event:rpc.active(RULE,"SourceAttemptLifecycle")) {
+   var record=event.getCreateArguments();
+   if(!IntakeLedger.text(record,"kind").equals("proposal"))continue;
+   long number=IntakeLedger.number(record,"number");
+   if(!parents.contains(number))continue;
+   String lifecycle=IntakeLedger.field(record,"state").getEnum().getConstructor();
+   if(lifecycle.equals("SourceAttemptRejected"))rejected.add(number);
+   else if(lifecycle.equals("SourceAttemptLive")||lifecycle.equals("SourceAttemptApproved"))pending.add(number);
+  }
   var states=new HashMap<Long,ParentState>();
   for(long parent:parents)states.put(parent,
     malformed.contains(parent)&&!approved.contains(parent)?ParentState.ABSENT
     :approved.contains(parent)?ParentState.APPROVED
     :pending.contains(parent)?ParentState.PENDING
-    :resolved.contains(parent)?ParentState.REJECTED:ParentState.ABSENT);
+    :rejected.contains(parent)?ParentState.REJECTED:ParentState.ABSENT);
   return Map.copyOf(states);
  }
  public boolean hasRoundOrHistoricalDecision(long number)throws IOException {
@@ -509,6 +519,15 @@ public final class SourceOpenerLedger implements SourceOpenerQueue.Ledger,AutoCl
   return Set.copyOf(opened);
  }
  public boolean milestoneAlreadyOpened(SourceOpenerQueue.Binding b)throws IOException {
+  if(!b.previousRound().isEmpty()) {
+   for(var event:rpc.active(RULE,"SourceAttemptLifecycle")) {
+    var record=event.getCreateArguments();
+    if(IntakeLedger.number(record,"number")==b.number()&&IntakeLedger.text(record,"kind").equals("milestone")
+       &&IntakeLedger.field(record,"opener").getParty().equals(party)
+       &&IntakeLedger.text(record,"latest").equals(b.previousRound())
+       &&IntakeLedger.field(record,"state").getEnum().getConstructor().equals("SourceAttemptRetryable"))return false;
+   }
+  }
   String url="https://github.com/"+b.repo()+"/issues/"+b.number();
   int matches=0;
   for(var receipt:rpc.active(RULE,"AgendaRoundReceipt")) {
@@ -529,10 +548,36 @@ public final class SourceOpenerLedger implements SourceOpenerQueue.Ledger,AutoCl
   return false;
  }
  public boolean anyActiveRound()throws IOException {return !rpc.active(RULE,"AgendaProposal").isEmpty();}
+ String openingState(long number,String kind)throws IOException {
+  var matches=new ArrayList<com.daml.ledger.api.v2.EventOuterClass.CreatedEvent>();
+  for(var event:rpc.active(RULE,"SourceAttemptLifecycle")) {
+   var record=event.getCreateArguments();
+   if(IntakeLedger.number(record,"number")==number&&IntakeLedger.text(record,"kind").equals(kind)
+      &&IntakeLedger.field(record,"opener").getParty().equals(party))matches.add(event);
+  }
+  if(matches.size()>1)throw new IOException("ambiguous source attempt lifecycle");
+  return matches.isEmpty()?"":IntakeLedger.field(matches.getFirst().getCreateArguments(),"state").getEnum().getConstructor();
+ }
+ SourceEvidenceCollector.Ready attemptCapability(SourceEvidenceCollector.Ready ready)throws IOException {
+  var rows=rpc.active(RULE,"SourceAttemptLifecycle").stream().filter(event->{try{return IntakeLedger.number(event.getCreateArguments(),"number")==ready.number()
+    && IntakeLedger.text(event.getCreateArguments(),"kind").equals(ready.kind())
+    && IntakeLedger.field(event.getCreateArguments(),"opener").getParty().equals(party);}catch(IOException invalid){throw new java.io.UncheckedIOException(invalid);}}).toList();
+  if(rows.size()>1)throw new IOException("ambiguous source attempt lifecycle");
+  if(rows.isEmpty())return ready;
+  var state=rows.getFirst().getCreateArguments();
+  String status=IntakeLedger.field(state,"state").getEnum().getConstructor();
+  if(!status.equals("SourceAttemptRetryable"))return ready;
+  String previous=IntakeLedger.text(state,"latest");
+  return ready.forAttempt(ready.roundId()+"/retry/"+SourceObservation.hash(previous),previous);
+ }
  public SourceOpenerQueue.Binding bind(SourceEvidenceCollector.Ready ready)throws IOException {
-  var candidates=rpc.active(CREDENTIAL,"SourceObservationCredential").stream().filter(e->{try{return IntakeLedger.number(IntakeLedger.field(e.getCreateArguments(),"observation").getRecord(),"number")==ready.number();}catch(IOException bad){return false;}}).toList();
+  var candidates=rpc.active(CREDENTIAL,"SourceObservationCredential").stream().filter(e->{try{
+   var record=e.getCreateArguments();var source=SourceCatalogueCodec.observation(IntakeLedger.field(record,"observation").getRecord());
+   return source.number()==ready.number()&&source.kind()==(ready.kind().equals("proposal")?SourceObservation.Kind.PROPOSAL:SourceObservation.Kind.MILESTONE)
+     &&IntakeLedger.field(record,"opener").getParty().equals(party)&&IntakeLedger.text(record,"repo").equals(SourceEvidenceCollector.REPO);
+  }catch(IOException bad){return false;}}).toList();
   if(candidates.size()!=1)throw new IOException("exact registered source unavailable");var e=candidates.getFirst();var r=e.getCreateArguments();var observation=SourceCatalogueCodec.observation(IntakeLedger.field(r,"observation").getRecord());
-  String previous="",original="";
+  String previous=ready.attemptPrevious(),original="";
   if(ready.kind().equals("milestone")){if(observation.parentPR()==null)throw new IOException("milestone original proposal missing");original=Long.toString(observation.parentPR());var heads=rpc.active(RULE,"SourceRoundHead").stream().filter(h->{try{return IntakeLedger.number(h.getCreateArguments(),"number")==ready.number();}catch(IOException bad){return false;}}).toList();if(heads.size()>1)throw new IOException("duplicate milestone head");if(!heads.isEmpty())previous=IntakeLedger.text(heads.getFirst().getCreateArguments(),"latest");retainMilestoneEvidence(new SourceEvidenceCollector.Batch(List.of(),List.of(),Instant.EPOCH,Instant.EPOCH));}
   return new SourceOpenerQueue.Binding(SourceEvidenceCollector.REPO,ready.number(),ready.kind(),e.getContractId(),IntakeLedger.number(r,"version"),IntakeLedger.text(r,"fingerprint"),observation.bodySha256(),ready.roundId(),ready.eventAt(),ready.sourceId(),ready.pinJson(),previous,original);
  }
@@ -558,7 +603,17 @@ public final class SourceOpenerLedger implements SourceOpenerQueue.Ledger,AutoCl
   String prior=IntakeLedger.credentialPreviousDigest(r,IntakeLedger.number(r,"version"));
   if(!IntakeLedger.text(r,"repo").equals(b.repo())||!IntakeLedger.field(r,"opener").getParty().equals(party)||observed.number()!=b.number()||observed.kind()!=(b.kind().equals("proposal")?SourceObservation.Kind.PROPOSAL:SourceObservation.Kind.MILESTONE)
     ||IntakeLedger.number(r,"version")!=b.version()||!IntakeLedger.text(r,"fingerprint").equals(b.fingerprint())||!observed.bodySha256().equals(b.evidenceDigest())||!SourceCatalogueDigest.digest(o.getRecord(),b.version(),prior).equals(b.fingerprint()))throw new IOException("exact credential evidence mismatch");
-  pin(b);if(b.kind().equals("proposal")&&!b.previousRound().isEmpty())throw new IOException("proposal predecessor requires verified amendment capability");
+  pin(b);if(b.kind().equals("proposal")&&!b.previousRound().isEmpty()) {
+   boolean retry=false;
+   for(var event:rpc.active(RULE,"SourceAttemptLifecycle")) {
+    var record=event.getCreateArguments();
+    if(IntakeLedger.number(record,"number")==b.number()&&IntakeLedger.text(record,"kind").equals("proposal")
+       &&IntakeLedger.field(record,"opener").getParty().equals(party)
+       &&IntakeLedger.text(record,"latest").equals(b.previousRound())
+       &&IntakeLedger.field(record,"state").getEnum().getConstructor().equals("SourceAttemptRetryable"))retry=true;
+   }
+   if(!retry)throw new IOException("proposal predecessor is not the latest retryable ledger attempt");
+  }
   if(b.kind().equals("milestone")){var heads=rpc.active(RULE,"SourceRoundHead").stream().filter(h->{try{return IntakeLedger.number(h.getCreateArguments(),"number")==b.number();}catch(IOException invalid){return false;}}).toList();String latest=heads.isEmpty()?"":IntakeLedger.text(heads.getFirst().getCreateArguments(),"latest");if(heads.size()>1||!latest.equals(b.previousRound()))throw new IOException("milestone latest head changed/reset");retainMilestoneEvidence(new SourceEvidenceCollector.Batch(List.of(),List.of(),Instant.EPOCH,Instant.EPOCH));}
   if(rpc.active(RULE,"AgendaGovernor").stream().noneMatch(e->e.getContractId().equals(governor)&&party.equals(e.getSignatories(0))))throw new IOException("governor unavailable");
  }

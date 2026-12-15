@@ -188,8 +188,12 @@ REPO_REL="examples/governance/babycdf/demo/daml/Cap/Examples/BabyCdf/Live.daml"
 # resolves by the same ballot count.
 # v32 adds only explicit BallotClosure arguments at the three ResolveAgenda
 # sites. Existing live ballot counting, narration and execution are unchanged.
-SPEC_VERSION='v32-explicit-ballot-closure'
-SPEC_DIGEST='7f8f83a49e997da9c5a3798b65f3121e5377df8e63c0db0b0acee3d64d3f0ac8'
+# v33 explicitly declares the trusted opener's fresh source-opening scope in bootstrap.
+# Optional synthetic boundary fixtures use separate source identities so their
+# independent tests do not reopen an existing source's live or decided attempt.
+# No live operation, vote count or narrated execution sequence is added.
+SPEC_VERSION='v33-fresh-source-opening-scope'
+SPEC_DIGEST='fccf13499016a9605394edce6da04933476c9eba1b0acafad98c8b5b1381f266'
 
 for required in "$LIVE" "$SELECTOR" "$RULE"; do
   if [ ! -f "$required" ]; then

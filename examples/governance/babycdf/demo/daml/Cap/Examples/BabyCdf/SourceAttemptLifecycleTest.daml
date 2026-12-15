@@ -1,0 +1,124 @@
+-- SPDX-License-Identifier: Apache-2.0
+module Cap.Examples.BabyCdf.SourceAttemptLifecycleTest where
+import Daml.Script
+import DA.Assert
+import DA.Time
+import qualified DA.Set as Set
+import qualified Cap.Governance.Utils.Count as Count
+import Cap.Examples.BabyCdf.SourceAgenda
+import Cap.Examples.BabyCdf.SourceAgendaFixtures
+import Cap.Examples.BabyCdf.PrimaryRightsFixture
+import Cap.Examples.BabyCdf.RuleVote
+
+independentOpeningClientsShareLedgerGuard : Script ()
+independentOpeningClientsShareLedgerGuard = script do
+  opener <- allocateParty "lifecycle-opener"
+  outsider <- allocateParty "outsider"
+  members <- mapA allocateParty ["a","b","c","d","e","f","g"]
+  governor <- submit opener $ createCmd (AgendaGovernor opener "lifecycle" (Set.fromList (take 5 members)) (Set.fromList (drop 5 members)))
+  (request,subject) <- fixtureSource opener False
+  primaryRights <- fixturePrimaryRights opener governor
+  now <- getTime
+  let propose roundId source deadline = exerciseCmd governor ProposeAgenda with
+        policy = BallotQuorumV1; proposer = opener; roundId; source = Some source
+        agenda = Grant subject; baseVersion = 0; closesAt = deadline; primaryRights
+  submitMustFail opener $ propose "legacy-without-fresh-declaration" request (addRelTime now (hours 1))
+  submitMustFail outsider $ createCmd (FreshSourceOpeningScope opener)
+  _ <- submit opener $ createCmd (FreshSourceOpeningScope opener)
+  first <- submit opener $ propose "first-client" request (addRelTime now (hours 1))
+  submitMustFail opener $ propose "independent-client-different-round" request (addRelTime now (hours 1))
+  liveRows <- query @SourceAttemptLifecycle opener
+  let [(liveCid,liveState)] = liveRows
+  submitMustFail (actAs outsider <> readAs opener) $ archiveCmd liveCid
+  submitMustFail outsider $ createCmd liveState
+  ballots <- submit opener $ exerciseCmd first InviteBallots
+  setTime (addRelTime now (hours 1))
+  Resolution firstVerdict _ <- submit opener $ exerciseCmd governor ResolveAgenda with
+    proposalCid = first; ballotCids = ballots; closure = BallotClosure
+  firstVerdict === Count.Lapsed
+  rows <- query @SourceAttemptLifecycle opener
+  let [(_,state)] = rows
+  state.verdict === Some Count.Lapsed
+  state.state === SourceAttemptRetryable
+  submitMustFail opener $ propose "wrong-successor" request (addRelTime now (hours 2))
+  second <- submit opener $ propose "successor" (request with previousRound = Some "first-client") (addRelTime now (hours 2))
+  submitMustFail opener $ propose "competing-successor" (request with previousRound = Some "first-client") (addRelTime now (hours 2))
+  secondBallots <- submit opener $ exerciseCmd second InviteBallots
+  loaded <- mapA (queryContractId opener) secondBallots
+  let voters = take 3 (Set.toList (Set.fromList (take 5 members)))
+  negative <- forA (zip secondBallots loaded) $ \(cid,Some ballot) ->
+    if ballot.voter `elem` voters then submit ballot.voter $ exerciseCmd cid CastAgendaVote with option = Count.Voted No else pure cid
+  setTime (addRelTime now (hours 2))
+  Resolution terminal _ <- submit opener $ exerciseCmd governor ResolveAgenda with
+    proposalCid = second; ballotCids = negative; closure = BallotClosure
+  terminal === Count.Decided No
+  finalRows <- query @SourceAttemptLifecycle opener
+  let [(_,final)] = finalRows
+  final.verdict === Some (Count.Decided No)
+  final.state === SourceAttemptRejected
+  history <- query @SourceAttemptOutcome opener
+  [("first-client",Count.Lapsed),("successor",Count.Decided No)] ===
+    [(outcome.roundId,outcome.verdict) | (_,outcome) <- history, outcome.roundId == "first-client"] ++
+    [(outcome.roundId,outcome.verdict) | (_,outcome) <- history, outcome.roundId == "successor"]
+  submitMustFail opener $ propose "after-explicit-no" (request with previousRound = Some "successor") (addRelTime now (hours 3))
+
+approvalAndUndecidedLifecycle : Script ()
+approvalAndUndecidedLifecycle = script do
+  opener <- allocateParty "approval-lifecycle"
+  members <- mapA allocateParty ["a","b","c","d","e","f","g"]
+  governor <- submit opener $ createCmd (AgendaGovernor opener "lifecycle" (Set.fromList (take 5 members)) (Set.fromList (drop 5 members)))
+  _ <- submit opener $ createCmd (FreshSourceOpeningScope opener)
+  (request,subject) <- fixtureSource opener False
+  primaryRights <- fixturePrimaryRights opener governor
+  now <- getTime
+  let propose roundId source deadline = exerciseCmd governor ProposeAgenda with
+        policy = BallotQuorumV1; proposer = opener; roundId; source = Some source
+        agenda = Grant subject; baseVersion = 0; closesAt = deadline; primaryRights
+  first <- submit opener $ propose "undecided" request (addRelTime now (hours 1))
+  ballots <- submit opener $ exerciseCmd first InviteBallots
+  loaded <- mapA (queryContractId opener) ballots
+  let voters = take 3 (Set.toList (Set.fromList (take 5 members)))
+  abstained <- forA (zip ballots loaded) $ \(cid,Some ballot) ->
+    if ballot.voter `elem` voters then submit ballot.voter $ exerciseCmd cid CastAgendaVote with option = Count.Abstained else pure cid
+  setTime (addRelTime now (hours 1))
+  Resolution undecided _ <- submit opener $ exerciseCmd governor ResolveAgenda with
+    proposalCid = first; ballotCids = abstained; closure = BallotClosure
+  undecided === Count.Undecided
+  successor <- submit opener $ propose "approval" (request with previousRound = Some "undecided") (addRelTime now (hours 2))
+  invited <- submit opener $ exerciseCmd successor InviteBallots
+  values <- mapA (queryContractId opener) invited
+  voted <- forA (zip invited values) $ \(cid,Some ballot) ->
+    if ballot.voter `elem` voters then submit ballot.voter $ exerciseCmd cid CastAgendaVote with option = Count.Voted Yes else pure cid
+  Resolution approved _ <- submit opener $ exerciseCmd governor ResolveAgenda with
+    proposalCid = successor; ballotCids = voted; closure = BallotClosure
+  approved === Count.Decided Yes
+  rows <- query @SourceAttemptLifecycle opener
+  let [(_,state)] = rows
+  state.verdict === Some (Count.Decided Yes)
+  state.state === SourceAttemptApproved
+  submitMustFail opener $ propose "after-approval" (request with previousRound = Some "approval") (addRelTime now (hours 2))
+
+milestoneRetryKeepsSourceAndHead : Script ()
+milestoneRetryKeepsSourceAndHead = script do
+  opener <- allocateParty "milestone-lifecycle"
+  members <- mapA allocateParty ["a","b","c","d","e","f","g"]
+  governor <- submit opener $ createCmd (AgendaGovernor opener "milestone-lifecycle" (Set.fromList (take 5 members)) (Set.fromList (drop 5 members)))
+  _ <- submit opener $ createCmd (FreshSourceOpeningScope opener)
+  (request,subject) <- fixtureSource opener True
+  primaryRights <- fixturePrimaryRights opener governor
+  now <- getTime
+  let propose roundId source deadline = exerciseCmd governor ProposeAgenda with
+        policy = BallotQuorumV1; proposer = opener; roundId; source = Some source
+        agenda = Milestone subject; baseVersion = 0; closesAt = deadline; primaryRights
+  first <- submit opener $ propose "milestone-first" request (addRelTime now (hours 1))
+  submitMustFail opener $ propose "milestone-competing" (request with previousRound = Some "milestone-first") (addRelTime now (hours 1))
+  ballots <- submit opener $ exerciseCmd first InviteBallots
+  setTime (addRelTime now (hours 1))
+  Resolution verdict _ <- submit opener $ exerciseCmd governor ResolveAgenda with
+    proposalCid = first; ballotCids = ballots; closure = BallotClosure
+  verdict === Count.Lapsed
+  _ <- submit opener $ propose "milestone-retry" (request with previousRound = Some "milestone-first") (addRelTime now (hours 2))
+  submitMustFail opener $ propose "milestone-stale-retry" (request with previousRound = Some "milestone-first") (addRelTime now (hours 2))
+  heads <- query @SourceRoundHead opener
+  ["milestone-retry"] === [head.latest | (_,head) <- heads]
+

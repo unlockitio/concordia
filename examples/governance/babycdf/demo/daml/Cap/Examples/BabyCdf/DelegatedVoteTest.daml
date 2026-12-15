@@ -15,6 +15,8 @@ import Cap.Examples.BabyCdf.DelegatedVote
 import Cap.Examples.BabyCdf.Rights
 import Cap.Examples.BabyCdf.PrimaryRightsFixture
 import Cap.Examples.BabyCdf.SourceAgendaFixtures
+import Cap.Examples.BabyCdf.SourceAgenda
+import qualified Cap.Examples.BabyCdf.SourceObservationCredential as Source
 
 head xs = fromSome (List.head xs)
 tail xs = fromSome (List.tail xs)
@@ -105,11 +107,20 @@ sevenRequiredAndBindings = script do
 
 recording otherDelegate = do
   (opener, delegate, voters, governor, config, digest, consents, now, expiresAt) <- setup otherDelegate
+  _ <- submit opener $ createCmd (FreshSourceOpeningScope opener)
   rights <- fixturePrimaryRights opener governor
   (source, subject) <- fixtureSource opener False
-  let open round = submit opener $ exerciseCmd governor ProposeAgenda with
-        proposer = opener; roundId = round; agenda = Grant subject; policy = BallotQuorumV1
-        baseVersion = 0; source = Some source; closesAt = now `addRelTime` hours 1; primaryRights = rights
+  let open round = do
+        let number = if round == "delegated-round" then 184 else if round == "second-pass-same-authorization" then 185 else 186
+        Some credential <- queryContractId opener source.credentialCid
+        let observation = credential.observation with number; sourceUrl = "https://github.com/" <> Source.repository <> "/pull/" <> show number
+            fingerprint = Source.contentDigest observation
+        cid <- if number == 184 then pure source.credentialCid else submit opener $ createCmd
+          (Source.SourceObservationCredential opener Source.repository observation fingerprint 1 None)
+        submit opener $ exerciseCmd governor ProposeAgenda with
+          proposer = opener; roundId = round; agenda = Grant (GithubSubject "proposal" observation.sourceUrl fingerprint); policy = BallotQuorumV1
+          baseVersion = 0; source = Some (source with credentialCid = cid; expectedFingerprint = fingerprint; originalProposal = number)
+          closesAt = now `addRelTime` hours 1; primaryRights = rights
   proposal <- open "delegated-round"
   prepared <- query @AgendaBallot opener
   length prepared === 5
@@ -214,6 +225,7 @@ explicitOtherDelegate = script (recording True)
 validityBoundaries : Script ()
 validityBoundaries = script do
   (opener, delegate, voters, governor, config, digest, consents, now, expiresAt) <- setup False
+  _ <- submit opener $ createCmd (FreshSourceOpeningScope opener)
   let start = proposeCollective opener delegate config digest consents
       acceptFails pending = submitMustFail (head voters) $ exerciseCmd pending AcceptCollectiveDelegation with stakeholder = head voters
   future <- start (now `addRelTime` hours 1) expiresAt

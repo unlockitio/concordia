@@ -64,10 +64,6 @@ public final class DelegatedVoteTopics implements DelegatedVoteScanner.Topics {
             if(result.put(observation.number(),observation.updatedAt())!=null)throw new IOException("duplicate vote catalogue source");
         }return java.util.Map.copyOf(result);
     }
-    public DelegatedVoteScanner.Topics knownCohort(CatalogueCohortManifest.Manifest manifest) {
-        return knownSources(manifest.cohort().page(manifest.context().batchIndex(), manifest.context().batchSize()));
-    }
-
     public DelegatedVoteScanner.Topics knownSources(List<CatalogueGenerationView.Source> members) {
         members = List.copyOf(members);
         if (members.size() > 50) throw new IllegalArgumentException("cohort source lookup exceeds 50");

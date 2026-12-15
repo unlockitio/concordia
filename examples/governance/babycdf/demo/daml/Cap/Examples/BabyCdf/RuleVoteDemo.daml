@@ -23,6 +23,7 @@ import Cap.Examples.BabyCdf.SourceAgendaFixtures
 import Cap.Examples.BabyCdf.SourceAgenda
 import Cap.Examples.BabyCdf.PrimaryRightsFixture
 import Cap.Examples.BabyCdf.Rights
+import qualified Cap.Examples.BabyCdf.SourceObservationCredential as Source
 
 ruleReferencesAreValidated : Script ()
 ruleReferencesAreValidated = do
@@ -106,6 +107,7 @@ proposerAuthorization = do
   governor <- submit opener $ createCmd AgendaGovernor with
     opener; consortiumId = "authorization-cdf"; permanent; alternates
   now <- getTime
+  _ <- submit opener $ createCmd (FreshSourceOpeningScope opener)
   primaryRights <- fixturePrimaryRights opener governor
   (sourceRequest,pinnedSubject) <- fixtureSource opener False
   let proposal proposer roundId = exerciseCmd governor ProposeAgenda with
@@ -113,7 +115,15 @@ proposerAuthorization = do
         proposer; roundId; agenda = Grant pinnedSubject; baseVersion = 0; source = Some sourceRequest
         closesAt = now `addRelTime` hours 1; primaryRights
       checkProposal proposer roundId = do
-        cid <- submit (actAs proposer <> readAs opener) $ proposal proposer roundId
+        Some credential <- queryContractId opener sourceRequest.credentialCid
+        let number = if roundId == "opener" then 185 else if roundId == "permanent" then 186 else 187
+            observation = credential.observation with number; sourceUrl = "https://github.com/" <> Source.repository <> "/pull/" <> show number
+            fingerprint = Source.contentDigest observation
+        sourceCid <- submit opener $ createCmd (Source.SourceObservationCredential opener Source.repository observation fingerprint 1 None)
+        cid <- submit (actAs proposer <> readAs opener) $ exerciseCmd governor ProposeAgenda with
+          policy = BallotQuorumV1; proposer; roundId; agenda = Grant (GithubSubject "proposal" observation.sourceUrl fingerprint)
+          baseVersion = 0; source = Some (sourceRequest with credentialCid = sourceCid; expectedFingerprint = fingerprint; originalProposal = number)
+          closesAt = now `addRelTime` hours 1; primaryRights
         Some created <- queryContractId opener cid
         created.proposer === proposer
         created.members === members
@@ -157,6 +167,7 @@ capRuleAndSeparateApprovalsWithMilestone = do
   now <- getTime
   governor <- submit opener $ createCmd AgendaGovernor with
     opener; consortiumId = "demo-cdf"; permanent = Set.fromList [a,b,c,d,e]; alternates = Set.fromList [f,g]
+  _ <- submit opener $ createCmd (FreshSourceOpeningScope opener)
   factory <- submit opener $ createCmd VotingRightFactory with cdf = opener; members = [a,b,c,d,e,f,g]
   let issueFrom cdf factoryCid consortiumId member expiresAt registered = do
         invitation <- submit cdf $ createCmd VotingRightInvitation with
@@ -194,7 +205,28 @@ capRuleAndSeparateApprovalsWithMilestone = do
     opener; members = Set.fromList [a,b,c,d,e,f,g]; version = 0
   let propose proposer roundId original baseVersion = do
         opened <- getTime
-        (agenda,source) <- sourceForAgenda opener original
+        (initialAgenda,capturedSource) <- sourceForAgenda opener original
+        let testNumber = lookup roundId [("core-quorum-three",185),("order-round-a",186),("order-round-b",187),("single-round",188),("core-quorum-two",189)]
+        (agenda,initialSource) <- case (testNumber,capturedSource) of
+          (Some number,Some request) -> do
+            source <- queryContractId opener request.credentialCid
+            let Some credential = source
+                observation = credential.observation with number; sourceUrl = "https://github.com/" <> Source.repository <> "/pull/" <> show number
+                fingerprint = Source.contentDigest observation
+            cid <- submit opener $ createCmd (Source.SourceObservationCredential opener Source.repository observation fingerprint 1 None)
+            pure (Grant (GithubSubject "proposal" observation.sourceUrl fingerprint),Some (request with credentialCid = cid; expectedFingerprint = fingerprint; expectedVersion = 1; originalProposal = number; previousRound = None))
+          _ -> pure (initialAgenda,capturedSource)
+        lifecycle <- query @SourceAttemptLifecycle opener
+        let source = case initialSource of
+              None -> None
+              Some request -> case [attempt.latest | (_,attempt) <- lifecycle,
+                    case original of
+                      Grant _ -> attempt.number == request.originalProposal && attempt.kind == "proposal"
+                      Milestone _ -> attempt.number == 540 && attempt.kind == "milestone"
+                      _ -> False] of
+                [] -> Some request
+                [previous] -> Some (request with previousRound = Some previous)
+                _ -> initialSource
         submit (actAs proposer <> readAs opener) $ exerciseCmd governor ProposeAgenda with
           policy = BallotQuorumV1
           proposer; roundId; agenda; baseVersion; source; closesAt = opened `addRelTime` hours 1; primaryRights

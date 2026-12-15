@@ -176,23 +176,25 @@ class IntakePackaging(unittest.TestCase):
         self.assertNotIn('dockerfile:',overlay)
         # `extends` merges list fields, so the agents profile must be overridden away.
         self.assertIn('profiles: !override [batch]',overlay)
-        self.assertIn('INTAKE_LIFECYCLE: batch',overlay)
+        self.assertNotIn('COHORT_MANIFEST',overlay)
+        self.assertNotIn('cohort-capture:',overlay)
+        self.assertNotIn('cohort-status:',overlay)
+        self.assertNotIn('catalogue-coordination:/coordination',overlay)
         self.assertIn('restart: "no"',(HERE/'compose/compose.yaml').read_text())
         # Required kind and index, fail-fast at interpolation time, in the service
         # environment itself and not only in the derived journal name.
         environment=overlay.split('x-batch-environment: &batch-environment\n')[1].split('services:')[0]
-        for variable in ('INTAKE_BATCH_KIND','INTAKE_BATCH_INDEX'):
-            self.assertIn(variable+':?',overlay)
-            self.assertIn('${'+variable+':?',environment)
-            self.assertNotIn('${'+variable+':-',environment)
+        self.assertIn('INTAKE_BATCH_KIND:',environment)
+        self.assertIn('OPENER_BATCH:',overlay)
+        self.assertIn('OPENER_SIZE:',overlay)
         # Its own journal, keyed by kind and index; never INCREMENTAL's volume.
         self.assertIn('intake-batch-journal:/journal',overlay)
         self.assertIn('volumes: !override',overlay)
         self.assertNotIn('- intake-journal:/journal',overlay)
         journal=overlay.split('  intake-batch-journal:\n')[1]
-        self.assertIn('babycdf-live_intake-batch-',journal)
+        self.assertIn('name: babycdf-live_opener-sources-journal',journal)
         for keyed in ('${INTAKE_BATCH_KIND','${OPERATOR_BATCH_INDEX'):
-            self.assertIn(keyed,journal)
+            self.assertNotIn(keyed,journal)
         # The batch service must not exist in the always-loaded base project, and
         # must not be named by the overlays every other command loads.
         self.assertNotIn('intake-batch',(HERE/'compose/compose.yaml').read_text())
@@ -206,8 +208,8 @@ class IntakePackaging(unittest.TestCase):
             self.assertNotIn(forbidden,overlay+auth)
         # Explicit workers use the isolated overlay; startup never selects it.
         runner=(HERE/'run-demo.sh').read_text()
-        self.assertIn('cohort:capture|cohort:status) _operator_service=cohort-$_operator_role',runner)
-        self.assertIn('batch_compose run --rm --no-deps -T "$_operator_service"',runner)
+        self.assertIn('cohort capture/status retired;',runner)
+        self.assertNotIn('batch_compose run --rm --no-deps -T "$_operator_service"',runner)
         self.assertIn('worker_build_and_run round-opener --rm --no-deps -T',runner)
         self.assertIn('worker_build_and_run "$_role" --rm --no-deps -T',runner)
         self.assertIn('worker_build_and_run "$_role" -d --rm --no-deps',runner)

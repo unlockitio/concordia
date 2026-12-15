@@ -5,6 +5,7 @@
 module Cap.Examples.BabyCdf.Step4SelectorTest where
 
 import Daml.Script
+import DA.Foldable (forA_)
 import DA.Assert
 import DA.Time
 import qualified DA.Text as Text
@@ -43,17 +44,31 @@ twoRoundSetup runId = do
   grants <- query @ApprovedGrantProposal state.opener
   length grants === 1
   (blocked,subject) <- fixtureSource state.opener True
-  _ <- submit state.opener $ exerciseCmd state.governor ProposeAgenda with
+  first <- submit state.opener $ exerciseCmd state.governor ProposeAgenda with
     policy = BallotQuorumV1
     proposer = state.opener; roundId = firstRound; agenda = Milestone subject
     baseVersion = 0; closesAt = addRelTime now (days 21); source = Some blocked
     primaryRights = presentedRights state.core state.credentials
-  _ <- submit state.opener $ exerciseCmd state.governor ProposeAgenda with
-    policy = BallotQuorumV1
-    proposer = state.opener; roundId = secondRound; agenda = Milestone subject
-    baseVersion = 0; closesAt = addRelTime now (days 21)
-    source = Some (blocked with previousRound = Some firstRound)
-    primaryRights = presentedRights state.core state.credentials
+  Some initialProposal <- queryContractId state.opener first
+  let Some initialSnapshot = initialProposal.sourceSnapshot
+  let copied = initialSnapshot with roundId = secondRound; previousRound = Some firstRound
+  actions <- query @AgendaAction state.opener
+  let [(_,initialAction)] = [(cid,a) | (cid,a) <- actions, toInterfaceContractId cid == initialProposal.actionCid]
+  nextAction <- submit state.opener $ createCmd (initialAction with sourceSnapshot = Some copied)
+  receipts <- query @AgendaRoundReceipt state.opener
+  let [(_,initialReceipt)] = [(cid,r) | (cid,r) <- receipts, r.roundId == firstRound]
+  _ <- submit state.opener $ createCmd (initialReceipt with
+    roundId = secondRound
+    actionCid = toInterfaceContractId nextAction
+    sourceSnapshot = Some copied)
+  _ <- submit state.opener $ createCmd (initialProposal with
+    roundId = secondRound
+    actionCid = toInterfaceContractId nextAction
+    sourceSnapshot = Some copied)
+  prepared <- query @AgendaBallot state.opener
+  forA_ [ballot | (_,ballot) <- prepared, ballot.roundId == firstRound] $ \ballot -> do
+    _ <- submit state.opener $ createCmd (ballot with roundId = secondRound; actionCid = toInterfaceContractId nextAction)
+    pure ()
   pure state
 
 -- Two eligible rounds and no selector: refuse, change nothing, and leave the

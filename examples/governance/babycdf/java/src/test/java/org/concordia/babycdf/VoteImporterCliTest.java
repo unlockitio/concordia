@@ -33,9 +33,7 @@ class VoteImporterCliTest {
         var fixture=new SourceOpenerRealProofFixture(root.toRealPath());
         assertTrue(fixture.attestWithDeadline());
         var binding=fixture.openedRound();
-        var context=new CatalogueCohortManifest.Context(repo,"g","opener",pkg,pkg,"proposals",0,50,"ALL");
-        var manifest=CatalogueCohortManifest.create(context,fixture.sharedManifest().cohort());
-        var file=root.resolve("import-cohort");CatalogueCohortManifest.persist(file,manifest);
+
         var wire=new DelegatedVoteServiceTest.Wire();
         var original=wire.rows.get(DelegatedVoteLedger.RULE+":AgendaProposal").getFirst();
         var actual=fixture.createdRows("AgendaProposal").getFirst();
@@ -47,7 +45,7 @@ class VoteImporterCliTest {
         var ballot=wire.rows.get(DelegatedVoteLedger.RULE+":AgendaBallot").getFirst();
         var ba=ballot.getCreateArguments().toBuilder().clearFields();
         for(var field:ballot.getCreateArguments().getFieldsList())ba.addFields(IntakeLedger.f(field.getLabel(),field.getLabel().equals("roundId")?IntakeLedger.txt(binding.roundId()):field.getValue()));
-        if(independent) {
+        {
             var aligned = ba.build().toBuilder().clearFields();
             for(var field : ba.getFieldsList()) aligned.addFields(field.getLabel().equals("actionCid")
                     ? IntakeLedger.f("actionCid",IntakeLedger.field(actual.getCreateArguments(),"actionCid")) : field);
@@ -63,8 +61,7 @@ class VoteImporterCliTest {
         var rpc=new DelegatedVoteLedger.Rpc(){
             public Instant now(){return wire.now();}
             public List<EventOuterClass.CreatedEvent> active(String module,String entity,String actor,Set<String> readers) throws java.io.IOException {
-                if(entity.equals("AgendaProposal") && !independent)throw new AssertionError("explicit importer must not perform global AgendaProposal ACS");
-                if(independent && Set.of("AgendaRoundReceipt","AgendaAction","AgendaProposal").contains(entity)) {
+                if(Set.of("AgendaRoundReceipt","AgendaAction","AgendaProposal").contains(entity)) {
                     if(!available.get()) return List.of();
                     if(entity.equals("AgendaProposal")) {
                         var proposal = wire.rows.get(DelegatedVoteLedger.RULE+":AgendaProposal").getFirst();
@@ -102,7 +99,7 @@ class VoteImporterCliTest {
                 receipts.set(0,e.toBuilder().setCreateArguments(fields).build());
             }
         };
-        String[] cli={"--cohort","6865","opener",pkg,pkg,"g","user",root.toRealPath().toString(),file.toString(),"proposals","0","50","ALL"};
+        String[] cli={"--rounds","6865","opener",pkg,pkg,"g","user",root.toRealPath().toString(),"run-once"};
         if(independent) cli = new String[]{"--rounds","6865","opener",pkg,pkg,"g","user",root.toRealPath().toString(),"watch"};
         var sleeps = new java.util.concurrent.atomic.AtomicInteger();
         for(int restart=0;restart<2;restart++) {

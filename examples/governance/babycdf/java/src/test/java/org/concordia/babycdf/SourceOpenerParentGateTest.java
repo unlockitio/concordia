@@ -94,7 +94,12 @@ class SourceOpenerParentGateTest {
       "url",text("https://github.com/"+SourceEvidenceCollector.REPO+"/pull/"+(proposalNumber+5000)),
       "contentVersion",text("f".repeat(64))),"sourceSnapshot",snapshot(proposalNumber)));
  }
- /** A receipt proving a parent round existed; without an approval it resolved against approval. */
+ static EventOuterClass.CreatedEvent rejectedLifecycle(long number) {
+  return event("lifecycle-"+number,record("opener",party(),"kind",text("proposal"),"number",integer(number),
+    "latest",text(SourceEvidenceCollector.REPO+"/pull/"+number),"state",ValueOuterClass.Value.newBuilder()
+      .setEnum(ValueOuterClass.Enum.newBuilder().setConstructor("SourceAttemptRejected")).build()));
+ }
+ /** A receipt proves opening, not a terminal verdict. */
  static EventOuterClass.CreatedEvent receipt(long proposalNumber)throws Exception {
   return event("receipt-"+proposalNumber,record("opener",party(),"proposer",party(),
     "roundId",text(SourceEvidenceCollector.REPO+"/pull/"+proposalNumber),"baseVersion",integer(0),
@@ -145,6 +150,7 @@ class SourceOpenerParentGateTest {
   rows.put("ApprovedGrantProposal",approvals);
   rows.put("AgendaProposal",openRounds);
   rows.put("AgendaRoundReceipt",receipts);
+  rows.put("SourceAttemptLifecycle",receipts.stream().map(ignored -> rejectedLifecycle(PARENT)).toList());
   return rows;
  }
 
@@ -293,7 +299,7 @@ class SourceOpenerParentGateTest {
   }
   // Receipts before proposals before executions before approvals. Approvals must be read LAST so a
   // concurrently created approval is still observed; receipts FIRST so absence cannot look terminal.
-  assertEquals(List.of("AgendaRoundReceipt","AgendaProposal","AgendaExecution","ApprovedGrantProposal"),rpc.reads,
+  assertEquals(List.of("AgendaRoundReceipt","AgendaProposal","AgendaExecution","ApprovedGrantProposal","SourceAttemptLifecycle"),rpc.reads,
     "the four reads must run in lifecycle order");
  }
 
@@ -360,7 +366,7 @@ class SourceOpenerParentGateTest {
   rpc.rows.put("AgendaRoundReceipt",List.of(receipt(PARENT)));
   Path journal=Files.createDirectory(root.resolve("race-rejected")).toRealPath();
   try(var ledger=racing(rpc,journal)) {
-   assertEquals(SourceOpenerLedger.ParentState.REJECTED,ledger.parentState(PARENT));
+   assertEquals(SourceOpenerLedger.ParentState.ABSENT,ledger.parentState(PARENT));
   }
   // With no receipt at all the same emptiness is ABSENT, never REJECTED.
   var empty=new RacingRpc();
@@ -389,8 +395,8 @@ class SourceOpenerParentGateTest {
   rpc.rows.put("AgendaExecution",List.of(execution(PARENT,false,"Grant")));
   Path journal=Files.createDirectory(root.resolve("exec-no")).toRealPath();
   try(var ledger=racing(rpc,journal)) {
-   assertEquals(SourceOpenerLedger.ParentState.REJECTED,ledger.parentState(PARENT),
-     "a non-affirmative execution must not be read as pending approval");
+   assertEquals(SourceOpenerLedger.ParentState.ABSENT,ledger.parentState(PARENT),
+     "a non-affirmative execution alone is not a durable terminal verdict");
   }
  }
 
@@ -402,7 +408,7 @@ class SourceOpenerParentGateTest {
   rpc.rows.put("AgendaExecution",List.of(execution(PARENT,true,"Milestone")));
   Path journal=Files.createDirectory(root.resolve("exec-milestone")).toRealPath();
   try(var ledger=racing(rpc,journal)) {
-   assertEquals(SourceOpenerLedger.ParentState.REJECTED,ledger.parentState(PARENT),
+   assertEquals(SourceOpenerLedger.ParentState.ABSENT,ledger.parentState(PARENT),
      "a Milestone-kind execution is not evidence about the parent proposal");
   }
  }

@@ -76,24 +76,6 @@ public final class CatalogueWorker implements AutoCloseable {
             }
         }
     }
-    public Optional<CatalogueCohortManifest.Manifest> captureBatch(Path target,
-            CatalogueCohortManifest.Context context, int pageBudget) throws IOException {
-        ledger.requireCohortContext(context);
-        if (!context.filterScope().equals("ALL"))
-            throw new IOException("catalogue cohort capture currently requires explicit ALL scope; no filter was applied");
-        if (java.nio.file.Files.exists(target, java.nio.file.LinkOption.NOFOLLOW_LINKS))
-            return Optional.of(CatalogueCohortManifest.read(target, context));
-        var cohort = ledger.captureCohort(pageBudget);
-        if (cohort.isEmpty()) return Optional.empty();
-        var manifest = CatalogueCohortManifest.create(context, cohort.get());
-        CatalogueCohortManifest.persist(target, manifest);
-        return Optional.of(manifest);
-    }
-    public java.util.List<CatalogueGenerationView.Source> held(CatalogueCohortManifest.Manifest manifest)
-            throws IOException {
-        ledger.requireCohortContext(manifest.context());
-        return CatalogueCohortManifest.held(manifest, ledger::currentCohortSource);
-    }
     public void close() {
         ledger.close();
         if (connection != null) connection.close();

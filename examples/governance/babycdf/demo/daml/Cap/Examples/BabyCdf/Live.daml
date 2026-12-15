@@ -131,6 +131,7 @@ bootstrapWithValidity validitySeconds input = do
   debug "[STEP 1] allocating synthetic parties and governor; sandbox only"
   (member, governor) <- bootstrapAdvisoryGovernor
   Some contract <- queryContractId member governor
+  _ <- submit contract.opener $ createCmd (FreshSourceOpeningScope contract.opener)
   -- The core membership is read from the governor contract, never assumed from
   -- ballot order: AgendaBallot order follows party IDs, in which an alternate
   -- can precede a permanent member.
@@ -1870,7 +1871,7 @@ credentialRefusals = credentialRefusalsWith waitUntilClosed
 credentialRefusalsWith : (Time -> Script ()) -> Text -> Script Text
 credentialRefusalsWith closeWindow runId = do
   (_,state) <- findAnchorAtLeast runId 1
-  (source,blockedSubject) <- fixtureSource state.opener False
+  (source,blockedSubject) <- fixtureSourceNumber state.opener False 186
   let blockedSource = source with pin = BlockedPin "credential-boundary fixture does not authorize execution"
   stepHeading 6 "OPTIONAL 2: CREDENTIAL BOUNDARIES"
   phase 6 "INDEPENDENT FIXTURE (BOOTSTRAP SUFFICIENT)"
@@ -1952,7 +1953,7 @@ noQuorum = noQuorumWith waitUntilClosed
 noQuorumWith : (Time -> Script ()) -> Text -> Script Text
 noQuorumWith closeWindow runId = do
   (_,state) <- findAnchorAtLeast runId 1
-  (blockedSource,blockedSubject) <- fixtureSource state.opener False
+  (blockedSource,blockedSubject) <- fixtureSourceNumber state.opener False 185
   stepHeading 6 "OPTIONAL 3: NO QUORUM"
   let witnesses = [state.opener, state.member]
       shortVoters = coreQuorum belowQuorumSize state.core
@@ -2011,7 +2012,7 @@ noQuorumWith closeWindow runId = do
 doubleVote : Text -> Script Text
 doubleVote runId = do
   (_,state) <- findAnchorAtLeast runId 1
-  (blockedSource,blockedSubject) <- fixtureSource state.opener False
+  (blockedSource,blockedSubject) <- fixtureSourceNumber state.opener False 187
   stepHeading 6 "OPTIONAL 4: DOUBLE VOTE"
   let witnesses = [state.opener, state.member]
   debug "[STEP 6] case 3: double vote on an already-consumed ballot"
@@ -2063,7 +2064,7 @@ doubleVote runId = do
 outsiderRefusals : Text -> Script Text
 outsiderRefusals runId = do
   (_,state) <- findAnchorAtLeast runId 1
-  (blockedSource,blockedSubject) <- fixtureSource state.opener False
+  (blockedSource,blockedSubject) <- fixtureSourceNumber state.opener False 188
   stepHeading 6 "OPTIONAL 5: OUTSIDER BOUNDARIES"
   let witnesses = [state.opener, state.member]
   now3 <- getTime

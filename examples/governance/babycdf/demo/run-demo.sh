@@ -884,7 +884,7 @@ case "${1:-help}" in
     # ledger that never opened them, and open nothing. Refusing here keeps that
     # out of a fresh network instead of discovering it in the batch summary.
     stale_batch_journals=$(docker volume ls --format '{{.Name}}' 2>/dev/null \
-      | grep -E '^babycdf-live_(intake-batch-.*-journal|vote-importer-.*-journal|historical-attestor-.*-journal|cohort-capture-journal|cohort-status-journal|cohorts)$' || :)
+      | grep -E '^babycdf-live_(intake-batch-.*-journal|opener-sources-journal|vote-importer-.*-journal|historical-attestor-.*-journal|cohort-capture-journal|cohort-status-journal|cohorts)$' || :)
     if [ -n "$stale_batch_journals" ]; then
       echo 'Existing batch journal volume(s) from a previous network:' >&2
       printf '%s\n' "$stale_batch_journals" | while read -r stale_batch; do
@@ -1125,34 +1125,29 @@ PY
       round-opener)
         case "$_mode" in proposals|milestones) export INTAKE_BATCH_KIND=$_mode ;; *) echo 'Explicit proposals or milestones required' >&2; exit 2 ;; esac
         case "${4:-}" in
-          --all) [ "$#" -eq 4 ] || exit 2; export OPENER_LIMIT=all ;;
-          --limit) [ "$#" -eq 5 ] || exit 2; case "${5:-}" in ''|0*|*[!0-9]*) echo 'Positive canonical --limit required' >&2; exit 2 ;; esac; export OPENER_LIMIT=$5 ;;
-          *) echo 'Use worker round-opener KIND --limit N | --all' >&2; exit 2 ;;
+          --all) [ "$#" -eq 4 ] || exit 2; export OPENER_LIMIT=all OPENER_BATCH= OPENER_SIZE= ;;
+          --batch)
+            [ "$_mode" = proposals ] && [ "$#" -eq 7 ] && [ "${6:-}" = --size ] || { echo 'Use proposals --batch INDEX --size N; milestone IDs are not PR numbers' >&2; exit 2; }
+            python3 - "$5" "$7" <<'PY' || exit 2
+import re, sys
+index, size = sys.argv[1:]
+if not all(re.fullmatch(r'[1-9][0-9]*', value) for value in (index, size)):
+    raise SystemExit('Positive canonical batch index and size required')
+if int(index) * int(size) > 9223372036854775807:
+    raise SystemExit('Proposal range exceeds supported range')
+PY
+            export OPENER_LIMIT=range OPENER_BATCH=$5 OPENER_SIZE=$7 ;;
+          --limit) echo '--limit is retired; use proposals --batch INDEX --size N or KIND --all' >&2; exit 2 ;;
+          *) echo 'Use proposals --batch INDEX --size N or KIND --all' >&2; exit 2 ;;
         esac
         export OPENER_SELECTION=explicit
-        export OPERATOR_BATCH_INDEX="${BABYCDF_OPENER_SELECTION_ID:-selection-$(date +%Y%m%d%H%M%S)-$$}"
-        case "$OPERATOR_BATCH_INDEX" in ''|*[!a-zA-Z0-9_-]*) echo 'Invalid opener selection identity' >&2; exit 2 ;; esac
-        export COHORT_NAME="$INTAKE_BATCH_KIND-$OPERATOR_BATCH_INDEX"
-        printf '[RoundOpener] selection=%s; retry with BABYCDF_OPENER_SELECTION_ID=%s and the same arguments\n' "$OPERATOR_BATCH_INDEX" "$OPERATOR_BATCH_INDEX"
+        export OPERATOR_BATCH_INDEX=ledger-opener
+        export COHORT_NAME="$INTAKE_BATCH_KIND-ledger-opener"
         worker_build_and_run round-opener --rm --no-deps -T < /dev/null ;;
       *) echo 'Unknown worker role' >&2; exit 2 ;;
     esac ;;
-  cohort)
-    _operator_command=$1; shift
-    [ "$#" -eq 3 ] || { echo 'Expected ROLE KIND INDEX only' >&2; exit 2; }
-    _operator_role=${1:-}; _operator_kind=${2:-}; _operator_index=${3:-}
-    case "$_operator_command:$_operator_role" in
-      cohort:capture|cohort:status) _operator_service=cohort-$_operator_role ;;
-      worker:round-opener|worker:vote-importer|worker:historical-attestor) _operator_service=$_operator_role ;;
-      *) echo 'Usage: cohort <capture|status> KIND INDEX | worker <round-opener|vote-importer|historical-attestor> KIND INDEX' >&2; exit 2 ;;
-    esac
-    case "$_operator_kind" in proposals|milestones) ;; *) echo 'Explicit proposals or milestones kind required' >&2; exit 2 ;; esac
-    batch_valid_index "$_operator_index" || exit 2
-    export INTAKE_BATCH_KIND=$_operator_kind OPERATOR_BATCH_INDEX=$_operator_index
-    export INTAKE_BATCH_INDEX=$(( _operator_index - 1 )) INTAKE_BATCH_SIZE=1
-    export COHORT_NAME=$_operator_kind-$_operator_index-size-1-item-0
-    batch_compose run --rm --no-deps -T "$_operator_service" < /dev/null ;;
-  batch) echo 'batch is retired; use worker round-opener KIND --limit N or --all, then independent consumers' >&2; exit 2 ;;
+  cohort) echo 'cohort capture/status retired; use worker round-opener proposals --batch INDEX --size N or KIND --all' >&2; exit 2 ;;
+  batch) echo 'batch is retired; use worker round-opener proposals --batch INDEX --size N or KIND --all, then independent consumers' >&2; exit 2 ;;
   logs) compose logs -f --timestamps ;;
   down)
     worker_lifetime_acquire || exit $?
@@ -1296,7 +1291,7 @@ $worker_running"
     # unset, so an unset variable here would silently re-check Intake's journal
     # instead of the batch one.
     batch_journals=$(printf '%s\n' "$journal_volumes" \
-      | grep -E '^babycdf-live_(intake-batch-.*-journal|vote-importer-.*-journal|historical-attestor-.*-journal|cohort-capture-journal|cohort-status-journal|cohorts)$' || :)
+      | grep -E '^babycdf-live_(intake-batch-.*-journal|opener-sources-journal|vote-importer-.*-journal|historical-attestor-.*-journal|cohort-capture-journal|cohort-status-journal|cohorts)$' || :)
     if [ -n "$batch_journals" ]; then
       BABYCDF_JOURNAL_IMAGE=$(compose images -q intake) || exit 2
       case "$BABYCDF_JOURNAL_IMAGE" in
@@ -1378,8 +1373,9 @@ $worker_running"
     exit $?
     ;;
   help)
-    printf 'Usage: sh %s {up [--full] [--historical-decider]|worker ROLE MODE|cohort capture/status KIND INDEX|logs|down|step N|all|help}\n' "$0"
-    printf '  worker round-opener <proposals|milestones> --limit N | --all\n'
+    printf 'Usage: sh %s {up [--full] [--historical-decider]|worker ROLE MODE|logs|down|step N|all|help}\n' "$0"
+    printf '  worker round-opener proposals --batch INDEX --size N | --all\n'
+    printf '  worker round-opener milestones --all (--limit retired)\n'
     printf '  worker <vote-importer|historical-attestor> <run-once|watch|start|stop>\n'
     printf '  up bootstraps fresh services/catalogue and continuous vote import; --historical-decider also starts attestation.\n'
     printf '  No automatic capture or round opening. Existing networks/volumes are refused; up is not resume.\n'

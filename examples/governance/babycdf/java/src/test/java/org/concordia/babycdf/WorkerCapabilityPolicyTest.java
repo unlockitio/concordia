@@ -88,8 +88,8 @@ class WorkerCapabilityPolicyTest {
                 assertTrue(failure.getMessage().contains("cataloguer"));
             } else {
                 var failure = assertThrows(IOException.class, () -> Intake.main(new String[]{"--worker-role", role.command(), "--integrated-demo"}));
-                assertTrue(failure.getMessage().contains((role == WorkerRole.ROUND_OPENER || role == WorkerRole.HISTORICAL_ATTESTOR || role == WorkerRole.VOTE_IMPORTER)
-                        ? "deprecated bundled Intake is unavailable" : "not extracted yet"));
+                assertTrue(failure.getMessage().contains(role == WorkerRole.ROUND_OPENER ? "--ledger"
+                        : (role == WorkerRole.HISTORICAL_ATTESTOR || role == WorkerRole.VOTE_IMPORTER) ? "--rounds" : "not extracted yet"));
             }
         }
         assertThrows(IllegalArgumentException.class, () -> Intake.main(new String[]{"--worker-role", "unknown"}));

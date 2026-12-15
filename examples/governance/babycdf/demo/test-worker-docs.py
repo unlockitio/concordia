@@ -77,11 +77,11 @@ class WorkerDocsTest(unittest.TestCase):
         self.assertIn('authorization\nCID/delegate only to attestor', workers)
         demo = (HERE / 'DEMO.md').read_text()
         self.assertIn('explicit milestone opening selection', demo)
-        self.assertIn('./run-demo.sh worker round-opener proposals --limit N', demo)
+        self.assertIn('./run-demo.sh worker round-opener proposals --batch INDEX --size N', demo)
         self.assertIn('catalogue-only', demo)
         self.assertNotIn('./run-demo.sh batch proposals 2 &', demo)
         source = (HERE.parent / 'java' / 'SOURCE-OPENER.md').read_text()
-        self.assertIn('worker round-opener KIND --limit N|--all', source)
+        self.assertIn('worker round-opener proposals --batch INDEX --size N', source)
         self.assertIn('not a completed current catalogue or an operator cohort', source)
         for obsolete in ('then drains queued openings without recollecting',
                          'Replay is NOT enabled by this flag',

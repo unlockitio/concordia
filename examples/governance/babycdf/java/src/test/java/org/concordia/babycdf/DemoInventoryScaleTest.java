@@ -20,11 +20,10 @@ class DemoInventoryScaleTest {
   var thousand=new ArrayList<EventOuterClass.CreatedEvent>();for(long n=2000;n<3000;n++)thousand.add(credential(n,true));
   try(var ledger=adapter(thousand)){assertEquals(1000,ledger.inventory("proposal").size());}
   // Beyond the hard safety bound it fails closed with a clear, actionable message.
-  var overflow=new ArrayList<>(thousand);overflow.add(credential(3000,true));
+  var overflow=new ArrayList<>(thousand);for(long n=3000;n<12001;n++)overflow.add(credential(n,true));
   try(var ledger=adapter(overflow)){
    var failure=assertThrows(IOException.class,()->ledger.inventory("proposal"));
-   assertTrue(failure.getMessage().contains("inventory batch bound"),failure.getMessage());
-   assertTrue(failure.getMessage().contains("reconcile"),failure.getMessage());
+   assertTrue(failure.getMessage().contains("bounded opener ACS unavailable"),failure.getMessage());
   }
  }
  @Test void excludedMalformedAndForeignStillRejectGlobalOverflow()throws Exception {

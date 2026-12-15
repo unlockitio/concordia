@@ -19,6 +19,8 @@ import Cap.Examples.BabyCdf.RuleVote
 import Cap.Examples.BabyCdf.Rights
 import Cap.Examples.BabyCdf.PrimaryRightsFixture
 import Cap.Examples.BabyCdf.SourceAgendaFixtures
+import Cap.Examples.BabyCdf.SourceAgenda
+import qualified Cap.Examples.BabyCdf.SourceObservationCredential as Source
 
 head xs = fromSome (List.head xs)
 
@@ -27,6 +29,7 @@ openingCoverage = script do
   opener <- allocateParty "coverage-opener"
   members <- mapA allocateParty ["a","b","c","d","e","f","g"]
   governor <- submit opener $ createCmd (AgendaGovernor opener "coverage" (Set.fromList (take 5 members)) (Set.fromList (drop 5 members)))
+  _ <- submit opener $ createCmd (FreshSourceOpeningScope opener)
   rights <- fixturePrimaryRights opener governor
   (source,subject) <- fixtureSource opener False
   issued <- getTime
@@ -38,7 +41,15 @@ openingCoverage = script do
   submitMustFail opener $ open "duplicate-primary" (addRelTime issued (days 21)) (take 4 rights ++ take 1 rights)
   submitMustFail opener $ open "365d" (addRelTime issued (days 365)) rights
   setTime (addRelTime issued (days 8))
-  _ <- submit opener $ open "aged-eight-days" (addRelTime issued (days 29)) rights
+  Some credential <- queryContractId opener source.credentialCid
+  let observation = credential.observation with number = 185; sourceUrl = "https://github.com/" <> Source.repository <> "/pull/185"
+      fingerprint = Source.contentDigest observation
+  otherSource <- submit opener $ createCmd (Source.SourceObservationCredential opener Source.repository observation fingerprint 1 None)
+  _ <- submit opener $ exerciseCmd governor ProposeAgenda with
+    policy = BallotQuorumV1; proposer = opener; roundId = "aged-eight-days"
+    agenda = Grant (GithubSubject "proposal" observation.sourceUrl fingerprint); baseVersion = 0
+    source = Some (source with credentialCid = otherSource; expectedFingerprint = fingerprint; originalProposal = 185)
+    closesAt = addRelTime issued (days 29); primaryRights = rights
   before <- query @AgendaProposal opener
   setTime (addRelTime issued (days 9))
   submitMustFail opener $ open "exclusive-boundary" (addRelTime issued (days 30)) rights
@@ -54,6 +65,7 @@ castRevokedRightIsRejected = script do
   opener <- allocateParty "revoked-cast-opener"
   members <- mapA allocateParty ["a","b","c","d","e","f","g"]
   governor <- submit opener $ createCmd (AgendaGovernor opener "revoked-cast" (Set.fromList (take 5 members)) (Set.fromList (drop 5 members)))
+  _ <- submit opener $ createCmd (FreshSourceOpeningScope opener)
   rights <- fixturePrimaryRights opener governor
   (source,subject) <- fixtureSource opener False
   now <- getTime
@@ -90,6 +102,7 @@ castChecksBoundCredential = script do
   foreign <- allocateParty "cast-check-foreign"
   members <- mapA allocateParty ["a","b","c","d","e","f","g"]
   governor <- submit opener $ createCmd (AgendaGovernor opener "cast-check" (Set.fromList (take 5 members)) (Set.fromList (drop 5 members)))
+  _ <- submit opener $ createCmd (FreshSourceOpeningScope opener)
   rights <- fixturePrimaryRights opener governor
   (source,subject) <- fixtureSource opener False
   now <- getTime
@@ -129,6 +142,7 @@ threeYesExecution afterDeadline = script do
   opener <- allocateParty "early-opener"
   members <- mapA allocateParty ["a","b","c","d","e","f","g"]
   governor <- submit opener $ createCmd (AgendaGovernor opener "early" (Set.fromList (take 5 members)) (Set.fromList (drop 5 members)))
+  _ <- submit opener $ createCmd (FreshSourceOpeningScope opener)
   rights <- fixturePrimaryRights opener governor
   (source,subject) <- fixtureSource opener False
   now <- getTime
@@ -151,10 +165,15 @@ threeYesExecution afterDeadline = script do
     if ballot.voter `elem` voters then submit ballot.voter $ exerciseCmd cid CastAgendaVote with option = Count.Voted Yes else pure cid
   submitMustFail opener $ exerciseCmd governor ResolveAgenda with
     proposalCid = proposal; ballotCids = cast ++ take 1 cast; closure = BallotClosure
+  Some credential <- queryContractId opener source.credentialCid
+  let observation = credential.observation with number = 185; sourceUrl = "https://github.com/" <> Source.repository <> "/pull/185"
+      fingerprint = Source.contentDigest observation
+  otherSource <- submit opener $ createCmd (Source.SourceObservationCredential opener Source.repository observation fingerprint 1 None)
   other <- submit opener $ exerciseCmd governor ProposeAgenda with
     policy = BallotQuorumV1
-    proposer = opener; roundId = "foreign-round"; agenda = Grant subject; baseVersion = 0
-    source = Some source; closesAt = addRelTime now (days 21); primaryRights = rights
+    proposer = opener; roundId = "foreign-round"; agenda = Grant (GithubSubject "proposal" observation.sourceUrl fingerprint); baseVersion = 0
+    source = Some (source with credentialCid = otherSource; expectedFingerprint = fingerprint; originalProposal = 185)
+    closesAt = addRelTime now (days 21); primaryRights = rights
   otherBallots <- submit opener $ exerciseCmd other InviteBallots
   submitMustFail opener $ exerciseCmd governor ResolveAgenda with
     proposalCid = proposal; ballotCids = take 4 cast ++ take 1 otherBallots; closure = BallotClosure
@@ -181,6 +200,7 @@ noEarlyRejection = script do
   opener <- allocateParty "no-early-rejection"
   members <- mapA allocateParty ["a","b","c","d","e","f","g"]
   governor <- submit opener $ createCmd (AgendaGovernor opener "no-early" (Set.fromList (take 5 members)) (Set.fromList (drop 5 members)))
+  _ <- submit opener $ createCmd (FreshSourceOpeningScope opener)
   rights <- fixturePrimaryRights opener governor
   (source,subject) <- fixtureSource opener False
   now <- getTime
@@ -206,6 +226,7 @@ primaryThreshold = script do
   opener <- allocateParty "threshold-opener"
   members <- mapA allocateParty ["a","b","c","d","e","f","g"]
   governor <- submit opener $ createCmd (AgendaGovernor opener "threshold" (Set.fromList (take 5 members)) (Set.fromList (drop 5 members)))
+  _ <- submit opener $ createCmd (FreshSourceOpeningScope opener)
   rights <- fixturePrimaryRights opener governor
   (source,subject) <- fixtureSource opener False
   now <- getTime

@@ -62,7 +62,7 @@ for name in OPENING:
 for name in REPLAY[:3]:
     assert name not in full, "round-opener must not receive attestation authority " + name
 # Catalogue, ordinary importer and other services receive no historical authority.
-for other in ("canton", "resolver", "executor", "reviewer", "intake", "intake-full", "vote-importer", "cohort-capture"):
+for other in ("canton", "resolver", "executor", "reviewer", "intake", "intake-full", "vote-importer"):
     present = [k for k in model["services"][other].get("environment", {}) if "HISTORICAL" in k]
     assert not present, other + " must not receive historical configuration: " + str(present)
 

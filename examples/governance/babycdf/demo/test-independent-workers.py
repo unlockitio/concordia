@@ -58,7 +58,9 @@ batch_compose_unlocked() {
 
     def test_consumer_adapter_precedes_manifest_requirement(self):
         source = (HERE / 'compose/agents/entrypoint.sh').read_text()
-        self.assertLess(source.index('--rounds 6865'), source.index('MANIFEST=${COHORT_MANIFEST:-}'))
+        self.assertIn('--rounds 6865', source)
+        self.assertNotIn('MANIFEST=${COHORT_MANIFEST:-}', source)
+        self.assertIn('--worker-role round-opener --ledger', source)
 
 if __name__ == '__main__':
     unittest.main()

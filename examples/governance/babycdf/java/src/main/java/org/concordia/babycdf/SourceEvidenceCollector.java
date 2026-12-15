@@ -33,6 +33,14 @@ public final class SourceEvidenceCollector {
   private HistoricalPolicySelection.Proof historicalProof;
   private Ready(long number,String round,String head,String pin,String bodyDigest,Instant at){this.number=number;this.round=round;this.head=head;this.pin=pin;this.bodyDigest=bodyDigest;this.at=at;}
   public long number(){return number;}public String roundId(){return round;}public String pinJson(){return pin;}public Instant eventAt(){return at;}
+  private String attemptPrevious="";
+  String attemptPrevious(){return attemptPrevious;}
+  Ready forAttempt(String attempt,String previous) {
+   var result=new Ready(number,attempt,head,pin,bodyDigest,at);
+   result.attemptPrevious=previous;
+   result.kind=kind;result.sourceId=sourceId;result.original=original;result.amendment=amendment;
+   result.championed=championed;result.historicalProof=historicalProof;return result;
+  }
   /** True when the pinned snapshot has a champion, so this capability is ordinarily openable. */
   public boolean championed(){return championed;}
   /** The bound-snapshot historical proof, or null. Non-null implies historical-only opening. */
@@ -68,7 +76,8 @@ public final class SourceEvidenceCollector {
   if(subject.kind().equals("proposal")) {
    // Proposal opening identity does not contain a command ID. Only a unique captured
    // command interval can bind it; multiple historical commands are ambiguous.
-   if(!round.equals(subject.repository()+"/pull/"+subject.number())||batch.entries().size()!=1)
+   if(!(round.equals(subject.repository()+"/pull/"+subject.number())
+      ||round.matches(java.util.regex.Pattern.quote(subject.repository()+"/pull/"+subject.number())+"/retry/[0-9a-f]{64}"))||batch.entries().size()!=1)
     return new VoteCapture(new Batch(List.of(),List.of("ambiguous proposal vote interval"),asOf,batch.retrievedAt()),comments.data(),false);
    var entry=batch.entries().getFirst();
    var rebound=new SourceEvidence.Entry(entry.at(),entry.type(),entry.repo(),entry.number(),entry.numericId(),round,entry.supersedes(),entry.payload());

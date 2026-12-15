@@ -3,9 +3,9 @@ package org.concordia.babycdf;
 
 import java.io.IOException;
 
-/** A generation cannot yet be captured without mixing checkpoints. */
+/** Catalogue writer coordination timed out without acquiring ownership. */
 public final class CatalogueCaptureWait extends IOException {
     public CatalogueCaptureWait() {
-        super("WAIT: catalogue generation is incomplete or changed; no manifest published");
+        super("WAIT: catalogue writer ownership unavailable");
     }
 }

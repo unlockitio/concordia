@@ -11,6 +11,8 @@ import qualified Cap.Examples.BabyCdf.HistoricalDeciderCredentialTest as C
 import qualified Cap.Examples.BabyCdf.HistoricalDecisionAttestationTest as A
 import Cap.Examples.BabyCdf.PrimaryRightsFixture
 import Cap.Examples.BabyCdf.SourceAgendaFixtures
+import Cap.Examples.BabyCdf.SourceAgenda
+import qualified Cap.Examples.BabyCdf.SourceObservationCredential as Source
 import qualified Cap.Governance.Utils.Count as Count
 
 openingIdentityAndTimeBoundaries : Script ()
@@ -18,6 +20,7 @@ openingIdentityAndTimeBoundaries = script do
   (opener, decider, _, credentialData, _, _, _) <- C.setup ()
   members <- mapA allocateParty ["va", "vb", "vc", "vd", "ve", "vf", "vg"]
   governor <- submit opener $ createCmd (AgendaGovernor opener "foundation" (Set.fromList (take 5 members)) (Set.fromList (drop 5 members)))
+  _ <- submit opener $ createCmd (FreshSourceOpeningScope opener)
   rights <- fixturePrimaryRights opener governor
   (source, subject) <- fixtureSource opener False
   now <- getTime
@@ -47,7 +50,14 @@ openingIdentityAndTimeBoundaries = script do
     evidence; attestedAt = issuedAt
   setTime (addRelTime expiresAt (microseconds (-1)))
   _ <- bind "just-before-expiry" cid historicalDeciderGithubId
-  _ <- submit opener $ open "just-before-expiry"
+  Some sourceCredential <- queryContractId opener source.credentialCid
+  let observation = sourceCredential.observation with number = 185; sourceUrl = "https://github.com/" <> Source.repository <> "/pull/185"
+      fingerprint = Source.contentDigest observation
+  otherSource <- submit opener $ createCmd (Source.SourceObservationCredential opener Source.repository observation fingerprint 1 None)
+  _ <- submit opener $ exerciseCmd governor ProposeAgenda with
+    proposer = opener; roundId = "just-before-expiry"; agenda = Grant (GithubSubject "proposal" observation.sourceUrl fingerprint); baseVersion = 0
+    closesAt = addRelTime now (hours 3); policy = HistoricalDeciderV1
+    source = Some (source with credentialCid = otherSource; expectedFingerprint = fingerprint; originalProposal = 185); primaryRights = rights
   setTime expiresAt
   _ <- bind "exact-expiry" cid historicalDeciderGithubId
   submitMustFail opener $ open "exact-expiry"

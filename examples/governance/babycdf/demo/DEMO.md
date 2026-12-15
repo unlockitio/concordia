@@ -22,7 +22,7 @@ executor/reviewer, then the detached continuous vote importer. `--full` retains
 FULL-before-readiness ordering; `--historical-decider` additionally starts the
 continuous historical attestor using validated provisioned authority. Neither mode
 captures selections or opens rounds. Explicit opening uses
-`./run-demo.sh worker round-opener proposals --limit N` or
+`./run-demo.sh worker round-opener proposals --batch INDEX --size N` or
 `./run-demo.sh worker round-opener milestones --all`. Consumers independently use
 `./run-demo.sh worker vote-importer run-once|watch|start|stop` and
 `./run-demo.sh worker historical-attestor run-once|watch|start|stop`.
@@ -39,7 +39,7 @@ if enabled, `worker historical-attestor stop` before `down`, whose running-worke
 refusal and journal checks remain in force.
 
 `intake-full` and `intake` are compatibility service names for catalogue-only
-FULL and INCREMENTAL. Capture/status remain diagnostics; opener is a finite
+FULL and INCREMENTAL. Capture/status are removed; opener is a finite
 explicit action, while importer and attestor are independent consumers. Resolver,
 executor and reviewer retain their long-lived roles. Historical attestation needs
 validated provisioned authority; ordinary opening and GitVote import do not.
@@ -52,16 +52,16 @@ opt-in and does NOT run on the default `up`**: select it with `./run-demo.sh up 
 once; see [Historical decider provisioning](#historical-decider-provisioning-opt-in)
 for the second. A cold FULL is about 3500 requests and can exceed the
 startup bound, and nothing requires it any more: INCREMENTAL bootstraps its own
-completed INITIAL generation. Explicit opening captures one stable completed
-generation rather than triggering a fresh sweep. The `intake-full` service stays
+completed INITIAL generation. Explicit opening selects existing ledger source
+contracts without a completed-generation checkpoint or intake pause. The `intake-full` service stays
 in the `agents` Compose profile.
 When selected, FULL is a one-shot catalogue-only run. It publishes a completed
 ledger-bound catalogue generation and exits without opening rounds or importing
 votes. INCREMENTAL is also catalogue-only and bootstraps INITIAL discovery when
 needed. Round-opener selects a finite immutable catalogue selection. Importer
 and attestor discover committed rounds independently, with separate journals and
-no consumer catalogue selection. Partial or changing generations return WAIT
-for opening; idle consumers wait for receipts rather than catalogue completion.
+no consumer catalogue selection. Per-source changes hold that exact source identity;
+idle consumers wait for receipts rather than catalogue completion.
 Consumer evidence watermarks advance only after complete collection. A changed
 amendment-manifest digest invalidates the relevant consumer evidence. Catalogue
 publication, opening progress and vote evidence are separate checkpoints; none
@@ -1042,8 +1042,9 @@ this change moves governance behaviour deliberately, so that assertion would
 either fail forever or, worse, be relaxed into blessing any change at all.
 Instead the executable logic is digested and compared to `SPEC_DIGEST`, which
 names a reviewed behaviour via `SPEC_VERSION` — currently
-`quorum-of-three-core-v2-presentation`. Both are updated together, in the same
-change that moves behaviour.
+`v33-fresh-source-opening-scope`. Both are updated together, in the same
+change that moves behaviour. The current digest is an implementation candidate
+for independent review, not evidence that this slice has already been reviewed.
 
 The `-v2-presentation` spec added the phase output and evidence blocks on top
 of `-v1` **without changing governance behaviour**: an operation-level
@@ -1621,11 +1622,12 @@ A milestone round also only ever **opens** once its parent proposal is approved 
 
 ### Whole-catalogue gradual processing
 
-Use a completed generation from optional FULL or INITIAL bootstrap; FULL is not
-mandatory. Run finite opener selections with `--limit N` or `--all`. Retry the
-printed selection identity to preserve original membership; a fresh invocation
-may select new or newly eligible catalogue sources. INCREMENTAL remains
-catalogue-only. Importer and attestor independently discover committed rounds.
+Run proposal selections with `--batch INDEX --size N` or `--all` against existing
+ledger catalogue contracts. No completed generation or intake pause is required.
+Ranges are PR numbers, not counts of eligible openings. `--all` excludes arrivals
+after selection. Stable source journals retain uncertainty while authoritative
+ledger attempt lineage controls duplicates and retryable successors. INCREMENTAL
+remains catalogue-only; importer and attestor discover committed rounds independently.
 
 Historical mode and authority remain explicit. An absent `BABYCDF_HISTORICAL_PROPOSALS`
 selects catalogue candidates automatically, an explicitly blank value selects none, and a

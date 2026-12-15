@@ -154,22 +154,7 @@ final class SourceOpenerRealProofFixture {
              var queue=new SourceOpenerQueue(root,ledger,WINDOW,Clock.fixed(NOW,ZoneOffset.UTC))) {
             var binding=ledger.bind(evidence);
             queue.enqueue(evidence,binding);
-            var context=new CatalogueCohortManifest.Context(SourceEvidenceCollector.REPO,"gov","opener",
-                    PKG,PKG,"proposals",0,50,"ALL");
-            var checkpoint=new CatalogueGenerationView.Checkpoint("cp",1,"d".repeat(64),false,true);
-            var captured=CatalogueGenerationView.capture(new CatalogueGenerationView.Reader() {
-                public CatalogueGenerationView.Checkpoint checkpoint() { return checkpoint; }
-                public CatalogueGenerationView.Page page(String token,int limit) {
-                    return new CatalogueGenerationView.Page(List.of(new CatalogueGenerationView.Source(
-                            binding.number(),binding.credentialCid(),binding.fingerprint())),"");
-                }
-            },1).orElseThrow();
-            var manifest=CatalogueCohortManifest.create(context,captured);
-            CatalogueCohortManifest.persist(root.resolve("shared-cohort"),manifest);
-            try(var worker=new RoundOpenerWorker(root.resolve("real-opener.progress"),manifest,
-                    source->true,source->queue.enqueue(evidence,binding),queue,ledger,null)) {
-                worker.step(50);
-            }
+            queue.tickScoped(java.util.Set.of(binding.roundId()));
             opened=queue.snapshot().getFirst().binding();
             persistedDeadline=queue.persistedDeadline(opened.roundId()).orElse(null);
         }
@@ -256,11 +241,6 @@ final class SourceOpenerRealProofFixture {
 
     SourceOpenerQueue.Binding openedRound() { return opened; }
     SourceEvidenceCollector collector() throws Exception { ready(); return collector; }
-    CatalogueCohortManifest.Manifest sharedManifest() throws Exception {
-        open();
-        return CatalogueCohortManifest.read(root.resolve("shared-cohort"), new CatalogueCohortManifest.Context(
-                SourceEvidenceCollector.REPO,"gov","opener",PKG,PKG,"proposals",0,50,"ALL"));
-    }
     java.util.List<EventOuterClass.CreatedEvent> createdRows(String entity) {
         return java.util.List.copyOf(rows.getOrDefault(entity, java.util.List.of()));
     }

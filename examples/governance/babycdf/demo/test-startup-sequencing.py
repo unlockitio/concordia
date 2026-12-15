@@ -541,7 +541,7 @@ case "$1" in worker)
             result=self.worker_child_environment(source,mode=mode)
             self.assertEqual(0,result.returncode,result.stderr)
             self.assertEqual(['build|proposals|0|1','run|proposals|0|1'],result.stdout.splitlines())
-        result=self.worker_child_environment(source,'round-opener','proposals','--limit','2')
+        result=self.worker_child_environment(source,'round-opener','proposals','--batch','2','--size','50')
         self.assertEqual(0,result.returncode,result.stderr)
         self.assertEqual(['build|proposals|0|1','run|proposals|0|1'],[row for row in result.stdout.splitlines() if row.startswith(('build|','run|'))])
 

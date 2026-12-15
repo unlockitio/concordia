@@ -71,7 +71,7 @@ No live acceptance has been performed.
 ## Explicit opening and independent consumers
 
 `batch` and consumer cohort arguments are retired. Use
-`./run-demo.sh worker round-opener proposals --limit N` or
+`./run-demo.sh worker round-opener proposals --batch INDEX --size N` or
 `./run-demo.sh worker round-opener milestones --all` for finite explicit opening.
 `up` starts independent continuous consumers; standalone consumers support
 `run-once|watch|start|stop`. See [WORKERS.md](WORKERS.md) for the supported API,
@@ -1386,7 +1386,7 @@ Matching durable ballot/evidence state is reused across passes and service resta
 
 ## Delegated GitHub vote intake: independent opener actions (Java wired; live acceptance pending)
 
-This revised user-authorized specification supersedes the published run-scoped Stage-1 proposal where inconsistent. The delegated-vote adapters below have offline unit and loopback-transport coverage: `IntakeActions`, `DelegatedVoteScanner`, `DelegatedVoteTopics`, `DelegatedVoteEvidence`, `DelegatedVoteCommand`, `DelegatedVoteJournal`, `DelegatedVoteRpc` and `DelegatedIdentityFile`. Current production composition selects explicit worker roles; vote import belongs to `--worker-role vote-importer --cohort ...`. Bare `--integrated-demo` and `--automatic-source` are retired bundled entrypoints and are rejected. Catalogue lifecycle flags do not enable vote import. See [WORKERS.md](WORKERS.md) for supported operator commands. No Daml, DAR or packaging change accompanies it, and no live run has been performed: participant acceptance and full-flow integration remain pending, and Stage 8 Brani/KB alignment is a separate pending obligation before feature acceptance. See `../java/SOURCE-OPENER.md` for the exact wiring and its stated limits.
+This revised user-authorized specification supersedes the published run-scoped Stage-1 proposal where inconsistent. The delegated-vote adapters below have offline unit and loopback-transport coverage: `IntakeActions`, `DelegatedVoteScanner`, `DelegatedVoteTopics`, `DelegatedVoteEvidence`, `DelegatedVoteCommand`, `DelegatedVoteJournal`, `DelegatedVoteRpc` and `DelegatedIdentityFile`. Current production composition selects explicit worker roles; vote import belongs to `--worker-role vote-importer --rounds ...`. Bare `--integrated-demo` and `--automatic-source` are retired bundled entrypoints and are rejected. Catalogue lifecycle flags do not enable vote import. See [WORKERS.md](WORKERS.md) for supported operator commands. No Daml, DAR or packaging change accompanies it, and no live run has been performed: participant acceptance and full-flow integration remain pending, and Stage 8 Brani/KB alignment is a separate pending obligation before feature acceptance. See `../java/SOURCE-OPENER.md` for the exact wiring and its stated limits.
 
 **Action 1: catalogue and open.** The opener discovers and ingests proposals and milestones and opens eligible vote topics under existing conditions. This action is independent of delegation: missing collective consent or expired credentials must not gate cataloguing or topic opening. No fixed or curated list limits needed discovery; pinned `proposal-184`, `milestone-540` and demo subject blobs describe the existing static demo only.
 

@@ -39,7 +39,7 @@ class WorkerComposeTest(unittest.TestCase):
 
     def test_explicit_roles_and_catalogue_compatibility_aliases(self):
         services = self.render()["services"]
-        for role in ("cohort-capture", "round-opener", "vote-importer", "historical-attestor"):
+        for role in ("round-opener", "vote-importer", "historical-attestor"):
             self.assertEqual([role], services[role]["command"])
         for name, lifecycle in (("intake", "incremental"), ("intake-full", "full")):
             self.assertEqual(["cataloguer"], services[name]["command"])
@@ -48,36 +48,34 @@ class WorkerComposeTest(unittest.TestCase):
                                  for k in services[name]["environment"]))
         self.assertNotIn("intake-batch", services)
 
-    def test_shared_immutable_manifest_and_independent_progress(self):
+    def test_no_manifest_and_independent_role_journals(self):
         services = self.render()["services"]
         journals = []
-        manifests = []
-        for role in ("cohort-capture", "round-opener", "vote-importer", "historical-attestor"):
+        for role in ("round-opener", "vote-importer", "historical-attestor"):
             service = services[role]
             journal = next(v for v in service["volumes"] if v["target"] == "/journal")
-            cohort = next(v for v in service["volumes"] if v["target"] == "/cohorts")
             journals.append(journal["source"])
-            manifests.append(service["environment"]["COHORT_MANIFEST"])
-            self.assertEqual(role in ("vote-importer", "historical-attestor"), cohort.get("read_only", False))
-            self.assertEqual("cohort-manifests", cohort["source"])
+            self.assertFalse(any(v['target'] == '/cohorts' for v in service['volumes']))
+            self.assertNotIn('COHORT_MANIFEST', service['environment'])
             self.assertTrue(service["read_only"])
             self.assertEqual(["ALL"], service["cap_drop"])
-        self.assertEqual(4, len(set(journals)))
-        self.assertEqual(1, len(set(manifests)))
+        self.assertEqual(3, len(set(journals)))
+        self.assertNotIn('cohort-capture', services)
+        self.assertNotIn('cohort-status', services)
 
     def test_authority_config_is_not_union(self):
         services = self.render(historical=True)["services"]
-        for role in ("intake", "intake-full", "cohort-capture", "round-opener", "historical-attestor"):
+        for role in ("intake", "intake-full", "round-opener", "historical-attestor"):
             self.assertNotIn("INTAKE_DELEGATED_IDENTITY_FILE", services[role]["environment"])
         self.assertIn("INTAKE_DELEGATED_IDENTITY_FILE", services["vote-importer"]["environment"])
-        for role in ("intake", "intake-full", "cohort-capture", "round-opener", "vote-importer"):
+        for role in ("intake", "intake-full", "round-opener", "vote-importer"):
             self.assertNotIn("BABYCDF_HISTORICAL_AUTHORIZATION_CID", services[role]["environment"])
         self.assertEqual("authorization", services["historical-attestor"]["environment"]["BABYCDF_HISTORICAL_AUTHORIZATION_CID"])
         self.assertEqual("", self.render()["services"]["historical-attestor"]["environment"]["BABYCDF_HISTORICAL_REPLAY_ENABLED"])
 
     def test_token_mounts_only_fetching_workers(self):
         services = self.render(auth=True)["services"]
-        for name in ("resolver", "executor", "reviewer", "cohort-capture"):
+        for name in ("resolver", "executor", "reviewer"):
             self.assertFalse(services[name].get("secrets"), name)
         for name in ("intake", "intake-full", "round-opener", "vote-importer", "historical-attestor"):
             self.assertEqual("intake_github_token", services[name]["secrets"][0]["source"])

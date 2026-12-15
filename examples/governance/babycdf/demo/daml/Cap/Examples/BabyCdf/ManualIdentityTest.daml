@@ -47,10 +47,18 @@ manualIdentityRejectsWrongSubjectAndPin = script do
   assert (not (accepts wrongStored snapshot))
   assert (not (accepts proposal (snapshot with pin = BlockedPin "missing evidence")))
   assert (not (manualIdentityValid state.opener electorate subject.url False proposal snapshot action []))
-  _ <- submit state.opener $ exerciseCmd state.governor ProposeAgenda with
-    policy = BallotQuorumV1
-    proposer = state.opener; roundId = runId <> ":ambiguous"; agenda = Grant subject
-    baseVersion = 0; closesAt = addRelTime now (hours 2); source = Some source; primaryRights = presentedRights state.core state.credentials
+  let ambiguousRound = runId <> ":ambiguous"
+      ambiguousSnapshot = snapshot with roundId = ambiguousRound
+  nextAction <- submit state.opener $ createCmd (action with sourceSnapshot = Some ambiguousSnapshot)
+  let [receipt] = [r | (_,r) <- receipts, r.roundId == proposal.roundId]
+  _ <- submit state.opener $ createCmd (receipt with
+    roundId = ambiguousRound
+    actionCid = toInterfaceContractId nextAction
+    sourceSnapshot = Some ambiguousSnapshot)
+  _ <- submit state.opener $ createCmd (proposal with
+    roundId = ambiguousRound
+    actionCid = toInterfaceContractId nextAction
+    sourceSnapshot = Some ambiguousSnapshot)
   receiptsBefore <- query @AgendaRoundReceipt state.opener
   actionsBefore <- query @AgendaAction state.opener
   manualRefuses (proposalVote runId)
@@ -69,11 +77,10 @@ manualIdentityRejectsWrongSubjectAndPin = script do
   _ <- submit state.opener $ createCmd otherProposal
   setTime (addRelTime now (hours 2))
   manualRefuses (proposalVote runId)
-  _ <- submit state.opener $ exerciseCmd state.governor ProposeAgenda with
-    policy = BallotQuorumV1
-    proposer = state.opener; roundId = runId <> ":blocked"; agenda = Grant subject
-    baseVersion = 0; closesAt = addRelTime now (hours 3)
-    source = Some (source with pin = BlockedPin "missing executable pin"); primaryRights = presentedRights state.core state.credentials
+  _ <- submit state.opener $ createCmd (proposal with
+    roundId = runId <> ":blocked"
+    closesAt = addRelTime now (hours 3)
+    sourceSnapshot = Some (snapshot with roundId = runId <> ":blocked"; pin = BlockedPin "missing executable pin"))
   manualRefuses (proposalVote runId)
   ballots <- query @AgendaBallot state.opener
   length [b | (_,b) <- ballots, b.roundId == proposal.roundId] === 5

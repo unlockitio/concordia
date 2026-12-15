@@ -23,6 +23,7 @@ credentialBoundRounds = script do
   let (member :: _) = members
   governor <- submit opener $ createCmd (AgendaGovernor opener "snapshots" (Set.fromList (take 5 members)) (Set.fromList (drop 5 members)))
   (request,subject) <- fixtureSource opener False
+  _ <- submit opener $ createCmd (FreshSourceOpeningScope opener)
   primaryRights <- fixturePrimaryRights opener governor
   now <- getTime
   let propose roundId source agenda = exerciseCmd governor ProposeAgenda with
@@ -54,11 +55,7 @@ credentialBoundRounds = script do
   submit opener $ archiveCmd (fromInterfaceContractId @AgendaAction @Action copied.actionCid)
   (newRequest,newSubject) <- fixtureSource opener False
   submitMustFail opener $ propose "original" newRequest (Grant newSubject)
-  second <- submit opener $ propose "amendment" (newRequest with previousRound = Some "original") (Grant newSubject)
-  Some amended <- queryContractId member second
-  let Some secondSnapshot = amended.sourceSnapshot
-  secondSnapshot.originalProposal === 184
-  secondSnapshot.previousRound === Some "original"
+  submitMustFail opener $ propose "amendment" (newRequest with previousRound = Some "original") (Grant newSubject)
   submitMustFail opener $ propose "wrong-fingerprint" (newRequest with expectedFingerprint = Text.sha256 "wrong") (Grant newSubject)
   submitMustFail opener $ propose "wrong-version" (newRequest with expectedVersion = 2) (Grant newSubject)
   submitMustFail opener $ propose "wrong-url" newRequest (Grant (newSubject with url = "https://invalid.example"))
@@ -76,10 +73,7 @@ credentialBoundRounds = script do
   assert (not (executablePin blockedSnapshot.pin))
   -- Synthetic complete delivery pin tests generic acceptance, not real #540 delivery.
   let delivery = DeliveryPin "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" blockedSnapshot.observation.bodySha256 123 now
-  delivered <- submit opener $ propose "synthetic-delivery" (milestone with pin = delivery; previousRound = Some "milestone-blocked") (Milestone milestoneSubject)
-  Some deliveredValue <- queryContractId member delivered
-  let Some deliverySnapshot = deliveredValue.sourceSnapshot
-  assert (executablePin deliverySnapshot.pin)
+  submitMustFail opener $ propose "synthetic-delivery" (milestone with pin = delivery; previousRound = Some "milestone-blocked") (Milestone milestoneSubject)
   Some milestoneSource <- queryContractId opener milestone.credentialCid
   let anotherObservation = milestoneSource.observation with number = 541; sourceUrl = "https://github.com/canton-foundation/canton-dev-fund/issues/541"
   anotherCid <- submit opener $ createCmd (S.SourceObservationCredential opener S.repository anotherObservation (S.contentDigest anotherObservation) 1 None)
@@ -91,9 +85,9 @@ credentialBoundRounds = script do
   submitMustFail opener $ propose "milestone-old-head" (milestone with previousRound = Some "milestone-blocked") (Milestone milestoneSubject)
   submitMustFail opener $ propose "bad-delivery-digest" (milestone with previousRound = Some "synthetic-delivery"; pin = DeliveryPin "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" (Text.sha256 "different") 123 now) (Milestone milestoneSubject)
   submitMustFail opener $ propose "bad-delivery-time" (milestone with previousRound = Some "synthetic-delivery"; pin = DeliveryPin "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" blockedSnapshot.observation.bodySha256 123 (addRelTime now (seconds (-1)))) (Milestone milestoneSubject)
-  _ <- submit opener $ propose "amendment-branch" (newRequest with previousRound = Some "original") (Grant newSubject)
+  submitMustFail opener $ propose "amendment-branch" (newRequest with previousRound = Some "original") (Grant newSubject)
   receipts <- query @AgendaRoundReceipt opener
   let [(receiptCid,_)] = [(cid,r) | (cid,r) <- receipts, r.roundId == "original"]
   submit opener $ archiveCmd receiptCid
-  _ <- submit opener $ propose "original" newRequest (Grant newSubject)
+  submitMustFail opener $ propose "original" newRequest (Grant newSubject)
   pure ()

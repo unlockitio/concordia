@@ -10,18 +10,19 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 
-/** A pending capture closes admission to the next sweep, not to the writer lifetime. */
+/** Cross-process catalogue writer coordination, independent of source opening. */
 final class CatalogueCaptureCoordinator {
     private static final java.util.Set<Path> LOCAL_LOCKS = new java.util.HashSet<>();
     private final Path directory;
     private final long timeoutNanos;
     private final java.util.function.LongSupplier clock;
-    private final CatalogueCohortCli.Wait wait;
+    @FunctionalInterface interface Wait { void sleep(long millis) throws InterruptedException; }
+    private final Wait wait;
     CatalogueCaptureCoordinator(Path directory) throws IOException {
         this(directory, java.util.concurrent.TimeUnit.SECONDS.toNanos(60), System::nanoTime, Thread::sleep);
     }
     CatalogueCaptureCoordinator(Path directory, long timeoutNanos,
-            java.util.function.LongSupplier clock, CatalogueCohortCli.Wait wait) throws IOException {
+            java.util.function.LongSupplier clock, Wait wait) throws IOException {
         this.directory = IntakeLedger.validateJournal(directory);
         this.timeoutNanos = timeoutNanos;
         this.clock = clock;
@@ -35,49 +36,7 @@ final class CatalogueCaptureCoordinator {
     Lease writer(boolean bootstrap) throws IOException, InterruptedException {
         long started = clock.getAsLong();
         while (true) {
-            try (var admission = acquire("capture-admission.lock", started);
-                 var request = tryAcquire("capture-request.lock")) {
-                if (bootstrap || request != null) return acquire("catalogue-cycle.lock", started);
-            }
-            if (clock.getAsLong() - started >= timeoutNanos)
-                throw new CatalogueCaptureWait();
-            wait.sleep(10);
-        }
-    }
-    Lease request(CatalogueCaptureDeadline deadline) throws IOException, InterruptedException {
-        return acquire("capture-request.lock", deadline);
-    }
-    Lease captureCycle(CatalogueCaptureDeadline deadline) throws IOException, InterruptedException {
-        var admission = acquire("capture-admission.lock", deadline);
-        try { return new Lease(admission, acquire("catalogue-cycle.lock", deadline)); }
-        catch (IOException | InterruptedException | RuntimeException failure) {
-            admission.close();
-            throw failure;
-        }
-    }
-    private Lease acquire(String name, CatalogueCaptureDeadline deadline) throws IOException, InterruptedException {
-        while (true) {
-            if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
-            deadline.check();
-            var lease = tryAcquire(name);
-            if (lease != null) return lease;
-            wait.sleep(Math.min(10, Math.max(1, java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(deadline.remaining()))));
-        }
-    }
-    Lease capture() throws IOException, InterruptedException {
-        long started = clock.getAsLong();
-        var request = acquire("capture-request.lock", started);
-        try {
-            var admission = acquire("capture-admission.lock", started);
-            try {
-                return new Lease(request, new Lease(admission, acquire("catalogue-cycle.lock", started)));
-            } catch (IOException | InterruptedException | RuntimeException failure) {
-                admission.close();
-                throw failure;
-            }
-        } catch (IOException | InterruptedException | RuntimeException failure) {
-            request.close();
-            throw failure;
+            return acquire("catalogue-cycle.lock", started);
         }
     }
     private Lease tryAcquire(String name) throws IOException {

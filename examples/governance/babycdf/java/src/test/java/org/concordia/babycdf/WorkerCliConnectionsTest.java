@@ -14,14 +14,8 @@ class WorkerCliConnectionsTest {
         var fixture = new SourceOpenerRealProofFixture(root.toRealPath());
         fixture.initialize();
         var credential = fixture.createdRows("SourceObservationCredential").getFirst();
-        var context = new CatalogueCohortManifest.Context(SourceEvidenceCollector.REPO,"gov","opener",pkg,pkg,"proposals",0,50,"ALL");
-        var manifest = CatalogueCohortManifest.create(context,new CatalogueGenerationView.Cohort(
-                new CatalogueGenerationView.Checkpoint("cp",1,"d".repeat(64),false,true),List.of(
-                        new CatalogueGenerationView.Source(184,credential.getContractId(),IntakeLedger.text(credential.getCreateArguments(),"fingerprint")))));
-        Path file = root.resolve("cli-cohort");
-        CatalogueCohortManifest.persist(file,manifest);
-        String[] args = {"--cohort", "6865", "opener", pkg, pkg, "gov", "user", root.toRealPath().toString(),
-                file.toString(), "proposals", "0", "50", "ALL"};
+        String[] args = {"--ledger", "6865", "opener", pkg, pkg, "gov", "user", root.toRealPath().toString(),
+                "proposals", "--batch", "4", "--size", "50"};
         var server = new SourceCatalogueLedgerTest.Server();
         for (var event : fixture.createdRows("SourceObservationCredential")) server.active.add(event.toBuilder()
                 .setTemplateId(IntakeLedger.id(pkg, SourceOpenerLedger.CREDENTIAL, "SourceObservationCredential"))
@@ -43,19 +37,13 @@ class WorkerCliConnectionsTest {
         assertEquals(0,effectsBefore);
         assertEquals(1, fixture.createdRows("AgendaProposal").size());
         assertEquals(1, fixture.createdRows("AgendaRoundReceipt").size());
-        assertEquals(manifest,CatalogueCohortManifest.read(file,context));
+        assertEquals(0, server.sends);
     }
 
     @Test void contextRejectionPrecedesEveryConnectionFactory() throws Exception {
         String pkg = "a".repeat(64);
-        var context = new CatalogueCohortManifest.Context(SourceEvidenceCollector.REPO, "gov", "owner",
-                pkg, pkg, "proposals", 0, 50, "ALL");
-        var manifest = CatalogueCohortManifest.create(context, new CatalogueGenerationView.Cohort(
-                new CatalogueGenerationView.Checkpoint("cp", 1, "b".repeat(64), false, true), List.of()));
-        Path file = root.resolve("cohort");
-        CatalogueCohortManifest.persist(file, manifest);
         String[] args = {"--cohort", "6865", "owner", pkg, pkg, "wrong-governor", "user", root.toRealPath().toString(),
-                file.toString(), "proposals", "0", "50", "ALL"};
+                "retired", "proposals", "0", "50", "ALL"};
         assertThrows(java.io.IOException.class, () -> RoundOpenerCli.run(args, Map.of(), new RoundOpenerCli.Connections() {
             public SourceCatalogueLedger catalogue(int p,String o,String i,String d,String u,Path j) { fail("catalogue reached"); return null; }
             public SourceOpenerLedger opener(WorkerRoleFactory f,int p,String o,String i,String d,String g,String u,Path j) { fail("opener reached"); return null; }

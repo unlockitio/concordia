@@ -74,13 +74,13 @@ STOPPED=0
                 (root/(stem+'.receipt')).write_text('actual exercise proof')
                 self.assertEqual(0,subprocess.run(command,capture_output=True).returncode)
 
-    def test_concurrent_batches_never_share_a_journal_or_a_container_name(self):
-        """Config-only: distinct chunks resolve to distinct journal volumes.
+    def test_explicit_ranges_share_a_serialized_journal_without_container_name(self):
+        """Config-only: explicit ranges reuse the stable source journal.
 
-        SourceOpenerQueue takes an exclusive fail-fast lock on its journal root, so
-        two openers sharing one journal directory means all but the first die at
-        startup. Isolation therefore has to hold at the volume level, and no
-        container_name may pin a single instance.
+        The host lifetime lock serializes worker commands, and SourceOpenerQueue
+        also takes an exclusive fail-fast journal lock. Range or size changes must
+        not create another journal that bypasses retained source intents. No
+        container_name pins the one-shot service to a single container instance.
         """
         compose = HERE/'compose/compose.yaml'
         overlay = HERE/'compose/intake-batch.yaml'
@@ -101,7 +101,7 @@ STOPPED=0
             return model['volumes'][mounts[0]['source']]['name']
         chunks=[('proposals','1'),('proposals','2'),('milestones','1')]
         names={chunk:journal(*chunk) for chunk in chunks}
-        self.assertEqual(len(chunks),len(set(names.values())),names)
+        self.assertEqual({'babycdf-live_opener-sources-journal'},set(names.values()),names)
         for name in names.values():
             self.assertNotEqual('babycdf-live_intake-journal',name)
         # Deterministic, so re-running the same chunk reuses its own journal.

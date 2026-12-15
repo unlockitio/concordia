@@ -1,37 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
-# Explicit bounded cohort services, never selected by the normal agents profile.
+# Independent source opening and receipt consumers, outside the agents profile.
 name: babycdf-live
 x-batch-environment: &batch-environment
-  INTAKE_LIFECYCLE: batch
-  BABYCDF_CATALOGUE_COORDINATION: /coordination
-  INTAKE_BATCH_KIND: ${INTAKE_BATCH_KIND:?Set INTAKE_BATCH_KIND}
-  INTAKE_BATCH_INDEX: ${INTAKE_BATCH_INDEX:?Set zero-based INTAKE_BATCH_INDEX}
-  INTAKE_BATCH_SIZE: ${INTAKE_BATCH_SIZE:-50}
-  COHORT_FILTER_SCOPE: ALL
-  COHORT_MANIFEST: /cohorts/${COHORT_NAME:?Set immutable COHORT_NAME}.manifest
-  COHORT_SEED_MANIFEST: /cohorts/${INTAKE_BATCH_KIND:?Set INTAKE_BATCH_KIND}-${OPERATOR_BATCH_INDEX:?Set OPERATOR_BATCH_INDEX}-size-${OPERATOR_BATCH_SIZE:-1}.generation
+  INTAKE_BATCH_KIND: ${INTAKE_BATCH_KIND:-proposals}
 services:
-  cohort-capture:
-    extends:
-      file: compose.yaml
-      service: intake
-    profiles: !override [batch]
-    command: [cohort-capture]
-    volumes: !override
-      - ./state:/state:ro
-      - cohort-manifests:/cohorts
-      - cohort-capture-journal:/journal
-      - catalogue-coordination:/coordination
-    environment: *batch-environment
-  cohort-status:
-    extends:
-      service: cohort-capture
-    profiles: !override [batch]
-    command: [cohort-status]
-    volumes: !override
-      - ./state:/state:ro
-      - cohort-manifests:/cohorts:ro
-      - cohort-status-journal:/journal
   round-opener:
     extends:
       file: compose.yaml
@@ -40,13 +12,13 @@ services:
     command: [round-opener]
     volumes: !override
       - ./state:/state:ro
-      - cohort-manifests:/cohorts
       - intake-batch-journal:/journal
-      - catalogue-coordination:/coordination
     environment:
       <<: *batch-environment
       OPENER_SELECTION: ${OPENER_SELECTION:-}
       OPENER_LIMIT: ${OPENER_LIMIT:-}
+      OPENER_BATCH: ${OPENER_BATCH:-}
+      OPENER_SIZE: ${OPENER_SIZE:-}
       BABYCDF_HISTORICAL_OPENING_ENABLED: ${BABYCDF_HISTORICAL_OPENING_ENABLED:-}
       BABYCDF_HISTORICAL_DECIDER_PARTY: ${BABYCDF_HISTORICAL_DECIDER_PARTY:-}
       BABYCDF_HISTORICAL_DECIDER_CREDENTIAL_CID: ${BABYCDF_HISTORICAL_DECIDER_CREDENTIAL_CID:-}
@@ -60,7 +32,6 @@ services:
     command: [vote-importer]
     volumes: !override
       - ./state:/state:ro
-      - cohort-manifests:/cohorts:ro
       - vote-importer-journal:/journal
     environment:
       <<: *batch-environment
@@ -75,7 +46,6 @@ services:
     command: [historical-attestor]
     volumes: !override
       - ./state:/state:ro
-      - cohort-manifests:/cohorts:ro
       - historical-attestor-journal:/journal
     environment:
       <<: *batch-environment
@@ -89,13 +59,9 @@ services:
       BABYCDF_HISTORICAL_PROPOSALS: ${BABYCDF_HISTORICAL_PROPOSALS-__BABYCDF_FILTER_UNSET__}
       BABYCDF_HISTORICAL_CUTOFF: ${BABYCDF_HISTORICAL_CUTOFF:-}
 volumes:
-  cohort-manifests:
-    name: babycdf-live_cohorts
-  cohort-capture-journal:
-  cohort-status-journal:
   intake-batch-journal:
-    # Preserve the existing opener journal volume; never reset old progress.
-    name: babycdf-live_intake-batch-${INTAKE_BATCH_KIND:?Set INTAKE_BATCH_KIND}-${OPERATOR_BATCH_INDEX:?Set 1-based OPERATOR_BATCH_INDEX}-journal
+    # Stable across selection modes; legacy journals require explicit reconciliation before upgrade.
+    name: babycdf-live_opener-sources-journal
   vote-importer-journal:
     name: babycdf-live_vote-importer-rounds-journal
   historical-attestor-journal:

@@ -5,8 +5,8 @@
 Production composition is entered through explicit worker roles. Catalogue
 lifecycles use `Intake --worker-role cataloguer --integrated-demo ...` or the
 corresponding `--automatic-source` configuration. Explicit opening uses
-`worker round-opener KIND --limit N|--all`; its captured selection is finite and
-retry identity preserves the original sources and intents. Independent consumers
+`worker round-opener proposals --batch INDEX --size N` or `KIND --all`; selection
+is finite and retry identity follows the authoritative ledger attempt lineage. Independent consumers
 use `worker vote-importer run-once|watch|start|stop` and
 `worker historical-attestor run-once|watch|start|stop`. Their Java `--rounds`
 entrypoint discovers committed policy-filtered receipts, not operator manifests.
@@ -98,12 +98,13 @@ Writer locks are tested with an independent child JVM; failures close the channe
 Canonical ordering uses proposal-before-milestone precedence as the evidence manifest.
 
 The explicit cataloguer role discovers bounded source inventory and persists
-catalogue generations without ticking the opener or importing votes. Capture
-pins an immutable cohort; the separate round-opener consumes that cohort and
-its own durable journal. Vote import and historical attestation are separate
-role invocations, not automatic side effects of catalogue discovery. The former
-bare `--automatic-source` invocation is retired. Use the supported
-`run-demo.sh cataloguer`, `cohort` and `worker` commands in
+catalogue generations without ticking the opener or importing votes. Its writer
+coordination is confined to ingestion. The separate round-opener selects existing
+ledger source contracts through numeric proposal ranges or finite `--all`, using
+its stable source journal without capturing a cohort or pausing the cataloguer.
+Vote import and historical attestation independently consume committed receipts.
+The former bare `--automatic-source` invocation and `cohort` commands are retired.
+Use the supported `run-demo.sh cataloguer` and `worker` commands in
 [WORKERS.md](../demo/WORKERS.md); offline composition evidence does not establish
 a live ledger journey.
 
@@ -172,19 +173,20 @@ catalogue and the existing complete-capture classifier decides eligibility. An e
 blank value selects nothing. A supplied comma-separated list restricts candidates;
 malformed or duplicate entries fail closed. No manually curated list is required.
 
-Finite opening requires a completed catalogue generation from optional FULL or
-INITIAL bootstrap; partial capture returns WAIT. Consumers need committed open
-round receipts, not a completed current catalogue or an operator cohort.
+Finite opening reads existing ledger sources without checkpoint queries or intake
+coordination. Proposal batches select numeric PR ranges, not eligible counts;
+`--all` observes one finite membership set. Consumers need committed open round
+receipts, not a completed current catalogue or an operator cohort.
 
 ```sh
-./run-demo.sh worker round-opener proposals --limit 2
+./run-demo.sh worker round-opener proposals --batch 1 --size 50
 ./run-demo.sh worker historical-attestor watch
 ./run-demo.sh worker vote-importer start
 ```
 
 Standalone historical workers validate structured provisioning state against the
-bootstrap artifact. Retry an opener with its printed selection identity and the
-same arguments; fresh selection is explicit. Existing bindings and attestations
+bootstrap artifact. Retry opening through the stable source journal; ledger lineage
+selects a deterministic successor only after a retryable closure. Existing bindings and attestations
 are reconciled, never blindly resubmitted. Historical intents block teardown
 until authoritative completion is durably reconciled. These commands do not
 run FULL automatically or authorize a live rollout.

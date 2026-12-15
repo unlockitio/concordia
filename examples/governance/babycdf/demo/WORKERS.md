@@ -3,7 +3,7 @@
 The supported worker API is:
 
 ```sh
-./run-demo.sh worker round-opener proposals --limit 3
+./run-demo.sh worker round-opener proposals --batch 1 --size 50
 ./run-demo.sh worker round-opener milestones --all
 ./run-demo.sh worker vote-importer run-once
 ./run-demo.sh worker vote-importer start
@@ -18,14 +18,17 @@ ballot-policy rounds before their deadline; attestor selects historical-policy
 receipts with the exact provisioned binding. Journals and volumes survive stop.
 One process owns each consumer role journal. A held round does not stop the rest.
 
-Opening captures one finite completed catalogue selection. `--limit N` counts
-eligible proven openings, not the first N catalogue entries; `--all` visits the
-captured selection only. The command prints its selection identity. Retry with
-`BABYCDF_OPENER_SELECTION_ID=IDENTITY` and the same kind and limit to preserve the
-original selection and intents. A fresh invocation gets a new identity and may
-select new sources. Catalogue changes can hold an old selected source, never
-silently replace its binding. Shortfall, held, skipped, and failed counts are
-reported separately. There is no automatic conversion of historical rounds.
+Opening selects existing ledger catalogue contracts without consulting a generation
+checkpoint or pausing intake. Proposal batch 1 with size 50 means PR1 through PR50;
+batch 2 means PR51 through PR100. Gaps and ineligible sources are not filled from
+outside the range. `--limit` is retired with migration guidance. `--all` visits only
+the finite identities observed at invocation; later arrivals are excluded. Inventory
+bounds fail explicitly rather than truncating. Milestones support `--all`, not PR
+range flags. Every source is freshly checked before collection and submission.
+Changed or archived identities are held, never substituted under an old intent.
+The opener journal is shared across ranges and all invocations; uncertain submissions
+require authoritative receipt/action reconciliation, never blind resubmission.
+There is no automatic conversion of historical rounds.
 
 `up` starts infrastructure, bootstrap, catalogue, resolver, executor, reviewer,
 and the detached continuous vote importer. `--full` completes FULL before service
@@ -34,7 +37,7 @@ attestor after validated provisioning. Consumers start only after core startup
 succeeds, rebuild their selected role, and use the existing single lifetime lock.
 Neither mode captures selections, opens rounds, casts ordinary votes, or attests
 unopened sources. `batch` is retired and exits nonzero with migration guidance.
-Low-level `cohort capture/status` remain diagnostics, not consumer inputs.
+`cohort capture/status` is removed; no manifest is required by opening or consumers.
 
 `up` is fresh bootstrap, not resume: existing networks and volumes are refused.
 Startup failure returns nonzero without rolling back earlier stages. Inspect any
@@ -52,10 +55,10 @@ live ledger proof. Only opener and attestor receive historical identity, includi
 flag required by the attestor validator; this does not launch opening. Replay
 credentials reach only attestor. GitHub credentials remain source-read credentials.
 
-## Previous cohort interface (retired)
+## Catalogue ownership
 
-The material below documents the previous interface and migration history. Its
-cohort consumer and batch command examples are no longer supported.
+The catalogue writer owns discovery checkpoints and its exclusive writer journal.
+Opening does not wait for, pause, or coordinate with that writer.
 
 
 From this directory, the catalogue-only commands are:
@@ -73,17 +76,18 @@ partial generation. It does not force the operator to select FULL. Do not run bo
 writers concurrently: the compatibility services `intake-full` and `intake`
 share the existing catalogue journal and its exclusive writer lock.
 
-For an explicit bounded proposal opening, select a finite catalogue snapshot.
-Consumers already started by `up` discover the resulting receipts independently:
+For an explicit bounded proposal opening, select a numeric PR range from existing
+ledger catalogue sources. Consumers already started by `up` discover receipts independently:
 
 ```sh
-./run-demo.sh worker round-opener proposals --limit 1
+./run-demo.sh worker round-opener proposals --batch 1 --size 50
 # Optional standalone one-pass consumption instead of the continuous role:
 ./run-demo.sh worker vote-importer stop
 ./run-demo.sh worker vote-importer run-once
 ```
 
-Capture/status are diagnostics only; consumer cohort arguments are retired.
+Capture/status and consumer cohort arguments are retired. Catalogue writer
+coordination belongs only to catalogue ingestion; opening does not acquire it.
 A standalone historical attestor additionally requires validated provisioning.
 
 Ordinary startup leaves historical attestation disabled. `up --historical-decider`
@@ -93,35 +97,23 @@ opening identity goes to the opener and attestor. No voting member actAs grant
 is added. These remain application capability boundaries, not distinct ledger
 ACL isolation: source roles currently use the existing intake ledger user.
 
-The immutable manifest is stored in `babycdf-live_cohorts`. Only capture mounts
-that volume writable. Consumers mount it read-only and use separate persistent
-role progress journals and locks. Status reads the captured manifest without a
-ledger connection. Capture retries only a typed incomplete/changing-generation
-WAIT under one 60-second elapsed-time budget shared by admission, retries and
-publication checks, then returns exit 4 without an uncaught stack trace or
-publishing a manifest. I/O, authorization, integrity and journal failures remain
-fatal and are not retried. The cataloguer retains its lifetime singleton lock;
-a separate shared `catalogue-coordination` volume admits captures between sweeps.
-A pending request permits initial catalogue bootstrap to finish. An unsuccessful
-capture releases cycle exclusion while retaining its request; after completion,
-the request excludes the next sweep through source materialization, checkpoint
-verification and manifest publication. Request locks are released on cancellation, timeout or
-process exit; role progress journals remain independent. Retrying capture reuses the existing identity, original
-source CIDs, fingerprints and package pins; it never replaces membership with
-the latest generation. A different scope requires a new explicit cohort identity.
-Missing, malformed or mismatched manifests fail closed.
+No cohort manifest, capture request or generation wait participates in opening.
+The catalogue retains its own writer coordination and checkpoints. Receipt consumers
+retain separate durable journals and locks. Opening retains exact source CIDs,
+versions, fingerprints, deadlines and uncertain intents in its stable journal.
+Ledger lifecycle contracts, not journal membership, authorize an attempt.
 
-`batch proposals INDEX [--size N]` and `batch milestones INDEX [--size N]`
-sequence separate capture, opener, importer and optional attestor containers.
-The default size is 1; sizes 1..1000 are bounded into one-source cohorts derived
-from one persisted batch generation seed, never a fresh generation per item. Each
-consumer invocation has the same fixed scope as its capture. Further batches
-are manual. Default `up` starts catalogue INCREMENTAL, resolver, executor and
-reviewer, then the first proposal cohort; after the existing approval wait
-(default 300 seconds), it attempts the first milestone cohort. This is bounded
-startup work, not a continuous global round-opening loop, and service readiness
-is not evidence that every source was processed. Milestones still require
-approved parents. Later approvals require an explicit milestone batch.
+Fresh bootstrap explicitly creates an opener-signed `FreshSourceOpeningScope`.
+It is a trusted opener declaration for a fresh scope, not proof of legacy absence.
+Legacy scopes without initialization fail closed; automatic migration is unsupported.
+`SourceAttemptLifecycle` serializes attempts by opener, source kind and number.
+Live attempts and affirmative or explicit negative decisions block another opening.
+`Undecided` and `Lapsed` retain their exact verdict and permit one linked successor;
+a further successor requires that attempt also close without a decision.
+`SourceAttemptOutcome` retains each round's exact terminal verdict after its
+lifecycle head advances. Receipts remain immutable. The opener is trusted, as in the existing contract security model;
+this is not protection against the opener deliberately archiving or fabricating state.
+Milestones still require approved parents and never interpret their IDs as PR ranges.
 
 ## Upgrade without discarding state
 
@@ -131,10 +123,14 @@ migration guidance. Compose's old service names are strict catalogue-only
 aliases, never the old bundled pipeline. The former `intake-batch` service is
 removed. Do not run an old binary alongside a new writer.
 
-Existing opener volumes retain the exact
-`babycdf-live_intake-batch-KIND-INDEX-journal` mapping. The existing journal
-loader reads v2/v3/v4/v5 without resetting state; v5 capability origin and
-safe-resume checks remain authoritative. Importer and attestor get new distinct
+The new opener uses `babycdf-live_opener-sources-journal` across proposal ranges,
+milestone selections and `--all`. Legacy `babycdf-live_intake-batch-KIND-INDEX-journal`
+volumes are not automatically copied, merged, reset or deleted. Before upgrading,
+reconcile every legacy opener journal, including uncertain submissions, under an
+explicit migration procedure. A fresh empty journal is not evidence that an old
+intent never reached the ledger. Upgrade compatibility is not yet validated.
+The existing journal loader reads v2/v3/v4/v5 without resetting state; v5 capability
+origin and safe-resume checks remain authoritative. Importer and attestor get new distinct
 volumes, not copies of the opener journal. No automatic reset, deletion, or
 format downgrade is part of this migration. New progress volumes participate in
 stale-network detection. Destructive `down` refuses worker progress pending
@@ -216,14 +212,11 @@ unset historical_ids
 ```
 <!-- historical-handoff-end -->
 
-Then use the supported one-based public commands, retaining the same size and
-cohort identity through capture and every consumer:
+Then use explicit opening and independent receipt consumption:
 
 ```sh
-./run-demo.sh cohort capture proposals 1
-./run-demo.sh cohort status proposals 1
-./run-demo.sh worker round-opener proposals 1
-./run-demo.sh worker historical-attestor proposals 1
+./run-demo.sh worker round-opener proposals --batch 1 --size 50
+./run-demo.sh worker historical-attestor run-once
 ```
 
 Compose gives opening identity only to opener and attestor, and authorization
@@ -238,8 +231,8 @@ intentional blank filter. No externally approved proposal list is required.
 FULL and INCREMENTAL are catalogue lifecycles, not worker roles. `intake-full`
 is the one-shot FULL compatibility service; `intake` is the long-lived
 INCREMENTAL compatibility service. Both are catalogue-only. Resolver, executor
-and reviewer remain long-lived services. `cohort-capture` and `cohort-status`
-are diagnostic one-shots; `round-opener` is finite and explicit. `vote-importer`
+and reviewer remain long-lived services. Capture/status are removed;
+`round-opener` is finite and explicit. `vote-importer`
 and `historical-attestor` support one-pass or continuous consumption, with `up`
 starting the continuous importer and conditionally the attestor. Catalogue
 readiness alone never opens rounds; use the explicit opener API above.
