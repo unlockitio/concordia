@@ -56,15 +56,6 @@ final class RoundOpenerCli {
                 collector.historicalAllowlist(historical.allowlist());
                 scheduler.historicalSelection(new HistoricalPolicySelection(collector.historicalSource(), cutoff, historical.allowlist()));
             }
-            scheduler.catalogueRouting(collector::historicalCapture, (number, captured) -> {
-                var stored = sources.items(Set.of(number)).get(number);
-                if (stored == null || !stored.observation().state().equals("closed")) return null;
-                boolean existing = opener.hasRoundOrHistoricalDecision(number)
-                        || queue.snapshot().stream().anyMatch(row -> row.binding().number() == number);
-                return CatalogueLifecycle.route(number, stored.observation(), captured,
-                        HistoricalDecisionReplay.configuredCutoff(environment), clock.instant(), existing,
-                        sources::recordClosedWithoutVote);
-            });
             if (selection.range() != null) {
                 long present = selected.size();
                 long missing = selection.range().last() - selection.range().first() + 1 - present;

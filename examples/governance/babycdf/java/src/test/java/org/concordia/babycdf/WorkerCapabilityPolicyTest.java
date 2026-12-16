@@ -40,10 +40,7 @@ class WorkerCapabilityPolicyTest {
         for (var role : WorkerRole.values()) for (var operation : OPERATIONS) {
             var calls = new AtomicInteger();
             var submission = policy(role).scoped(commands -> calls.incrementAndGet());
-            if (role == operation.owner() || (role == WorkerRole.ROUND_OPENER
-                        && operation.module().equals("Cap.Examples.BabyCdf.SourceCatalogue")
-                        && operation.entity().equals("SourceCheckpoint")
-                        && operation.choice().equals("RecordClosedWithoutVote"))) {
+            if (role == operation.owner()) {
                 submission.submit(request(operation));
                 assertEquals(1, calls.get(), role + " " + operation);
             } else {

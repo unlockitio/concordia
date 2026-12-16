@@ -86,13 +86,13 @@ class WorkerRoleFactoryTest {
         }
     }
 
-    @Test void roundOpenerAdministrativeChoiceDoesNotGrantCatalogueOwnership() throws Exception {
+    @Test void roundOpenerCannotSubmitCatalogueChoices() throws Exception {
         var policy = new WorkerCapabilityPolicy(WorkerRole.ROUND_OPENER, ACTOR, Set.of(), Set.of(PKG));
         var checkpoint = IntakeLedger.id(PKG, "Cap.Examples.BabyCdf.SourceCatalogue", "SourceCheckpoint");
         var administrative = CommandsOuterClass.Commands.newBuilder().addActAs(ACTOR).addCommands(
             CommandsOuterClass.Command.newBuilder().setExercise(CommandsOuterClass.ExerciseCommand.newBuilder()
                 .setTemplateId(checkpoint).setContractId("checkpoint").setChoice("RecordClosedWithoutVote"))).build();
-        assertDoesNotThrow(() -> policy.authorize(administrative));
+        assertThrows(IOException.class, () -> policy.authorize(administrative));
         var commit = administrative.toBuilder().setCommands(0, administrative.getCommands(0).toBuilder()
             .setExercise(administrative.getCommands(0).getExercise().toBuilder().setChoice("CommitBatch"))).build();
         assertThrows(IOException.class, () -> policy.authorize(commit));

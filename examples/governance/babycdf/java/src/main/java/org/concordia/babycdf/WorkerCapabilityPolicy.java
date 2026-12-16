@@ -74,9 +74,7 @@ public final class WorkerCapabilityPolicy {
                     && Set.of("", "CommitBatch", "RecordClosedWithoutVote").contains(choice);
             case ROUND_OPENER -> (module.equals("Cap.Examples.BabyCdf.RuleVote")
                     && ((entity.equals("AgendaGovernor") && Set.of("ProposeAgenda", "ProposeAmendment").contains(choice))
-                        || (entity.equals("HistoricalRoundBinding") && choice.isEmpty())))
-                    || (module.equals("Cap.Examples.BabyCdf.SourceCatalogue")
-                        && entity.equals("SourceCheckpoint") && choice.equals("RecordClosedWithoutVote"));
+                        || (entity.equals("HistoricalRoundBinding") && choice.isEmpty())));
             case VOTE_IMPORTER -> module.equals("Cap.Examples.BabyCdf.DelegatedVote")
                     && entity.equals("ActiveIntakeAuthorization") && choice.equals("RecordDelegatedVote");
             case HISTORICAL_ATTESTOR -> module.equals("Cap.Examples.BabyCdf.HistoricalDecider")
