@@ -72,7 +72,9 @@ class PinSchemaLiveTest {
   return new SourceEvidenceCollector(new SourceEvidenceFetch((u,e)->{String body;
    if(u.getPath().endsWith("files"))body=JSON.writeValueAsString(files);
    else if(u.getPath().contains("trees"))body=JSON.writeValueAsString(Map.of("truncated",false,"tree",tree));
-   else body="{\"body\":\"body\",\"created_at\":\"2026-01-01T00:00:00Z\",\"assignees\":[{\"login\":\"champion\"}],\"head\":{\"sha\":\""+"a".repeat(40)+"\"}}";
+   else if(u.getPath().endsWith("comments"))body=OpenerClassificationIsolationTest.openingVoteComments(Long.parseLong(u.getPath().split("/")[5]));
+    else if(u.getPath().endsWith("events"))body="[]";
+    else body="{\"number\":"+Long.parseLong(u.getPath().split("/")[5])+",\"state\":\"open\",\"merged_at\":null,\"body\":\"body\",\"created_at\":\"2026-01-01T00:00:00Z\",\"assignees\":[{\"login\":\"champion\"}],\"head\":{\"sha\":\""+"a".repeat(40)+"\"}}";
    return new SourceEvidenceFetch.Response(200,body.getBytes(java.nio.charset.StandardCharsets.UTF_8),"","",Map.of());
   },Clock.fixed(NOW,ZoneOffset.UTC)));
  }
@@ -106,7 +108,9 @@ class PinSchemaLiveTest {
    long n=AllEligibleSourceRoundsTest.number(u.getPath());String path=badPath(n);String body;
    if(u.getPath().endsWith("files"))body=JSON.writeValueAsString(List.of(Map.of("filename",path,"status","added","sha","b".repeat(40))));
    else if(u.getPath().contains("trees")){var tree=new ArrayList<Map<String,String>>();for(long k=2000;k<2004;k++)tree.add(Map.of("type","blob","path",badPath(k),"sha","b".repeat(40)));body=JSON.writeValueAsString(Map.of("truncated",false,"tree",tree));}
-   else body="{\"body\":\"body\",\"created_at\":\"2026-01-01T00:00:00Z\",\"assignees\":[{\"login\":\"champion\"}],\"head\":{\"sha\":\""+"a".repeat(40)+"\"}}";
+   else if(u.getPath().endsWith("comments"))body=OpenerClassificationIsolationTest.openingVoteComments(Long.parseLong(u.getPath().split("/")[5]));
+    else if(u.getPath().endsWith("events"))body="[]";
+    else body="{\"number\":"+Long.parseLong(u.getPath().split("/")[5])+",\"state\":\"open\",\"merged_at\":null,\"body\":\"body\",\"created_at\":\"2026-01-01T00:00:00Z\",\"assignees\":[{\"login\":\"champion\"}],\"head\":{\"sha\":\""+"a".repeat(40)+"\"}}";
    return new SourceEvidenceFetch.Response(200,body.getBytes(java.nio.charset.StandardCharsets.UTF_8),"","",Map.of());
   },Clock.fixed(NOW,ZoneOffset.UTC)));
   Path dir=Files.createDirectory(root.resolve("lifecycle")).toRealPath();var logs=new ArrayList<String>();

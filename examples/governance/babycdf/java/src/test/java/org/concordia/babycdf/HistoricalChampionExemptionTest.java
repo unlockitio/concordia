@@ -20,9 +20,9 @@ class HistoricalChampionExemptionTest {
     static final long PROPOSAL = 97L;
 
     /** Proof bound to a proposal number; content is irrelevant to the champion gate itself. */
-    static HistoricalPolicySelection.Proof proof(long number) {
+    static OpeningPolicySelection.Proof proof(long number) {
         String d = "b".repeat(64);
-        return new HistoricalPolicySelection.Proof(number, d, d, d, d, d, d);
+        return new OpeningPolicySelection.Proof(number, "a".repeat(40), d, d, d);
     }
 
     static String head(long number) { return String.format("%040x", 0x7EAD0000L + number); }

@@ -11,6 +11,13 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.concordia.babycdf.SourceCatalogueCodec.*;
 
 class OpenerClassificationIsolationTest {
+    static String openingVoteComments(long number) {
+        String subject="https://api.github.com/repos/"+SourceEvidenceCollector.REPO+"/issues/"+number;
+        String at="2026-01-02T00:00:00Z";
+        return "[{\"id\":101,\"body\":\"/vote\",\"issue_url\":\""+subject+"\",\"created_at\":\""+at+"\",\"updated_at\":\""+at+"\"},"
+                +"{\"id\":102,\"body\":\"## Vote created (#"+number+")\",\"html_url\":\"https://github.com/"+SourceEvidenceCollector.REPO+"/pull/"+number+"#issuecomment-102\",\"issue_url\":\""+subject+"\",\"created_at\":\""+at+"\",\"updated_at\":\""+at+"\","
+                +"\"user\":{\"login\":\"git-vote[bot]\",\"type\":\"Bot\",\"id\":106591916}}]";
+    }
     @TempDir Path root;
     private static final String PKG = "a".repeat(64);
     private static final Instant NOW = Instant.parse("2026-11-23T00:00:00Z");
@@ -76,7 +83,7 @@ class OpenerClassificationIsolationTest {
             if (path.endsWith("events")) {
                 if (closed && incomplete) return new SourceEvidenceFetch.Response(503, new byte[0], "", "", Map.of());
                 body = closed ? "[{\"id\":3,\"event\":\"closed\",\"actor\":{\"id\":7},\"created_at\":\"2026-02-01T00:00:00Z\"}]" : "[]";
-            } else if (path.endsWith("comments")) body = "[]";
+            } else if (path.endsWith("comments")) body = path.contains("/4/") ? openingVoteComments(4) : "[]";
             else if (path.endsWith("files")) body = "[{\"filename\":\"proposals/p\",\"status\":\"added\",\"sha\":\"" + "c".repeat(40) + "\"}]";
             else if (path.contains("trees")) body = "{\"truncated\":false,\"tree\":[{\"type\":\"blob\",\"path\":\"proposals/p\",\"sha\":\"" + "c".repeat(40) + "\"}]}";
             else {

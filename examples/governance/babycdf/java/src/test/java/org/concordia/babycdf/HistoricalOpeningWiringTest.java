@@ -91,10 +91,10 @@ class HistoricalOpeningWiringTest {
         return new SourceOpenerLedger(OPENER, PKG, "gov", "user", rpc, proof);
     }
 
-    /** A proof bound to one proposal number; the opening path only checks its number agrees. */
-    static HistoricalPolicySelection.Proof proof(long number) {
+    /** An opening proof bound to one proposal number and executable head. */
+    static OpeningPolicySelection.Proof proof(long number) {
         String d = "a".repeat(64);
-        return new HistoricalPolicySelection.Proof(number, d, d, d, d, d, d);
+        return new OpeningPolicySelection.Proof(number, "a".repeat(40), d, d, d);
     }
 
     HistoricalOpeningConfig identity() {
@@ -141,6 +141,18 @@ class HistoricalOpeningWiringTest {
         assertEquals("credential", IntakeLedger.field(source, "credentialCid").getContractId());
         assertEquals(b.fingerprint(), IntakeLedger.text(source, "expectedFingerprint"));
         assertEquals(1, IntakeLedger.number(source, "expectedVersion"));
+    }
+
+    @Test void historicalProofForAnotherHeadCannotBindIdentityOrOpen() throws Exception {
+        var b = binding(197);
+        try (var ledger = ledger(rpc())) {
+            ledger.historicalIdentity(identity());
+            String digest = "a".repeat(64);
+            ledger.selectHistorical(b.roundId(), new OpeningPolicySelection.Proof(197,
+                    "f".repeat(40), digest, digest, digest));
+            assertThrows(java.io.IOException.class, () -> ledger.openAt(b, NOW.plusSeconds(120)));
+            assertTrue(sent.isEmpty(), "a wrong-head proof must submit neither binding nor opening");
+        }
     }
 
     @Test void openingNeedsNoAttestation() throws Exception {

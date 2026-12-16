@@ -511,15 +511,15 @@ public final class Intake {
             var historical=HistoricalOpeningConfig.configured(config.environment());
             if (historical!=null) {
                 opener.historicalIdentity(historical);
-                var cutoff=HistoricalDecisionReplay.configuredCutoff(config.environment());
-                // The collector re-establishes eligibility on the snapshot it actually pins, so it
-                // needs the same cutoff the selection uses. One value, installed in one place.
-                collector.historicalCutoff(cutoff);
+                // No decision-cutoff dependency for opening.
+                // The collector re-establishes the opening route on the pinned snapshot; it
+                // does not classify the historical decision or consult its cutoff.
+                // Bound opening revalidation uses only source state and GitVote evidence.
                 // Share the optional candidate filter with the final evidence re-check.
                 // Eligibility remains evidence-bound; an explicit empty filter selects nothing.
                 collector.historicalAllowlist(historical.allowlist());
-                scheduler.historicalSelection(new HistoricalPolicySelection(
-                        collector.historicalSource(),cutoff,historical.allowlist()));
+                scheduler.openingSelection(new OpeningPolicySelection(
+                        collector.openingSource(),historical.allowlist()));
                 if (historical.allowlist()!=null && historical.allowlist().isEmpty())
                     System.out.println("[Intake] historical opening configured with an EMPTY approved"
                             +" proposal list; no proposal is historical and no historical round opens");

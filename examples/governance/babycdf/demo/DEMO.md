@@ -264,8 +264,10 @@ It derives the decider identity, credential CID, authorization CID and delegate
 from the checked output. An absent `BABYCDF_HISTORICAL_PROPOSALS` filter selects
 automatic eligible catalogue candidates; explicitly blank selects none; a
 nonempty numeric filter optionally narrows selection and malformed values refuse.
-No externally approved proposal list is required. Eligibility, strict historical
-cutoff and actual authority checks still apply. Opening identity reaches only
+No externally approved proposal list is required. Opening follows the source-state
+and trusted-GitVote matrix in [SOURCE-OPENER.md](../java/SOURCE-OPENER.md#proposal-opening-routes),
+independently of the cutoff. The strict historical cutoff still applies to decision
+attestation, and actual identity and authority checks still apply to opening. Opening identity reaches only
 round-opener and historical-attestor; authorization CID/delegate reach only the
 attestor. Ordinary cataloguers and vote-importer receive no historical authority.
 For later standalone commands, use the explicit validated shell handoff in

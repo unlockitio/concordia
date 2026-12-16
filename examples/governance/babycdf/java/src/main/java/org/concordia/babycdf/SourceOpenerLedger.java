@@ -61,7 +61,7 @@ public final class SourceOpenerLedger implements SourceOpenerQueue.Ledger,AutoCl
   * {@link HistoricalPolicySelection} BEFORE the champion gate, so the opening path only consults a
   * decision already made and never classifies anything itself.
   */
- private final Map<String,HistoricalPolicySelection.Proof> historicalRounds=new HashMap<>();
+ private final Map<String,OpeningPolicySelection.Proof> historicalRounds=new HashMap<>();
  /** Null unless an explicit approved decider identity is configured; null means ballot-only. */
  private HistoricalRoundBindingLedger bindings;
  /**
@@ -72,7 +72,7 @@ public final class SourceOpenerLedger implements SourceOpenerQueue.Ledger,AutoCl
   * intent whenever the proposal classifies ordinary, so a retry carries the same evidence identity
   * or none at all.
   */
- public void selectHistorical(String roundId,HistoricalPolicySelection.Proof proof) {
+ public void selectHistorical(String roundId,OpeningPolicySelection.Proof proof) {
   if(roundId!=null&&!roundId.isBlank()&&proof!=null)historicalRounds.put(roundId,proof);
  }
  /** Clears any historical intent for this round. */
@@ -80,7 +80,7 @@ public final class SourceOpenerLedger implements SourceOpenerQueue.Ledger,AutoCl
  /** True when this round currently carries historical intent; test and diagnostic seam. */
  boolean historicalSelected(String roundId){return historicalRounds.containsKey(roundId);}
  /** The proof this round's historical intent is bound to, or null. */
- HistoricalPolicySelection.Proof historicalProof(String roundId){return historicalRounds.get(roundId);}
+ OpeningPolicySelection.Proof historicalProof(String roundId){return historicalRounds.get(roundId);}
  /** Current historical intent for this round; the queue refuses to open a historical-only row without it. */
  public boolean historicalIntentHeld(String roundId){return historicalRounds.containsKey(roundId);}
  /** Installs the configured historical decider identity; absent configuration leaves ballot-only. */
@@ -642,7 +642,7 @@ public final class SourceOpenerLedger implements SourceOpenerQueue.Ledger,AutoCl
    // The intent must still be bound to the evidence identity the round is being opened for. A
    // proposal number that no longer matches the recorded proof is a stale intent, not a replay.
    var intent=historicalRounds.get(b.roundId());
-   if(intent.number()!=b.number())
+   if(intent.number()!=b.number()||!intent.head().equals(new com.fasterxml.jackson.databind.ObjectMapper().readTree(b.pinJson()).path(0).asText()))
     throw new IOException("BLOCKED: historical intent does not match this round's proposal");
    // Created or reused BEFORE the opening submission. This is two transactions, not one: the Daml
    // template exposes no choice that creates the binding and opens the round together, so the

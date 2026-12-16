@@ -68,11 +68,12 @@ class AllEligibleSourceRoundsTest {
     body="[{\"id\":"+(900000+number)+",\"issue_url\":\"https://api.github.com/repos/"
       +SourceEvidenceCollector.REPO+"/issues/"+number+"\",\"html_url\":\"https://github.com/"
       +SourceEvidenceCollector.REPO+"/issues/"+number+"#issuecomment-"+(900000+number)
-      +"\",\"body\":\"/vote\",\"created_at\":\"2026-11-22T02:00:00Z\",\"updated_at\":\"2026-11-22T02:00:00Z\"}]";
+      +"\",\"body\":\"/vote\",\"created_at\":\"2026-11-22T02:00:00Z\",\"updated_at\":\"2026-11-22T02:00:00Z\"}"
+       +(number<7000?",{\"id\":"+(1900000+number)+",\"issue_url\":\"https://api.github.com/repos/"+SourceEvidenceCollector.REPO+"/issues/"+number+"\",\"html_url\":\"https://github.com/"+SourceEvidenceCollector.REPO+"/issues/"+number+"#issuecomment-"+(1900000+number)+"\",\"body\":\"## Vote created (#"+number+")\",\"created_at\":\"2026-11-22T02:00:01Z\",\"updated_at\":\"2026-11-22T02:00:01Z\",\"user\":{\"login\":\"git-vote[bot]\",\"type\":\"Bot\",\"id\":106591916}}":"")+"]";
    else if(p.endsWith("/events"))body="[]";
    else if(p.contains("/commits"))body="{\"sha\":\""+head(number)+"\",\"commit\":{\"committer\":{\"date\":\"2026-11-21T00:00:00Z\"}}}";
    else if(p.endsWith("/files"))body="[{\"filename\":\""+path(number)+"\",\"status\":\"added\",\"sha\":\""+blob(number)+"\"}]";
-   else body="{\"body\":\"body\",\"updated_at\":\"2026-11-21T00:00:00Z\",\"created_at\":\"2026-01-01T00:00:00Z\",\"state\":\"open\",\"assignees\":[{\"login\":\"champion\"}],\"head\":{\"sha\":\""+head(number)+"\"}}";
+   else body="{\"number\":"+number+",\"merged_at\":null,\"body\":\"body\",\"updated_at\":\"2026-11-21T00:00:00Z\",\"created_at\":\"2026-01-01T00:00:00Z\",\"state\":\"open\",\"assignees\":[{\"login\":\"champion\"}],\"head\":{\"sha\":\""+head(number)+"\"}}";
    return new SourceEvidenceFetch.Response(200,body.getBytes(java.nio.charset.StandardCharsets.UTF_8),"","",Map.of());
   },Clock.fixed(NOW,ZoneOffset.UTC)));
  }
@@ -295,9 +296,9 @@ class AllEligibleSourceRoundsTest {
   // An EMPTY changed-file list yields no eligible pin. This is not about Concordia naming: on
   // the GENERIC path ordinary non-Concordia files do produce a ready pin, as asserted above.
   var collector=new SourceEvidenceCollector(new SourceEvidenceFetch((uri,etag)->{
-   String p=uri.getPath();String body=p.endsWith("/files")?"[]"
+   String p=uri.getPath();String body=p.endsWith("/events")?"[]":p.endsWith("/comments")?OpenerClassificationIsolationTest.openingVoteComments(2000):p.endsWith("/files")?"[]"
      :p.contains("/trees")?"{\"truncated\":false,\"tree\":[]}"
-     :"{\"created_at\":\"2026-01-01T00:00:00Z\",\"updated_at\":\"2026-11-21T00:00:00Z\",\"assignees\":[{\"login\":\"champion\"}],\"head\":{\"sha\":\""+head(2000)+"\"}}";
+     :"{\"number\":2000,\"state\":\"open\",\"merged_at\":null,\"created_at\":\"2026-01-01T00:00:00Z\",\"updated_at\":\"2026-11-21T00:00:00Z\",\"assignees\":[{\"login\":\"champion\"}],\"head\":{\"sha\":\""+head(2000)+"\"}}";
    return new SourceEvidenceFetch.Response(200,body.getBytes(),"","",Map.of());
   },Clock.fixed(NOW,ZoneOffset.UTC)));
   scheduler(rows,journal,logs,collector).automaticCycle(null);

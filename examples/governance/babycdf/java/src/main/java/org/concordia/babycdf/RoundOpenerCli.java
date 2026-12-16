@@ -51,10 +51,9 @@ final class RoundOpenerCli {
             var historical = HistoricalOpeningConfig.configured(environment);
             if (historical != null) {
                 opener.historicalIdentity(historical);
-                var cutoff = HistoricalDecisionReplay.configuredCutoff(environment);
-                collector.historicalCutoff(cutoff);
+                // Opening configuration is independent of historical decision eligibility.
                 collector.historicalAllowlist(historical.allowlist());
-                scheduler.historicalSelection(new HistoricalPolicySelection(collector.historicalSource(), cutoff, historical.allowlist()));
+                scheduler.openingSelection(new OpeningPolicySelection(collector.openingSource(), historical.allowlist()));
             }
             if (selection.range() != null) {
                 long present = selected.size();

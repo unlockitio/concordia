@@ -26,11 +26,11 @@ public final class SourceEvidenceCollector {
   /**
    * The historical proof the BOUND snapshot itself supports, or null when none was needed.
    *
-   * <p>Non-null exactly when this capability was minted for an unchampioned proposal. Such a
+   * <p>Non-null exactly when this capability was minted for the historical opening route. Such a
    * capability is ONLY openable as a historical replay: the caller must honour this proof or refuse
    * the capability, because the ordinary champion gate was deliberately not satisfied.
    */
-  private HistoricalPolicySelection.Proof historicalProof;
+  private OpeningPolicySelection.Proof historicalProof;
   private Ready(long number,String round,String head,String pin,String bodyDigest,Instant at){this.number=number;this.round=round;this.head=head;this.pin=pin;this.bodyDigest=bodyDigest;this.at=at;}
   public long number(){return number;}public String roundId(){return round;}public String pinJson(){return pin;}public Instant eventAt(){return at;}
   private String attemptPrevious="";
@@ -44,9 +44,9 @@ public final class SourceEvidenceCollector {
   /** True when the pinned snapshot has a champion, so this capability is ordinarily openable. */
   public boolean championed(){return championed;}
   /** The bound-snapshot historical proof, or null. Non-null implies historical-only opening. */
-  public HistoricalPolicySelection.Proof historicalProof(){return historicalProof;}
+  public OpeningPolicySelection.Proof historicalProof(){return historicalProof;}
   /** True when this capability exists ONLY because of the historical exemption. */
-  public boolean historicalOnly(){return !championed&&historicalProof!=null;}
+  public boolean historicalOnly(){return historicalProof!=null;}
   boolean matches(SourceOpenerQueue.Binding b){return b.repo().equals(REPO)&&b.number()==number&&b.kind().equals(kind)&&b.roundId().equals(round)&&b.pinJson().equals(pin)&&b.evidenceDigest().equals(bodyDigest)&&b.eventAt().equals(at)&&(kind.equals("milestone")?!b.amendmentOriginal().isEmpty():(amendment==null?b.amendmentOriginal().isEmpty():b.amendmentOriginal().equals(Long.toString(amendment.original()))));}
  }
  public record MilestoneCollection(Batch batch,List<Ready> ready){public MilestoneCollection{ready=List.copyOf(ready);}}
@@ -110,6 +110,15 @@ public final class SourceEvidenceCollector {
  }
  /** Capture seam bound to this collector; one reason-carrying skip per unavailable proposal. */
  public HistoricalDecisionInputs.Source historicalSource(){return this::historicalCapture;}
+  HistoricalDecisionInputs.Source openingSource(){return number->{
+   var proposal=object("/pulls/"+positive(number));
+   if(!proposal.complete())throw new IOException("opening metadata "+proposal.status());
+   var events=array("/issues/"+number+"/events?per_page=100");
+   if(!events.complete())throw new IOException("opening events "+events.status());
+   var comments=array("/issues/"+number+"/comments?per_page=100");
+   if(!comments.complete())throw new IOException("opening comments "+comments.status());
+   return new HistoricalDecisionInputs.Capture(proposal.data(),events.data(),comments.data(),true);
+  };}
  public Set<Long> observedSourceIds(long number)throws IOException {
   var comments=array("/issues/"+positive(number)+"/comments?per_page=100");if(!comments.complete())throw new IOException("amendment source comments incomplete");var ids=new HashSet<Long>();for(var c:comments.data())if(commentSource(c,number)&&time(c,"created_at").equals(time(c,"updated_at"))&&c.path("body").asText().matches("(?s).*\\bamends:[1-9][0-9]*\\b.*"))ids.add(c.path("id").asLong());return Set.copyOf(ids);
  }
@@ -124,6 +133,11 @@ public final class SourceEvidenceCollector {
   * here, and the exemption is withdrawn so nothing downstream can act on it.
   */
  public Optional<Ready> readyAmendment(VerifiedAmendment amendment,Instant asOf)throws IOException {
+  if(openingMatrixRequired) {
+   withdrawHistorical(amendment.amending());
+   var selection=OpeningPolicySelection.classify(amendment.amending(),historicalCapture(amendment.amending()));
+   if(selection.route()!=OpeningPolicySelection.Route.BALLOT)return Optional.empty();
+  }
   var ready=readyProposal(amendment.amending(),asOf);if(ready.isEmpty())return ready;
   if(ready.get().historicalOnly()) {
    // Unchampioned and only admissible as a replay, which an amendment can never be. Refuse rather
@@ -145,7 +159,7 @@ public final class SourceEvidenceCollector {
   * <p>The exemption covers the champion/assignee requirement ONLY. It is not a membership right, it
   * grants no vote, and it leaves the primary-rights checks and the milestone parent gate untouched.
   */
- private final Map<Long,HistoricalPolicySelection.Proof> historicalExemptions=new HashMap<>();
+ private final Map<Long,OpeningPolicySelection.Proof> historicalExemptions=new HashMap<>();
  /**
   * Grants the exemption for one proposal, bound to the PROOF the selection was made from.
   *
@@ -155,13 +169,13 @@ public final class SourceEvidenceCollector {
   * {@link #withdrawHistorical} clears it the moment the proposal classifies ordinary, incomplete or
   * unavailable, so a retry is only honoured for the SAME still-valid evidence identity.
   */
- public void exemptHistorical(long number,HistoricalPolicySelection.Proof proof) {
+ public void exemptHistorical(long number,OpeningPolicySelection.Proof proof) {
   if(number>0&&proof!=null&&proof.number()==number)historicalExemptions.put(number,proof);
  }
  /** Revokes any exemption for this proposal. Called on every non-historical outcome. */
  public void withdrawHistorical(long number){historicalExemptions.remove(number);}
  /** The proof this proposal is currently exempt under, or null when it is not exempt. */
- HistoricalPolicySelection.Proof historicalExemption(long number){return historicalExemptions.get(number);}
+ OpeningPolicySelection.Proof historicalExemption(long number){return historicalExemptions.get(number);}
  /** True when this proposal currently holds an evidence-bound exemption; false by default. */
  boolean historicallyExempt(long number){return historicalExemptions.containsKey(number);}
  /**
@@ -172,6 +186,8 @@ public final class SourceEvidenceCollector {
   * the cached body, which would be snapshot A and would reopen the ABA hole.
   */
  private final Map<Long,Capture> lastBoundProposal=new HashMap<>();
+  private boolean openingMatrixRequired;
+  void requireOpeningMatrix(){openingMatrixRequired=true;}
  private final Map<Long,Batch> lastProposalBatches=new HashMap<>();
  private final Map<Long,String> proposalRejections=new HashMap<>();
  String proposalRejection(long number){return proposalRejections.getOrDefault(number,"no_complete_ready_pin");}
@@ -182,7 +198,7 @@ public final class SourceEvidenceCollector {
   //
   // A proposal opens a vote round only if it has a champion: at least one GitHub assignee. The
   // assignees are already in the FIRST /pulls/<n> response, so an unchampioned proposal is refused
-  // here and costs exactly ONE request per cycle, instead of the four a full collection makes
+  // here before files/tree capture. Scheduler route selection separately reads comments/events; a full collection makes
   // (/pulls/<n>, /pulls/<n>/files, /git/trees/<head>, and the uncached fresh() re-read).
   //
   // Stopping here also means NO evidence batch is produced for this number, so nothing is retained
@@ -202,10 +218,10 @@ public final class SourceEvidenceCollector {
   // fact. Fall through to the full collection instead: it records the batch with its gaps, so the
   // source is reported with the existing incomplete-capture reason (no_complete_ready_pin) and the
   // cycle is correctly NOT complete for the manifest watermark.
-  // HISTORICAL EXEMPTION, grant-only and historical-only. A Foundation-era proposal decided before
-  // the approved cutoff has no assignee and never will, so requiring a champion would make the
-  // approved replay unopenable. Eligibility is decided by the exemption supplied to this collector,
-  // which is grounded in the unchanged classifier and settled BEFORE this gate; an ordinary
+  // HISTORICAL EXEMPTION, grant-only and historical-only. A merged proposal with proven absence
+  // opening needs no assignee; the decision cutoff is not consulted. Requiring a champion makes the
+  // historical route unopenable. Eligibility is decided by the exemption supplied to this collector,
+  // which is grounded in the opening matrix and settled BEFORE this gate; an ordinary
   // proposal is unaffected and still needs its champion.
   if(first.complete()&&champions(first.data())<1&&!historicallyExempt(number)) {
    // No batch is recorded for this number, so the caller retains NOTHING for it. Any batch from an
@@ -245,13 +261,23 @@ public final class SourceEvidenceCollector {
   // snapshot, from the same fetched content plus a coherent fresh events/comments read, and the
   // verdict is stamped onto the Ready. A caller can then never reuse an exemption-minted
   // capability as an ordinary one: an unchampioned Ready carries historical=true or it does not
-  // exist. No third capture is taken by the caller, and no request is duplicated for a championed
-  // proposal, which never reaches this block's re-check at all.
-  var capability=new Ready(number,entry.roundId(),String.valueOf(entry.payload().get("head")),pin,
+  // exist. No third capture is taken by the caller; a championed
+  // proposal without historical intent follows its own ballot-route re-check.
+  if(!historicallyExempt(number)&&openingMatrixRequired) {
+    var boundProposal=lastBoundProposal.get(number);
+    var events=array("/issues/"+number+"/events?per_page=100");
+    var comments=array("/issues/"+number+"/comments?per_page=100");
+    var route=OpeningPolicySelection.classify(number,new HistoricalDecisionInputs.Capture(
+      boundProposal.data(),events.data(),comments.data(),boundProposal.complete()&&events.complete()&&comments.complete()));
+    if(route.route()!=OpeningPolicySelection.Route.BALLOT) {
+     proposalRejections.put(number,"historical_evidence_changed");return Optional.empty();
+    }
+   }
+   var capability=new Ready(number,entry.roundId(),String.valueOf(entry.payload().get("head")),pin,
     String.valueOf(entry.payload().get("body_digest")),entry.at());
   capability.championed=championed;
-  if(!championed) {
-   // Only an unchampioned proposal needs the historical re-check, so a championed one pays nothing.
+  if(historicallyExempt(number)) {
+   // Revalidate the selected historical route even when the source has a champion.
    var bound=boundHistoricalProof(number,entry,asOf,lastBoundProposal.get(number));
    if(bound==null) {
     // The bound snapshot does not support a replay: refuse the capability outright rather than
@@ -283,10 +309,9 @@ public final class SourceEvidenceCollector {
   * <p>The head is re-confirmed against the pinned head: if the collector's own re-read has moved on,
   * the identity is no longer the one being bound and the capability is refused.
   */
- private HistoricalPolicySelection.Proof boundHistoricalProof(long number,
+ private OpeningPolicySelection.Proof boundHistoricalProof(long number,
    SourceEvidence.Entry entry,Instant asOf,Capture boundProposal) {
   try {
-   var cutoff=historicalCutoff==null?HistoricalDecisionReplay.APPROVED_CUTOFF:historicalCutoff;
    // The proposal document is the EXACT one the executable pin was derived from: the uncached
    // fresh() re-read captured during this collection, handed in by the caller. It is never
    // re-fetched here, because `object()` serves the CACHED body, which is snapshot A; classifying
@@ -300,16 +325,14 @@ public final class SourceEvidenceCollector {
    if(!events.complete()||!comments.complete())return null;
    var capture=new HistoricalDecisionInputs.Capture(bound.data(),events.data(),comments.data(),true);
    // Preserve the scheduler's optional filter on the final evidence-bound re-check.
-   var selection=new HistoricalPolicySelection(ignored->capture,cutoff,historicalAllowlist);
-   var decided=selection.select(number,"proposal",asOf);
-   if(!decided.historical())return null;
+   var selection=new OpeningPolicySelection(ignored->capture,historicalAllowlist);
+   var decided=selection.select(number);
+   if(decided.route()!=OpeningPolicySelection.Route.HISTORICAL)return null;
    return decided.proof();
   }catch(IOException|RuntimeException unavailable){return null;}
  }
- /** The cutoff the bound-snapshot re-check uses; the approved boundary unless narrowed. */
- private Instant historicalCutoff;
- /** Installs the effective historical cutoff, which may only ever be narrower than approved. */
- public void historicalCutoff(Instant cutoff){this.historicalCutoff=cutoff;}
+  /** @deprecated No-op compatibility seam; opening never uses the attestor decision cutoff. */
+ @Deprecated public void historicalCutoff(Instant cutoff){}
  /**
   * The externally approved opening allowlist used by the bound-snapshot re-check. Empty by
   * default, so an unconfigured or unapproved deployment treats every proposal as ordinary.
@@ -348,7 +371,7 @@ public final class SourceEvidenceCollector {
  }
  private Capture array(String path)throws IOException {
   var pages=fetch.pages(ROOT+path,20,20,Duration.ofSeconds(60));var rows=json.createArrayNode();Instant retrieved=Instant.EPOCH;
-  for(var p:pages.pages()){var data=json.readTree(p.body());if(!data.isArray())throw new IOException("invalid evidence array");data.forEach(rows::add);retrieved=p.retrievedAt();}
+  for(var p:pages.pages()){if(!java.net.URI.create(p.source()).getPath().equals(java.net.URI.create(ROOT+path).getPath()))throw new IOException("evidence pagination changed endpoint");var data=json.readTree(p.body());if(!data.isArray())throw new IOException("invalid evidence array");data.forEach(rows::add);retrieved=p.retrievedAt();}
   return new Capture(rows,retrieved,pages.status().equals("complete"),pages.status());
  }
  public Batch proposal(long number,Instant asOf)throws IOException {

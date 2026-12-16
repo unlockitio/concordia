@@ -75,6 +75,7 @@ public final class SourceOpenerQueue implements AutoCloseable {
  private final FileChannel lockChannel;private final java.nio.channels.FileLock lock;
  private final LinkedHashMap<String,Row> rows=new LinkedHashMap<>();
  private final Set<String> verifiedThisProcess=new HashSet<>();
+  void withdrawVerification(long number){for(var row:rows.values())if(row.binding().number()==number)verifiedThisProcess.remove(row.binding().roundId());}
  private final Map<String,Instant> deadlines=new HashMap<>();
  private final Map<String,Integer> headRetries=new HashMap<>();
  Runnable migrationDurableCheckpoint=()->{};
@@ -310,7 +311,7 @@ public final class SourceOpenerQueue implements AutoCloseable {
     // afresh. Origin metadata records what a row REQUIRES, never what it is permitted.
     if(old.state()==State.blocked&&old.reason().startsWith(HISTORICAL_EVIDENCE_REQUIRED)) {
      if(!old.binding().equals(binding))return;
-     boolean championed=ready.championed()&&!ready.historicalOnly();
+     boolean championed=old.origin()!=Origin.historical_only&&ready.championed()&&!ready.historicalOnly();
      boolean historical=ready.historicalOnly()&&ledger.historicalIntentHeld(binding.roundId());
      if(championed||historical) {
       rows.put(binding.roundId(),new Row(binding,State.queued,"",
@@ -462,7 +463,12 @@ public final class SourceOpenerQueue implements AutoCloseable {
   for(var row:ordered())if(row.state()==State.queued&&inScope(scope,row.binding().roundId())) {
     Binding candidate=row.binding();
     if(rows.values().stream().anyMatch(other->!other.binding().roundId().equals(candidate.roundId())&&other.binding().repo().equals(candidate.repo())&&other.binding().number()==candidate.number()&&other.binding().kind().equals(candidate.kind())&&(other.state()==State.submission_uncertain||other.state()==State.proven_open||(candidate.kind().equals("milestone")&&other.state()==State.completed))))continue;
-   if(!verifiedThisProcess.contains(row.binding().roundId()))throw new IOException("queued evidence needs collector revalidation, not deserialized ready trust");
+   if(!verifiedThisProcess.contains(row.binding().roundId())) {
+     if(row.origin()==Origin.historical_only&&!ledger.historicalIntentHeld(row.binding().roundId())) {
+      rows.put(row.binding().roundId(),new Row(row.binding(),State.blocked,HISTORICAL_EVIDENCE_REQUIRED+": no current proof for this historical-only round",row.origin()));persist();return "blocked";
+     }
+     throw new IOException("queued evidence needs collector revalidation, not deserialized ready trust");
+    }
    if(candidate.kind().equals("milestone")) {
     try {
      if(ledger.milestoneAlreadyOpened(candidate)) {rows.put(candidate.roundId(),new Row(candidate,State.blocked,"milestone already has a vote; comment retained as evidence"));persist();continue;}

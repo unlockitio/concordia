@@ -1,5 +1,12 @@
 # BabyCDF gov-interfaces baseline
 
+Proposal opening now uses a separate evidence-bound capability, not the historical
+decision classifier's pre-cutoff proof. OPEN or MERGED with trusted coherent GitVote
+uses BallotQuorumV1; MERGED with complete proven absence uses HistoricalDeciderV1
+with exact provisioned identity and committed binding. OPEN without GitVote and
+CLOSED unmerged do not open; uncertain evidence waits. The decision cutoff and
+already-opened policies are unchanged. No journal migration or Daml change is needed.
+
 The foundation notes below are historical. Current runtime has separate Intake,
 Reviewer, Resolver and Executor services. Startup runs bootstrap, delegation setup
 and publication, one-shot Intake FULL with a checkpoint, then bounded first-cycle

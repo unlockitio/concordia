@@ -13,9 +13,10 @@ class RequestBudgetManifestTest extends AllEligibleSourceRoundsTest {
   var collector=new SourceEvidenceCollector(new SourceEvidenceFetch((uri,etag)->{
    String p=uri.getPath();requests.add(p);long n=AllEligibleSourceRoundsTest.number(p);String body;
    if(p.contains("/trees/")){long owner=Long.parseLong(p.substring(p.lastIndexOf('/')+1),16)-0x7EAD0000L;body="{\"truncated\":false,\"tree\":[{\"path\":\""+path(owner)+"\",\"type\":\"blob\",\"sha\":\""+blob(owner)+"\"}]}";}
-   else if(p.endsWith("/comments"))body="[{\"id\":123,\"body\":\"amends:2000\",\"created_at\":\"2026-01-01T00:00:00Z\",\"updated_at\":\"2026-01-01T00:00:00Z\",\"issue_url\":\"https://api.github.com/repos/"+SourceEvidenceCollector.REPO+"/issues/"+n+"\",\"html_url\":\"https://github.com/"+SourceEvidenceCollector.REPO+"/issues/"+n+"#issuecomment-123\"}]";
+   else if(p.endsWith("/comments"))body="[{\"id\":123,\"body\":\"amends:2000\",\"created_at\":\"2026-01-01T00:00:00Z\",\"updated_at\":\"2026-01-01T00:00:00Z\",\"issue_url\":\"https://api.github.com/repos/"+SourceEvidenceCollector.REPO+"/issues/"+n+"\",\"html_url\":\"https://github.com/"+SourceEvidenceCollector.REPO+"/issues/"+n+"#issuecomment-123\"},"+OpenerClassificationIsolationTest.openingVoteComments(n).substring(1);
+   else if(p.endsWith("/events"))body="[]";
    else if(p.endsWith("/files"))body="[{\"filename\":\""+path(n)+"\",\"status\":\"added\",\"sha\":\""+blob(n)+"\"}]";
-   else body="{\"body\":\"body\",\"created_at\":\"2026-01-01T00:00:00Z\",\"assignees\":[{\"login\":\"champion\"}],\"head\":{\"sha\":\""+head(n)+"\"}}";
+   else body="{\"number\":"+n+",\"state\":\"open\",\"merged_at\":null,\"body\":\"body\",\"created_at\":\"2026-01-01T00:00:00Z\",\"assignees\":[{\"login\":\"champion\"}],\"head\":{\"sha\":\""+head(n)+"\"}}";
    return new SourceEvidenceFetch.Response(200,body.getBytes(java.nio.charset.StandardCharsets.UTF_8),"","",Map.of());
   },Clock.fixed(NOW,ZoneOffset.UTC)));
   var originalReady=collector.readyProposal(2000,NOW).orElseThrow();
@@ -33,7 +34,7 @@ class RequestBudgetManifestTest extends AllEligibleSourceRoundsTest {
    scheduler.automaticCycle(manifest);requests.clear();credentials.add(credential(2002,true,SourceEvidenceCollector.REPO));scheduler.automaticCycle(manifest);
    assertTrue(queue.snapshot().stream().anyMatch(row->row.binding().number()==2002));
    for(long n:new long[]{2000,2001}){final long source=n;assertTrue(requests.stream().anyMatch(p->p.endsWith("/pulls/"+source)));}
-   assertFalse(requests.stream().anyMatch(p->p.endsWith("/issues/2002/comments")),"unrelated proposals need no amendment comment request");
+   assertEquals(2,requests.stream().filter(p->p.endsWith("/issues/2002/comments")).count(),"unrelated proposal reads only selection and bound-route evidence, not amendment authorization");
    for(int index:new int[]{0,1}){
     var old=credentials.get(index);var args=old.getCreateArguments();var observation=IntakeLedger.field(args,"observation").getRecord();var revised=observation.toBuilder().clearFields();
     for(var field:observation.getFieldsList())revised.addFields(field.getLabel().equals("updatedAt")?field.toBuilder().setValue(com.daml.ledger.api.v2.ValueOuterClass.Value.newBuilder().setTimestamp(NOW.minusSeconds(index+1).getEpochSecond()*1_000_000L)).build():field);
@@ -42,7 +43,7 @@ class RequestBudgetManifestTest extends AllEligibleSourceRoundsTest {
     assertTrue(requests.stream().anyMatch(p->p.endsWith("/pulls/2000")));assertTrue(requests.stream().anyMatch(p->p.endsWith("/pulls/2001")));
    }
    requests.clear();Files.writeString(manifest,"{\"scheme\":\"babycdf-amendments/v1\",\"amendments\":[]}");scheduler.automaticCycle(manifest);
-   assertFalse(requests.stream().anyMatch(p->p.endsWith("/comments")),"empty manifest needs no source-id collection");
+   assertEquals(6,requests.stream().filter(p->p.endsWith("/comments")).count(),"empty manifest performs only selection and bound-route evidence for three sources");
   }
  }
 }

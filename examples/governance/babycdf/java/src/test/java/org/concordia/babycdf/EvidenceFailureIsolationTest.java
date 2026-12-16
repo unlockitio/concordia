@@ -66,12 +66,12 @@ class EvidenceFailureIsolationTest extends AllEligibleSourceRoundsTest {
             } else if (requested.endsWith("/files"))
                 body = "[{\"filename\":\"" + path(subject) + "\",\"status\":\"added\",\"sha\":\""
                         + blob(subject) + "\"}]";
-            else if (requested.endsWith("/comments")) body = "[]";
+            else if (requested.endsWith("/comments")) body = OpenerClassificationIsolationTest.openingVoteComments(subject);
             else if (requested.endsWith("/events")) body = "[]";
             else if (requested.contains("/commits"))
                 body = "{\"sha\":\"" + head(subject)
                         + "\",\"commit\":{\"committer\":{\"date\":\"2026-11-21T00:00:00Z\"}}}";
-            else body = "{\"body\":\"body\",\"updated_at\":\"2026-11-21T00:00:00Z\","
+            else body = "{\"number\":"+subject+",\"merged_at\":null,\"body\":\"body\",\"updated_at\":\"2026-11-21T00:00:00Z\","
                     + "\"created_at\":\"2026-01-01T00:00:00Z\",\"state\":\"open\","
                     + "\"assignees\":[{\"login\":\"champion\"}],\"head\":{\"sha\":\"" + head(subject) + "\"}}";
             return new SourceEvidenceFetch.Response(200, body.getBytes(StandardCharsets.UTF_8), "", "", Map.of());

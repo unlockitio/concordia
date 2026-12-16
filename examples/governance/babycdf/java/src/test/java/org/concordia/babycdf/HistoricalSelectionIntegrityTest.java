@@ -90,7 +90,7 @@ class HistoricalSelectionIntegrityTest {
         String pull() {
             return "{\"number\":" + PROPOSAL + ",\"title\":\"Proposal " + PROPOSAL + "\""
                     + ",\"html_url\":\"https://github.com/" + SourceEvidenceCollector.REPO
-                    + "/pull/" + PROPOSAL + "\",\"state\":\"closed\",\"body\":\"proposal body\""
+                    + "/pull/" + PROPOSAL + "\",\"state\":\"" + (mergedAt==null&&assignees>0?"open":"closed") + "\",\"body\":\"proposal body\""
                     + ",\"updated_at\":\"2026-04-20T10:00:00Z\",\"created_at\":\"2026-01-01T00:00:00Z\""
                     + ",\"merged_at\":" + (mergedAt == null ? "null" : "\"" + mergedAt + "\"")
                     + ",\"merge_commit_sha\":\"" + SHA + "\""
@@ -100,6 +100,7 @@ class HistoricalSelectionIntegrityTest {
         }
 
         String events() {
+            if(mergedAt==null)return "[]";
             var rows = new ArrayList<String>();
             rows.add("{\"id\":900100,\"event\":\"merged\",\"created_at\":\"" + mergedAt
                     + "\",\"actor\":{\"id\":" + deciderId + ",\"login\":\"hythloda\"}}");
@@ -109,7 +110,9 @@ class HistoricalSelectionIntegrityTest {
             return "[" + String.join(",", rows) + "]";
         }
 
-        String comments() { return extraComment.isEmpty() ? "[]" : "[" + extraComment + "]"; }
+        String comments() { return mergedAt==null&&assignees>0&&extraComment.isEmpty()
+                ? OpenerClassificationIsolationTest.openingVoteComments(PROPOSAL)
+                : extraComment.isEmpty() ? "[]" : "[" + extraComment + "]"; }
 
         SourceEvidenceCollector collector() {
             return new SourceEvidenceCollector(new SourceEvidenceFetch((uri, etag) -> {
@@ -361,7 +364,7 @@ class HistoricalSelectionIntegrityTest {
                     assertTrue(sent.isEmpty(),"no opening/vote/resolve commands for "+scenario);
                     assertTrue(harness.queue.snapshot().isEmpty(),scenario);
                 }
-                if(scenario.equals("administrative"))assertEquals(1,result.count(IntakeBatchOutcome.CLOSED_WITHOUT_VOTE));
+                if(scenario.equals("administrative"))assertEquals(0,result.count(IntakeBatchOutcome.OPENED));
                 if(scenario.equals("historical")) {
                     var historicalLedger=new HistoricalDecisionLedgerTest.Ledger();
                     var adapter=new HistoricalDecisionLedger(historicalLedger,HistoricalDecisionLedgerTest.OPENER,
@@ -471,6 +474,46 @@ class HistoricalSelectionIntegrityTest {
         }
     }
 
+    @Test void contradictoryGitVoteUrlCannotOpenOrBindHistoricalIdentity() throws Exception {
+        var github = new Github();
+        github.assignees=1;
+        github.extraComment=OpenerClassificationIsolationTest.openingVoteComments(PROPOSAL)
+                .replace("/pull/"+PROPOSAL+"#issuecomment-102", "/pull/999#issuecomment-102");
+        // The script stores individual comment rows, not their surrounding array.
+        github.extraComment=github.extraComment.substring(1,github.extraComment.length()-1);
+        cycle(github,github.collector());
+        assertEquals(List.of(),openedPolicies());
+        assertFalse(bindingSubmitted());
+        assertTrue(sent.isEmpty());
+    }
+
+    @Test void unresolvedVoteCommandCannotBindHistoricalIdentityOrOpen() throws Exception {
+        var github = new Github();
+        github.extraComment="{\"id\":6,\"body\":\"/vote\",\"issue_url\":\"https://api.github.com/repos/"+SourceEvidenceCollector.REPO+"/issues/"+PROPOSAL+"\",\"html_url\":\"https://github.com/"+SourceEvidenceCollector.REPO+"/pull/"+PROPOSAL+"#issuecomment-6\",\"created_at\":\"2026-04-01T00:00:00Z\",\"updated_at\":\"2026-04-01T00:00:00Z\"}";
+        cycle(github,github.collector());
+        assertEquals(List.of(),openedPolicies());
+        assertFalse(bindingSubmitted());
+        assertTrue(sent.isEmpty());
+        github.mergedAt=null;
+        github.assignees=1;
+        cycle(github,github.collector());
+        assertEquals(List.of(),openedPolicies());
+        assertFalse(bindingSubmitted());
+        assertTrue(sent.isEmpty());
+    }
+
+    @Test void historicalOpeningIsIdenticalBeforeAtAndAfterTheDecisionCutoff() throws Exception {
+        for (String merged : List.of("2026-04-27T23:59:59Z", "2026-04-28T00:00:00Z", "2026-04-29T00:00:00Z")) {
+            rows.clear(); sent.clear();
+            root = java.nio.file.Files.createTempDirectory(root, "cutoff-");
+            var github = new Github();
+            github.mergedAt = merged;
+            cycle(github, github.collector());
+            assertEquals(List.of(HistoricalPolicySelection.HISTORICAL), openedPolicies());
+            assertTrue(bindingSubmitted());
+        }
+    }
+
     @Test void anUnassignedHistoricalProposalOpensUnderTheHistoricalPolicy() throws Exception {
         var github = new Github();
         var cycle = cycle(github, github.collector());
@@ -485,7 +528,7 @@ class HistoricalSelectionIntegrityTest {
      * ballot policy. Driven entirely through the production collector transport: the cached reads
      * serve the unassigned historical proposal, the single uncached re-read serves an assigned one.
      */
-    @Test void anAssigneeAppearingOnTheBoundSnapshotReturnsTheRoundToTheBallotPolicy()
+    @Test void anAssigneeAppearingOnTheBoundSnapshotWaitsWithoutOpening()
             throws Exception {
         var github = new Github();
         github.freshAssignees = 1;   // only the fresh() re-read reports an assignee
@@ -498,9 +541,9 @@ class HistoricalSelectionIntegrityTest {
         assertFalse(bindingSubmitted(), "no decider identity may be bound");
         assertFalse(collector.historicallyExempt(PROPOSAL),
                 "the exemption is withdrawn once the bound snapshot has a champion");
-        // The proposal IS championed on the bound snapshot, so an ordinary ballot round is correct.
-        assertEquals(List.of(HistoricalPolicySelection.BALLOT), openedPolicies(),
-                "the championed bound snapshot opens an ordinary ballot round");
+        // A changed bound snapshot cannot reuse the earlier opening proof.
+        assertEquals(List.of(), openedPolicies(),
+                "changed bound evidence waits rather than opening under a fallback policy");
     }
 
     /**
@@ -555,8 +598,8 @@ class HistoricalSelectionIntegrityTest {
             harness.run();
             assertFalse(collector.historicallyExempt(PROPOSAL),
                     "the second cycle must withdraw the proposal-level exemption");
-            assertEquals("no_champion", collector.proposalRejection(PROPOSAL),
-                    "the champion requirement must be enforced again");
+            assertEquals("no_complete_ready_pin", collector.proposalRejection(PROPOSAL),
+                    "closed unmerged sources are withheld before collection");
             for (var row : harness.queue.snapshot())
                 assertFalse(harness.ledger.historicalSelected(row.binding().roundId()),
                         "no round may retain historical intent after the ordinary cycle");
@@ -595,7 +638,7 @@ class HistoricalSelectionIntegrityTest {
         var collector = github.collector();
         cycle(github, collector);
         assertFalse(collector.historicallyExempt(PROPOSAL));
-        assertEquals("no_champion", collector.proposalRejection(PROPOSAL));
+        assertEquals("no_complete_ready_pin", collector.proposalRejection(PROPOSAL));
         assertEquals(List.of(), openedPolicies(), "an unchampioned ordinary proposal opens nothing");
     }
 

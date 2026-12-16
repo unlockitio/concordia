@@ -35,12 +35,13 @@ rows.put("RegisteredVotingRight",PrimaryRightsFixtures.rights("opener","test-cdf
   rows.put("ApprovedGrantProposal",List.of(ParentApprovalFixtures.approval(184L,now)));
   var collector=new SourceEvidenceCollector(new SourceEvidenceFetch((u,e)->{
    String path=u.getPath();String body;
-   if(path.endsWith("comments"))body="[{\"id\":1,\"issue_url\":\"https://api.github.com/repos/"+repo+"/issues/540\",\"html_url\":\"https://github.com/"+repo+"/issues/540#issuecomment-1\",\"body\":\""+head+"\",\"created_at\":\"2026-11-22T01:00:00Z\",\"updated_at\":\"2026-11-22T01:00:00Z\"},{\"id\":2,\"issue_url\":\"https://api.github.com/repos/"+repo+"/issues/540\",\"html_url\":\"https://github.com/"+repo+"/issues/540#issuecomment-2\",\"body\":\"/vote\",\"created_at\":\"2026-11-22T02:00:00Z\",\"updated_at\":\"2026-11-22T02:00:00Z\"}]";
+   if(path.endsWith("comments")&&!path.contains("/540/"))body=OpenerClassificationIsolationTest.openingVoteComments(Long.parseLong(path.split("/")[5]));
+   else if(path.endsWith("comments"))body="[{\"id\":1,\"issue_url\":\"https://api.github.com/repos/"+repo+"/issues/540\",\"html_url\":\"https://github.com/"+repo+"/issues/540#issuecomment-1\",\"body\":\""+head+"\",\"created_at\":\"2026-11-22T01:00:00Z\",\"updated_at\":\"2026-11-22T01:00:00Z\"},{\"id\":2,\"issue_url\":\"https://api.github.com/repos/"+repo+"/issues/540\",\"html_url\":\"https://github.com/"+repo+"/issues/540#issuecomment-2\",\"body\":\"/vote\",\"created_at\":\"2026-11-22T02:00:00Z\",\"updated_at\":\"2026-11-22T02:00:00Z\"}]";
    else if(path.endsWith("events"))body="[]";
    else if(path.contains("commits"))body="{\"sha\":\""+head+"\",\"commit\":{\"committer\":{\"date\":\"2026-11-21T00:00:00Z\"}}}";
    else if(path.endsWith("files"))body="[{\"filename\":\"proposals/concordia-new.md\",\"status\":\"added\",\"sha\":\""+blob+"\"}]";
    else if(path.contains("trees"))body="{\"truncated\":false,\"tree\":[{\"path\":\"proposals/concordia-new.md\",\"type\":\"blob\",\"sha\":\""+blob+"\"}]}";
-   else body="{\"body\":\"body\",\"updated_at\":\"2026-11-21T00:00:00Z\",\"created_at\":\"2026-01-01T00:00:00Z\",\"assignees\":[{\"login\":\"champion\"}],\"head\":{\"sha\":\""+head+"\"}}";
+   else body="{\"number\":"+Long.parseLong(path.split("/")[5])+",\"state\":\"open\",\"merged_at\":null,\"body\":\"body\",\"updated_at\":\"2026-11-21T00:00:00Z\",\"created_at\":\"2026-01-01T00:00:00Z\",\"assignees\":[{\"login\":\"champion\"}],\"head\":{\"sha\":\""+head+"\"}}";
    return new SourceEvidenceFetch.Response(200,body.getBytes(),"","",Map.of());
   },Clock.fixed(now,ZoneOffset.UTC)));
   var rpc=new SourceOpenerLedger.Rpc(){

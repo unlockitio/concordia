@@ -184,14 +184,14 @@ class HistoricalOpeningProductionWiringTest {
         assertTrue(intake.contains("opener.historicalIdentity(historical)"),
                 "liveAdapters must install the approved decider identity on the opener,"
                         + " or a selected historical round can never be bound");
-        assertTrue(intake.contains("scheduler.historicalSelection("),
+        assertTrue(intake.contains("scheduler.openingSelection("),
                 "liveAdapters must install the selection on the scheduler,"
                         + " or no round is ever selected historical in production");
         // Both halves must sit under the SAME enabling condition, so a deployment can never select
         // historical rounds while lacking the identity needed to bind them.
         int guard = intake.indexOf("var historical=HistoricalOpeningConfig.configured(");
         int identity = intake.indexOf("opener.historicalIdentity(historical)");
-        int selection = intake.indexOf("scheduler.historicalSelection(");
+        int selection = intake.indexOf("scheduler.openingSelection(");
         assertTrue(guard > 0 && identity > guard && selection > guard,
                 "the identity and the selection must both be installed after the opt-in check");
     }

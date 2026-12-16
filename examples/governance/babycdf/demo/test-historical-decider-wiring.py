@@ -175,8 +175,8 @@ assert classify < gate, "the allowlist gate must live inside classify()"
 # The collector's bound-snapshot re-check uses the same allowlist, not an ungated one.
 assert "historicalAllowlist" in collector_java, \
     "the bound-snapshot re-check must use the approved allowlist"
-assert "cutoff,historicalAllowlist" in collector_java.replace(" ", ""), \
-    "the re-check selector must be constructed with the allowlist"
+assert "newOpeningPolicySelection(ignored->capture,historicalAllowlist)" in collector_java.replace(" ", ""), \
+    "the opening re-check must retain the allowlist without a decision cutoff"
 # Production wiring installs it on both halves.
 assert "collector.historicalAllowlist(historical.allowlist())" in intake_java.replace("\n", "")
 assert "historical.allowlist()" in intake_java, \

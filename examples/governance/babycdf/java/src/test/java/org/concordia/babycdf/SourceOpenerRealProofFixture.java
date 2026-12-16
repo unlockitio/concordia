@@ -108,11 +108,11 @@ final class SourceOpenerRealProofFixture {
         if (ready!=null) return ready;
         String sha="b".repeat(40), blob="c".repeat(40);
         var fetch=new SourceEvidenceFetch((uri,etag)->{
-            String body=(uri.getPath().endsWith("events") || uri.getPath().endsWith("comments")) ? "[]" : uri.getPath().endsWith("files")
+            String body=uri.getPath().endsWith("comments") ? OpenerClassificationIsolationTest.openingVoteComments(Long.parseLong(uri.getPath().split("/")[5])) : uri.getPath().endsWith("events") ? "[]" : uri.getPath().endsWith("files")
                     ? "[{\"filename\":\"proposals/p\",\"status\":\"added\",\"sha\":\""+blob+"\"}]"
                     : uri.getPath().contains("trees")
                     ? "{\"truncated\":false,\"tree\":[{\"type\":\"blob\",\"path\":\"proposals/p\",\"sha\":\""+blob+"\"}]}"
-                    : "{\"created_at\":\"2026-01-01T00:00:00Z\",\"assignees\":[{\"login\":\"champion\"}],\"head\":{\"sha\":\""+sha+"\"}}";
+                    : "{\"number\":"+Long.parseLong(uri.getPath().split("/")[5])+",\"state\":\"open\",\"merged_at\":null,\"created_at\":\"2026-01-01T00:00:00Z\",\"assignees\":[{\"login\":\"champion\"}],\"head\":{\"sha\":\""+sha+"\"}}";
             return new SourceEvidenceFetch.Response(200,body.getBytes(java.nio.charset.StandardCharsets.UTF_8),"","",Map.of());
         },Clock.fixed(NOW,ZoneOffset.UTC));
         collector=new SourceEvidenceCollector(fetch);
@@ -201,7 +201,7 @@ final class SourceOpenerRealProofFixture {
         var verified=VerifiedAmendment.parse(manifest.getBytes(java.nio.charset.StandardCharsets.UTF_8),
                 Map.of(184L,original,475L,amending),Set.of(123L)).getFirst();
         var fetch=new SourceEvidenceFetch((uri,etag)->{
-            String body=(uri.getPath().endsWith("events") || uri.getPath().endsWith("comments")) ? "[]" : uri.getPath().endsWith("files")
+            String body=uri.getPath().endsWith("comments") ? OpenerClassificationIsolationTest.openingVoteComments(Long.parseLong(uri.getPath().split("/")[5])) : uri.getPath().endsWith("events") ? "[]" : uri.getPath().endsWith("files")
                     ? "[{\"filename\":\"proposals/p\",\"status\":\"added\",\"sha\":\""+blob+"\"}]"
                     : uri.getPath().contains("trees")
                     ? "{\"truncated\":false,\"tree\":[{\"type\":\"blob\",\"path\":\"proposals/p\",\"sha\":\""+blob+"\"}]}"

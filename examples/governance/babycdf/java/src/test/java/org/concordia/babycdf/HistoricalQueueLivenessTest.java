@@ -323,7 +323,7 @@ class HistoricalQueueLivenessTest {
         }
     }
 
-    @Test void aHeldRowThatGainsAChampionResumesSafelyAsAnOrdinaryRound() throws Exception {
+    @Test void aHeldRowThatGainsAChampionRetainsItsHistoricalRoute() throws Exception {
         var github = new Github();
         var collector = github.collector();
         try (var lifecycle = new Lifecycle(collector)) {
@@ -341,11 +341,11 @@ class HistoricalQueueLivenessTest {
             github.assigned.add(held);
             lifecycle.cycle();
             assertEquals(2, exerciseCount(), "the championed row opened exactly once");
-            assertEquals(HistoricalPolicySelection.BALLOT, openedPolicies().get(held),
-                    "a championed capability opens an ORDINARY ballot round");
+            assertEquals(HistoricalPolicySelection.HISTORICAL, openedPolicies().get(held),
+                    "a champion does not change the source-state opening route");
             var resumed = lifecycle.rowFor(held);
-            assertEquals(SourceOpenerQueue.Origin.ordinary, resumed.origin(),
-                    "the origin transitioned only on the freshly bound championed proof");
+            assertEquals(SourceOpenerQueue.Origin.historical_only, resumed.origin(),
+                    "a persisted historical origin cannot downgrade to ordinary");
             assertEquals(heldBinding.roundId(), resumed.binding().roundId(),
                     "and it is the same round, not a fabricated one");
         }

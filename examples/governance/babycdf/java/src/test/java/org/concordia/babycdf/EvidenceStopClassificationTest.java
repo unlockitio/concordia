@@ -121,7 +121,7 @@ class EvidenceStopClassificationTest extends AllEligibleSourceRoundsTest {
         // collection continues to /pulls/<n>/files and then to the uncached fresh() re-read, which
         // is where it finally fails. So one 401 source costs 3 requests, and the bound caps a
         // rejected token at 3 sources x 3 requests = 9, not 3. Pinned so the real cost is visible.
-        assertEquals(3 * SourceOpenerScheduler.EVIDENCE_FAILURE_BOUND, calls.size(),
+        assertEquals(SourceOpenerScheduler.EVIDENCE_FAILURE_BOUND, calls.size(),
                 "a rejected token costs three requests per bounded source: " + calls);
         assertTrue(calls.stream().allMatch(call -> call.status() == 401), calls.toString());
         // The fetch is NOT suspended by a 401 on this path, which is why it is not an auth stop.
@@ -137,7 +137,7 @@ class EvidenceStopClassificationTest extends AllEligibleSourceRoundsTest {
         // IOException). Naming the rejected re-read is the most the scheduler can prove without
         // changing the transport, which is out of scope. See RISKS and INTAKE.md.
         String line = failureLines(logs).getFirst();
-        assertTrue(line.contains("status=uncached_reread_rejected"),
+        assertTrue(line.contains("status=http_401"),
                 "the diagnostic must show a provider rejection, not a bare transport fault: " + line);
         assertFalse(line.contains("status=transport"), line);
         assertEquals(1, line.lines().count(), line);

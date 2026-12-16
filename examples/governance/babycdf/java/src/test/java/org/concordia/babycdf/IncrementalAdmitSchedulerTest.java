@@ -406,13 +406,13 @@ class IncrementalAdmitSchedulerTest extends AllEligibleSourceRoundsTest {
                         + SourceEvidenceCollector.REPO + "/issues/" + number + "\",\"html_url\":\"https://github.com/"
                         + SourceEvidenceCollector.REPO + "/issues/" + number + "#issuecomment-" + AMENDMENT_EVIDENCE_ID
                         + "\",\"body\":\"amends:" + original + "\",\"created_at\":\"2026-11-22T02:00:00Z\""
-                        + ",\"updated_at\":\"2026-11-22T02:00:00Z\"}]";
+                        + ",\"updated_at\":\"2026-11-22T02:00:00Z\"},"+OpenerClassificationIsolationTest.openingVoteComments(number).substring(1);
             else if (p.endsWith("/events")) body = "[]";
             else if (p.contains("/commits"))
                 body = "{\"sha\":\"" + head(number) + "\",\"commit\":{\"committer\":{\"date\":\"2026-11-21T00:00:00Z\"}}}";
             else if (p.endsWith("/files"))
                 body = "[{\"filename\":\"" + path(number) + "\",\"status\":\"added\",\"sha\":\"" + blob(number) + "\"}]";
-            else body = "{\"body\":\"body\",\"updated_at\":\"2026-11-21T00:00:00Z\",\"created_at\":\"2026-01-01T00:00:00Z\""
+            else body = "{\"number\":"+Long.parseLong(p.split("/")[5])+",\"merged_at\":null,\"body\":\"body\",\"updated_at\":\"2026-11-21T00:00:00Z\",\"created_at\":\"2026-01-01T00:00:00Z\""
                     + ",\"state\":\"open\",\"assignees\":[{\"login\":\"champion\"}],\"head\":{\"sha\":\"" + head(number) + "\"}}";
             return new SourceEvidenceFetch.Response(200, body.getBytes(java.nio.charset.StandardCharsets.UTF_8),
                     "", "", Map.of());
@@ -613,7 +613,7 @@ class IncrementalAdmitSchedulerTest extends AllEligibleSourceRoundsTest {
             else if (p.endsWith("/events")) body = "[]";
             else if (p.contains("/commits"))
                 body = "{\"sha\":\"" + head(7001) + "\",\"commit\":{\"committer\":{\"date\":\"2026-11-21T00:00:00Z\"}}}";
-            else body = "{\"body\":\"body\",\"updated_at\":\"2026-11-21T00:00:00Z\",\"created_at\":\"2026-01-01T00:00:00Z\""
+            else body = "{\"number\":"+Long.parseLong(p.split("/")[5])+",\"merged_at\":null,\"body\":\"body\",\"updated_at\":\"2026-11-21T00:00:00Z\",\"created_at\":\"2026-01-01T00:00:00Z\""
                     + ",\"state\":\"open\",\"assignees\":[{\"login\":\"champion\"}],\"head\":{\"sha\":\"" + head(7001) + "\"}}";
             return new SourceEvidenceFetch.Response(200, body.getBytes(java.nio.charset.StandardCharsets.UTF_8),
                     "", "", Map.of());
@@ -706,8 +706,9 @@ class IncrementalAdmitSchedulerTest extends AllEligibleSourceRoundsTest {
             else if (p.endsWith("/files"))
                 body = "[{\"filename\":\"" + path(2000) + "\",\"status\":\"added\",\"sha\":\"" + blob(2000) + "\"},"
                         + "{\"filename\":\"" + path(2000) + "\",\"status\":\"modified\",\"sha\":\"" + blob(2000) + "\"}]";
-            else if (p.endsWith("/comments") || p.endsWith("/events")) body = "[]";
-            else body = "{\"body\":\"body\",\"updated_at\":\"2026-11-21T00:00:00Z\",\"created_at\":\"2026-01-01T00:00:00Z\""
+            else if (p.endsWith("/comments")) body = OpenerClassificationIsolationTest.openingVoteComments(2000);
+             else if (p.endsWith("/events")) body = "[]";
+            else body = "{\"number\":"+Long.parseLong(p.split("/")[5])+",\"merged_at\":null,\"body\":\"body\",\"updated_at\":\"2026-11-21T00:00:00Z\",\"created_at\":\"2026-01-01T00:00:00Z\""
                     + ",\"state\":\"open\",\"assignees\":[{\"login\":\"champion\"}],\"head\":{\"sha\":\"" + head(2000) + "\"}}";
             return new SourceEvidenceFetch.Response(200, body.getBytes(java.nio.charset.StandardCharsets.UTF_8),
                     "", "", Map.of());

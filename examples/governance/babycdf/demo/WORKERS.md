@@ -28,7 +28,12 @@ range flags. Every source is freshly checked before collection and submission.
 Changed or archived identities are held, never substituted under an old intent.
 The opener journal is shared across ranges and all invocations; uncertain submissions
 require authoritative receipt/action reconciliation, never blind resubmission.
-There is no automatic conversion of historical rounds.
+There is no automatic conversion of historical rounds. Proposal opening uses the
+[source-state/GitVote matrix](../java/SOURCE-OPENER.md#proposal-opening-routes):
+OPEN/MERGED with trusted coherent GitVote uses ballot policy; MERGED with proven
+complete absence requires historical identity and binding; OPEN without GitVote and
+CLOSED unmerged do not open. Uncertain evidence waits. The decision cutoff never
+chooses an opening route and existing receipt policies never change.
 
 `up` starts infrastructure, bootstrap, catalogue, resolver, executor, reviewer,
 and the detached continuous vote importer. `--full` completes FULL before service

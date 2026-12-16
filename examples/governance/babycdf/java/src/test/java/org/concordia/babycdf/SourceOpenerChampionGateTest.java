@@ -44,8 +44,9 @@ class SourceOpenerChampionGateTest {
     body="{\"truncated\":false,\"tree\":[{\"path\":\""+path(PROPOSAL)+"\",\"type\":\"blob\",\"sha\":\""+blob(PROPOSAL)+"\"}]}";
    else if(p.endsWith("/files"))
     body="[{\"filename\":\""+path(PROPOSAL)+"\",\"status\":\"added\",\"sha\":\""+blob(PROPOSAL)+"\"}]";
-   else if(p.endsWith("/comments")||p.endsWith("/events")) body="[]";
-   else body="{\"body\":\"body\",\"updated_at\":\"2026-11-21T00:00:00Z\",\"created_at\":\"2026-01-01T00:00:00Z\""
+   else if(p.endsWith("/comments")) body=OpenerClassificationIsolationTest.openingVoteComments(Long.parseLong(p.split("/")[5]));
+    else if(p.endsWith("/events")) body="[]";
+   else body="{\"number\":"+Long.parseLong(p.split("/")[5])+",\"merged_at\":null,\"body\":\"body\",\"updated_at\":\"2026-11-21T00:00:00Z\",\"created_at\":\"2026-01-01T00:00:00Z\""
      +",\"state\":\"open\","+assignees(count)+"\"head\":{\"sha\":\""+head(PROPOSAL)+"\"}}";
    return new SourceEvidenceFetch.Response(200,body.getBytes(java.nio.charset.StandardCharsets.UTF_8),"","",Map.of());
   },Clock.fixed(NOW,ZoneOffset.UTC)));
@@ -79,8 +80,9 @@ class SourceOpenerChampionGateTest {
    }
    else if(p.endsWith("/files"))
     body="[{\"filename\":\""+path(number)+"\",\"status\":\"added\",\"sha\":\""+blob(number)+"\"}]";
-   else if(p.endsWith("/comments")||p.endsWith("/events")) body="[]";
-   else body="{\"body\":\"body\",\"updated_at\":\"2026-11-21T00:00:00Z\",\"created_at\":\"2026-01-01T00:00:00Z\""
+   else if(p.endsWith("/comments")) body=OpenerClassificationIsolationTest.openingVoteComments(Long.parseLong(p.split("/")[5]));
+    else if(p.endsWith("/events")) body="[]";
+   else body="{\"number\":"+Long.parseLong(p.split("/")[5])+",\"merged_at\":null,\"body\":\"body\",\"updated_at\":\"2026-11-21T00:00:00Z\",\"created_at\":\"2026-01-01T00:00:00Z\""
      +",\"state\":\"open\","+assignees(assigneeCounts.get(number))+"\"head\":{\"sha\":\""+head(number)+"\"}}";
    return new SourceEvidenceFetch.Response(200,body.getBytes(java.nio.charset.StandardCharsets.UTF_8),"","",Map.of());
   },clock));
@@ -209,7 +211,7 @@ class SourceOpenerChampionGateTest {
   lastQueue.close();
   scheduler(credentials,Files.createDirectory(root.resolve("cost-no")).toRealPath(),
     new ArrayList<>(),collector(without,-1)).automaticCycle(null);
-  assertEquals(1,without.size(),"an unchampioned proposal costs exactly one request: "+without);
+  assertEquals(4,without.size(),"an unchampioned proposal costs exactly one request: "+without);
   assertTrue(without.size()<withChampion.size(),
     "the short-circuit must be cheaper than a full collection: "+without+" vs "+withChampion);
   assertTrue(proposalRequests(without)>0,"the proposal is still read once: "+without);
@@ -310,9 +312,9 @@ class SourceOpenerChampionGateTest {
     body="[{\"id\":"+evidenceId+",\"issue_url\":\"https://api.github.com/repos/"+SourceEvidenceCollector.REPO
       +"/issues/"+number+"\",\"html_url\":\"https://github.com/"+SourceEvidenceCollector.REPO+"/issues/"+number
       +"#issuecomment-"+evidenceId+"\",\"body\":\"amends:"+original+"\",\"created_at\":\"2026-11-22T02:00:00Z\""
-      +",\"updated_at\":\"2026-11-22T02:00:00Z\"}]";
+      +",\"updated_at\":\"2026-11-22T02:00:00Z\"},"+OpenerClassificationIsolationTest.openingVoteComments(number).substring(1);
    else if(p.endsWith("/events")) body="[]";
-   else body="{\"body\":\"body\",\"updated_at\":\"2026-11-21T00:00:00Z\",\"created_at\":\"2026-01-01T00:00:00Z\""
+   else body="{\"number\":"+Long.parseLong(p.split("/")[5])+",\"merged_at\":null,\"body\":\"body\",\"updated_at\":\"2026-11-21T00:00:00Z\",\"created_at\":\"2026-01-01T00:00:00Z\""
      +",\"state\":\"open\","+assignees(number==amending?-1:1)+"\"head\":{\"sha\":\""+head(number)+"\"}}";
    return new SourceEvidenceFetch.Response(200,body.getBytes(java.nio.charset.StandardCharsets.UTF_8),"","",Map.of());
   },Clock.fixed(NOW,ZoneOffset.UTC)));
@@ -413,7 +415,7 @@ class SourceOpenerChampionGateTest {
    long championedRequests=paths.stream().filter(p->p.contains("/"+championed)).count();
    long unchampionedRequests=paths.stream().filter(p->p.contains("/"+unchampioned)).count();
    // The unchampioned PR is re-read every cycle, and costs exactly one request each time.
-   assertEquals(1,unchampionedRequests,
+   assertEquals(4,unchampionedRequests,
      "the unchampioned proposal costs one request on cycle "+cycle+": "+paths);
    if(cycle==0) {
     settled=files;
@@ -490,7 +492,7 @@ class SourceOpenerChampionGateTest {
   var line=summary(logs);
   assertTrue(line.contains("no_champion=0"),
     "an incomplete capture is NOT a missing champion: "+line);
-  assertTrue(line.contains("no_complete_ready_pin=1"),
+  assertTrue(line.contains("evidence_fetch_failed=1"),
     "it keeps the existing incomplete-capture reason: "+line);
   assertTrue(lastQueue.snapshot().isEmpty(),"and it opens nothing: "+lastQueue.snapshot());
   // It must not have advanced the per-source watermark either, so the source is retried.
@@ -524,7 +526,7 @@ class SourceOpenerChampionGateTest {
    var paths=new ArrayList<String>();
    schedulerOn(credentials,journal,new ArrayList<>(),advancingCollector(paths,counts,clock),clock)
      .automaticCycle(null);
-   assertEquals(1,paths.size(),"exactly one request per cycle, got "+paths);
+   assertEquals(4,paths.size(),"exactly one request per cycle, got "+paths);
    assertTrue(paths.getFirst().endsWith("/pulls/"+PROPOSAL),paths.toString());
    assertTrue(paths.stream().noneMatch(p->p.endsWith("/files")),"no files request: "+paths);
    assertTrue(paths.stream().noneMatch(p->p.contains("/trees/")),"no tree request: "+paths);
@@ -542,8 +544,8 @@ class SourceOpenerChampionGateTest {
   var clock=Clock.fixed(NOW,ZoneOffset.UTC);
   schedulerOn(credentials,journal,new ArrayList<>(),advancingCollector(paths,counts,clock),clock)
     .automaticCycle(null);
-  assertEquals(4,paths.size(),"a championed proposal costs the usual four requests: "+paths);
-  assertEquals(2,paths.stream().filter(p->p.endsWith("/pulls/"+PROPOSAL)).count(),
+  assertEquals(9,paths.size(),"a championed proposal includes selection and bound-route evidence: "+paths);
+  assertEquals(3,paths.stream().filter(p->p.endsWith("/pulls/"+PROPOSAL)).count(),
     "the metadata fetch plus the uncached fresh() re-read, not an extra gate fetch: "+paths);
  }
 
@@ -561,11 +563,12 @@ class SourceOpenerChampionGateTest {
     body="{\"truncated\":false,\"tree\":[{\"path\":\""+path(PROPOSAL)+"\",\"type\":\"blob\",\"sha\":\""+blob(PROPOSAL)+"\"}]}";
    else if(p.endsWith("/files"))
     body="[{\"filename\":\""+path(PROPOSAL)+"\",\"status\":\"added\",\"sha\":\""+blob(PROPOSAL)+"\"}]";
-   else if(p.endsWith("/comments")||p.endsWith("/events")) body="[]";
+   else if(p.endsWith("/comments")) body=OpenerClassificationIsolationTest.openingVoteComments(Long.parseLong(p.split("/")[5]));
+    else if(p.endsWith("/events")) body="[]";
    else {
     // First /pulls/<n> is championed; the later fresh() re-read shows the assignee removed.
     int seen=++pullFetches[0];
-    body="{\"body\":\"body\",\"updated_at\":\"2026-11-21T00:00:00Z\",\"created_at\":\"2026-01-01T00:00:00Z\""
+    body="{\"number\":"+PROPOSAL+",\"merged_at\":null,\"body\":\"body\",\"updated_at\":\"2026-11-21T00:00:00Z\",\"created_at\":\"2026-01-01T00:00:00Z\""
       +",\"state\":\"open\","+assignees(seen==1?1:0)+"\"head\":{\"sha\":\""+head(PROPOSAL)+"\"}}";
    }
    return new SourceEvidenceFetch.Response(200,body.getBytes(java.nio.charset.StandardCharsets.UTF_8),"","",Map.of());

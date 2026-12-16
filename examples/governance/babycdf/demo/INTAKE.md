@@ -959,16 +959,19 @@ the round does **not** open: a proposal unchampioned at the moment its evidence 
 opened. The opposite race is harmless, because a proposal that gains an assignee simply opens on a
 later cycle.
 
-**One exemption, historical replay only.** A Foundation-era proposal already decided before the
-approved cutoff has no assignee and never will, so the champion rule would make the approved replay
-unopenable. Such a proposal is therefore exempt from the champion requirement, and from that alone.
+**Opening route and decision eligibility are separate.** OPEN or MERGED with trusted,
+coherent GitVote creation or closure selects `BallotQuorumV1`; normal authenticated
+creation does not require a closed results table. MERGED with proven complete GitVote
+absence selects `HistoricalDeciderV1` only with the provisioned exact identity and
+committed binding. OPEN without GitVote and CLOSED unmerged do not open new rounds.
+Unknown, incomplete, contradictory, edited, spoofed, duplicate or wrong-subject evidence
+stays WAIT, never ordinary fallback. Actual pagination termination and capture gaps
+matter; `per_page=100` does not prove completeness.
 
-The exemption is not a judgement this gate makes. Eligibility is decided by the unchanged classifier
-(`HistoricalDecisionInputs.classify`) **before** collection, so the decision is already settled when
-the gate runs; the gate only consults it. Anything the classifier skips, including `gitvote_closure`,
-`incomplete_capture`, `after_cutoff` and `decided_by_other`, stays an **ordinary** proposal and still
-needs its champion. An unreachable capture is ordinary too: a transport failure can never turn a live
-proposal into a replay.
+The opening capability binds the source head and exact proposal/events/comments and
+is revalidated against the bound snapshot. The cutoff never chooses the opening route;
+it remains unchanged in the decision classifier and attestor. Decisions at or after the
+cutoff remain ineligible. Existing round policies and milestone semantics are unchanged.
 
 It is off unless configured. With `BABYCDF_HISTORICAL_OPENING_ENABLED` unset, no proposal is exempt
 and this section changes nothing. When enabled, `BABYCDF_HISTORICAL_DECIDER_PARTY` and

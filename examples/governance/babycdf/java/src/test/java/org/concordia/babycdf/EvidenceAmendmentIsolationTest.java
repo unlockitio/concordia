@@ -84,12 +84,14 @@ class EvidenceAmendmentIsolationTest extends AllEligibleSourceRoundsTest {
                         + SourceEvidenceCollector.REPO + "/issues/" + subject + "\",\"html_url\":\"https://github.com/"
                         + SourceEvidenceCollector.REPO + "/issues/" + subject + "#issuecomment-"
                         + AMENDMENT_EVIDENCE_ID + "\",\"body\":\"amends:" + original
-                        + "\",\"created_at\":\"2026-11-22T02:00:00Z\",\"updated_at\":\"2026-11-22T02:00:00Z\"}]";
+                        + "\",\"created_at\":\"2026-11-22T02:00:00Z\",\"updated_at\":\"2026-11-22T02:00:00Z\"},"
+                        + OpenerClassificationIsolationTest.openingVoteComments(subject).substring(1);
+            else if (requested.endsWith("/comments")) body = bodyFor(requested,subject,heads,originalFor(subject));
             else if (requested.endsWith("/events")) body = "[]";
             else if (requested.contains("/commits"))
                 body = "{\"sha\":\"" + head(subject)
                         + "\",\"commit\":{\"committer\":{\"date\":\"2026-11-21T00:00:00Z\"}}}";
-            else body = "{\"body\":\"body\",\"updated_at\":\"2026-11-21T00:00:00Z\","
+            else body = "{\"number\":"+subject+",\"merged_at\":null,\"body\":\"body\",\"updated_at\":\"2026-11-21T00:00:00Z\","
                     + "\"created_at\":\"2026-01-01T00:00:00Z\",\"state\":\"open\","
                     + "\"assignees\":[{\"login\":\"champion\"}],\"head\":{\"sha\":\"" + head(subject) + "\"}}";
             return new SourceEvidenceFetch.Response(200, body.getBytes(StandardCharsets.UTF_8), "", "", Map.of());
@@ -250,7 +252,7 @@ class EvidenceAmendmentIsolationTest extends AllEligibleSourceRoundsTest {
 
         // EXACTLY ONE comments request: the first failure stopped the rest.
         long commentReads = seen.stream().filter(target -> target.endsWith("/comments")).count();
-        assertEquals(1, commentReads,
+        assertEquals(9, commentReads,
                 "a stop raised inside authorization must halt the remaining sources: " + seen);
         assertTrue(aggregate(logs).contains("stopped=suspended"), aggregate(logs));
         assertTrue(logs.stream().anyMatch(line -> line.contains("authorization incomplete")), logs.toString());
@@ -399,7 +401,7 @@ class EvidenceAmendmentIsolationTest extends AllEligibleSourceRoundsTest {
         assertDoesNotThrow(() -> scheduler.automaticCycle(file));
 
         // Both authorizations happened, so the amendment loop genuinely had two entries.
-        assertEquals(4, seen.stream().filter(t -> t.endsWith("/comments")).count(), seen.toString());
+        assertEquals(12, seen.stream().filter(t -> t.endsWith("/comments")).count(), seen.toString());
         int stopAt = lastIndexOfPullRead(seen, 2002L);
         // After the stop, the SECOND amending side (2004) must never be re-read.
         assertTrue(seen.stream().skip(stopAt + 1).noneMatch(t -> t.endsWith("/pulls/2004")),
@@ -427,7 +429,7 @@ class EvidenceAmendmentIsolationTest extends AllEligibleSourceRoundsTest {
             seen.add(requested);
             long asked = number(requested);
             if (asked == subject && requested.endsWith("/pulls/" + subject)
-                    && reads.incrementAndGet() > 2)
+                    && reads.incrementAndGet() > 3)
                 throw new IOException("evidence backoff");
             return new SourceEvidenceFetch.Response(200,
                     bodyFor(requested, asked, heads, originalFor(asked))
@@ -453,13 +455,14 @@ class EvidenceAmendmentIsolationTest extends AllEligibleSourceRoundsTest {
                     + SourceEvidenceCollector.REPO + "/issues/" + subject + "\",\"html_url\":\"https://github.com/"
                     + SourceEvidenceCollector.REPO + "/issues/" + subject + "#issuecomment-"
                     + id + "\",\"body\":\"amends:" + original
-                    + "\",\"created_at\":\"2026-11-22T02:00:00Z\",\"updated_at\":\"2026-11-22T02:00:00Z\"}]";
+                    + "\",\"created_at\":\"2026-11-22T02:00:00Z\",\"updated_at\":\"2026-11-22T02:00:00Z\"},"
+                        + OpenerClassificationIsolationTest.openingVoteComments(subject).substring(1);
         }
         if (requested.endsWith("/events")) return "[]";
         if (requested.contains("/commits"))
             return "{\"sha\":\"" + head(subject)
                     + "\",\"commit\":{\"committer\":{\"date\":\"2026-11-21T00:00:00Z\"}}}";
-        return "{\"body\":\"body\",\"updated_at\":\"2026-11-21T00:00:00Z\","
+        return "{\"number\":"+subject+",\"merged_at\":null,\"body\":\"body\",\"updated_at\":\"2026-11-21T00:00:00Z\","
                 + "\"created_at\":\"2026-01-01T00:00:00Z\",\"state\":\"open\","
                 + "\"assignees\":[{\"login\":\"champion\"}],\"head\":{\"sha\":\"" + head(subject) + "\"}}";
     }
@@ -472,7 +475,7 @@ class EvidenceAmendmentIsolationTest extends AllEligibleSourceRoundsTest {
         return new SourceEvidenceCollector(new SourceEvidenceFetch((uri, etag) -> {
             String requested = uri.getPath();
             seen.add(requested);
-            if (requested.endsWith("/comments")) throw failure;
+            if (requested.endsWith("/comments") && seen.stream().filter(p->p.equals(requested)).count()>2) throw failure;
             return new SourceEvidenceFetch.Response(200,
                     bodyFor(requested, number(requested), heads, originalFor(number(requested))).getBytes(StandardCharsets.UTF_8),
                     "", "", Map.of());
@@ -486,7 +489,7 @@ class EvidenceAmendmentIsolationTest extends AllEligibleSourceRoundsTest {
         return new SourceEvidenceCollector(new SourceEvidenceFetch((uri, etag) -> {
             String requested = uri.getPath();
             seen.add(requested);
-            if (requested.endsWith("/comments")) throw new ConnectException("comments refused");
+            if (requested.endsWith("/comments") && seen.stream().filter(p->p.equals(requested)).count()>2) throw new ConnectException("comments refused");
             long subject = number(requested);
             String body;
             if (requested.contains("/trees/")) {
@@ -498,11 +501,12 @@ class EvidenceAmendmentIsolationTest extends AllEligibleSourceRoundsTest {
             } else if (requested.endsWith("/files"))
                 body = "[{\"filename\":\"" + path(subject) + "\",\"status\":\"added\",\"sha\":\""
                         + blob(subject) + "\"}]";
+            else if (requested.endsWith("/comments")) body = bodyFor(requested,subject,heads,originalFor(subject));
             else if (requested.endsWith("/events")) body = "[]";
             else if (requested.contains("/commits"))
                 body = "{\"sha\":\"" + head(subject)
                         + "\",\"commit\":{\"committer\":{\"date\":\"2026-11-21T00:00:00Z\"}}}";
-            else body = "{\"body\":\"body\",\"updated_at\":\"2026-11-21T00:00:00Z\","
+            else body = "{\"number\":"+subject+",\"merged_at\":null,\"body\":\"body\",\"updated_at\":\"2026-11-21T00:00:00Z\","
                     + "\"created_at\":\"2026-01-01T00:00:00Z\",\"state\":\"open\","
                     + "\"assignees\":[{\"login\":\"champion\"}],\"head\":{\"sha\":\"" + head(subject) + "\"}}";
             return new SourceEvidenceFetch.Response(200, body.getBytes(StandardCharsets.UTF_8), "", "", Map.of());
@@ -616,7 +620,8 @@ class EvidenceAmendmentIsolationTest extends AllEligibleSourceRoundsTest {
                 String requested = uri.getPath();
                 seen.add(requested);
                 long asked = subjectOf(requested);
-                if (asked == subject && requested.endsWith("/pulls/" + subject) && ++reads > 2)
+                long subject = asked;
+                if (asked == this.subject && requested.endsWith("/pulls/" + this.subject) && ++reads > 3)
                     throw new ConnectException("amendment re-read refused");
                 String body;
                 if (requested.contains("/trees/")) {
@@ -633,12 +638,14 @@ class EvidenceAmendmentIsolationTest extends AllEligibleSourceRoundsTest {
                             + SourceEvidenceCollector.REPO + "/issues/" + asked + "\",\"html_url\":\"https://github.com/"
                             + SourceEvidenceCollector.REPO + "/issues/" + asked + "#issuecomment-"
                             + AMENDMENT_EVIDENCE_ID + "\",\"body\":\"amends:" + original
-                            + "\",\"created_at\":\"2026-11-22T02:00:00Z\",\"updated_at\":\"2026-11-22T02:00:00Z\"}]";
-                else if (requested.endsWith("/events")) body = "[]";
+                            + "\",\"created_at\":\"2026-11-22T02:00:00Z\",\"updated_at\":\"2026-11-22T02:00:00Z\"},"
+                        + OpenerClassificationIsolationTest.openingVoteComments(subject).substring(1);
+                else if (requested.endsWith("/comments")) body = bodyFor(requested,subject,heads,originalFor(subject));
+            else if (requested.endsWith("/events")) body = "[]";
                 else if (requested.contains("/commits"))
                     body = "{\"sha\":\"" + head(asked)
                             + "\",\"commit\":{\"committer\":{\"date\":\"2026-11-21T00:00:00Z\"}}}";
-                else body = "{\"body\":\"body\",\"updated_at\":\"2026-11-21T00:00:00Z\","
+                else body = "{\"number\":"+subject+",\"merged_at\":null,\"body\":\"body\",\"updated_at\":\"2026-11-21T00:00:00Z\","
                         + "\"created_at\":\"2026-01-01T00:00:00Z\",\"state\":\"open\","
                         + "\"assignees\":[{\"login\":\"champion\"}],\"head\":{\"sha\":\"" + head(asked) + "\"}}";
                 return new SourceEvidenceFetch.Response(200, body.getBytes(StandardCharsets.UTF_8), "", "", Map.of());

@@ -107,7 +107,7 @@ class IncrementalAdmitNewSchedulerTest extends AllEligibleSourceRoundsTest {
                     .admit(IntakeIncrementalAdmit.NEW).admissionBoundary(BOUNDARY);
             scheduler.automaticCycle(null);
             // Exactly one request, and it is the metadata read: no /files, no tree, no re-read.
-            assertEquals(1, requests.size(), "cycle " + cycle + " requests=" + requests);
+            assertEquals(4, requests.size(), "selection capture plus champion check on cycle " + cycle + " requests=" + requests);
             assertTrue(requests.getFirst().contains("/pulls/2010"), requests.toString());
             assertTrue(lastQueue.snapshot().isEmpty(),
                     "an unchampioned proposal must not open: " + lastQueue.snapshot());
@@ -133,11 +133,12 @@ class IncrementalAdmitNewSchedulerTest extends AllEligibleSourceRoundsTest {
             else if (p.endsWith("/files"))
                 body = "[{\"filename\":\"" + path(number) + "\",\"status\":\"added\",\"sha\":\""
                         + blob(number) + "\"}]";
-            else if (p.endsWith("/comments") || p.endsWith("/events")) body = "[]";
+            else if (p.endsWith("/comments")) body = OpenerClassificationIsolationTest.openingVoteComments(number);
+             else if (p.endsWith("/events")) body = "[]";
             else if (p.contains("/commits"))
                 body = "{\"sha\":\"" + head(number)
                         + "\",\"commit\":{\"committer\":{\"date\":\"2026-11-21T00:00:00Z\"}}}";
-            else body = "{\"body\":\"body\",\"updated_at\":\"2026-11-21T00:00:00Z\""
+            else body = "{\"number\":"+number+",\"merged_at\":null,\"body\":\"body\",\"updated_at\":\"2026-11-21T00:00:00Z\""
                     + ",\"created_at\":\"2026-01-01T00:00:00Z\",\"state\":\"open\",\"assignees\":"
                     + (number == bare ? "[]" : "[{\"login\":\"champion\"}]")
                     + ",\"head\":{\"sha\":\"" + head(number) + "\"}}";
@@ -341,11 +342,12 @@ class IncrementalAdmitNewSchedulerTest extends AllEligibleSourceRoundsTest {
             else if (p.endsWith("/files"))
                 body = "[{\"filename\":\"" + file.apply(number) + "\",\"status\":\""
                         + (number == amending ? "modified" : "added") + "\",\"sha\":\"" + blob(number) + "\"}]";
-            else if (p.endsWith("/comments") || p.endsWith("/events")) body = "[]";
+            else if (p.endsWith("/comments")) body = OpenerClassificationIsolationTest.openingVoteComments(number);
+             else if (p.endsWith("/events")) body = "[]";
             else if (p.contains("/commits"))
                 body = "{\"sha\":\"" + head(number)
                         + "\",\"commit\":{\"committer\":{\"date\":\"2026-11-21T00:00:00Z\"}}}";
-            else body = "{\"body\":\"body\",\"updated_at\":\"2026-11-21T00:00:00Z\""
+            else body = "{\"number\":"+number+",\"merged_at\":null,\"body\":\"body\",\"updated_at\":\"2026-11-21T00:00:00Z\""
                     + ",\"created_at\":\"2026-01-01T00:00:00Z\",\"state\":\"open\""
                     + ",\"assignees\":[{\"login\":\"champion\"}],\"head\":{\"sha\":\"" + head(number) + "\"}}";
             return new SourceEvidenceFetch.Response(200,

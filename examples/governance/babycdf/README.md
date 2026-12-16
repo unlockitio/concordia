@@ -1,5 +1,14 @@
 # BabyCDF advisory demo
 
+Proposal opening uses source state and complete trusted GitVote evidence, not the
+historical decision cutoff. OPEN or MERGED with coherent authenticated creation or
+closure uses BallotQuorumV1; MERGED with proven complete GitVote absence uses
+HistoricalDeciderV1 only with the provisioned exact identity and committed binding.
+OPEN without GitVote and CLOSED unmerged do not open. Unresolved evidence waits.
+Existing rounds and milestone rules are unchanged. See
+[java/SOURCE-OPENER.md](java/SOURCE-OPENER.md#proposal-opening-routes) for the matrix
+and evidence requirements. The attestor's strict decision cutoff remains unchanged.
+
 Intake live GitHub discovery requires its own explicit file-backed token, separate
 from Reviewer credentials: [secure token setup](demo/GITHUB-TOKEN.md).
 Offline `INTAKE_DISCOVERY_MODE=fixture` needs no token and starts no source worker.

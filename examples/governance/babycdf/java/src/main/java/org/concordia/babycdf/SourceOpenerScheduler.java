@@ -158,7 +158,8 @@ public final class SourceOpenerScheduler {
   if(!GitHubFetchFailure.Code.transport.name().equals(summary))return summary;
   // The single fixed string SourceEvidenceFetch.fresh uses for any non-200 re-read, which is the
   // only way an evidence-path 401, 404 or 5xx reaches a caller.
-  return "uncached evidence reread failed".equals(failure.getMessage())?"uncached_reread_rejected":summary;
+  if(failure.getMessage()!=null&&failure.getMessage().matches("opening (metadata|events|comments) http_[0-9]{3}"))return failure.getMessage().substring(failure.getMessage().lastIndexOf(' ')+1);
+   return "uncached evidence reread failed".equals(failure.getMessage())?"uncached_reread_rejected":summary;
  }
  /**
   * Why further requests this cycle are pointless, or null when the failure only counts to the bound.
@@ -249,17 +250,20 @@ public final class SourceOpenerScheduler {
   * Historical policy selection, or null when no historical opening is configured. Null is the
   * default and the ordinary ballot path, so every existing caller behaves exactly as before.
   */
- private HistoricalPolicySelection historicalSelection;
+ private OpeningPolicySelection openingSelection;
  /**
   * Proposals currently selected as historical, each mapped to the PROOF its selection was bound to.
   *
   * <p>A map, not a number set: the proof is what the final re-check compares against, and dropping
   * the entry is how a failed or newly-ordinary cycle loses its exemption instead of inheriting one.
   */
- private final Map<Long,HistoricalPolicySelection.Proof> historicalNumbers=new HashMap<>();
- /** Installs the historical selection; absent configuration leaves the ballot policy everywhere. */
+ private final Map<Long,OpeningPolicySelection.Proof> historicalNumbers=new HashMap<>();
+ public SourceOpenerScheduler openingSelection(OpeningPolicySelection selection) {
+  this.openingSelection=Objects.requireNonNull(selection);return this;
+ }
+ /** Compatibility seam: only capture and allowlist are used, never decision classification. */
  public SourceOpenerScheduler historicalSelection(HistoricalPolicySelection selection) {
-  this.historicalSelection=selection;return this;
+  this.openingSelection=selection==null?null:new OpeningPolicySelection(selection::captured,selection.allowlist());return this;
  }
  /** Selects the INCREMENTAL admission mode for this scheduler. */
  public SourceOpenerScheduler admit(IntakeIncrementalAdmit mode){this.admit=Objects.requireNonNull(mode,"admit mode");return this;}
@@ -686,8 +690,9 @@ public final class SourceOpenerScheduler {
   // earlier cycle keeps its exemption while being skipped as unchanged, and a later cycle that does
   // collect it would inherit a verdict nothing re-established. Selection re-grants it immediately
   // after, from fresh evidence, so a genuinely historical proposal is unaffected.
-  if(historicalSelection!=null) {
+  {
    for(long number:proposals) {
+    queue.withdrawVerification(number);
     collector.withdrawHistorical(number);
     historicalNumbers.remove(number);
    }
@@ -705,42 +710,65 @@ public final class SourceOpenerScheduler {
    // Order is the whole point: the champion gate inside readyProposal refuses an unassigned
    // proposal before a pin exists, and a Foundation-era proposal has no assignee, so eligibility
    // must be settled first or the approved replay could never open. Selection is grounded in the
-   // unchanged classifier; an ordinary proposal is untouched and keeps its champion requirement.
+   // opening matrix, not decision eligibility; ballot proposals keep their champion requirement.
    //
-   // Null selection means no historical opening is configured, which is the default and leaves
-   // this loop exactly as it was.
+   // Null selection means no historical opening identity is configured; matrix checks still apply.
+   // Missing identity never turns a historical candidate into an ordinary opening.
    // The evidence stop governs the SELECTION request too. Selection runs before the collection
    // fetch, and it issues its own capture, so without this check an armed stop would still spend
    // three requests per remaining proposal: the stop exists precisely to stop spending them. The
    // source is recorded unreached, exactly as fetchEvidence records it, so no watermark advances.
    if(evidenceFailures.stopped()){evidenceFailures.unreached(number);collected--;continue;}
-   if(historicalSelection!=null) {
+   if(catalogueCapture!=null) {
+    var captured=fetchEvidence(number,evidenceFailures,perSource,proposalSkips,()->catalogueCapture.capture(number));
+    if(captured.isEmpty()){collected--;continue;}
+    var disposition=capturedCatalogueRouting.route(number,captured.get());
+    if(disposition!=null){recordReason(perSource,number,disposition);collected--;continue;}
+   } else {
+    var disposition=catalogueRouting.catalogueOnly(number);
+    if(disposition!=null){recordReason(perSource,number,disposition);collected--;continue;}
+   }
+   {
     // State from any earlier cycle is dropped FIRST, so a proposal that no longer classifies
     // historical cannot keep an exemption granted by a cycle whose collection or opening failed.
     collector.withdrawHistorical(number);
     historicalNumbers.remove(number);
-    var chosen=historicalSelection.select(number,"proposal",clock.instant());
-    if(chosen.historical()) {
+    collector.requireOpeningMatrix();
+    var selected=fetchEvidence(number,evidenceFailures,perSource,proposalSkips,
+      ()->(openingSelection==null?new OpeningPolicySelection(collector.openingSource(),null):openingSelection).selectCaptured(number));
+    if(selected.isEmpty()){collected--;continue;}
+    var chosen=selected.get();
+    if(chosen.route()==OpeningPolicySelection.Route.WAIT||chosen.route()==OpeningPolicySelection.Route.NO_OPEN) {
+     recordReason(perSource,number,IntakeBatchOutcome.SkipReason.HISTORICAL_EVIDENCE_CHANGED);
+     log.accept(SourceOpenerQueue.oneLine("[Intake] opening withheld subject=#"+number+" reason="+chosen.reason()));
+     continue;
+    }
+    if(chosen.route()==OpeningPolicySelection.Route.HISTORICAL&&openingSelection==null) {
+     log.accept("[Intake] historical opening identity not configured subject=#"+number);
+     continue;
+    }
+    if(chosen.route()==OpeningPolicySelection.Route.HISTORICAL) {
      collector.exemptHistorical(number,chosen.proof());
      historicalNumbers.put(number,chosen.proof());
      log.accept(SourceOpenerQueue.oneLine("[Intake] historical policy selected subject=#"+number
-       +" policy="+chosen.policy()+"; champion requirement exempt for this replay only"));
+       +" policy="+HistoricalPolicySelection.HISTORICAL+"; champion requirement exempt for this replay only"));
     }
-    else if(!chosen.reason().equals("not_a_grant"))
+    else if(!chosen.reason().equals("not_a_grant")&&!chosen.reason().equals("trusted_gitvote"))
      log.accept(SourceOpenerQueue.oneLine("[Intake] historical policy not selected subject=#"+number
        +" reason="+chosen.reason()+"; ordinary ballot and champion requirement apply"));
    }
    // The stop, the bound, the reset and the failure reason all live in fetchEvidence. Only the
    // GitHub fetch goes through it: retainEvidence below is a journal write and stays fatal,
    // because a durability failure is not a per-source condition.
-   IntakeBatchOutcome.SkipReason catalogueReason=null;
-    if(!historicalNumbers.containsKey(number)) {
+
+    IntakeBatchOutcome.SkipReason catalogueReason=null;
+    if(!historicalNumbers.containsKey(number)&&catalogueCapture==null) {
      if(catalogueCapture!=null) {
       var captured=fetchEvidence(number,evidenceFailures,perSource,proposalSkips,()->catalogueCapture.capture(number));
       if(captured.isEmpty()){collected--;continue;}
       // Ledger reads and writes deliberately remain outside fetchEvidence: failures stay fatal.
       catalogueReason=capturedCatalogueRouting.route(number,captured.get());
-     } else catalogueReason=catalogueRouting.catalogueOnly(number);
+     } else catalogueReason=null;
     }
     if(catalogueReason!=null) {
      recordReason(perSource,number,catalogueReason);
@@ -881,7 +909,7 @@ public final class SourceOpenerScheduler {
    // between selection and collection either.
    ledger.withdrawHistorical(proposalBinding.roundId());
    var intent=historicalNumbers.get(r.number());
-   if(r.championed()&&intent!=null) {
+   if(r.championed()&&intent!=null&&!r.historicalOnly()) {
     // The BOUND snapshot has a champion, so this round needs no exemption and must not replay: the
     // historical verdict came from an earlier snapshot that no longer describes what is pinned.
     // Dropped before the historical branch, so a stale intent can never outrank the bound evidence.
@@ -1109,6 +1137,8 @@ public final class SourceOpenerScheduler {
  }
  public String cycleAmendments(List<VerifiedAmendment> inventory)throws IOException {
   if(inventory.size()>50)throw new IOException("amendment inventory bound");
+   collector.requireOpeningMatrix();
+   for(var amendment:inventory){queue.withdrawVerification(amendment.amending());collector.withdrawHistorical(amendment.amending());}
   for(var amendment:inventory){var ready=collector.readyAmendment(amendment,clock.instant());if(ready.isPresent()){var binding=ledger.bindAmendment(ready.get(),amendment);queue.commitAmendment(binding.roundId(),ledger.commitment(binding.roundId()));queue.enqueue(ready.get(),binding);}}
   return queue.tick();
  }
@@ -1143,16 +1173,39 @@ public final class SourceOpenerScheduler {
   */
  public String cycleInventory(List<Long> proposals,List<Long> milestones,List<VerifiedAmendment> amendments)throws IOException {
   if(proposals.size()+milestones.size()+amendments.size()>50)throw new IOException("total inventory bound");
+   collector.requireOpeningMatrix();
+   for(var amendment:amendments){queue.withdrawVerification(amendment.amending());collector.withdrawHistorical(amendment.amending());}
   var amended=amendments.stream().map(VerifiedAmendment::amending).collect(java.util.stream.Collectors.toSet());
   for(var amendment:amendments){var ready=collector.readyAmendment(amendment,clock.instant());if(ready.isPresent()){var binding=ledger.bindAmendment(ready.get(),amendment);queue.commitAmendment(binding.roundId(),ledger.commitment(binding.roundId()));queue.enqueue(ready.get(),binding);}}
-  for(long number:proposals.stream().sorted().toList())if(!amended.contains(number)){var ready=collector.readyProposal(number,clock.instant());if(ready.isPresent())queue.enqueue(ready.get(),ledger.bind(ready.get()));}
+  for(long number:proposals.stream().sorted().toList())if(!amended.contains(number))enqueueProposal(number);
   for(long number:milestones.stream().sorted().toList()){var collection=collector.collectMilestones(number,clock.instant());queue.retainEvidence(collection.batch());ledger.retainMilestoneEvidence(collection.batch());for(var ready:collection.ready())queue.enqueue(ready,ledger.bind(ready));}
   return queue.tick();
+ }
+ private void enqueueProposal(long number)throws IOException {
+  queue.withdrawVerification(number);
+  collector.withdrawHistorical(number);
+  for(var row:queue.snapshot())if(row.binding().number()==number)ledger.withdrawHistorical(row.binding().roundId());
+  collector.requireOpeningMatrix();
+  var selection=(openingSelection==null?new OpeningPolicySelection(collector.openingSource(),null):openingSelection).select(number);
+  if(selection.route()==OpeningPolicySelection.Route.WAIT||selection.route()==OpeningPolicySelection.Route.NO_OPEN)return;
+  if(selection.route()==OpeningPolicySelection.Route.HISTORICAL) {
+   if(openingSelection==null)return;
+   collector.exemptHistorical(number,selection.proof());
+  }
+  var ready=collector.readyProposal(number,clock.instant());
+  if(ready.isEmpty())return;
+  var capability=ready.get();
+  var binding=ledger.bind(capability);
+  if(capability.historicalOnly()) {
+   if(selection.proof()==null||!selection.proof().matches(capability.historicalProof()))return;
+   ledger.selectHistorical(binding.roundId(),capability.historicalProof());
+  }
+  enqueueObserved(capability,binding);
  }
  public String cycle(List<Long> inventory)throws IOException {
   if(inventory.size()>50||inventory.stream().distinct().count()!=inventory.size())throw new IOException("bounded unique source inventory required");
   for(long number:inventory.stream().sorted().toList()) {
-   var ready=collector.readyProposal(number,clock.instant());if(ready.isPresent())queue.enqueue(ready.get(),ledger.bind(ready.get()));
+   enqueueProposal(number);
   }
   return queue.tick();
  }

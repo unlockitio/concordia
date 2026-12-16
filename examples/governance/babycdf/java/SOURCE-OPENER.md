@@ -143,6 +143,21 @@ without upgrading them. No scheduler receipt/head archival is authorized.
 Reads bound10000responses/20MB/15s; missing history blocks reconciliation. Explicit
 production CLI is wired but no live runtime/network/stack validation was performed.
 
+## Proposal opening routes
+
+Opening and decision eligibility are separate. OPEN or MERGED with authenticated,
+coherent GitVote creation or closure selects `BallotQuorumV1`. A creation needs no
+closed results table. MERGED with proven complete GitVote absence selects
+`HistoricalDeciderV1`, with the explicitly provisioned exact identity and committed
+round binding. OPEN without GitVote and CLOSED unmerged never open a new round.
+Unknown, incomplete, contradictory, edited, spoofed, duplicate or wrong-subject
+evidence stays WAIT, never ordinary fallback. Pagination must actually terminate;
+`per_page=100` is not completeness evidence. The capability pins and revalidates the
+source head and proposal/events/comments capture. The decision cutoff does not
+select the opening route, and still rejects at-or-after-cutoff attestations.
+Existing rounds and milestone issue semantics are unchanged. Historical opening
+adds no ballots or voting rights; persisted historical-only origins cannot downgrade.
+
 ## Historical opening configuration (demo provisioning)
 
 Historical opening and replay are explicit opt-ins. Successful

@@ -60,13 +60,14 @@ class BatchSchedulerTest extends AllEligibleSourceRoundsTest {
                         + SourceEvidenceCollector.REPO + "/issues/" + number + "\",\"html_url\":\"https://github.com/"
                         + SourceEvidenceCollector.REPO + "/issues/" + number + "#issuecomment-" + AMENDMENT_COMMENT_ID
                         + "\",\"body\":\"amends:" + original + "\",\"created_at\":\"2026-11-22T02:00:00Z\""
-                        + ",\"updated_at\":\"2026-11-22T02:00:00Z\"}]";
+                        + ",\"updated_at\":\"2026-11-22T02:00:00Z\"},"
+                         + OpenerClassificationIsolationTest.openingVoteComments(number).substring(1);
             else if (p.endsWith("/events")) body = "[]";
             else if (p.contains("/commits"))
                 body = "{\"sha\":\"" + head(number) + "\",\"commit\":{\"committer\":{\"date\":\"2026-11-21T00:00:00Z\"}}}";
             else if (p.endsWith("/files"))
                 body = "[{\"filename\":\"" + path(number) + "\",\"status\":\"added\",\"sha\":\"" + blob(number) + "\"}]";
-            else body = "{\"body\":\"body\",\"updated_at\":\"2026-11-21T00:00:00Z\",\"created_at\":\"2026-01-01T00:00:00Z\""
+            else body = "{\"number\":"+number+",\"merged_at\":null,\"body\":\"body\",\"updated_at\":\"2026-11-21T00:00:00Z\",\"created_at\":\"2026-01-01T00:00:00Z\""
                     + ",\"state\":\"open\",\"assignees\":[{\"login\":\"champion\"}],\"head\":{\"sha\":\"" + head(number) + "\"}}";
             return new SourceEvidenceFetch.Response(200, body.getBytes(java.nio.charset.StandardCharsets.UTF_8), "", "", Map.of());
         }, java.time.Clock.fixed(NOW, java.time.ZoneOffset.UTC)));

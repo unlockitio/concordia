@@ -69,9 +69,9 @@ class HistoricalAmendmentAndQueueIntegrityTest {
         return collector;
     }
 
-    static HistoricalPolicySelection.Proof proof(long number) {
+    static OpeningPolicySelection.Proof proof(long number) {
         String d = "c".repeat(64);
-        return new HistoricalPolicySelection.Proof(number, d, d, d, d, d, d);
+        return new OpeningPolicySelection.Proof(number, "a".repeat(40), d, d, d);
     }
 
     // ---------- R1: amendments are never historically exempt ----------

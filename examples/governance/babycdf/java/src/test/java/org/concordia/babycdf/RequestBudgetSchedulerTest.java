@@ -17,7 +17,7 @@ class RequestBudgetSchedulerTest extends AllEligibleSourceRoundsTest {
     var scheduler=new SourceOpenerScheduler(collector(paths::add),opener,queue,java.time.Clock.fixed(NOW,java.time.ZoneOffset.UTC),SourceOpenerScheduler.Scope.GENERIC,logs::add);
     state.beginFull();
     IntakeComposition.runLifecycle(IntakeLifecycle.FULL,state,()->scheduler.fullCycle(null),millis->fail("FULL must not pause"),30000,logs::add);
-    for(long n=2000;n<2004;n++){final long number=n;assertEquals(2,paths.stream().filter(path->path.endsWith("/pulls/"+number)).count(),"exactly one collection per source for subject "+number);}
+    for(long n=2000;n<2004;n++){final long number=n;assertEquals(3,paths.stream().filter(path->path.endsWith("/pulls/"+number)).count(),"exactly one collection per source for subject "+number);}
     assertEquals(4,submissions.opens);assertTrue(logs.contains("[Intake] opening 4/4"),logs.toString());
     state.requireCompleted();
     paths.clear();assertEquals("proven-open",scheduler.automaticCycle(null));
@@ -33,7 +33,7 @@ class RequestBudgetSchedulerTest extends AllEligibleSourceRoundsTest {
   var collector=new SourceEvidenceCollector(new SourceEvidenceFetch((uri,etag)->{
    paths.add(uri.getPath());
    if(fail.get()&&uri.getPath().endsWith("/files"))return new SourceEvidenceFetch.Response(500,new byte[0],"","",Map.of());
-   String body=uri.getPath().endsWith("/files")?"[{\"filename\":\""+path(2000)+"\",\"status\":\"added\",\"sha\":\""+blob(2000)+"\"}]":uri.getPath().contains("/trees/")?"{\"truncated\":false,\"tree\":[{\"path\":\""+path(2000)+"\",\"type\":\"blob\",\"sha\":\""+blob(2000)+"\"}]}":"{\"body\":\"body\",\"updated_at\":\"2026-11-21T00:00:00Z\",\"created_at\":\"2026-01-01T00:00:00Z\",\"state\":\"open\",\"assignees\":[{\"login\":\"champion\"}],\"head\":{\"sha\":\""+head(2000)+"\"}}";
+   String body=uri.getPath().endsWith("/comments")?OpenerClassificationIsolationTest.openingVoteComments(2000):uri.getPath().endsWith("/events")?"[]":uri.getPath().endsWith("/files")?"[{\"filename\":\""+path(2000)+"\",\"status\":\"added\",\"sha\":\""+blob(2000)+"\"}]":uri.getPath().contains("/trees/")?"{\"truncated\":false,\"tree\":[{\"path\":\""+path(2000)+"\",\"type\":\"blob\",\"sha\":\""+blob(2000)+"\"}]}":"{\"number\":2000,\"merged_at\":null,\"body\":\"body\",\"updated_at\":\"2026-11-21T00:00:00Z\",\"created_at\":\"2026-01-01T00:00:00Z\",\"state\":\"open\",\"assignees\":[{\"login\":\"champion\"}],\"head\":{\"sha\":\""+head(2000)+"\"}}";
    return new SourceEvidenceFetch.Response(200,body.getBytes(java.nio.charset.StandardCharsets.UTF_8),"","",Map.of());
   },java.time.Clock.fixed(NOW,java.time.ZoneOffset.UTC)));
   var scheduler=scheduler(rows,journal,logs,collector);scheduler.automaticCycle(null);
@@ -68,7 +68,7 @@ class RequestBudgetSchedulerTest extends AllEligibleSourceRoundsTest {
   var scheduler=new SourceOpenerScheduler(collector(paths::add),opener,queue,java.time.Clock.fixed(NOW,java.time.ZoneOffset.UTC),SourceOpenerScheduler.Scope.GENERIC,logs::add);
   assertEquals("proven-open",scheduler.fullCycle(null));assertEquals(5,submissions.opens);
   assertEquals(5,queue.snapshot().stream().filter(row->row.state()==SourceOpenerQueue.State.proven_open).count());
-  for(long n=2000;n<2005;n++){final long number=n;assertEquals(2,paths.stream().filter(path->path.endsWith("/pulls/"+number)).count());}
+  for(long n=2000;n<2005;n++){final long number=n;assertEquals(3,paths.stream().filter(path->path.endsWith("/pulls/"+number)).count());}
   assertTrue(logs.contains("[Intake] opening 5/5"));assertTrue(logs.stream().anyMatch(line->line.contains("opened=5")));
   paths.clear();scheduler.automaticCycle(null);assertTrue(paths.isEmpty());
   credentials.add(credential(2005,true,SourceEvidenceCollector.REPO));
@@ -119,7 +119,7 @@ class RequestBudgetSchedulerTest extends AllEligibleSourceRoundsTest {
   assertEquals("blocked",scheduler.fullCycle(null));
   for(long n=2000;n<2003;n++){
    final long source=n;
-   assertEquals(2,requests.stream().filter(path->path.endsWith("/pulls/"+source)).count(),"one metadata collection plus required fresh reread");
+   assertEquals(3,requests.stream().filter(path->path.endsWith("/pulls/"+source)).count(),"selection metadata plus collection metadata and fresh reread");
    assertEquals(1,requests.stream().filter(path->path.endsWith("/pulls/"+source+"/files")).count());
   }
   assertEquals(1,lastQueue.snapshot().stream().filter(row->row.state()==SourceOpenerQueue.State.blocked).count());
