@@ -1,0 +1,76 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | SingleLotAuctionProposal: the authorities propose the auction to the
+-- principal. The principal accepts with its accounts and its open
+-- allocations, which creates the SingleLotAuction and the bid proposal that
+-- invites the bidders.
+module Cap.Auctions.Tests.Harness.Sealed.AuctionProposal
+  ( SingleLotAuctionProposal (..)
+  ) where
+
+import qualified DA.Map as Map
+import qualified DA.Set as Set
+
+import Splice.Api.Token.MetadataV1 (emptyMetadata)
+
+import Cap.Core.Checks (requireMet)
+import Cap.Core.Time (phaseAt, validateIsOpen)
+import Cap.Exchange.Utils.Common.Accounts (validateAccountsOwnedBy)
+import Cap.Auctions.TermsV1 (AuctionInfo (..), AuctionSchedule (..), AuctionTerms (..))
+import Cap.Auctions.AuctionV1
+import Cap.Auctions.Utils.Sealed
+
+import Cap.Auctions.Tests.Harness.Sealed.Auction (SingleLotAuction (..))
+import Cap.Auctions.Tests.Harness.Sealed.Bid (SingleLotBidProposal (..))
+
+
+template SingleLotAuctionProposal
+  with
+    principal : Party
+    auctionInfo : AuctionInfo
+    -- ^ Its resolverId names the auction that accepting creates, and its
+    -- authorities sign the proposal.
+    terms : AuctionTerms
+    schedule : AuctionSchedule
+    invited : [Party]
+    -- ^ The bidders that the bid proposal invites.
+  where
+    signatory Set.toList auctionInfo.resolverId.authorities
+    observer principal
+
+    ensure null (validSealedAuctionProposal auctionInfo terms schedule)
+
+    interface instance AuctionProposal for SingleLotAuctionProposal where
+      view = AuctionProposalView with
+        auctionInfo; terms; schedule
+        rights = Map.fromList
+          [ (APR_Accept, [[principal]])
+          , (APR_Reject, [[principal]])
+          , (APR_Withdraw, [Set.toList auctionInfo.resolverId.authorities])
+          ]
+        meta = emptyMetadata
+
+      -- The acceptance creates the bid proposal, which the principal does
+      -- not sign, so the principal is not an informee of the bids.
+      auctionProposal_acceptImpl _ arg = do
+        now <- getTime
+        requireMet
+          ( validAuctionProposalAccept (view (toInterface @AuctionProposal this)) arg
+              <> validateAccountsOwnedBy principal arg.principalAccounts
+              <> validateIsOpen "the acceptance window" (phaseAt now (windowBefore schedule.biddingClosesAt)) )
+        principalAllocations <- fetchAllocations arg.principalAllocationCids
+        requireMet (validPrincipalAllocations auctionInfo terms schedule arg.principalAccounts principalAllocations)
+        auctionCid <- create SingleLotAuction with
+          principal; auctionInfo; terms; schedule
+          principalAccounts = arg.principalAccounts
+          principalAllocationCids = arg.principalAllocationCids
+        create SingleLotBidProposal with auctionInfo; terms; schedule; invited
+        pure AuctionProposal_AcceptResult with auctionCid = toInterfaceContractId auctionCid; meta = emptyMetadata
+
+      auctionProposal_rejectImpl _ arg = do
+        requireMet (validAuctionProposalReject (view (toInterface @AuctionProposal this)) arg.actors)
+        pure AuctionProposal_RejectResult with meta = emptyMetadata
+
+      auctionProposal_withdrawImpl _ arg = do
+        requireMet (validAuctionProposalWithdraw (view (toInterface @AuctionProposal this)) arg.actors)
+        pure AuctionProposal_WithdrawResult with meta = emptyMetadata

@@ -1,0 +1,122 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | A taker that funds an exchange with a Token Standard wallet only. The
+-- maker's offer comes with an ExchangeAllocationRequest for the taker's
+-- allocations. The taker's wallet creates them and accepts the request in
+-- one batch, and the maker, the only executor, settles.
+module Cap.Exchange.Tests.AllocationRequests where
+
+import DA.Assert ((===))
+import Daml.Script
+
+import Splice.Api.Token.MetadataV1 (emptyMetadata)
+import qualified Splice.Api.Token.AllocationV2 as Alloc
+import qualified Splice.Api.Token.AllocationInstructionV2 as AI
+import Splice.Api.Token.AllocationRequestV2
+import Splice.Testing.TokenStandard.WalletClientV2 (acceptAndCreateRequestedAllocationsV2, allocateV2, listAllocationRequestsV2)
+import Splice.Testing.Utils (discloseMany', emptyExtraArgs)
+
+import Cap.Core.Checks (requireMet)
+import Cap.Exchange.ExchangeV1
+import Cap.Exchange.Utils.Common.Accounts (expectSameOwner)
+import Cap.Exchange.Utils.Common.Allocations (fetchAllocations)
+import Cap.Exchange.Utils.Common.Settlement (settleExchangeNonIterated)
+import Cap.Exchange.Utils.Common.Specifications
+import Cap.Exchange.Templates.AllocationRequest
+import Cap.Exchange.Testing.Env
+
+
+-- | An offer that the maker settles alone, once the taker has allocated.
+template MakerSettledOtcOffer
+  with
+    exchange : Exchange
+    settlement : Alloc.SettlementInfo
+    makerAllocationCids : [ContractId Alloc.Allocation]
+    settleBefore : Time
+  where
+    signatory expectSameOwner exchange.makerAccounts
+    observer expectSameOwner exchange.takerAccounts
+    ensure settlement.executors == [expectSameOwner exchange.makerAccounts]
+
+    choice MakerSettledOtcOffer_Settle : [Alloc.SettlementFactory_SettleBatchResult]
+      with
+        takerAllocationCids : [ContractId Alloc.Allocation]
+        settleBatchContexts : [SettleBatchContext]
+      controller expectSameOwner exchange.makerAccounts
+      do
+        takerAllocations <- fetchAllocations takerAllocationCids
+        requireMet (validateAllocationsMatchSpecifications settlement
+          (takerAllocationSpecificationsOf settleBefore exchange) takerAllocations)
+        makerAllocations <- fetchAllocations makerAllocationCids
+        settleExchangeNonIterated settlement settleBatchContexts exchange (makerAllocations <> takerAllocations)
+
+expectCompleted : AI.AllocationInstructionResult -> Script (ContractId Alloc.Allocation)
+expectCompleted result = case result.output of
+  AI.AllocationInstructionResult_Completed allocationCid -> pure allocationCid
+  output -> fail ("the allocation did not complete: " <> show output)
+
+-- | Creates the offer and the request for the taker's allocations.
+offerWithRequest : ExchangeEnv -> Script (ContractId MakerSettledOtcOffer, ContractId ExchangeAllocationRequest)
+offerWithRequest env = do
+  makerAllocationCids <- forA (makerAllocationSpecificationsOf env.settleBefore env.exchange) $ \specification ->
+    allocateV2 env.registries env.makerP env.settlement specification >>= expectCompleted
+  now <- getTime
+  offerCid <- submit env.makerP $ createCmd MakerSettledOtcOffer with
+    exchange = env.exchange; settlement = env.settlement; makerAllocationCids; settleBefore = env.settleBefore
+  requestCid <- submit env.makerP $ createCmd ExchangeAllocationRequest with
+    requester = env.makerP
+    settlement = env.settlement
+    allocations = takerAllocationSpecificationsOf env.settleBefore env.exchange
+    requestedAt = now
+    settleAt = Some env.settleBefore
+    meta = emptyMetadata
+  pure (offerCid, requestCid)
+
+makerSettlesAlone : Text -> Script ExchangeEnv
+makerSettlesAlone ns = do
+  env <- setupExchangeEnv ns
+  pure env with settlement = env.settlement with executors = [env.makerP]
+
+test_takerFundsThroughWallet : Script ()
+test_takerFundsThroughWallet = do
+  env <- makerSettlesAlone "request"
+  let takerSpecifications = takerAllocationSpecificationsOf env.settleBefore env.exchange
+  (offerCid, _) <- offerWithRequest env
+
+  -- The taker's wallet lists the request, creates the requested
+  -- allocations and accepts the request, in one batch.
+  [(requestCid, requestView)] <- listAllocationRequestsV2 env.exchange.takerAccounts.sendingAccount env.takerP
+  requestView.allocations === takerSpecifications
+  acceptAndCreateRequestedAllocationsV2 env.registries env.takerP (requestCid, requestView)
+  queryInterface @AllocationRequest env.takerP >>= (=== []) . map fst
+
+  -- The maker, the executor, sees the taker's allocations and settles.
+  allocations <- settlementAllocationsOf env
+  let takerAccounts = [env.exchange.takerAccounts.sendingAccount, env.exchange.takerAccounts.receivingAccount]
+      takerAllocationCids = [cid | (cid, v) <- allocations, v.allocation.authorizer `elem` takerAccounts]
+  length takerAllocationCids === length takerSpecifications
+  contexts <- getAcceptanceContexts env
+  submit (actAs env.makerP <> discloseMany' contexts.disclosures) $
+    exerciseCmd offerCid MakerSettledOtcOffer_Settle with
+      takerAllocationCids
+      settleBatchContexts = contexts.settleBatchContexts
+  expectExchangeSettled env
+
+-- | The taker rejects the request, which archives it, and the maker
+-- withdraws a request that the taker has not answered. Only the taker can
+-- accept or reject, and an outsider cannot withdraw.
+test_rejectAndWithdraw : Script ()
+test_rejectAndWithdraw = do
+  env <- makerSettlesAlone "request-answers"
+  (_, requestCid) <- offerWithRequest env
+  let request = toInterfaceContractId @AllocationRequest requestCid
+      noExtraArgs = emptyExtraArgs
+  submitMustFail env.makerP $ exerciseCmd request AllocationRequest_Reject with actors = [env.makerP]; extraArgs = noExtraArgs
+  submit env.takerP $ exerciseCmd request AllocationRequest_Reject with actors = [env.takerP]; extraArgs = noExtraArgs
+  queryContractId env.makerP requestCid >>= (=== None)
+
+  (_, secondCid) <- offerWithRequest env
+  let second = toInterfaceContractId @AllocationRequest secondCid
+  submitMustFail env.outsiderP $ exerciseCmd second AllocationRequest_Withdraw with actors = [env.outsiderP]; extraArgs = noExtraArgs
+  submit env.makerP $ exerciseCmd second AllocationRequest_Withdraw with actors = [env.makerP]; extraArgs = noExtraArgs
+  queryContractId env.takerP secondCid >>= (=== None)

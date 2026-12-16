@@ -1,0 +1,72 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | DutchAuctionProposal: the authorities propose the auction and its price
+-- clock to the principal. The principal accepts before bidding opens, with
+-- its accounts and its open allocations of the lot and of the payment it
+-- receives, which creates the DutchAuction.
+module Cap.Examples.Auctions.DutchSingleLot.AuctionProposal
+  ( DutchAuctionProposal (..)
+  ) where
+
+import qualified DA.Map as Map
+import qualified DA.Set as Set
+
+import Splice.Api.Token.MetadataV1 (emptyMetadata)
+
+import Cap.Core.Checks (requireMet)
+import Cap.Exchange.Utils.Common.Accounts (validateAccountsOwnedBy)
+import Cap.Auctions.TermsV1 (AuctionInfo (..), AuctionSchedule (..), AuctionTerms (..), PriceClock)
+import Cap.Auctions.AuctionV1
+import Cap.Auctions.Utils.Dutch
+
+import Cap.Examples.Auctions.DutchSingleLot.Auction (DutchAuction (..))
+
+
+template DutchAuctionProposal
+  with
+    principal : Party
+    auctionInfo : AuctionInfo
+    -- ^ The authorities of its resolverId sign the proposal.
+    terms : AuctionTerms
+    schedule : AuctionSchedule
+    clock : PriceClock
+  where
+    signatory Set.toList auctionInfo.resolverId.authorities
+    observer principal
+
+    -- A claim settles at once, so each pays its own price, and the principal
+    -- sells: validDutchAuctionProposal lists every condition.
+    ensure null (validDutchAuctionProposal auctionInfo terms schedule clock)
+
+    interface instance AuctionProposal for DutchAuctionProposal where
+      view = AuctionProposalView with
+        auctionInfo; terms; schedule
+        rights = Map.fromList
+          [ (APR_Accept, [[principal]])
+          , (APR_Reject, [[principal]])
+          , (APR_Withdraw, [Set.toList auctionInfo.resolverId.authorities])
+          ]
+        meta = clockMeta clock
+
+      auctionProposal_acceptImpl _ arg = do
+        now <- getTime
+        requireMet
+          ( validAuctionProposalAccept (view (toInterface @AuctionProposal this)) arg
+              <> validateAccountsOwnedBy principal arg.principalAccounts
+              <> validateAcceptedBeforeBiddingOpens schedule now )
+        principalAllocations <- fetchAllocations arg.principalAllocationCids
+        requireMet (validDutchPrincipalAllocations auctionInfo terms schedule arg.principalAccounts principalAllocations)
+        auctionCid <- create DutchAuction with
+          principal; auctionInfo; terms; schedule; clock
+          principalAccounts = arg.principalAccounts
+          principalAllocationCids = arg.principalAllocationCids
+          remaining = terms.supply
+        pure AuctionProposal_AcceptResult with auctionCid = toInterfaceContractId auctionCid; meta = emptyMetadata
+
+      auctionProposal_rejectImpl _ arg = do
+        requireMet (validAuctionProposalReject (view (toInterface @AuctionProposal this)) arg.actors)
+        pure AuctionProposal_RejectResult with meta = emptyMetadata
+
+      auctionProposal_withdrawImpl _ arg = do
+        requireMet (validAuctionProposalWithdraw (view (toInterface @AuctionProposal this)) arg.actors)
+        pure AuctionProposal_WithdrawResult with meta = emptyMetadata

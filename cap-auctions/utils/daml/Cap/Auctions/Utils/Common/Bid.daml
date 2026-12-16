@@ -1,27 +1,17 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- | Bids, at submission and at the close: the checks on one bid, its quotes
--- and its allocations, that its template runs at submission, the receiving allocations that Bid_Close
--- creates, and, for the resolver's close, fetching the presented bids and
--- ignoring the bids that fail a check. The close aborts on the checks that
--- are its own error, with requireMetFrom, and ignores the bids that fail the
--- others, with ignoreFailing, ignoreFailingAllocations and applyFilters
--- (Cap.Core.Checks).
+-- | Bids at the close: fetching the presented bids, ignoring those whose
+-- accounts conflict, clearing them, and closing each. The close aborts on
+-- the checks that are its own error, and ignores the bids that fail the
+-- others, so that no bidder can make the close abort.
 module Cap.Auctions.Utils.Common.Bid
-  ( -- * Checks on one bid
-    validBidAuction
-  , validBidSignatory
-  , bidAccounts
+  ( -- * A bid's view
+    bidAccounts
   , bidQuotes
-  , validBidQuotes
-  , validateBidSentAllocation
-  , validateBidReceivedAllocation
-  , validateBidReceivedAllocationOrAccount
-  , validateBidAllocationCoversQuotes
+  , bidAllocationCids
 
-    -- * Receiving allocations
-  , allocateBidReceipts
-  , closeBidAndExpectReceipts
+    -- * Changing a bid's allocations
+  , cancelReplacedAllocations
 
     -- * Fetching bids
   , fetchBids
@@ -30,139 +20,62 @@ module Cap.Auctions.Utils.Common.Bid
     -- * Checks among bids
   , validBidAccounts
   , distinctAccountsAmongBids
-
-    -- * Ignoring invalid bids
-  , ignoreFailingAllocations
   , ignoreConflictingBids
-  , ignoreInvalidBids
 
-    -- * Clearing
+    -- * Clearing and closing
   , clearBids
+  , closeBidAndExpectReceipt
   ) where
 
-import DA.List (unique)
+import DA.List (dedup, unique)
+import qualified DA.Traversable as Traversable
+
 import DA.Map (Map)
-import qualified DA.Map as Map
-import DA.Optional (fromOptional)
 
 import Splice.Api.Token.MetadataV1 (ExtraArgs (..), emptyChoiceContext, emptyMetadata)
 import qualified Splice.Api.Token.AllocationV2 as Alloc
-import qualified Splice.Api.Token.AllocationInstructionV2 as AI
 import Splice.Api.Token.HoldingV2 (Account)
 
 import Cap.Core.AuthenticIdV1 (AuthenticId)
-import Cap.Core.Checks (Check, ContractFilter, Contracts, Unmet, applyFilters, ignoreFailing, ignoreUnlessM, require, requireMet)
+import Cap.Core.Checks (Check, ContractFilter, Contracts, Unmet, ignoreFailing, require, requireMet)
 import Cap.Core.Fetch (HasCheckedFetch (..), fetchChecked, validateContractHasId)
-import Cap.Auctions.AuctionV1 (Admin, AllocateContext, AllocationForAccount, AuctionInfo (..), AuctionSchedule, AuctionTerms, Direction, LotTerms, Quote)
+import Cap.Exchange.ExchangeV1 (Accounts (..), AllocateContext, Exchange)
+import Cap.Exchange.Utils.Common.Allocations (expectCancelAllocations, expectReceiptCompleted)
+import Cap.Auctions.TermsV1 (AuctionInfo (..), AuctionTerms, Quote)
 import Cap.Auctions.BidV1
-import Cap.Auctions.Utils.Common.Accounts (accountsOf, receivingAccountsOf, validateAccountsSignedBy)
-import Cap.Auctions.Utils.Common.Allocations
-  ( allocateAtSettlement, expectCompletedAllocations, fetchAllocations, receiverTransferLegSidesOfAccounts
-  , validAllocationTerms, validateTransferLegsAreEmpty )
-import Cap.Auctions.Utils.Common.Clearing (clearQuotes)
-import Cap.Auctions.Utils.Common.Lot
-  ( validQuotes, validateAllocationCoversQuotes, validateReceivedAllocation
-  , validateReceivedAllocationOrAccount, validateSentAllocation )
+import Cap.Auctions.Utils.Common.Clearing (PricingRule, clearQuotes)
 
 
--- Checks on one bid
---------------------
--- The bid's template runs them at submission, and the close runs them on
--- bids whose template may not have.
+-- A bid's view
+---------------
 
--- | Requires the bid to be for this auction. Use it at submission. At
--- the close, fetchBids already aborts on a bid of another auction: the
--- resolver chose the bids, so it is its error.
-validBidAuction : HasToInterface t Bid => AuctionInfo -> Check t
-validBidAuction auctionInfo bid =
-  ["the bid is for another auction" | (view (toInterface @Bid bid)).auctionInfo /= auctionInfo]
-
--- | Requires the owner of every account of the bid, or its provider if it
--- has no owner, to be a signatory of the bid. This prevents a bidder from
--- putting another bidder's account in their own bid, and gives Bid_Close the
--- authority to allocate the receipts.
-validBidSignatory : (HasSignatory t, HasToInterface t Bid) => t -> Unmet
-validBidSignatory bid =
-  validateAccountsSignedBy "the bid" (signatory bid) (bidAccounts bid)
-
--- | The bid's account under each admin (accountsOf). The legs of its trade
--- are built from them.
-bidAccounts : HasToInterface t Bid => t -> Map Admin Account
-bidAccounts bid = accountsOf (view (toInterface @Bid bid)).allocations
-
+-- | The bid's accounts, from its Bid view.
+bidAccounts : HasToInterface t Bid => t -> Accounts
+bidAccounts bid = (view (toInterface @Bid bid)).accounts
 
 -- | The bid's quotes, from its Bid view.
 bidQuotes : HasToInterface t Bid => t -> [Quote]
 bidQuotes bid = (view (toInterface @Bid bid)).quotes
 
--- The bid's allocations, from its Bid view.
-bidAllocations : HasToInterface t Bid => t -> Map Admin AllocationForAccount
-bidAllocations bid = (view (toInterface @Bid bid)).allocations
+-- | The bid's allocations, from its Bid view.
+bidAllocationCids : HasToInterface t Bid => t -> [ContractId Alloc.Allocation]
+bidAllocationCids bid = (view (toInterface @Bid bid)).allocationCids
 
 
--- | validQuotes on the bid's quotes.
-validBidQuotes : HasToInterface t Bid => AuctionTerms -> t -> Unmet
-validBidQuotes terms bid = validQuotes terms (bidQuotes bid)
+-- Changing a bid's allocations
+--------------------------------
 
--- | validateSentAllocation on the bid's allocations: an allocation made in
--- advance of what the bid sends.
-validateBidSentAllocation : HasToInterface t Bid => AuctionTerms -> t -> Unmet
-validateBidSentAllocation terms bid = validateSentAllocation terms (bidAllocations bid)
-
--- | validateReceivedAllocation on the bid: an allocation made in advance of
--- what the bid receives, once it quotes.
-validateBidReceivedAllocation
-  : HasToInterface t Bid => AuctionTerms -> t -> Unmet
-validateBidReceivedAllocation terms bid =
-  validateReceivedAllocation terms (bidQuotes bid) (bidAllocations bid)
-
--- | validateReceivedAllocationOrAccount on the bid: an account, with or
--- without an allocation, for what the bid receives, once it quotes.
-validateBidReceivedAllocationOrAccount
-  : HasToInterface t Bid => AuctionTerms -> t -> Unmet
-validateBidReceivedAllocationOrAccount terms bid =
-  validateReceivedAllocationOrAccount terms (bidQuotes bid) (bidAllocations bid)
-
--- | validateAllocationCoversQuotes on the bid: the allocation of what it
--- sends reserves what its quotes can need. Pass the bid's allocations
--- fetched with fetchAllocations; ignoreFailingAllocations fetches them.
-validateBidAllocationCoversQuotes
-  : HasToInterface t Bid
-  => AuctionTerms -> t -> Map Admin (AllocationForAccount, Alloc.AllocationView) -> Unmet
-validateBidAllocationCoversQuotes terms bid =
-  validateAllocationCoversQuotes terms (bidQuotes bid)
-
-
--- Receiving allocations
-------------------------
-
--- | Creates the bid's receipts for Bid_Close (allocateAtSettlement), under each
--- admin of receivedLegSides. The actors are the bid's signatories that sign
--- its accounts. Call it after validBidClose and return the results in
--- Bid_CloseResult.
-allocateBidReceipts : BidView -> [Party] -> Bid_Close -> Update (Map Admin AI.AllocationInstructionResult)
-allocateBidReceipts bid actors arg =
-  allocateAtSettlement bid.auctionInfo bid.schedule actors (receivingAccountsOf bid.allocations) arg.allocateContexts
-    Map.empty arg.receivedLegSides
-
--- | Exercises Bid_Close with the bid's receiver sides on the legs, under each
--- admin where its allocation is not created yet (receivingAccountsOf), and
--- returns the receipts that Bid_Close creates. Aborts unless each completes.
--- The legs are those of the bid's trade; a bid that won nothing, or that
--- allocated every receipt InAdvance, gets none. The actors are the bid's
--- closers.
-closeBidAndExpectReceipts
-  : HasToInterface t Bid
-  => [Party] -> Map (Admin, Account) AllocateContext -> Map Admin [Alloc.TransferLeg] -> (ContractId t, t)
-  -> Update (Map Admin AllocationForAccount)
-closeBidAndExpectReceipts actors allocateContexts legsByAdmin (bidCid, bid) = do
-  let receivingAccounts = receivingAccountsOf (view (toInterface @Bid bid)).allocations
-  result <- exercise (toInterfaceContractId @Bid bidCid) Bid_Close with
-    actors
-    receivedLegSides = receiverTransferLegSidesOfAccounts receivingAccounts legsByAdmin
-    allocateContexts
-    extraArgs = ExtraArgs with context = emptyChoiceContext; meta = emptyMetadata
-  expectCompletedAllocations receivingAccounts result.receivedAllocations
+-- | Cancels, as the settlement's executors, each of the bid's former
+-- allocations that its new allocations do not list, and returns them. Its
+-- bidder cannot withdraw a committed allocation before the settlement
+-- deadline, so Bid_SetAllocations releases what it replaces. Needs the
+-- authority of every executor, which a bid has when the executors sign it.
+cancelReplacedAllocations
+  : Alloc.SettlementInfo -> Map (ContractId Alloc.Allocation) ExtraArgs
+  -> [ContractId Alloc.Allocation] -> [ContractId Alloc.Allocation]
+  -> Update [ContractId Alloc.Allocation]
+cancelReplacedAllocations settlement cancelContexts formerAllocationCids newAllocationCids =
+  expectCancelAllocations settlement cancelContexts (filter (`notElem` newAllocationCids) formerAllocationCids)
 
 
 -- Fetching bids
@@ -171,12 +84,11 @@ closeBidAndExpectReceipts actors allocateContexts legsByAdmin (bidCid, bid) = do
 -- | Requires that the auction names this resolver and is bound to no other
 -- resolver contract (validateAuctionInfoNamesThisResolver). Then fetches the
 -- presented bids, and aborts if a bid is presented twice or is for another
--- auction. To abort on the app's own checks, run requireMetFrom on the
--- returned bids.
+-- auction: the resolver chose the bids, so either is its error.
 fetchBids
   : (HasCheckedFetch res AuthenticId, HasFetch t, HasCheckedFetch t AuctionInfo)
   => res -> ContractId res -> AuctionInfo -> [ContractId t]
-  -> Update [(ContractId t, t)]
+  -> Update (Contracts t)
 fetchBids resolver self auctionInfo cids = do
   requireMet (validateAuctionInfoNamesThisResolver self auctionInfo resolver)
   require "the presented bids are distinct" (unique cids)
@@ -200,104 +112,64 @@ validateAuctionInfoNamesThisResolver self auctionInfo resolver =
 
 -- Checks among bids
 --------------------
+-- Two allocations of one account under one admin cannot both settle, so no
+-- account is in two parties' accounts. The owner of an account must own the
+-- bid that names it (validBidProposalAccept), so only that owner can make
+-- its own bids conflict, and only its bids are ignored.
 
--- | Requires the bid to use none of the principal's accounts under the same
--- admin. Pass the principal's accounts with accountsOf.
-validBidAccounts : HasToInterface t Bid => Map Admin Account -> t -> Unmet
+-- | Requires the bid to use none of the principal's accounts.
+validBidAccounts : HasToInterface t Bid => Accounts -> t -> Unmet
 validBidAccounts principalAccounts bid =
-  [ "account " <> show account <> " is used under admin " <> show admin <> " by the principal"
-  | (admin, account) <- Map.toList (bidAccounts bid)
-  , Map.lookup admin principalAccounts == Some account
+  [ "the account " <> show account <> " is the principal's"
+  | account <- accountsIn (bidAccounts bid)
+  , account `elem` accountsIn principalAccounts
   ]
 
--- | Requires no other bid to use one of the bid's accounts under the same admin.
--- Pass the bids still kept, with ignoreFailing, and check consent with
--- validBidSignatory before, so that only the owner of an account can make
--- their own bids clash.
+-- | Requires no other bid to use one of the bid's accounts. Pass the bids
+-- still kept, with ignoreFailing.
 distinctAccountsAmongBids : HasToInterface t Bid => [t] -> t -> Unmet
 distinctAccountsAmongBids bids bid =
-  [ "account " <> show account <> " is used under admin " <> show admin <> " by another bid"
-  | (admin, account) <- Map.toList (bidAccounts bid)
-  , fromOptional 0 (Map.lookup (account, admin) uses) > 1
+  [ "the account " <> show account <> " is used by another bid"
+  | account <- accountsIn (bidAccounts bid)
+  , length (filter (== account) (concatMap (accountsIn . bidAccounts) bids)) > 1
   ]
-  where
-    uses = Map.fromListWithR (+)
-      [ ((otherAccount, otherAdmin), 1)
-      | other <- bids
-      , (otherAdmin, otherAccount) <- Map.toList (bidAccounts other)
-      ]
-
-
--- Ignoring invalid bids
-------------------------
-
--- | Fetches the allocations of every bid, once per bid, and ignores the bids
--- that fail a check on them. Each check takes the bid and its fetched
--- allocations (fetchAllocations). Put it after the checks on the bid alone
--- in applyFilters, so that no allocations are fetched for a bid already
--- ignored. With no checks it fetches nothing.
-ignoreFailingAllocations
-  : HasToInterface t Bid
-  => [t -> Map Admin (AllocationForAccount, Alloc.AllocationView) -> Unmet] -> ContractFilter t
-ignoreFailingAllocations [] bids = pure (bids, [])
-ignoreFailingAllocations checks bids =
-  ignoreUnlessM (\bid -> do
-      fetchedAllocations <- fetchAllocations (view (toInterface @Bid bid)).allocations
-      pure (concat [check bid fetchedAllocations | check <- checks]))
-    bids
 
 -- | Ignores the bids that use one of the principal's accounts or share an
--- account with another bid. Use it for bids that passed their checks at
--- submission. It fetches no allocations.
-ignoreConflictingBids : HasToInterface t Bid => Map Admin Account -> ContractFilter t
+-- account with another bid. It fetches nothing.
+ignoreConflictingBids : HasToInterface t Bid => Accounts -> ContractFilter t
 ignoreConflictingBids principalAccounts =
   ignoreFailing [validBidAccounts principalAccounts] [distinctAccountsAmongBids]
 
--- | Ignores the bids that fail a check that does not depend on the close,
--- for a close that does not rely on the checks the bids ran at submission:
--- first the checks on the bid alone (its signatories, the principal's
--- accounts, its quotes, what it sends and receives), then the checks on its
--- allocations, fetched only for the bids still kept, then the bids that
--- share an account with another bid still kept. Pass the principal's
--- accounts (accountsOf). A bid that receives on an account without an
--- allocation is kept: the close creates its receipt.
-ignoreInvalidBids
-  : (HasSignatory t, HasToInterface t Bid)
-  => AuctionInfo -> AuctionTerms -> AuctionSchedule -> Map Admin Account -> ContractFilter t
-ignoreInvalidBids auctionInfo terms schedule principalAccounts = applyFilters
-  [ ignoreFailing
-      [ validBidSignatory
-      , validBidAccounts principalAccounts
-      , validBidQuotes terms
-      , validateBidSentAllocation terms
-      , validateBidReceivedAllocationOrAccount terms
-      ]
-      []
-  , ignoreFailingAllocations
-      [ \_ fetched -> validAllocationTerms auctionInfo schedule fetched
-      , \_ fetched -> validateTransferLegsAreEmpty fetched
-      , validateBidAllocationCoversQuotes terms
-      ]
-  , ignoreFailing [] [distinctAccountsAmongBids]
-  ]
+accountsIn : Accounts -> [Account]
+accountsIn accounts = dedup [accounts.sendingAccount, accounts.receivingAccount]
 
 
--- Clearing
------------
+-- Clearing and closing
+-----------------------
 
--- | Clears the lot among the bids (clearQuotes): awards amounts to
--- their quotes, prices the awards with the pricing rule, and returns the
--- transfer legs of the trade of each bid awarded an amount, keyed by the
--- bid's contract id. The order of the bids decides the ties: a step left
--- over after rounding goes to the bid that comes first.
+-- | Clears the lot among the bids (clearQuotes), in the order that breaks
+-- ties, and returns the trade of each bid awarded an amount, with the bid's
+-- contract id.
 clearBids
   : HasToInterface t Bid
-  => (Direction -> LotTerms -> [(Int, [Quote])] -> [(Int, Quote)] -> Map Int Decimal)
-  -> AuctionTerms -> Map Admin Account -> Contracts t
-  -> Map (ContractId t) (Map Admin [Alloc.TransferLeg])
+  => PricingRule -> AuctionTerms -> Accounts -> Contracts t -> [(ContractId t, (Text, Exchange))]
 clearBids pricingRule terms principalAccounts bids =
   clearQuotes pricingRule terms principalAccounts
-    [(cid, accountsOf (bidAllocations bid), bidQuotes bid) | (cid, bid) <- bids]
+    [(cid, bidAccounts bid, bidQuotes bid) | (cid, bid) <- bids]
+
+-- | Exercises Bid_Close as the actors, which archives the bid. With a
+-- receipt context, Bid_Close creates the bid's open receipt, and this
+-- returns it, or aborts unless it completed.
+closeBidAndExpectReceipt
+  : HasToInterface t Bid
+  => [Party] -> Optional AllocateContext -> (ContractId t, t)
+  -> Update (Optional (ContractId Alloc.Allocation))
+closeBidAndExpectReceipt actors receiptContext (bidCid, bid) = do
+  result <- exercise (toInterfaceContractId @Bid bidCid) Bid_Close with
+    actors
+    receiptContext
+    extraArgs = ExtraArgs with context = emptyChoiceContext; meta = emptyMetadata
+  Traversable.forA result.receipt (expectReceiptCompleted (bidAccounts bid).receivingAccount)
 
 
 -- | A bid belongs to the auction its view names, so that fetchBids aborts on

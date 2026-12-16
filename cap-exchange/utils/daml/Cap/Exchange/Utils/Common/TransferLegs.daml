@@ -5,15 +5,27 @@
 -- a batch, states the admin, and so does its context, which an acceptance
 -- checks against the admin of the instrument in the terms. So a transfer
 -- leg here is a bare Alloc.TransferLeg. Every function is pure.
+--
+-- Several exchanges can settle in one settlement, such as the trades of an
+-- auction's close. A batch requires each transfer leg id once, and the
+-- transfer legs of every exchange under one admin settle in one batch. So
+-- each exchange of such a settlement has an id, and its transfer legs are
+-- "<id>/maker" and "<id>/taker", paired with the admin of their instrument
+-- (makerTransferLegOf, takerTransferLegOf).
 module Cap.Exchange.Utils.Common.TransferLegs
-  ( makerSendingTransferLegOf
+  ( -- * One exchange in its settlement
+    makerSendingTransferLegOf
   , takerSendingTransferLegOf
+
+    -- * Several exchanges in one settlement
+  , makerTransferLegOf
+  , takerTransferLegOf
+  , transferLegsOf
   ) where
 
-import Splice.Api.Token.MetadataV1 (emptyMetadata)
 import qualified Splice.Api.Token.AllocationV2 as Alloc
 
-import Cap.Exchange.ExchangeV1 (Exchange (..))
+import Cap.Exchange.ExchangeV1 (Admin, Exchange (..))
 
 
 -- | The transfer leg the maker sends (transfer leg id "maker"), from the
@@ -26,7 +38,7 @@ makerSendingTransferLegOf exchange = Alloc.TransferLeg with
   receiver = exchange.takerAccounts.receivingAccount
   amount = exchange.terms.makerSends.amount
   instrumentId = exchange.terms.makerSends.instrument.id
-  meta = emptyMetadata
+  meta = exchange.terms.makerSends.meta
 
 -- | The transfer leg the taker sends (transfer leg id "taker"), from the
 -- taker's sending account to the maker's receiving account. It settles
@@ -38,4 +50,26 @@ takerSendingTransferLegOf exchange = Alloc.TransferLeg with
   receiver = exchange.makerAccounts.receivingAccount
   amount = exchange.terms.takerSends.amount
   instrumentId = exchange.terms.takerSends.instrument.id
-  meta = emptyMetadata
+  meta = exchange.terms.takerSends.meta
+
+
+-- | The transfer leg the maker sends, with the id "<exchangeId>/maker", and
+-- the admin it settles under.
+makerTransferLegOf : Text -> Exchange -> (Admin, Alloc.TransferLeg)
+makerTransferLegOf exchangeId exchange =
+  ( exchange.terms.makerSends.instrument.admin
+  , (makerSendingTransferLegOf exchange) with transferLegId = exchangeId <> "/maker"
+  )
+
+-- | The transfer leg the taker sends, with the id "<exchangeId>/taker", and
+-- the admin it settles under.
+takerTransferLegOf : Text -> Exchange -> (Admin, Alloc.TransferLeg)
+takerTransferLegOf exchangeId exchange =
+  ( exchange.terms.takerSends.instrument.admin
+  , (takerSendingTransferLegOf exchange) with transferLegId = exchangeId <> "/taker"
+  )
+
+-- | Both transfer legs of the exchange, with the admin of each.
+transferLegsOf : Text -> Exchange -> [(Admin, Alloc.TransferLeg)]
+transferLegsOf exchangeId exchange =
+  [makerTransferLegOf exchangeId exchange, takerTransferLegOf exchangeId exchange]

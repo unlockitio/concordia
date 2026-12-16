@@ -1,0 +1,52 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | The parties of an exchange, which its accounts name.
+--
+-- cap-exchange uses regular accounts only, as Splice's holdings do: each
+-- account has an owner, who sends from it and receives into it, and the
+-- helpers act as that owner (Splice's regularAccountOwner). An account
+-- without an owner is, in Splice's model, a special account of the
+-- instrument admin. An account's provider, if any, approves as the
+-- registry's account configuration requires, outside the exchange: a
+-- provider that must co-sign each transfer is not supported.
+--
+-- A template takes the maker and the taker from the accounts
+-- (expectSameOwner exchange.makerAccounts), so it stores no party that
+-- could differ from the owner of an account.
+module Cap.Exchange.Utils.Common.Accounts
+  ( expectSameOwner
+  , validateAccountsOwnedBy
+  , validateDistinctAccounts
+  ) where
+
+import DA.List (dedup)
+
+import Cap.Core.Checks (Unmet, validateAreDistinct)
+import Cap.Exchange.ExchangeV1 (Accounts (..))
+
+
+-- | The party whose accounts these are. Aborts unless the sending and the
+-- receiving account have the same owner.
+expectSameOwner : Accounts -> Party
+expectSameOwner accounts = case (accounts.sendingAccount.owner, accounts.receivingAccount.owner) of
+  (Some owner, Some receiver) | owner == receiver -> owner
+  _ -> error
+    ( "the accounts " <> show accounts.sendingAccount <> " and " <> show accounts.receivingAccount
+        <> " do not have the same owner"
+    )
+
+-- | Requires the party to own both accounts, so that no party puts another
+-- party's accounts in a contract it creates.
+validateAccountsOwnedBy : Party -> Accounts -> Unmet
+validateAccountsOwnedBy party accounts =
+  [ "the account " <> show account <> " is not owned by " <> show party
+  | account <- dedup [accounts.sendingAccount, accounts.receivingAccount]
+  , account.owner /= Some party
+  ]
+
+-- | Requires no account to be in the accounts of more than one party. A
+-- party that sends from and receives into one account uses it once.
+validateDistinctAccounts : [Accounts] -> Unmet
+validateDistinctAccounts accountsOfParties =
+  validateAreDistinct "the account"
+    (concatMap (\accounts -> dedup [accounts.sendingAccount, accounts.receivingAccount]) accountsOfParties)

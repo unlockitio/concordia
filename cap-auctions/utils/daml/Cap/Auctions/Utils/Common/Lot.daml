@@ -1,132 +1,47 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- | The checks on an amount of the lot, on a bid's quotes, and on the
--- allocations those quotes need. A bid states its quotes as a [Quote]; pass them as the format's bid
--- template holds them.
+-- | The checks on an amount of the lot and on a bid's quotes. Every function
+-- is pure.
 module Cap.Auctions.Utils.Common.Lot
-  ( -- * Amounts and quotes
-    validateLotAmount
+  ( validateLotAmount
   , validQuotes
-
-    -- * A bid's allocations
-  , validateSentAllocation
-  , validateReceivedAllocation
-  , validateReceivedAllocationOrAccount
-  , validateAllocationCoversQuotes
   ) where
 
-import DA.Map (Map)
-import qualified DA.Map as Map
-
-import qualified Splice.Api.Token.AllocationV2 as Alloc
-import Splice.Api.Token.HoldingV2 (InstrumentId (..))
-
 import Cap.Core.Checks (Unmet)
-import Cap.Auctions.AuctionV1 (Admin, AllocationForAccount (..), AllocationMode (..), AuctionTerms (..), Direction (..), LotTerms (..), Quote (..))
-import Cap.Auctions.Utils.Common.Allocations (validateReservedAmounts)
+import Cap.Auctions.TermsV1 (AuctionTerms (..), Direction (..), Quote (..))
 
-
--- Amounts and quotes
----------------------
 
 -- | Checks an amount of the lot that a quote or a claim asks for: it is
 -- positive, a multiple of the amount step and at most the supply. A format
 -- that sells the lot in parts also checks it against what remains.
-validateLotAmount : LotTerms -> Decimal -> Unmet
-validateLotAmount lotTerms amount =
+validateLotAmount : AuctionTerms -> Decimal -> Unmet
+validateLotAmount terms amount =
   [ "the amount " <> show amount <> " is not positive" | amount <= 0.0 ]
     <> [ "the amount " <> show amount <> " is not a multiple of the amount step"
-       | intToDecimal (floor (amount / lotTerms.amountStep)) * lotTerms.amountStep /= amount
+       | intToDecimal (floor (amount / terms.amountStep)) * terms.amountStep /= amount
        ]
-    <> [ "the amount " <> show amount <> " is more than the supply " <> show lotTerms.supply
-       | amount > lotTerms.supply
+    <> [ "the amount " <> show amount <> " is more than the supply " <> show terms.supply
+       | amount > terms.supply
        ]
 
 -- | Checks the quotes of a bid:
 --
--- - every quote amount passes validateLotAmount, so clearing cannot overflow;
--- - every quote price is positive;
--- - every quote price is within the reserve price: at or above it in a
---   forward auction, at or below it in a reverse auction.
+-- * every quote amount passes validateLotAmount, so clearing cannot
+--   overflow;
+-- * every quote price is within the reserve price: at or above it in a
+--   forward auction, at or below it in a reverse auction;
+-- * the payment for one amount step at every quote price is positive, so
+--   that no award of the quote pays 0, which a registry's batch rejects.
 validQuotes : AuctionTerms -> [Quote] -> Unmet
 validQuotes terms quotes =
-  concatMap (\quote -> validateLotAmount terms.lotTerms quote.amount) quotes
-    <> [ "the quote price " <> show quote.price <> " is not positive" | quote <- quotes, quote.price <= 0.0 ]
+  concatMap (\quote -> validateLotAmount terms quote.amount) quotes
+    <> [ "the payment for one amount step at the quote price " <> show quote.price <> " is not positive"
+       | quote <- quotes, quote.price * terms.amountStep <= 0.0
+       ]
     <> case terms.direction of
          Forward ->
-           [ "the quote price " <> show quote.price <> " is below the reserve price " <> show terms.lotTerms.reservePrice
-           | quote <- quotes, quote.price > 0.0, quote.price < terms.lotTerms.reservePrice ]
+           [ "the quote price " <> show quote.price <> " is below the reserve price " <> show terms.reservePrice
+           | quote <- quotes, quote.price < terms.reservePrice ]
          Reverse ->
-           [ "the quote price " <> show quote.price <> " is above the reserve price " <> show terms.lotTerms.reservePrice
-           | quote <- quotes, quote.price > terms.lotTerms.reservePrice ]
-
-
--- A bid's allocations
-----------------------
--- Pass the bid's AllocationForAccount map, as its Bid view states it.
-
--- | Requires the bid to have an allocation made in advance under the admin
--- of the instrument it sends: the payment in a forward auction, the lot in a
--- reverse auction. It applies from the bid's first allocations, so the bid
--- is backed before it quotes.
-validateSentAllocation : AuctionTerms -> Map Admin AllocationForAccount -> Unmet
-validateSentAllocation terms allocations =
-  [ "no allocation under admin " <> show sent.admin
-  | not (allocatedUnder sent.admin allocations)
-  ]
-  where
-    (sent, _) = bidSendsAndReceives terms
-
--- | Requires a bid that quotes to have an allocation made in advance under
--- the admin of the instrument it receives: the lot in a forward auction, the
--- payment in a reverse auction.
-validateReceivedAllocation : AuctionTerms -> [Quote] -> Map Admin AllocationForAccount -> Unmet
-validateReceivedAllocation terms quotes allocations =
-  [ "no allocation under admin " <> show received.admin
-  | not (null quotes)
-  , received.admin /= sent.admin
-  , not (allocatedUnder received.admin allocations)
-  ]
-  where
-    (sent, received) = bidSendsAndReceives terms
-
--- | Requires a bid that quotes to have an account under the admin of the
--- instrument it receives, with or without an allocation. Without one, the
--- close creates the receiving allocation through Bid_Close.
-validateReceivedAllocationOrAccount : AuctionTerms -> [Quote] -> Map Admin AllocationForAccount -> Unmet
-validateReceivedAllocationOrAccount terms quotes allocations =
-  [ "no account under admin " <> show received.admin
-  | not (null quotes)
-  , received.admin /= sent.admin
-  , not (Map.member received.admin allocations)
-  ]
-  where
-    (sent, received) = bidSendsAndReceives terms
-
--- | Requires the allocation of the instrument the bid sends to reserve what
--- its quotes can need: the price times the amount of every quote in a
--- forward auction, and the amount of every quote in a reverse auction.
--- validQuotes rejects the quotes outside the reserve price, so
--- every quote counts. Pass the bid's fetched allocations (fetchAllocations).
-validateAllocationCoversQuotes
-  : AuctionTerms -> [Quote] -> Map Admin (AllocationForAccount, Alloc.AllocationView) -> Unmet
-validateAllocationCoversQuotes terms quotes fetchedAllocations =
-  validateReservedAmounts (Map.singleton sent mostSent) fetchedAllocations
-  where
-    (sent, _) = bidSendsAndReceives terms
-    mostSent = case terms.direction of
-      Forward -> sum [quote.price * quote.amount | quote <- quotes]
-      Reverse -> sum [quote.amount | quote <- quotes]
-
--- What a bid sends and what it receives: the payment and the lot in a
--- forward auction, the other way round in a reverse auction.
-bidSendsAndReceives : AuctionTerms -> (InstrumentId, InstrumentId)
-bidSendsAndReceives terms = case terms.direction of
-  Forward -> (terms.payment, terms.lot)
-  Reverse -> (terms.lot, terms.payment)
-
-allocatedUnder : Admin -> Map Admin AllocationForAccount -> Bool
-allocatedUnder admin allocations = case Map.lookup admin allocations of
-  Some allocation -> allocation.allocation /= AtSettlement
-  None -> False
-
+           [ "the quote price " <> show quote.price <> " is above the reserve price " <> show terms.reservePrice
+           | quote <- quotes, quote.price > terms.reservePrice ]

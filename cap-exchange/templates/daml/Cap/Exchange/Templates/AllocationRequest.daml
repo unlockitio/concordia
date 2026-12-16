@@ -1,0 +1,95 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | A Token Standard allocation request for the allocations of an exchange,
+-- so that a party's wallet creates them without code specific to the app.
+--
+-- The request only informs. Its acceptance carries no allocation ids, and a
+-- wallet may create the allocations without calling it. The app finds the
+-- allocations by their settlement, and its own choice takes them and checks
+-- them against the request's specifications
+-- (Cap.Exchange.Utils.Common.Specifications,
+-- validateAllocationsMatchSpecifications). The observers of a request see
+-- every account it names, so create one request per party when the parties
+-- must not see each other's accounts.
+module Cap.Exchange.Templates.AllocationRequest
+  ( ExchangeAllocationRequest (..)
+  ) where
+
+import DA.List (dedup, sort)
+import qualified DA.Map as Map
+
+import Splice.Api.Token.MetadataV1 (Metadata, emptyMetadata)
+import qualified Splice.Api.Token.AllocationV2 as Alloc
+import Splice.Api.Token.AllocationRequestV2
+
+import Cap.Core.Checks (Unmet, requireMet)
+
+
+template ExchangeAllocationRequest
+  with
+    requester : Party
+    -- ^ The party that asks: an executor of the settlement, or the party
+    -- whose contract takes the allocations.
+    settlement : Alloc.SettlementInfo
+    allocations : [Alloc.AllocationSpecification]
+    -- ^ The requested allocations (makerAllocationSpecificationsOf,
+    -- takerAllocationSpecificationsOf, openAllocationSpecification).
+    requestedAt : Time
+    settleAt : Optional Time
+    -- ^ When the executors expect to settle, if known.
+    meta : Metadata
+  where
+    signatory requester
+    -- The Token Standard asks for the owners and providers of the
+    -- authorizer accounts as observers.
+    observer accountPartiesOf allocations
+
+    interface instance AllocationRequest for ExchangeAllocationRequest where
+      view = AllocationRequestView with
+        originalRequestCid = None
+        settlement; allocations; requestedAt; settleAt; meta
+        availableActions = Map.fromList
+          [ (ARA_Accept, map pure (ownersOf allocations))
+          , (ARA_Reject, map pure (ownersOf allocations))
+          ]
+
+      allocationRequest_acceptImpl self arg = do
+        requireMet (validateActorsAreOwners arg.actors allocations)
+        archive (fromInterfaceContractId @ExchangeAllocationRequest self)
+        pure AllocationRequest_AcceptResult with meta = emptyMetadata
+
+      allocationRequest_rejectImpl self arg = do
+        requireMet (validateActorsAreOwners arg.actors allocations)
+        archive (fromInterfaceContractId @ExchangeAllocationRequest self)
+        pure AllocationRequest_RejectResult with meta = emptyMetadata
+
+      allocationRequest_withdrawImpl self arg = do
+        requireMet
+          [ "the actors " <> show arg.actors <> " are neither the requester nor the executors"
+          | sort arg.actors `notElem` [[requester], sort settlement.executors]
+          ]
+        archive (fromInterfaceContractId @ExchangeAllocationRequest self)
+        pure AllocationRequest_WithdrawResult with meta = emptyMetadata
+
+      allocationRequest_acceptExtraObservers _ = []
+      allocationRequest_rejectExtraObservers _ = []
+      allocationRequest_withdrawExtraObservers _ = []
+
+
+-- The owners and the providers of the authorizer accounts.
+accountPartiesOf : [Alloc.AllocationSpecification] -> [Party]
+accountPartiesOf allocations =
+  dedup [p | s <- allocations, Some p <- [s.authorizer.owner, s.authorizer.provider]]
+
+-- The owners of the authorizer accounts.
+ownersOf : [Alloc.AllocationSpecification] -> [Party]
+ownersOf allocations = dedup [p | s <- allocations, Some p <- [s.authorizer.owner]]
+
+-- Requires at least one actor, and every actor to own an account of the
+-- request.
+validateActorsAreOwners : [Party] -> [Alloc.AllocationSpecification] -> Unmet
+validateActorsAreOwners actors allocations =
+  [ "the actor " <> show actor <> " owns no account of the request"
+  | actor <- actors, actor `notElem` ownersOf allocations
+  ]
+    <> ["no actor" | null actors]

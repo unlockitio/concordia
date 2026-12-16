@@ -5,7 +5,6 @@ module Cap.Auctions.Tests.Fixtures where
 import DA.Action (unless)
 import DA.Date (Month (..), date)
 import qualified DA.Map as Map
-import DA.Map (Map)
 import DA.Optional (fromSome)
 import qualified DA.Set as Set
 import qualified DA.TextMap as TextMap
@@ -18,30 +17,43 @@ import qualified Splice.Api.Token.AllocationV2 as Alloc
 import Splice.TokenStandard.Utils (basicAccount)
 
 import Cap.Core.AuthenticIdV1 (AuthenticId (..))
-import Cap.Auctions.AuctionV1
+import Cap.Exchange.ExchangeV1 (Accounts (..))
+import Cap.Auctions.TermsV1
 import Cap.Auctions.BidV1
 
 
--- templates used as data only!
+-- | The supply, amount step and reserve price of a test case, which
+-- termsOf completes into AuctionTerms.
+data LotTerms = LotTerms with
+    supply : Decimal
+    amountStep : Decimal
+    reservePrice : Decimal
+  deriving (Eq, Show)
 
+-- | The test auction's terms in the direction, with the lot terms.
+termsOf : Direction -> LotTerms -> AuctionTerms
+termsOf direction lotTerms = auctionTerms with
+  direction
+  supply = lotTerms.supply
+  amountStep = lotTerms.amountStep
+  reservePrice = lotTerms.reservePrice
+
+-- A bid used as data only: the unit tests read its view.
 template TestBid
   with
-    signatories : [Party]
+    bidder : Party
     auctionInfo : AuctionInfo
     terms : AuctionTerms
     schedule : AuctionSchedule
-    allocations : Map Admin AllocationForAccount
+    accounts : Accounts
     quotes : [Quote]
   where
-    signatory signatories
+    signatory bidder
 
     interface instance Bid for TestBid where
       view = BidView with
-        auctionInfo
-        terms
-        schedule
-        allocations
-        quotes
+        auctionInfo; terms; schedule; accounts; quotes
+        allocationCids = []
         rights = Map.empty
         meta = emptyMetadata
       bid_setAllocationsImpl _ _ = abort "not used in unit tests"
@@ -50,22 +62,30 @@ template TestBid
       bid_closeImpl _ _ = abort "not used in unit tests"
       bid_expireImpl _ _ = abort "not used in unit tests"
 
--- The fetched allocation of a test allocation, with the view the test gives it.
-fetched : AllocationForAccount -> Alloc.AllocationView -> (AllocationForAccount, Alloc.AllocationView)
-fetched allocation allocationView = (allocation, allocationView)
+-- The test bid of the bidder, quoting 4 at 6 from its basic account.
+testBidOf : Party -> TestBid
+testBidOf bidder = TestBid with
+  bidder
+  auctionInfo = auction
+  terms = auctionTerms
+  schedule = auctionSchedule
+  accounts = accountsOf bidder
+  quotes = [Quote with price = 6.0; amount = 4.0]
 
--- The contract id of a test allocation created before settlement.
-cidOf : AllocationForAccount -> ContractId Alloc.Allocation
-cidOf allocation = case allocation.allocation of
-  InAdvance cid -> cid
-  AtSettlement -> error "the test allocation is not created"
-
--- Gives the checks a contract id to report, since an allocation contract id cannot be built without a ledger.
+-- Gives the checks a contract id to report, since an allocation contract id
+-- cannot be built without a ledger.
 template AllocationStandIn
   with
     owner : Party
   where
     signatory owner
+
+-- A contract id that stands in for an allocation, created by a party
+-- allocated for it: the fixture parties are not allocated.
+allocationStandIn : Party -> Script (ContractId Alloc.Allocation)
+allocationStandIn _ = do
+  owner <- allocateParty "stand-in"
+  coerceContractId <$> submit owner (createCmd AllocationStandIn with owner)
 
 authorityParty : Party
 authorityParty = fromSome (partyFromText "authority")
@@ -104,40 +124,32 @@ auction = AuctionInfo with
 lotInstrument : InstrumentId
 lotInstrument = InstrumentId with admin = lotAdminParty; id = "LOT"
 
-defaultLotTerms : LotTerms
-defaultLotTerms = LotTerms with supply = 10.0; amountStep = 1.0; reservePrice = 5.0
-
 auctionTerms : AuctionTerms
 auctionTerms = AuctionTerms with
   direction = Forward
   lot = lotInstrument
-  lotTerms = defaultLotTerms
   payment = InstrumentId with admin = paymentAdminParty; id = "USD"
+  supply = 10.0
+  amountStep = 1.0
+  reservePrice = 5.0
 
--- The auction terms with one lot, of the instrument and the terms given.
+-- The auction terms with the lot instrument and the lot terms given.
 withLot : InstrumentId -> LotTerms -> AuctionTerms
-withLot instrument terms = auctionTerms with lot = instrument; lotTerms = terms
+withLot instrument lotTerms = (termsOf Forward lotTerms) with lot = instrument
+
+-- The party's basic account, to send from and to receive into.
+accountsOf : Party -> Accounts
+accountsOf party = Accounts with sendingAccount = basicAccount party; receivingAccount = basicAccount party
 
 auctionSchedule : AuctionSchedule
 auctionSchedule = AuctionSchedule with
   biddingOpensAt = addRelTime (time (date 2026 Jan 1) 0 0 0) (hours 1)
   biddingClosesAt = addRelTime (time (date 2026 Jan 1) 0 0 0) (days 1)
   settleBefore = addRelTime (time (date 2026 Jan 1) 0 0 0) (days 3)
-  expiresAt = addRelTime (time (date 2026 Jan 1) 0 0 0) (days 5)
 
 -- The time until which every allocation must stay settleable.
 auctionDeadline : Time
 auctionDeadline = auctionSchedule.settleBefore
-
--- Alice's bid for the auction, quoting 4 units at 6, with no allocations; each test adds the allocations it needs.
-bidWithoutAllocations : TestBid
-bidWithoutAllocations = TestBid with
-  signatories = [aliceParty]
-  auctionInfo = auction
-  terms = auctionTerms
-  schedule = auctionSchedule
-  allocations = Map.empty
-  quotes = [Quote with price = 6.0; amount = 4.0]
 
 -- The view of a valid allocation of the account for the auction's settlement, reserving the given amounts.
 validAllocationView : Party -> Party -> [(Text, Decimal)] -> Alloc.AllocationView

@@ -15,6 +15,7 @@ data-dependencies:
 - ../../../lib/splice-api-token-allocation-instruction-v2-1.0.0.dar
 - ../../../lib/splice-api-token-transfer-instruction-v2-1.0.0.dar
 - ../../../lib/splice-token-standard-utils-2.0.1.dar
+- ../../../cap-core/authentic-id/types/.daml/dist/cap-core-authentic-id-v1-0.1.0.dar
 - ../../../cap-core/utils/.daml/dist/cap-core-utils-0.1.0.dar
 - ../../exchange/.daml/dist/cap-exchange-v1-0.1.0.dar
 - ../../utils/.daml/dist/cap-exchange-utils-0.1.0.dar

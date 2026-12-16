@@ -30,7 +30,7 @@ import Splice.Testing.TokenStandard.RegistryApiV2 (RegistryApi (..))
 import Splice.Testing.TokenStandard.WalletClientV2 (checkBalance, listHoldings)
 
 import Cap.Core.AuthenticIdV1 (AuthenticId (..))
-import Cap.Auctions.AuctionV1 (PriceClock (..))
+import Cap.Auctions.TermsV1 (PriceClock (..))
 
 import Cap.DecOperator.MemberState (MemberState (..), MemberState_SetBeneficiaries (..))
 

@@ -1,0 +1,221 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | A sealed auction on two test-token registries, with the harness
+-- templates: the bid choices that change a bid, the checks of a bid's open
+-- allocations, and the close with pay as bid.
+module Cap.Auctions.Tests.Sealed where
+
+import DA.Assert ((===))
+import DA.Foldable (forA_)
+import Daml.Script
+
+import qualified Splice.Api.Token.AllocationV2 as Alloc
+import Splice.TokenStandard.Utils (basicAccount)
+import Splice.Testing.Utils (discloseMany', emptyExtraArgs)
+import Splice.Testing.TokenStandard.WalletClientV2 (checkBalance, checkUnlockedBalance, listAllocationsV2)
+
+import Cap.Auctions.TermsV1 (Quote (..))
+import Cap.Auctions.AuctionV1
+import Cap.Auctions.BidV1
+import Cap.Auctions.Utils.Sealed (bidAllocationSpecificationsOf, principalAllocationSpecificationsOf)
+
+import Cap.Auctions.Testing.Env
+import Cap.Auctions.Tests.Harness.Sealed.Auction (SingleLotAuction, SingleLotAuction_Close (..), SingleLotAuction_CloseResult (..))
+import Cap.Auctions.Tests.Harness.Sealed.AuctionProposal (SingleLotAuctionProposal (..))
+import Cap.Auctions.Tests.Harness.Sealed.Bid (SingleLotBidProposal)
+
+
+-- | An open sealed auction: the principal allocated the lot and left its
+-- receipt to the close. The time is biddingOpensAt.
+data OpenAuction = OpenAuction with
+    env : AuctionEnv
+    auctionCid : ContractId SingleLotAuction
+    bidProposalCid : ContractId BidProposal
+    principalAllocationCids : [ContractId Alloc.Allocation]
+
+openAuction : Text -> Script OpenAuction
+openAuction name = do
+  env <- setupAuctionEnv name
+  let principalAccounts = accountsOf env.principalP
+  proposalCid <- submit env.authorityP $ createCmd SingleLotAuctionProposal with
+    principal = env.principalP
+    auctionInfo = env.auctionInfo
+    terms = env.terms
+    schedule = env.schedule
+    invited = [env.aliceP, env.bobP, env.carolP]
+  [lotSpecification, _] <- pure (principalAllocationSpecificationsOf env.terms env.schedule principalAccounts)
+  principalAllocationCids <- allocateSpecifications env env.principalP [lotSpecification]
+  accepted <- submit env.principalP $
+    exerciseCmd (toInterfaceContractId @AuctionProposal proposalCid) AuctionProposal_Accept with
+      actors = [env.principalP]
+      principalAccounts
+      principalAllocationCids
+      extraArgs = emptyExtraArgs
+  [(bidProposalCid, _)] <- query @SingleLotBidProposal env.aliceP
+  setTime env.schedule.biddingOpensAt
+  pure OpenAuction with
+    env
+    auctionCid = fromInterfaceContractId @SingleLotAuction accepted.auctionCid
+    bidProposalCid = toInterfaceContractId bidProposalCid
+    principalAllocationCids
+
+-- | The bidder's open allocation of the payment that the budget quotes
+-- need. The bidder leaves its receipt to the close.
+allocateBudget : AuctionEnv -> Party -> [Quote] -> Script [ContractId Alloc.Allocation]
+allocateBudget env bidderP budget = do
+  [paymentSpecification, _] <- pure (bidAllocationSpecificationsOf env.terms env.schedule (accountsOf bidderP) budget)
+  allocateSpecifications env bidderP [paymentSpecification]
+
+-- | The bidder accepts the bid proposal with its open allocations.
+placeBid : OpenAuction -> Party -> [ContractId Alloc.Allocation] -> [Quote] -> Script (ContractId Bid)
+placeBid auction bidderP allocationCids quotes = do
+  result <- submit bidderP $ exerciseCmd auction.bidProposalCid BidProposal_Accept with
+    actor = bidderP
+    accounts = accountsOf bidderP
+    allocationCids
+    quotes
+    extraArgs = emptyExtraArgs
+  pure result.bidCid
+
+quote : Party -> ContractId Bid -> [Quote] -> Commands Bid_QuoteResult
+quote bidderP bidCid quotes = exerciseCmd bidCid Bid_Quote with actors = [bidderP]; quotes; extraArgs = emptyExtraArgs
+
+-- | After biddingClosesAt, the authority closes the auction with the bids:
+-- it creates the receipts of the accounts given, settles, and cancels the
+-- allocations given.
+closeAuction
+  : OpenAuction -> [ContractId Bid] -> [(Party, [ContractId Alloc.Allocation])] -> [Party]
+  -> [ContractId Alloc.Allocation] -> Script SingleLotAuction_CloseResult
+closeAuction auction bidCids allocationsByOwner receiptsOf unused = do
+  let env = auction.env
+  setTime env.schedule.biddingClosesAt
+  (receiptContexts, receiptDisclosures) <- getReceiptContexts env
+    ((env.cashAdminP, basicAccount env.principalP) :: [(env.lotAdminP, basicAccount p) | p <- receiptsOf])
+  (settleBatchContexts, settleDisclosures) <- getSettleBatchContexts env [env.lotAdminP, env.cashAdminP]
+  (cancelContexts, cancelDisclosures) <- getCancelContexts env env.authorityP unused
+  holdingDisclosures <- mconcat <$> forA allocationsByOwner (uncurry lockedHoldingDisclosures)
+  submit (actAs env.authorityP <> discloseMany' (receiptDisclosures <> settleDisclosures <> cancelDisclosures <> holdingDisclosures)) $
+    exerciseCmd auction.auctionCid SingleLotAuction_Close with
+      bidCids = map fromInterfaceContractId bidCids
+      receiptContexts
+      settleBatchContexts
+      cancelContexts
+
+
+-- | A bidder raises its quote within the budget of its open allocation
+-- with Bid_Quote, and makes no new allocation. A quote above the budget
+-- fails. Bid_SetAllocations replaces the allocation with a larger one and
+-- cancels the old one, after which the higher quote passes. At the close,
+-- pay as bid settles both trades, and the registries release the part of
+-- each budget that no trade sends.
+test_quoteWithinBudgetAndSetAllocations : Script ()
+test_quoteWithinBudgetAndSetAllocations = do
+  auction <- openAuction "sealed-quote"
+  let env = auction.env
+      at price amount = [Quote with price; amount]
+
+  -- Alice reserves 6 at 8 and quotes 6 at 6, then raises to 7 and to 8.
+  aliceAllocationCids <- allocateBudget env env.aliceP (at 8.0 6.0)
+  aliceFirst <- placeBid auction env.aliceP aliceAllocationCids (at 6.0 6.0)
+  aliceSecond <- (.bidCid) <$> submit env.aliceP (quote env.aliceP aliceFirst (at 7.0 6.0))
+  alice <- (.bidCid) <$> submit env.aliceP (quote env.aliceP aliceSecond (at 8.0 6.0))
+  checkUnlockedBalance env.aliceP env.usdInstrumentId 952.0
+
+  -- Bob reserves 4 at 6. A quote of 4 at 7 needs 28 and fails.
+  bobFirstAllocationCids <- allocateBudget env env.bobP (at 6.0 4.0)
+  bobFirst <- placeBid auction env.bobP bobFirstAllocationCids (at 6.0 4.0)
+  submitMustFail env.bobP (quote env.bobP bobFirst (at 7.0 4.0))
+
+  -- Bob sets an allocation of 28. The bid cancels the old allocation as the
+  -- executors: Bob cannot withdraw a committed allocation before its
+  -- deadline.
+  bobAllocationCids <- allocateBudget env env.bobP (at 7.0 4.0)
+  (cancelContexts, cancelDisclosures) <- getCancelContexts env env.bobP bobFirstAllocationCids
+  replaced <- submit (actAs env.bobP <> discloseMany' cancelDisclosures) $
+    exerciseCmd bobFirst Bid_SetAllocations with
+      actors = [env.bobP]
+      allocationCids = bobAllocationCids
+      cancelContexts
+      extraArgs = emptyExtraArgs
+  replaced.cancelledAllocationCids === bobFirstAllocationCids
+  checkUnlockedBalance env.bobP env.usdInstrumentId 972.0
+  bob <- (.bidCid) <$> submit env.bobP (quote env.bobP replaced.bidCid (at 7.0 4.0))
+
+  result <- closeAuction auction [alice, bob]
+    [(env.principalP, auction.principalAllocationCids), (env.aliceP, aliceAllocationCids), (env.bobP, bobAllocationCids)]
+    [env.aliceP, env.bobP] []
+  length result.settled === 6
+  result.cancelled === []
+
+  checkBalance env.principalP env.lotInstrumentId 90.0
+  checkBalance env.principalP env.usdInstrumentId 1076.0
+  checkBalance env.aliceP env.usdInstrumentId 952.0
+  checkBalance env.aliceP env.lotInstrumentId 106.0
+  checkBalance env.bobP env.usdInstrumentId 972.0
+  checkBalance env.bobP env.lotInstrumentId 104.0
+  forA_ [env.principalP, env.aliceP, env.bobP] $ \partyP ->
+    listAllocationsV2 (basicAccount partyP) partyP >>= (=== [])
+
+-- | A bid whose open allocation reserves less than its quotes need, or
+-- that has no allocation of the payment, is refused.
+test_bidNeedsItsPaymentAllocation : Script ()
+test_bidNeedsItsPaymentAllocation = do
+  auction <- openAuction "sealed-budget"
+  let env = auction.env
+  allocationCids <- allocateBudget env env.aliceP [Quote with price = 6.0; amount = 4.0]
+  submitMustFail env.aliceP $ exerciseCmd auction.bidProposalCid BidProposal_Accept with
+    actor = env.aliceP; accounts = accountsOf env.aliceP; allocationCids
+    quotes = [Quote with price = 6.0; amount = 5.0]; extraArgs = emptyExtraArgs
+  submitMustFail env.aliceP $ exerciseCmd auction.bidProposalCid BidProposal_Accept with
+    actor = env.aliceP; accounts = accountsOf env.aliceP; allocationCids = []
+    quotes = [Quote with price = 6.0; amount = 4.0]; extraArgs = emptyExtraArgs
+  -- A bidder cannot use the allocation of another party.
+  submitMustFail env.bobP $ exerciseCmd auction.bidProposalCid BidProposal_Accept with
+    actor = env.bobP; accounts = accountsOf env.bobP; allocationCids
+    quotes = [Quote with price = 6.0; amount = 4.0]; extraArgs = emptyExtraArgs
+
+-- | Bid_Withdraw archives the bid and cancels its allocations, before
+-- bidding closes. After that, the bid stays for the close.
+test_withdrawCancelsAllocations : Script ()
+test_withdrawCancelsAllocations = do
+  auction <- openAuction "sealed-withdraw"
+  let env = auction.env
+      quotes = [Quote with price = 6.0; amount = 4.0]
+  allocationCids <- allocateBudget env env.aliceP quotes
+  bidCid <- placeBid auction env.aliceP allocationCids quotes
+  (cancelContexts, cancelDisclosures) <- getCancelContexts env env.aliceP allocationCids
+  setTime env.schedule.biddingClosesAt
+  submitMustFail (actAs env.aliceP <> discloseMany' cancelDisclosures) $
+    exerciseCmd bidCid Bid_Withdraw with actors = [env.aliceP]; cancelContexts; extraArgs = emptyExtraArgs
+  setTime env.schedule.biddingOpensAt
+  withdrawn <- submit (actAs env.aliceP <> discloseMany' cancelDisclosures) $
+    exerciseCmd bidCid Bid_Withdraw with actors = [env.aliceP]; cancelContexts; extraArgs = emptyExtraArgs
+  withdrawn.cancelledAllocationCids === allocationCids
+  checkUnlockedBalance env.aliceP env.usdInstrumentId 1000.0
+  queryInterfaceContractId env.authorityP bidCid >>= (=== None)
+
+-- | The close fails before bidding closes, and settles after.
+test_closeAfterBiddingCloses : Script ()
+test_closeAfterBiddingCloses = do
+  auction <- openAuction "sealed-close"
+  let env = auction.env
+  aliceAllocationCids <- allocateBudget env env.aliceP [Quote with price = 6.0; amount = 4.0]
+  alice <- placeBid auction env.aliceP aliceAllocationCids [Quote with price = 6.0; amount = 4.0]
+  carolAllocationCids <- allocateBudget env env.carolP [Quote with price = 5.0; amount = 10.0]
+  carol <- placeBid auction env.carolP carolAllocationCids [Quote with price = 5.0; amount = 10.0]
+  (settleBatchContexts, settleDisclosures) <- getSettleBatchContexts env [env.lotAdminP, env.cashAdminP]
+  submitMustFail (actAs env.authorityP <> discloseMany' settleDisclosures) $
+    exerciseCmd auction.auctionCid SingleLotAuction_Close with
+      bidCids = map fromInterfaceContractId [alice, carol]
+      receiptContexts = mempty
+      settleBatchContexts
+      cancelContexts = mempty
+
+  -- With a supply of 10, Alice is awarded 4 at 6 and Carol 6 at 5.
+  result <- closeAuction auction [alice, carol]
+    [(env.principalP, auction.principalAllocationCids), (env.aliceP, aliceAllocationCids), (env.carolP, carolAllocationCids)]
+    [env.aliceP, env.carolP] []
+  length result.settled === 6
+  checkBalance env.principalP env.usdInstrumentId 1054.0
+  checkBalance env.carolP env.lotInstrumentId 106.0
+  checkUnlockedBalance env.carolP env.usdInstrumentId 970.0

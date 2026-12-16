@@ -1,0 +1,139 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | SingleLotBidProposal and SingleLotBid. Accepting the auction proposal
+-- creates the bid proposal, which invites the bidders. Each invited bidder
+-- accepts it with its accounts, its open allocations and its quotes, and
+-- gets a bid that only the bidder and the authorities see. Every change
+-- runs validSealedBid, so the close only ignores bids that conflict with
+-- other bids.
+module Cap.Auctions.Tests.Harness.Sealed.Bid
+  ( SingleLotBidProposal (..)
+  , SingleLotBid (..)
+  ) where
+
+import qualified DA.Map as Map
+import qualified DA.Set as Set
+import qualified DA.Traversable as Traversable
+
+import Splice.Api.Token.MetadataV1 (emptyMetadata)
+import qualified Splice.Api.Token.AllocationV2 as Alloc
+
+import Cap.Core.Checks (requireMet)
+import Cap.Core.Fetch (HasCheckedFetch (..))
+import Cap.Exchange.ExchangeV1 (Accounts (..))
+import Cap.Auctions.TermsV1 (AuctionInfo (..), AuctionSchedule (..), AuctionTerms, Quote)
+import Cap.Auctions.BidV1
+import Cap.Auctions.Utils.Sealed
+
+
+-- | Signed by the authorities only: the principal is not an informee of an
+-- acceptance, so it does not see the bids while bidding is open.
+template SingleLotBidProposal
+  with
+    auctionInfo : AuctionInfo
+    terms : AuctionTerms
+    schedule : AuctionSchedule
+    invited : [Party]
+    -- ^ The bidders.
+  where
+    signatory Set.toList auctionInfo.resolverId.authorities
+    observer invited
+
+    interface instance BidProposal for SingleLotBidProposal where
+      view = BidProposalView with
+        auctionInfo; terms; schedule
+        bidderAccess = Permissioned invited
+        rights = Map.fromList [(BPR_Withdraw, [Set.toList auctionInfo.resolverId.authorities])]
+        meta = emptyMetadata
+
+      bidProposal_acceptImpl _ arg = do
+        now <- getTime
+        requireMet (validBidProposalAccept (view (toInterface @BidProposal this)) arg now)
+        allocations <- fetchAllocations arg.allocationCids
+        requireMet (validSealedBid auctionInfo terms schedule arg.accounts arg.quotes allocations)
+        bidCid <- create SingleLotBid with
+          bidder = arg.actor
+          auctionInfo; terms; schedule
+          accounts = arg.accounts
+          allocationCids = arg.allocationCids
+          quotes = arg.quotes
+        pure BidProposal_AcceptResult with bidCid = toInterfaceContractId bidCid; meta = emptyMetadata
+
+      bidProposal_withdrawImpl _ arg = do
+        requireMet (validBidProposalWithdraw (view (toInterface @BidProposal this)) arg.actors)
+        pure BidProposal_WithdrawResult with meta = emptyMetadata
+
+
+-- | A sealed bid: the bidder and the authorities are its only stakeholders.
+-- The executors are among the authorities, so the bid can cancel the
+-- allocations it replaces.
+template SingleLotBid
+  with
+    bidder : Party
+    auctionInfo : AuctionInfo
+    terms : AuctionTerms
+    schedule : AuctionSchedule
+    accounts : Accounts
+    -- ^ The bidder's accounts.
+    allocationCids : [ContractId Alloc.Allocation]
+    -- ^ The bidder's open allocations.
+    quotes : [Quote]
+  where
+    signatory Set.toList auctionInfo.resolverId.authorities, bidder
+
+    interface instance Bid for SingleLotBid where
+      view = BidView with
+        auctionInfo; terms; schedule; accounts; allocationCids; quotes
+        rights = Map.fromList
+          [ (BR_SetAllocations, [[bidder]])
+          , (BR_Quote, [[bidder]])
+          , (BR_Withdraw, [[bidder]])
+          , (BR_Close, [Set.toList auctionInfo.resolverId.authorities])
+          ]
+        meta = emptyMetadata
+
+      bid_setAllocationsImpl _ arg = do
+        now <- getTime
+        requireMet (validBidSetAllocations (view (toInterface @Bid this)) arg.actors now)
+        allocations <- fetchAllocations arg.allocationCids
+        requireMet (validSealedBid auctionInfo terms schedule accounts quotes allocations)
+        cancelledAllocationCids <- cancelReplacedAllocations auctionInfo.settlement arg.cancelContexts
+          allocationCids arg.allocationCids
+        bidCid <- create this with allocationCids = arg.allocationCids
+        pure Bid_SetAllocationsResult with
+          bidCid = toInterfaceContractId bidCid
+          cancelledAllocationCids
+          meta = emptyMetadata
+
+      bid_quoteImpl _ arg = do
+        now <- getTime
+        requireMet (validBidQuote (view (toInterface @Bid this)) arg.actors now)
+        allocations <- fetchAllocations allocationCids
+        requireMet (validSealedBid auctionInfo terms schedule accounts arg.quotes allocations)
+        bidCid <- create this with quotes = arg.quotes
+        pure Bid_QuoteResult with bidCid = toInterfaceContractId bidCid; meta = emptyMetadata
+
+      bid_withdrawImpl self arg = do
+        now <- getTime
+        requireMet (validBidWithdraw (view (toInterface @Bid this)) arg.actors now)
+        archive (fromInterfaceContractId @SingleLotBid self)
+        cancelledAllocationCids <- expectCancelAllocations auctionInfo.settlement arg.cancelContexts allocationCids
+        pure Bid_WithdrawResult with cancelledAllocationCids; meta = emptyMetadata
+
+      bid_closeImpl self arg = do
+        requireMet (validBidClose (view (toInterface @Bid this)) arg)
+        receipt <- Traversable.forA arg.receiptContext $ \context ->
+          allocateOpenReceipt auctionInfo.settlement schedule.settleBefore context accounts.receivingAccount
+        archive (fromInterfaceContractId @SingleLotBid self)
+        pure Bid_CloseResult with receipt; meta = emptyMetadata
+
+      bid_expireImpl self _ = do
+        now <- getTime
+        requireMet (validBidExpiry (view (toInterface @Bid this)) now)
+        archive (fromInterfaceContractId @SingleLotBid self)
+        pure Bid_ExpireResult with meta = emptyMetadata
+
+-- | A bid belongs to the auction it names, so that fetchBids aborts on a bid
+-- of another auction.
+instance HasCheckedFetch SingleLotBid AuctionInfo where
+  contractGroupId bid = bid.auctionInfo

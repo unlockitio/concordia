@@ -112,7 +112,7 @@ CAP depends on the Token Standard API packages and not on any specific registry.
 
 Token Standard V2 ([CIP-0112](https://github.com/canton-foundation/cips/blob/main/cip-0112/cip-0112.md)) enters cap-auctions in `cap-auctions-auction-v1`: every auction names its Token Standard settlement in `AuctionInfo.settlement`, and every allocation of the auction is made for it. [Settling trades](../auctions/settlement.md) describes the allocations, the settlement and the helpers. cap-governance, dec-operator and cap-core use only the metadata package.
 
-The ledger tests and the demos also use the V1 API packages and `splice-api-token-transfer-events-v2`, vendored in `lib/`, and run against Token Standard test registries and the Amulet registry of Canton Coin, vendored in `cap-auctions/tests/lib/`.
+The ledger tests and the demos also use the V1 API packages and `splice-api-token-transfer-events-v2`, vendored in `lib/`, and run against Token Standard test registries and the Amulet registry of Canton Coin, vendored in `cap-exchange/testing/lib/`.
 
 ## cap-core
 

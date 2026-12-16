@@ -16,7 +16,11 @@ data-dependencies:
 - ../../../cap-core/utils/.daml/dist/cap-core-utils-0.1.0.dar
 - ../../../dec-operator/rules/.daml/dist/dec-operator-rules-v1-0.1.0.dar
 - ../../../dec-operator/templates/.daml/dist/dec-operator-templates-0.1.0.dar
+- ../../../cap-auctions/terms/.daml/dist/cap-auctions-terms-v1-0.1.0.dar
 - ../../../cap-auctions/auction/.daml/dist/cap-auctions-auction-v1-0.1.0.dar
+- ../../../cap-auctions/bid/.daml/dist/cap-auctions-bid-v1-0.1.0.dar
+- ../../../cap-exchange/exchange/.daml/dist/cap-exchange-v1-0.1.0.dar
+- ../../../cap-exchange/utils/.daml/dist/cap-exchange-utils-0.1.0.dar
 - ../../../cap-auctions/utils/.daml/dist/cap-auctions-utils-0.1.0.dar
 - ../names/.daml/dist/cap-example-name-registry-names-0.1.0.dar
 build-options:

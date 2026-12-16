@@ -2,7 +2,7 @@
 
 ## Must cover
 
-- The test packages of each library package (unit, ledger) and what each covers, including the Splice test registry code in `cap-auctions/tests/ledger`.
+- The test packages of each library package (unit, ledger) and what each covers, including the Splice test registries and the exchange test environment in `cap-exchange/testing`.
 - What CI runs and what it skips.
 - Run the demo and end-to-end scripts on a sandbox (`scripts/sandbox-test.sh`).
 

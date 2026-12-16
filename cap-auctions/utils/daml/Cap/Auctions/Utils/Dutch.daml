@@ -1,0 +1,178 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | Everything a single-lot, pay-as-bid Dutch format needs, in the order its
+-- choices use them. Import only this module.
+--
+-- The outcome is fixed at a claim, which the claimant submits while bidding
+-- is open:
+--
+-- * At the acceptance, the principal makes its open allocations
+--   (Cap.Auctions.Utils.Common.Allocations): the lot, reserving the supply,
+--   and a receipt of the payment.
+-- * A claim is an exchange between the principal and the claimant
+--   (claimExchange). The claim creates the claimant's exact allocations of
+--   it, the payment funded from the claimant's holdings, and settles them
+--   with the principal's open allocations, which carry over to the next
+--   claim with what they did not send. The claim that sells what remains
+--   settles them in their last iteration.
+-- * The auction is forward: the principal sells.
+module Cap.Auctions.Utils.Dutch
+  ( -- * The auction proposal
+    -- | In its ensure clause, then in AuctionProposal_Accept.
+    validDutchAuctionProposal
+  , validateAcceptedBeforeBiddingOpens
+  , clockMeta
+  , validAuctionProposalAccept
+  , validAuctionProposalReject
+  , validAuctionProposalWithdraw
+  , fetchAllocations
+  , validDutchPrincipalAllocations
+  , principalAllocationSpecificationsOf
+
+    -- * The claim, in order
+  , biddingWindow
+  , dutchClockPrice
+  , validDutchClaim
+  , claimExchange
+  , allocateClaimantSides
+  , settleClaim
+
+    -- * Expiry
+  , expectCancelAllocations
+  ) where
+
+import qualified DA.Set as Set
+import DA.Time (subTime)
+
+import qualified Splice.Api.Token.AllocationV2 as Alloc
+import Splice.Api.Token.HoldingV2 (Holding)
+
+import Cap.Core.Checks (Unmet, requireMet)
+import Cap.Core.Time (phaseAt, validateIsOpen)
+import Cap.Exchange.ExchangeV1 (Accounts, Admin, AllocateContext (..), Exchange (..), SettleBatchContext)
+import Cap.Exchange.Utils.Common.Allocations
+  ( allocateSpecificationAndExpectCompleted, expectAllocateContextForAdmin, expectCancelAllocations
+  , fetchAllocations )
+import Cap.Exchange.Utils.Common.Settlement
+  ( nextIterationAllocationCids, settleTransferLegs, settleTransferLegsAndCarryOver
+  , validateAccountsOnTransferLegsAllocated )
+import Cap.Exchange.Utils.Common.Specifications (exactAllocationSpecificationsOfAccounts)
+import Cap.Exchange.Utils.Common.TransferLegs (transferLegsOf)
+import Cap.Auctions.TermsV1 (AuctionInfo (..), AuctionSchedule (..), AuctionTerms (..), Direction (..), PriceClock, Quote (..))
+import Cap.Auctions.Utils.Common.Allocations (principalAllocationSpecificationsOf, validateOpenAllocations)
+import Cap.Auctions.Utils.Common.Choices
+import Cap.Auctions.Utils.Common.Clearing (payAsBidName)
+import Cap.Auctions.Utils.Common.Clock (clockMeta, dutchClockPrice, validDutchClock, validDutchClockDeadline)
+import Cap.Auctions.Utils.Common.Lot (validateLotAmount)
+import Cap.Auctions.Utils.Common.Terms (biddingWindow, validAuctionInfo, validAuctionSchedule, validAuctionTerms, windowBefore)
+import Cap.Auctions.Utils.Common.Trades (exchangeOfTrade)
+
+
+-- The auction proposal
+-----------------------
+
+-- | Requires:
+--
+-- * the mechanism to be pay-as-bid, because each claim pays its own price;
+-- * a forward auction;
+-- * the executors to be among the authorities, because they settle and
+--   cancel with the authority of the auction;
+-- * valid auction info, terms and schedule, and a valid clock that reaches
+--   the reserve price before bidding closes.
+validDutchAuctionProposal : AuctionInfo -> AuctionTerms -> AuctionSchedule -> PriceClock -> Unmet
+validDutchAuctionProposal auctionInfo terms schedule clock =
+  [ "the mechanism " <> auctionInfo.mechanism <> " is not " <> payAsBidName | auctionInfo.mechanism /= payAsBidName ]
+    <> [ "the auction is not forward" | terms.direction /= Forward ]
+    <> [ "the executor " <> show executor <> " is not an authority"
+       | executor <- auctionInfo.settlement.executors
+       , not (Set.member executor auctionInfo.resolverId.authorities)
+       ]
+    <> validAuctionInfo auctionInfo
+    <> validAuctionTerms terms
+    <> validAuctionSchedule schedule
+    <> validDutchClock terms.direction terms.reservePrice clock
+    <> validDutchClockDeadline terms.direction terms.reservePrice clock
+         (subTime schedule.biddingClosesAt schedule.biddingOpensAt)
+
+-- | Requires bidding not to have opened, because the clock starts then.
+validateAcceptedBeforeBiddingOpens : AuctionSchedule -> Time -> Unmet
+validateAcceptedBeforeBiddingOpens schedule now =
+  validateIsOpen "the acceptance window" (phaseAt now (windowBefore schedule.biddingOpensAt))
+
+-- | Requires the principal's allocations to be its open allocations, its
+-- receipt of the payment included: every claim settles the principal's
+-- side with them.
+validDutchPrincipalAllocations
+  : AuctionInfo -> AuctionTerms -> AuctionSchedule -> Accounts
+  -> [(ContractId Alloc.Allocation, Alloc.AllocationView)] -> Unmet
+validDutchPrincipalAllocations auctionInfo terms schedule accounts =
+  validateOpenAllocations auctionInfo.settlement (principalAllocationSpecificationsOf terms schedule accounts) False
+
+
+-- The claim
+------------
+
+-- | Checks a claim of an amount at the clock price, as a Quote: the claimant
+-- is not the principal, and the amount is a valid amount of the lot and at
+-- most what remains. validAuctionTerms makes the payment positive.
+validDutchClaim : Party -> Party -> AuctionTerms -> Decimal -> Quote -> Unmet
+validDutchClaim principal claimant terms remaining claim =
+  [ "the claimant is the principal" | claimant == principal ]
+    <> validateLotAmount terms claim.amount
+    <> [ "the amount " <> show claim.amount <> " is more than the " <> show remaining <> " that remains"
+       | claim.amount > remaining
+       ]
+
+-- | The exchange of the claim: the principal sends the amount of the lot,
+-- and the claimant pays the price times the amount.
+claimExchange : AuctionTerms -> Accounts -> Accounts -> Quote -> Exchange
+claimExchange terms principalAccounts claimantAccounts claim =
+  exchangeOfTrade terms principalAccounts claimantAccounts claim.amount (claim.price * claim.amount)
+
+-- | The claim's transfer legs, "claim/maker" and "claim/taker".
+claimTransferLegs : Exchange -> [(Admin, Alloc.TransferLeg)]
+claimTransferLegs = transferLegsOf "claim"
+
+-- | Creates the claimant's exact allocations of the claim
+-- (exactAllocationSpecificationsOfAccounts), with the allocate context of
+-- each admin, and aborts unless each completes. An allocation that sends is
+-- funded from the holdings. Needs the claimant's authority, which the claim
+-- has because the claimant exercises it.
+allocateClaimantSides
+  : AuctionInfo -> AuctionSchedule -> [AllocateContext] -> [ContractId Holding] -> Exchange
+  -> Update [ContractId Alloc.Allocation]
+allocateClaimantSides auctionInfo schedule allocateContexts inputHoldingCids exchange =
+  forA (exactAllocationSpecificationsOfAccounts schedule.settleBefore (claimTransferLegs exchange) exchange.takerAccounts) $
+    \allocation -> do
+      context <- expectAllocateContextForAdmin allocateContexts allocation.admin
+      let sends = any (\side -> side.side == Alloc.SenderSide) allocation.transferLegSides
+      allocateSpecificationAndExpectCompleted auctionInfo.settlement context
+        (if sends then inputHoldingCids else []) allocation
+
+-- | Settles the claim's exchange with the principal's open allocations and
+-- the claimant's exact ones. While something remains, the principal's
+-- allocations carry over (settleTransferLegsAndCarryOver), and this returns
+-- them for the next claim, in the same order. The claim that sells what
+-- remains settles them in their last iteration (settleTransferLegs), and
+-- this returns None.
+settleClaim
+  : AuctionInfo -> [SettleBatchContext] -> Exchange -> Bool
+  -> [ContractId Alloc.Allocation]
+  -- ^ The principal's allocations.
+  -> [ContractId Alloc.Allocation]
+  -- ^ The claimant's allocations.
+  -> Update (Optional [ContractId Alloc.Allocation])
+settleClaim auctionInfo settleBatchContexts exchange lastClaim principalAllocationCids claimantAllocationCids = do
+  allocations <- fetchAllocations (principalAllocationCids <> claimantAllocationCids)
+  let transferLegs = claimTransferLegs exchange
+  requireMet (validateAccountsOnTransferLegsAllocated transferLegs allocations)
+  if lastClaim
+    then do
+      _ <- settleTransferLegs auctionInfo.settlement settleBatchContexts transferLegs allocations
+      pure None
+    else do
+      settled <- settleTransferLegsAndCarryOver auctionInfo.settlement settleBatchContexts transferLegs allocations
+      let next = nextIterationAllocationCids settled
+      Some <$> forA principalAllocationCids (\cid ->
+        optional (abort ("the principal's allocation " <> show cid <> " does not carry over to the next claim"))
+          pure (lookup cid next))

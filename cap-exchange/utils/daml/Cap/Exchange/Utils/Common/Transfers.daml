@@ -19,15 +19,19 @@ module Cap.Exchange.Utils.Common.Transfers
 
     -- * All the steps, for an acceptance that settles or aborts
   , sendTransferLegAndExpectCompleted
+
+    -- * Checks on the context
+  , validateMakerTransferContext
+  , validateTakerTransferContext
   ) where
 
-import Splice.Api.Token.MetadataV1 (emptyMetadata)
 import qualified Splice.Api.Token.AllocationV2 as Alloc
 import Splice.Api.Token.HoldingV2 (Holding, InstrumentId (..))
 import qualified Splice.Api.Token.TransferInstructionV2 as TI
+import Splice.TokenStandard.Utils (regularAccountOwner)
 
-import Cap.Exchange.ExchangeV1 (TransferContext (..))
-import Cap.Exchange.Utils.Common.Terms (expectAccountOwner)
+import Cap.Core.Checks (Unmet)
+import Cap.Exchange.ExchangeV1 (Exchange (..), TransferContext (..))
 
 
 -- The steps
@@ -35,15 +39,15 @@ import Cap.Exchange.Utils.Common.Terms (expectAccountOwner)
 
 -- | Transfers the transfer leg from its sender to its receiver under the
 -- context's admin, as the owner of the sending account
--- (expectAccountOwner), funded from the holdings, executing before
--- executeBefore. Returns the registry's result: completed, pending for the
--- receiver, or failed. A context of another admin fails at the registry.
+-- (regularAccountOwner), funded from the holdings, executing before
+-- executeBefore, with the transfer leg's meta. Returns the registry's
+-- result: completed, pending for the receiver, or failed. A context of another admin fails at the registry.
 -- Needs the sender's authority.
 sendTransferLeg
   : Time -> TransferContext -> [ContractId Holding] -> Alloc.TransferLeg
   -> Update TI.TransferInstructionResult
 sendTransferLeg executeBefore context inputHoldingCids transferLeg = do
-  sender <- expectAccountOwner transferLeg.sender
+  let sender = regularAccountOwner transferLeg.sender
   now <- getTime
   exercise context.factoryCid TI.TransferFactory_Transfer with
     transfer = TI.Transfer with
@@ -54,7 +58,7 @@ sendTransferLeg executeBefore context inputHoldingCids transferLeg = do
       requestedAt = now
       executeBefore
       inputHoldingCids
-      meta = emptyMetadata
+      meta = transferLeg.meta
     actors = [sender]
     extraArgs = context.extraArgs
 
@@ -67,10 +71,9 @@ acceptPendingTransfer
   : TransferContext -> Alloc.TransferLeg -> TI.TransferInstructionResult
   -> Update TI.TransferInstructionResult
 acceptPendingTransfer context transferLeg result = case result.output of
-  TI.TransferInstructionResult_Pending instructionCid -> do
-    receiver <- expectAccountOwner transferLeg.receiver
+  TI.TransferInstructionResult_Pending instructionCid ->
     exercise instructionCid TI.TransferInstruction_Accept with
-      actors = [receiver]
+      actors = [regularAccountOwner transferLeg.receiver]
       extraArgs = context.acceptExtraArgs
   _ -> pure result
 
@@ -99,3 +102,30 @@ sendTransferLegAndExpectCompleted executeBefore context inputHoldingCids transfe
   result <- sendTransferLeg executeBefore context inputHoldingCids transferLeg
   accepted <- acceptPendingTransfer context transferLeg result
   expectTransferCompleted transferLeg accepted
+
+
+-- Checks on the context
+------------------------
+-- The submitter supplies the context, so its admin is only a label until it
+-- is checked. sendTransferLeg passes that admin to the registry as the
+-- instrument's admin, and no registry can check it against the exchange,
+-- because a transfer leg names its instrument by id only. Under another
+-- admin, the receiver would get an instrument with the same id from a
+-- registry of the submitter's choice. So an acceptance checks the context
+-- of each transfer leg that its submitter sends. The context of a transfer
+-- leg that the other party sends needs no check: only the registry of the
+-- admin of that party's holdings can spend them.
+
+-- | Requires the context of the maker's transfer to be of the admin of what
+-- the maker sends. For an acceptance that the maker submits.
+validateMakerTransferContext : Exchange -> TransferContext -> Unmet
+validateMakerTransferContext exchange context =
+  let admin = exchange.terms.makerSends.instrument.admin
+  in [ "the maker's transfer context is of admin " <> show context.admin <> ", not " <> show admin | context.admin /= admin ]
+
+-- | Requires the context of the taker's transfer to be of the admin of what
+-- the taker sends. For an acceptance that the taker submits.
+validateTakerTransferContext : Exchange -> TransferContext -> Unmet
+validateTakerTransferContext exchange context =
+  let admin = exchange.terms.takerSends.instrument.admin
+  in [ "the taker's transfer context is of admin " <> show context.admin <> ", not " <> show admin | context.admin /= admin ]

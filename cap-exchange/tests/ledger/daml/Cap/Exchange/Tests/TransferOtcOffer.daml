@@ -1,0 +1,174 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | Ledger tests of TransferOtcOffer: the acceptance transfers both transfer
+-- legs, the maker's from the holdings the offer names, and nothing is
+-- locked before.
+module Cap.Exchange.Tests.TransferOtcOffer where
+
+import DA.Foldable (forA_)
+import DA.Time (addRelTime, microseconds)
+import Daml.Script
+
+import Splice.Api.Token.HoldingV2 (Account (..))
+import Splice.Testing.Tokens.TestTokenV2.Holding (Token)
+import Splice.Testing.TokenStandard.WalletClientV2 (listUnlockedHoldingCidsFor)
+import Splice.Testing.Utils
+  ( discloseMany', expectMessageContains, expectUnmetRequirement
+  , queryDisclosure', submitMustFail'', submitWithDisclosures', submitWithDisclosuresMustFail', submitWithDisclosuresMustFail'' )
+
+import Cap.Exchange.Testing.Env
+import Cap.Examples.Exchange.OtcOffer.TransferOtcOffer
+
+
+-- The offer of env.exchange, sending from all of the maker's unlocked
+-- holdings of what it sends.
+transferOtcOfferOf : ExchangeEnv -> Script TransferOtcOffer
+transferOtcOfferOf env = do
+  makerInputHoldingCids <- listUnlockedHoldingCidsFor
+    env.exchange.makerAccounts.sendingAccount env.makerP env.exchange.terms.makerSends.instrument
+  pure TransferOtcOffer with
+    exchange = env.exchange
+    makerInputHoldingCids
+    settleBefore = env.settleBefore
+
+
+-- Settling
+-----------
+
+-- Both transfers wait for their receiver's approval, and the acceptance
+-- approves each in the same transaction: the maker's with the taker's
+-- authority, the taker's with the maker's, which the offer carries.
+test_transferOtcOffer_accept : Script ()
+test_transferOtcOffer_accept = do
+  env <- setupExchangeEnv "transfer-accept"
+  offerCid <- submit env.makerP . createCmd =<< transferOtcOfferOf env
+  contexts <- getAcceptanceContexts env
+  submitWithDisclosures' env.takerP contexts.disclosures $
+    exerciseCmd offerCid TransferOtcOffer_Accept with
+      takerInputHoldingCids = contexts.takerInputHoldingCids
+      takerTransferContext = contexts.takerTransferContext
+      makerTransferContext = contexts.makerTransferContext
+  expectExchangeSettled env
+
+
+-- What the acceptance checks
+-----------------------------
+
+-- The taker pays with USD of the registry it runs. That registry transfers
+-- its own USD, so only the acceptance can tell it is not the USD of the
+-- terms: it rejects a transfer context of another admin than the cash
+-- admin.
+test_transferOtcOffer_takerPaysUnderItsOwnRegistry : Script ()
+test_transferOtcOffer_takerPaysUnderItsOwnRegistry = do
+  env <- setupExchangeEnv "transfer-taker-registry"
+  offerCid <- submit env.makerP . createCmd =<< transferOtcOfferOf env
+  contexts <- getAcceptanceContexts env
+  takerRegistryContexts <- getAcceptanceContexts (env with exchange.terms.takerSends.instrument = env.takerIssuedUsdInstrumentId)
+  submitWithDisclosuresMustFail''
+    (expectMessageContains
+      ("the taker's transfer context is of admin " <> show env.takerIssuedUsdInstrumentId.admin <> ", not " <> show env.cashAdminP))
+    env.takerP (contexts.disclosures <> takerRegistryContexts.disclosures) $
+    exerciseCmd offerCid TransferOtcOffer_Accept with
+      takerInputHoldingCids = takerRegistryContexts.takerInputHoldingCids
+      takerTransferContext = takerRegistryContexts.takerTransferContext
+      makerTransferContext = contexts.makerTransferContext
+  expectExchangeNotSettled env
+
+-- After settleBefore, the registry rejects the acceptance.
+test_transferOtcOffer_acceptAfterClosing : Script ()
+test_transferOtcOffer_acceptAfterClosing = do
+  env <- setupExchangeEnv "transfer-closed"
+  offerCid <- submit env.makerP . createCmd =<< transferOtcOfferOf env
+  contexts <- getAcceptanceContexts env
+  setTime (addRelTime env.settleBefore (microseconds 1))
+  submitWithDisclosuresMustFail' env.takerP contexts.disclosures $
+    exerciseCmd offerCid TransferOtcOffer_Accept with
+      takerInputHoldingCids = contexts.takerInputHoldingCids
+      takerTransferContext = contexts.takerTransferContext
+      makerTransferContext = contexts.makerTransferContext
+  expectExchangeNotSettled env
+
+-- The offer cannot be created when the maker and the taker share an
+-- account, or when a party's accounts have two owners.
+test_transferOtcOffer_ensure : Script ()
+test_transferOtcOffer_ensure = do
+  env <- setupExchangeEnv "transfer-ensure"
+  offer <- transferOtcOfferOf env
+  forA_
+    [ offer with exchange.takerAccounts = env.exchange.makerAccounts
+    ] $ \invalidOffer ->
+      submitMustFail'' (expectMessageContains "Template precondition violated") (actAs env.makerP) (createCmd invalidOffer)
+  submitMustFail'' (expectMessageContains "do not have the same owner") (actAs env.makerP) $
+    createCmd offer with exchange.takerAccounts.receivingAccount = Account with owner = Some env.makerP; provider = None; id = "maker-other"
+  _ <- submit env.makerP $ createCmd offer
+  pure ()
+
+
+-- What the registry checks
+---------------------------
+
+-- The taker labels the transfer factory of the registry it runs with the
+-- cash admin. The label passes the acceptance, and the registry rejects
+-- the transfer, whose instrument admin, the label, is not its own.
+test_transferOtcOffer_takerTransferFactoryRelabeled : Script ()
+test_transferOtcOffer_takerTransferFactoryRelabeled = do
+  env <- setupExchangeEnv "transfer-relabeled"
+  offerCid <- submit env.makerP . createCmd =<< transferOtcOfferOf env
+  contexts <- getAcceptanceContexts env
+  takerRegistryContexts <- getAcceptanceContexts (env with exchange.terms.takerSends.instrument = env.takerIssuedUsdInstrumentId)
+  submitWithDisclosuresMustFail'' (expectMessageContains "transfer.instrumentId.admin") env.takerP
+    (contexts.disclosures <> takerRegistryContexts.disclosures) $
+    exerciseCmd offerCid TransferOtcOffer_Accept with
+      takerInputHoldingCids = takerRegistryContexts.takerInputHoldingCids
+      takerTransferContext = takerRegistryContexts.takerTransferContext with admin = env.cashAdminP
+      makerTransferContext = contexts.makerTransferContext
+  expectExchangeNotSettled env
+
+-- The taker passes the cash admin's transfer context for the maker's LOT.
+-- The acceptance does not check it: the cash admin's registry rejects the
+-- maker's holdings, whose instrument is the lot admin's.
+test_transferOtcOffer_makerTransferContextOfOtherAdmin : Script ()
+test_transferOtcOffer_makerTransferContextOfOtherAdmin = do
+  env <- setupExchangeEnv "transfer-maker-other-admin"
+  offerCid <- submit env.makerP . createCmd =<< transferOtcOfferOf env
+  contexts <- getAcceptanceContexts env
+  submitWithDisclosuresMustFail'' (expectMessageContains "inputHolding.instrumentId") env.takerP contexts.disclosures $
+    exerciseCmd offerCid TransferOtcOffer_Accept with
+      takerInputHoldingCids = contexts.takerInputHoldingCids
+      takerTransferContext = contexts.takerTransferContext
+      makerTransferContext = contexts.takerTransferContext
+  expectExchangeNotSettled env
+
+-- The maker allocates its LOT for another settlement after it offers,
+-- which spends the holdings the offer names. The taker's disclosures of
+-- them, taken before, are stale, and the acceptance fails.
+test_transferOtcOffer_makerHoldingsSpent : Script ()
+test_transferOtcOffer_makerHoldingsSpent = do
+  env <- setupExchangeEnv "transfer-holdings-spent"
+  offer <- transferOtcOfferOf env
+  offerCid <- submit env.makerP $ createCmd offer
+  makerHoldingDisclosures <- mconcat <$> forA offer.makerInputHoldingCids
+    (queryDisclosure' @Token env.makerP . coerceContractId)
+  _ <- allocateInAdvance (env with settlement.id = "transfer-holdings-spent-other") env.makerP [MakerSendingTransferLeg]
+  contexts <- getAcceptanceContexts env
+  result <- trySubmit (actAs env.takerP <> discloseMany' (contexts.disclosures <> makerHoldingDisclosures)) $
+    exerciseCmd offerCid TransferOtcOffer_Accept with
+      takerInputHoldingCids = contexts.takerInputHoldingCids
+      takerTransferContext = contexts.takerTransferContext
+      makerTransferContext = contexts.makerTransferContext
+  case result of
+    Left ContractNotFound {} -> pure ()
+    _ -> fail ("the acceptance did not fail on the spent holdings: " <> show result)
+
+
+-- Rejecting
+------------
+
+-- The taker rejects the offer, which archives it. Nothing of the maker is
+-- locked, so nothing is released.
+test_transferOtcOffer_reject : Script ()
+test_transferOtcOffer_reject = do
+  env <- setupExchangeEnv "transfer-reject"
+  offerCid <- submit env.makerP . createCmd =<< transferOtcOfferOf env
+  submit env.takerP $ exerciseCmd offerCid TransferOtcOffer_Reject
+  expectExchangeNotSettled env

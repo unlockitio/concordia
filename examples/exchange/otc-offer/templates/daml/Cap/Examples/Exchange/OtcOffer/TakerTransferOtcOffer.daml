@@ -11,7 +11,6 @@ module Cap.Examples.Exchange.OtcOffer.TakerTransferOtcOffer
   , TakerTransferOtcOffer_Accept (..)
   , TakerTransferOtcOffer_Reject (..)
   , TakerTransferOtcOffer_Withdraw (..)
-  , TakerTransferOtcOffer_Expire (..)
   ) where
 
 import DA.Map (Map)
@@ -21,108 +20,104 @@ import qualified Splice.Api.Token.AllocationV2 as Alloc
 import Splice.Api.Token.HoldingV2 (Holding)
 import Splice.Api.Token.TransferInstructionV2 (TransferInstructionResult)
 
-import Cap.Core.Checks (requireMet, require, validateAreDistinct)
-import Cap.Core.Time (phaseAt, validateIsClosed, validateIsOpen)
+import Cap.Core.Checks (requireMet, validateAreDistinct)
 import Cap.Exchange.ExchangeV1 (AllocateContext, Exchange (..), SettleBatchContext, TransferContext)
-import Cap.Exchange.Utils.Common.Allocations (allocateReceiptAndExpectCompleted, expectCancelAllocations, fetchAllocations)
-import Cap.Exchange.Utils.Common.Settlement (settleSingleTransferLegNonIterated)
-import Cap.Exchange.Utils.Common.Terms
-  ( acceptanceWindow, validDeadlines, validExchangeTerms, validSettlementByMaker, validateAccountsOwnedBy
-  , validateMakerSettleBatchContext, validateTakerReceiptContext, validateTakerTransferContext
+import Cap.Exchange.Utils.Common.Allocations
+  ( allocateReceiptAndExpectCompleted, expectCancelAllocations, expectWithdrawAllocations, fetchAllocations
+  , validateTakerReceiptContext
   )
+import Cap.Exchange.Utils.Common.Settlement (settleSingleTransferLegNonIterated)
+import Cap.Exchange.Utils.Common.Accounts (expectSameOwner, validateDistinctAccounts)
 import Cap.Exchange.Utils.Common.TransferLegs (makerSendingTransferLegOf, takerSendingTransferLegOf)
-import Cap.Exchange.Utils.Common.Transfers (sendTransferLegAndExpectCompleted)
+import Cap.Exchange.Utils.Common.Transfers (sendTransferLegAndExpectCompleted, validateTakerTransferContext)
 
 
 template TakerTransferOtcOffer
   with
-    maker : Party
-    taker : Party
     exchange : Exchange
     -- ^ The terms and both parties' accounts.
     settlement : Alloc.SettlementInfo
-    -- ^ The settlement of the exchange. Its only executor is the maker.
+    -- ^ The settlement of the exchange. Its executors are the maker and the
+    -- taker, in this order: the acceptance has the authority of both, and
+    -- neither party can settle the other's allocations alone.
     makerAllocations : [ContractId Alloc.Allocation]
     -- ^ The maker's allocation of its side of the transfer leg it sends.
-    acceptBefore : Time
+    -- When it is committed, the maker cannot withdraw it before the
+    -- settlement deadline, and the taker's reject still cancels it.
     settleBefore : Time
     -- ^ The settlement deadline of every allocation and the time before
-    -- which the taker's transfer executes, no earlier than acceptBefore.
+    -- which the taker's transfer executes. From settleBefore on, the
+    -- registry rejects the acceptance.
   where
-    signatory maker
-    observer taker
+    signatory expectSameOwner exchange.makerAccounts
+    observer expectSameOwner exchange.takerAccounts
     ensure null
-      ( validExchangeTerms exchange.terms
-          <> [ "the maker is the taker" | maker == taker ]
-          <> validateAccountsOwnedBy maker exchange.makerAccounts
-          <> validateAccountsOwnedBy taker exchange.takerAccounts
-          <> validSettlementByMaker maker settlement
-          <> validDeadlines acceptBefore settleBefore
+      ( validateDistinctAccounts [exchange.makerAccounts, exchange.takerAccounts]
+          <> [ "the executors " <> show settlement.executors <> " are not the maker and the taker"
+             | settlement.executors /= [expectSameOwner exchange.makerAccounts, expectSameOwner exchange.takerAccounts]
+             ]
           <> validateAreDistinct "the maker's allocations" makerAllocations
       )
 
-    -- | The taker accepts with its holdings before acceptBefore. Each
-    -- context must be of the admin of its transfer leg's instrument and of
-    -- the account it names. Returns the taker's transfer and the batch that
-    -- settles the maker's transfer leg.
+    -- | The taker accepts with its holdings. The taker's transfer
+    -- context must be of the admin of what the taker sends, as the
+    -- registry takes the instrument's admin from it, and the taker's
+    -- receipt context of the admin of what the maker sends. The maker's
+    -- settle batch context needs no check: the maker's allocation fixes
+    -- the admin of its batch. Returns the taker's transfer and the
+    -- batch that settles the maker's transfer leg.
     choice TakerTransferOtcOffer_Accept : (TransferInstructionResult, Alloc.SettlementFactory_SettleBatchResult)
       with
-        inputHoldingCids : [ContractId Holding]
+        takerInputHoldingCids : [ContractId Holding]
         -- ^ The taker's holdings of what it sends.
         takerTransferContext : TransferContext
         -- ^ The transfer factory and context of the taker's transfer leg.
         takerReceiptContext : AllocateContext
         -- ^ The allocation factory and context of the taker's receipt of the
-        -- maker's transfer leg, for the taker's receiving account.
-        settleBatchContext : SettleBatchContext
+        -- maker's transfer leg.
+        makerSettleBatchContext : SettleBatchContext
         -- ^ The settlement factory and context of the admin of the maker's
         -- transfer leg.
-      controller taker
+      controller expectSameOwner exchange.takerAccounts
       do
-        now <- getTime
         let makerSendingTransferLeg = makerSendingTransferLegOf exchange
             takerSendingTransferLeg = takerSendingTransferLegOf exchange
         requireMet
-          ( validateIsOpen "the offer" (phaseAt now (acceptanceWindow acceptBefore))
-              <> validateTakerTransferContext exchange takerTransferContext
+          ( validateTakerTransferContext exchange takerTransferContext
               <> validateTakerReceiptContext exchange takerReceiptContext
-              <> validateMakerSettleBatchContext exchange settleBatchContext
           )
 
         -- The maker's transfer leg settles by allocation: the maker's, made in advance.
         makerAllocationViews <- fetchAllocations makerAllocations
 
         -- The taker's transfer leg settles by transfer, which covers both its sides.
-        takerTransferResult <- sendTransferLegAndExpectCompleted settleBefore takerTransferContext inputHoldingCids takerSendingTransferLeg
+        takerTransferResult <- sendTransferLegAndExpectCompleted settleBefore takerTransferContext takerInputHoldingCids takerSendingTransferLeg
 
         -- The taker's receipt of the maker's transfer leg, made now.
-        takerReceiptCid <- allocateReceiptAndExpectCompleted settlement settleBefore taker takerReceiptContext makerSendingTransferLeg
+        takerReceiptCid <- allocateReceiptAndExpectCompleted settlement settleBefore takerReceiptContext makerSendingTransferLeg
         takerReceipts <- fetchAllocations [takerReceiptCid]
 
-        settled <- settleSingleTransferLegNonIterated settlement settleBatchContext makerSendingTransferLeg (makerAllocationViews <> takerReceipts)
+        settled <- settleSingleTransferLegNonIterated settlement makerSettleBatchContext makerSendingTransferLeg (makerAllocationViews <> takerReceipts)
         pure (takerTransferResult, settled)
 
-    -- | The taker rejects the offer.
-    choice TakerTransferOtcOffer_Reject : ()
-      controller taker
-      do pure ()
-
-    -- | The maker withdraws the offer and cancels its allocations.
-    choice TakerTransferOtcOffer_Withdraw : [ContractId Alloc.Allocation]
+    -- | The taker rejects the offer, which cancels the maker's allocations
+    -- with the authority of both executors: the taker's as the controller,
+    -- and the maker's that the offer carries. A committed allocation can be
+    -- cancelled before its settlement deadline.
+    choice TakerTransferOtcOffer_Reject : [ContractId Alloc.Allocation]
       with
         cancelContexts : Map (ContractId Alloc.Allocation) ExtraArgs
-      controller maker
+        -- ^ The context to cancel each of the maker's allocations.
+      controller expectSameOwner exchange.takerAccounts
       do expectCancelAllocations settlement cancelContexts makerAllocations
 
-    -- | Once acceptBefore has passed, the maker or the taker expires the
-    -- offer, which cancels the maker's allocations.
-    choice TakerTransferOtcOffer_Expire : [ContractId Alloc.Allocation]
+    -- | The maker withdraws the offer and its allocations. It cannot cancel
+    -- them: cancelling needs the taker's authority too, as an executor. A
+    -- committed allocation can be withdrawn only after its settlement
+    -- deadline, so before it the withdraw aborts.
+    choice TakerTransferOtcOffer_Withdraw : [ContractId Alloc.Allocation]
       with
-        actor : Party
-        cancelContexts : Map (ContractId Alloc.Allocation) ExtraArgs
-      controller actor
-      do
-        require "the actor is the maker or the taker" (actor `elem` [maker, taker])
-        now <- getTime
-        requireMet (validateIsClosed "the offer" (phaseAt now (acceptanceWindow acceptBefore)))
-        expectCancelAllocations settlement cancelContexts makerAllocations
+        withdrawContexts : Map (ContractId Alloc.Allocation) ExtraArgs
+        -- ^ The context to withdraw each of the maker's allocations.
+      controller expectSameOwner exchange.makerAccounts
+      do expectWithdrawAllocations (expectSameOwner exchange.makerAccounts) withdrawContexts makerAllocations

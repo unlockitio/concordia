@@ -1,0 +1,126 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | Two trades settled against one open allocation of the maker, as the
+-- claims of a Dutch auction do. The first settles and carries the rest of
+-- the funding over to the next iteration of the allocation. The second
+-- settles the last iteration, and the registry releases what is left. The
+-- taker allocates exactly, from the transfer legs of each trade.
+module Cap.Exchange.Tests.CarryOver where
+
+import DA.Assert ((===))
+import qualified DA.Map as Map
+import qualified DA.TextMap as TextMap
+import Daml.Script
+
+import qualified Splice.Api.Token.AllocationV2 as Alloc
+import qualified Splice.Api.Token.AllocationInstructionV2 as AI
+import Splice.Testing.Tokens.TestTokenV2.Allocation (TokenAllocationV2)
+import Splice.Testing.Tokens.TestTokenV2.Holding (Token)
+import Splice.Testing.TokenStandard.WalletClientV2 (allocateV2, checkBalance, checkUnlockedBalance)
+import Splice.Testing.Utils (Disclosures', discloseMany', queryDisclosure')
+
+import Cap.Core.Checks (requireMet)
+import Cap.Exchange.ExchangeV1
+import Cap.Exchange.Utils.Common.Allocations (fetchAllocations, openAllocationSpecification)
+import Cap.Exchange.Utils.Common.Settlement
+import Cap.Exchange.Utils.Common.Specifications (exactAllocationSpecificationsOf)
+import Cap.Exchange.Utils.Common.TransferLegs (transferLegsOf)
+import Cap.Exchange.Testing.Env
+
+
+-- | Lets the executor settle transfer legs in a transaction.
+template Executor
+  with
+    executor : Party
+  where
+    signatory executor
+
+    nonconsuming choice Executor_Settle : [(ContractId Alloc.Allocation, Alloc.AllocationResult)]
+      with
+        settlement : Alloc.SettlementInfo
+        contexts : [SettleBatchContext]
+        transferLegs : [(Admin, Alloc.TransferLeg)]
+        allocationCids : [ContractId Alloc.Allocation]
+        carryOver : Bool
+      controller executor
+      do
+        allocations <- fetchAllocations allocationCids
+        requireMet (validateAccountsOnTransferLegsAllocated transferLegs allocations)
+        (if carryOver then settleTransferLegsAndCarryOver else settleTransferLegs)
+          settlement contexts transferLegs allocations
+
+-- | The allocation and the holdings it locks, as its owner discloses them.
+allocationAndHoldingDisclosures : Party -> ContractId Alloc.Allocation -> Script Disclosures'
+allocationAndHoldingDisclosures ownerP allocationCid = do
+  Some allocationView <- queryInterfaceContractId @Alloc.Allocation ownerP allocationCid
+  allocation <- queryDisclosure' @TokenAllocationV2 ownerP (coerceContractId allocationCid)
+  holdings <- mconcat <$> forA allocationView.holdingCids (queryDisclosure' @Token ownerP . coerceContractId)
+  pure (allocation <> holdings)
+
+expectCompleted : AI.AllocationInstructionResult -> Script (ContractId Alloc.Allocation)
+expectCompleted result = case result.output of
+  AI.AllocationInstructionResult_Completed allocationCid -> pure allocationCid
+  output -> fail ("the allocation did not complete: " <> show output)
+
+test_settleAndCarryOver : Script ()
+test_settleAndCarryOver = do
+  base <- setupExchangeEnv "carry-over"
+  let env = base with settlement = base.settlement with executors = [base.makerP]
+      makerAccounts = env.exchange.makerAccounts
+      takerAccounts = env.exchange.takerAccounts
+      allocateAll partyP specifications = forA specifications $ \specification ->
+        allocateV2 env.registries partyP env.settlement specification >>= expectCompleted
+  executorCid <- submit env.makerP $ createCmd Executor with executor = env.makerP
+
+  -- The maker's open allocation of 30 LOT and its open receipt of USD.
+  [makerLotCid, makerUsdCid] <- allocateAll env.makerP
+    [ openAllocationSpecification env.settleBefore env.lotAdminP makerAccounts.sendingAccount (TextMap.fromList [("LOT", 30.0)])
+    , openAllocationSpecification env.settleBefore env.cashAdminP makerAccounts.receivingAccount TextMap.empty
+    ]
+  checkUnlockedBalance env.makerP env.lotInstrumentId 10.0
+
+  contexts <- getAcceptanceContexts env
+  let trade lotAmount usdAmount = env.exchange with
+        terms = env.exchange.terms with
+          makerSends = env.exchange.terms.makerSends with amount = lotAmount
+          takerSends = env.exchange.terms.takerSends with amount = usdAmount
+      settle tradeId exchange makerCids carryOver = do
+        let transferLegs = transferLegsOf tradeId exchange
+        takerCids <- allocateAll env.takerP
+          (exactAllocationSpecificationsOf env.settleBefore transferLegs takerAccounts.sendingAccount)
+        disclosures <- mconcat <$> forA (map (env.makerP,) makerCids <> map (env.takerP,) takerCids)
+          (uncurry allocationAndHoldingDisclosures)
+        submit (actAs env.makerP <> discloseMany' (contexts.disclosures <> disclosures)) $
+          exerciseCmd executorCid Executor_Settle with
+            settlement = env.settlement
+            contexts = contexts.settleBatchContexts
+            transferLegs
+            allocationCids = makerCids <> takerCids
+            carryOver
+
+  -- Trade 1: 10 LOT for 60 USD. The maker's open allocations continue.
+  settled1 <- settle "t1" (trade 10.0 60.0) [makerLotCid, makerUsdCid] True
+  length settled1 === 4
+  let next = Map.fromList (nextIterationAllocationCids settled1)
+  Map.size next === 2
+  Some nextLotCid <- pure (Map.lookup makerLotCid next)
+  Some nextUsdCid <- pure (Map.lookup makerUsdCid next)
+  Some nextLot <- queryInterfaceContractId @Alloc.Allocation env.makerP nextLotCid
+  nextLot.allocation.nextIterationFunding === Some (TextMap.fromList [("LOT", 20.0)])
+  nextLot.numIterations === 1
+  checkBalance env.makerP env.lotInstrumentId 30.0
+  checkUnlockedBalance env.makerP env.lotInstrumentId 10.0
+  checkBalance env.makerP env.usdInstrumentId 60.0
+  checkBalance env.takerP env.lotInstrumentId 10.0
+
+  -- Trade 2: 15 LOT for 90 USD, the last iteration. The registry releases
+  -- the 5 LOT left.
+  settled2 <- settle "t2" (trade 15.0 90.0) [nextLotCid, nextUsdCid] False
+  nextIterationAllocationCids settled2 === []
+  checkBalance env.makerP env.lotInstrumentId 15.0
+  checkUnlockedBalance env.makerP env.lotInstrumentId 15.0
+  checkBalance env.makerP env.usdInstrumentId 150.0
+  checkBalance env.takerP env.lotInstrumentId 25.0
+  checkBalance env.takerP env.usdInstrumentId 90.0
+  remaining <- settlementAllocationsOf env
+  remaining === []

@@ -1,150 +1,124 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- | The types that the auction interfaces share: the auction a contract
--- belongs to, its terms and schedule, the allocations that back it, and the
--- context of an allocation factory. No
--- auction interface sits below the others, so these types have a package of
--- their own.
-module Cap.Auctions.AuctionV1
-  ( Admin
-  , AuctionInfo (..)
-  , Direction (..)
-  , Quote (..)
-  , LotTerms (..)
-  , AuctionTerms (..)
-  , AuctionSchedule (..)
-  , AllocationForAccount (..)
-  , AllocationMode (..)
-  , AllocateContext (..)
-  , PriceClock (..)
-  ) where
+-- | The principal's side of an auction. The authorities propose the auction
+-- to the principal (AuctionProposal), and the principal's acceptance
+-- creates the auction contract (Auction), and, in a format with bids, the
+-- bid proposal.
+module Cap.Auctions.AuctionV1 where
 
-import DA.Time (RelTime)
+import DA.Map (Map)
 
-import Splice.Api.Token.MetadataV1 (ExtraArgs)
-import Splice.Api.Token.AllocationV2 (Allocation, SettlementInfo)
-import Splice.Api.Token.AllocationInstructionV2 (AllocationFactory)
-import Splice.Api.Token.HoldingV2 (Account, InstrumentId)
+import Splice.Api.Token.MetadataV1
+import Splice.Api.Token.AllocationV2 (Allocation)
 
-import Cap.Core.AuthenticIdV1 (AuthenticId)
+import Cap.Exchange.ExchangeV1 (Accounts)
+import Cap.Auctions.TermsV1 (AuctionInfo, AuctionSchedule, AuctionTerms)
 
 
--- | The admin of an instrument: the party whose registry holds it, as in
--- InstrumentId.admin. A map keyed by Admin has one entry per admin, and a
--- leg paired with an Admin is under that admin. 
-type Admin = Party
+-- The auction
+--------------
 
--- | The auction a bid, a trade proposal or a settlement belongs to: the
--- resolver that runs it, the mechanism that prices it, and the Token Standard
--- settlement that every allocation of the auction is made for.
-data AuctionInfo = AuctionInfo
+-- | The auction contract, which the principal and the authorities sign.
+data AuctionView = AuctionView
   with
-    resolverId : AuthenticId
-    mechanism : Text
-    -- ^ The pricing mechanism, by its name.
-    settlement : SettlementInfo
-    -- ^ Its executors execute the auction's settlement. The resolver keeps its
-    -- id unique among the auctions whose settlements can share executors.
+    auctionInfo : AuctionInfo
+    terms : AuctionTerms
+    schedule : AuctionSchedule
+    meta : Metadata
   deriving (Eq, Show)
 
-data Direction
-  = Forward
-  | Reverse
-  deriving (Eq, Show)
-  
--- | What the auction trades: an amount of one lot for the payment. In a
--- forward auction the principal sells the lot, in a reverse auction it buys
--- it.
-data AuctionTerms = AuctionTerms
+-- | The auction, with a view and no choices. In a format whose outcome is
+-- fixed at the close, its template's choices close it. In one whose outcome
+-- is fixed at a claim, bidders claim on it with a template choice, whose
+-- arguments depend on how the claimant pays. The view lets the principal's
+-- wallet list its auctions, and a bidder's wallet show an auction it can
+-- claim on.
+interface Auction where
+  viewtype AuctionView
+
+
+-- The proposal to the principal
+--------------------------------
+
+data AuctionProposalRight
+  = APR_Accept
+  | APR_Reject
+  | APR_Withdraw
+  | APR_Custom with
+      id : Text
+  deriving (Eq, Ord, Show)
+
+-- | The format checks the time of the acceptance against the schedule, for
+-- example that bidding has not opened.
+data AuctionProposalView = AuctionProposalView
   with
-    direction : Direction
-    lot : InstrumentId
-    -- ^ The instrument the auction trades. It is not the payment instrument.
-    lotTerms : LotTerms
-    payment : InstrumentId
+    auctionInfo : AuctionInfo
+    terms : AuctionTerms
+    schedule : AuctionSchedule
+    rights : Map AuctionProposalRight [[Party]]
+    meta : Metadata
   deriving (Eq, Show)
 
-
--- | A party's account under an admin, and when its allocation is made. A
--- party has one account and at most one allocation under each admin. Under
--- an admin where it sends and receives, one allocation covers both.
-data AllocationForAccount = AllocationForAccount
+data AuctionProposal_AcceptResult = AuctionProposal_AcceptResult
   with
-    account : Account
-    allocation : AllocationMode
+    auctionCid : ContractId Auction
+    meta : Metadata
   deriving (Eq, Show)
 
--- | When a party's allocation under an admin is made
-data AllocationMode
-  = InAdvance (ContractId Allocation)
-    -- ^ Made before the outcome is known, and committed. Required under an
-    -- admin whose instrument the party sends and whose settling transaction
-    -- it does not submit.
-  | AtSettlement
-    -- ^ Not made yet: the settling transaction makes it, with the party's
-    -- authority. At the close this is a receipt only.
-  deriving (Eq, Show)
-
--- | The allocation factory of an admin and the context of one allocation, as
--- the admin's registry returns them for the allocation's authorizer. A
--- registry may build the context from the authorizer, such as TestTokenV2,
--- which needs the config of an account with a provider, so the context of one
--- account does not serve another: choices that allocate take one context per
--- account under each admin, a Map (Admin, Account) AllocateContext.
-data AllocateContext = AllocateContext
+data AuctionProposal_RejectResult = AuctionProposal_RejectResult
   with
-    factoryCid : ContractId AllocationFactory
-    extraArgs : ExtraArgs
+    meta : Metadata
   deriving (Eq, Show)
 
-data LotTerms = LotTerms
+data AuctionProposal_WithdrawResult = AuctionProposal_WithdrawResult
   with
-    supply : Decimal
-    amountStep : Decimal
-    -- ^ Smallest amount of the lot that can be filled. Supply and quote amounts are multiples of it.
-    reservePrice : Decimal
-    -- ^ Units of the payment instrument per unit of the lot.
+    meta : Metadata
   deriving (Eq, Show)
 
+interface AuctionProposal where
+  viewtype AuctionProposalView
 
-data AuctionSchedule = AuctionSchedule
-  with
-    biddingOpensAt : Time
-    biddingClosesAt : Time
-    settleBefore : Time
-    -- ^ The settlement deadline of every allocation of the auction, created
-    -- before or at settlement. After biddingClosesAt, and no later than
-    -- expiresAt.
-    expiresAt : Time
-    -- ^ When the bids expire.
-  deriving (Eq, Show)
+  auctionProposal_acceptImpl
+    : ContractId AuctionProposal -> AuctionProposal_Accept -> Update AuctionProposal_AcceptResult
 
--- | A bid's offer to trade an amount of the lot at a price.
-data Quote = Quote
-  with
-    price : Decimal
-    -- ^ Units of the payment instrument per unit of the lot.
-    amount : Decimal
-    -- ^ Amount of the lot.
-  deriving (Eq, Show, Ord)
+  auctionProposal_rejectImpl
+    : ContractId AuctionProposal -> AuctionProposal_Reject -> Update AuctionProposal_RejectResult
 
+  auctionProposal_withdrawImpl
+    : ContractId AuctionProposal -> AuctionProposal_Withdraw -> Update AuctionProposal_WithdrawResult
 
--- | The price clock of a clock auction (Cap.Auctions.Utils.Common.Clock). The clock
--- formats store it in their templates.
-data PriceClock = PriceClock
-  with
-    startPrice : Decimal
-    priceStep : Decimal
-    -- ^ How much the price moves at each tick, in units of the payment
-    -- instrument per unit of the lot. It is positive in every format and
-    -- direction; the clock functions decide whether it is added or subtracted.
-    tickInterval : RelTime
-    -- ^ The price is computed from the ledger time of the submission, which the
-    -- submitter chooses within the synchronizer's allowed skew. tickInterval should be
-    -- much longer than that skew, so a submitter cannot pick a better price by
-    -- shifting the ledger time, and much longer than the time a bidder needs to
-    -- submit, so network latency does not move a quote into the next tick.
-    -- The price moves by one priceStep each tickInterval, so a longer
-    -- tickInterval or a smaller priceStep makes the clock take longer to reach
-    -- the reserve price (validDutchClockDeadline).
-  deriving (Eq, Show)
+  -- | Creates the auction, and in a format with bids its bid proposal, from
+  -- the proposal's auction info, terms and schedule. Implementations MUST
+  -- require that the actors are entitled to APR_Accept and own the
+  -- accounts, that the auction info, terms and schedule are valid, and that
+  -- the principal's allocations are those the auction needs
+  -- (validAuctionProposalAccept, validPrincipalAllocations).
+  choice AuctionProposal_Accept : AuctionProposal_AcceptResult
+    with
+      actors : [Party]
+      principalAccounts : Accounts
+      -- ^ The principal's sending and receiving accounts.
+      principalAllocationCids : [ContractId Allocation]
+      -- ^ The principal's open allocation of what it sends, and its open
+      -- receipt of what it receives unless the format creates it later.
+      extraArgs : ExtraArgs
+    controller actors
+    do auctionProposal_acceptImpl this self arg
+
+  -- | Implementations MUST require that the actors are entitled to
+  -- APR_Reject (validAuctionProposalReject).
+  choice AuctionProposal_Reject : AuctionProposal_RejectResult
+    with
+      actors : [Party]
+      extraArgs : ExtraArgs
+    controller actors
+    do auctionProposal_rejectImpl this self arg
+
+  -- | Implementations MUST require that the actors are entitled to
+  -- APR_Withdraw (validAuctionProposalWithdraw).
+  choice AuctionProposal_Withdraw : AuctionProposal_WithdrawResult
+    with
+      actors : [Party]
+      extraArgs : ExtraArgs
+    controller actors
+    do auctionProposal_withdrawImpl this self arg

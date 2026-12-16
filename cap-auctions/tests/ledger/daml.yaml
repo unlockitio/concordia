@@ -22,17 +22,20 @@ data-dependencies:
 - ../../../lib/splice-api-token-allocation-request-v1-1.0.0.dar
 - ../../../lib/splice-api-token-transfer-instruction-v1-1.0.0.dar
 - ../../../lib/splice-api-token-transfer-events-v2-1.0.0.dar
-- ../lib/splice-test-token-v1-1.0.2.dar
-- ../lib/splice-test-token-v2-1.0.2.dar
-- ../lib/splice-amulet-0.1.25.dar
-- ../lib/splice-util-token-standard-wallet-1.1.2.dar
+- ../../../cap-exchange/testing/lib/splice-test-token-v1-1.0.2.dar
+- ../../../cap-exchange/testing/lib/splice-test-token-v2-1.0.2.dar
+- ../../../cap-exchange/testing/lib/splice-amulet-0.1.25.dar
+- ../../../cap-exchange/testing/lib/splice-util-token-standard-wallet-1.1.2.dar
+- ../../../cap-exchange/testing/.daml/dist/cap-exchange-testing-0.1.0.dar
 - ../../../cap-core/authentic-id/types/.daml/dist/cap-core-authentic-id-v1-0.1.0.dar
 - ../../../cap-core/utils/.daml/dist/cap-core-utils-0.1.0.dar
+- ../../../cap-exchange/exchange/.daml/dist/cap-exchange-v1-0.1.0.dar
+- ../../../cap-exchange/utils/.daml/dist/cap-exchange-utils-0.1.0.dar
+- ../../terms/.daml/dist/cap-auctions-terms-v1-0.1.0.dar
 - ../../auction/.daml/dist/cap-auctions-auction-v1-0.1.0.dar
 - ../../bid/.daml/dist/cap-auctions-bid-v1-0.1.0.dar
-- ../../trade-proposal/.daml/dist/cap-auctions-trade-proposal-v1-0.1.0.dar
-- ../../settlement/.daml/dist/cap-auctions-settlement-v1-0.1.0.dar
 - ../../utils/.daml/dist/cap-auctions-utils-0.1.0.dar
+- ../../testing/.daml/dist/cap-auctions-testing-0.1.0.dar
 build-options:
   - --target=2.3
   - --explicit-serializable=yes

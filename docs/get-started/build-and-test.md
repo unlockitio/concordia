@@ -41,11 +41,11 @@ From the repository root:
 dpm build --all
 ```
 
-`dpm build --all` builds the packages listed in `multi-package.yaml`, in that order: `cap-core`, `cap-governance`, `dec-operator`, `cap-auctions`, then `examples/`. A package references the DARs of the packages it depends on by path, so a package builds only after its dependencies.
+`dpm build --all` builds the packages listed in `multi-package.yaml`, in that order: `cap-core`, `cap-governance`, `dec-operator`, `cap-exchange`, `cap-auctions`, then `examples/`. A package references the DARs of the packages it depends on by path, so a package builds only after its dependencies.
 
 Each package writes its DAR to `<package>/.daml/dist/<name>-<version>.dar`. For example, `cap-core/utils` writes `cap-core/utils/.daml/dist/cap-core-utils-0.1.0.dar`. `.gitignore` excludes these DARs.
 
-The Token Standard DARs are not built here. The API packages are committed in `lib/`, and the test registries that the ledger tests and demos run against in `cap-auctions/tests/lib/`.
+The Token Standard DARs are not built here. The API packages are committed in `lib/`, and the test registries that the ledger tests and demos run against in `cap-exchange/testing/lib/`.
 
 ## Run the tests
 
@@ -58,6 +58,8 @@ dpm test --package-root cap-core/tests/unit
 dpm test --package-root cap-core/tests/ledger
 dpm test --package-root cap-governance/tests/unit
 dpm test --package-root dec-operator/tests/unit
+dpm test --package-root cap-exchange/tests/unit
+dpm test --package-root cap-exchange/tests/ledger
 dpm test --package-root cap-auctions/tests/unit
 dpm test --package-root cap-auctions/tests/ledger
 ```

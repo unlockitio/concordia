@@ -7,9 +7,11 @@ Naming conventions for the Daml packages in this repository.
 ## Packages
 
 - End a package name with its kind: `-v1` for a frozen package of interfaces
-  or their types, `-utils` for a utility package without templates, and
+  or their types, `-utils` for a utility package without templates,
   `-templates` for an upgradable package with templates and their helpers,
-  and `-automation` for Daml Script models of off-ledger automation.
+  `-automation` for Daml Script models of off-ledger automation, and
+  `-testing` for a Daml Script package with the test environment that other
+  test packages depend on.
 - Name a package's directory after the part of its name between the topic
   and the suffix: `rules/` holds `dec-operator-rules-v1`.
 

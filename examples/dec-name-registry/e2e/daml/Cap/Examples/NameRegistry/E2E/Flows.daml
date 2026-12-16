@@ -26,7 +26,7 @@ import qualified Splice.Testing.Registries.TestRegistries as TestRegistries
 import Splice.Testing.TokenStandard.RegistryApiV2 (RegistryApi (..))
 import Splice.Testing.TokenStandard.WalletClientV2 (checkBalance, listHoldings)
 
-import Cap.Auctions.AuctionV1 (PriceClock (..))
+import Cap.Auctions.TermsV1 (PriceClock (..))
 import Cap.Governance.ExecutionV1 (PendingEffect)
 import Cap.Governance.Automation (ClosingsRun (..), SubmissionFailure (..), defaultContext, runClosings)
 import Cap.Governance.VoteV1 (DecisionInfo, DecisionOutcome (..), DecisionResult (..))

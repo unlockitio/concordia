@@ -1,0 +1,134 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | The allocations each party of an exchange creates, as Token Standard
+-- allocation specifications. An allocation request lists them
+-- (Cap.Exchange.Templates.AllocationRequest), and the choice that takes the
+-- created allocations checks them against the same list
+-- (validateAllocationsMatchSpecifications), so the two cannot differ.
+--
+-- An exact allocation states its authorizer's sides of the transfer legs
+-- under its admin, and settles once. An open allocation
+-- (Cap.Exchange.Utils.Common.Allocations, openAllocationSpecification)
+-- states none, and reserves funding.
+module Cap.Exchange.Utils.Common.Specifications
+  ( -- * Exact allocations
+    exactAllocationSpecificationsOf
+  , exactAllocationSpecificationsOfAccounts
+  , makerAllocationSpecificationsOf
+  , takerAllocationSpecificationsOf
+
+    -- * Checks
+  , validateAllocationsMatchSpecifications
+  ) where
+
+import DA.List (dedup)
+import DA.TextMap (TextMap)
+import qualified DA.TextMap as TextMap
+
+import Splice.Api.Token.MetadataV1 (emptyMetadata)
+import qualified Splice.Api.Token.AllocationV2 as Alloc
+import Splice.Api.Token.HoldingV2 (Account)
+import Splice.TokenStandard.Utils (transferLegSidesWithAuthorizer)
+
+import Cap.Core.Checks (Unmet)
+import Cap.Exchange.ExchangeV1 (Accounts (..), Admin, Exchange (..))
+import Cap.Exchange.Utils.Common.TransferLegs (makerSendingTransferLegOf, takerSendingTransferLegOf)
+
+
+-- Exact allocations
+--------------------
+
+-- | The exact allocations of the account on the transfer legs: one per
+-- admin under which the account has a side, stating its sides under that
+-- admin, committed, due by settleBefore and not iterated.
+exactAllocationSpecificationsOf : Time -> [(Admin, Alloc.TransferLeg)] -> Account -> [Alloc.AllocationSpecification]
+exactAllocationSpecificationsOf settleBefore transferLegs account =
+  [ Alloc.AllocationSpecification with
+      admin
+      authorizer = account
+      transferLegSides = sides
+      settlementDeadline = Some settleBefore
+      nextIterationFunding = None
+      committed = True
+      meta = emptyMetadata
+  | admin <- dedup (map fst transferLegs)
+  , let sides =
+          [ side
+          | (legAdmin, transferLeg) <- transferLegs, legAdmin == admin
+          , (authorizer, side) <- transferLegSidesWithAuthorizer transferLeg, authorizer == account
+          ]
+  , not (null sides)
+  ]
+
+-- | The maker's exact allocations of its sides of both transfer legs of
+-- the exchange: one per admin and account.
+makerAllocationSpecificationsOf : Time -> Exchange -> [Alloc.AllocationSpecification]
+makerAllocationSpecificationsOf settleBefore exchange =
+  exactAllocationSpecificationsOfAccounts settleBefore (exchangeTransferLegs exchange) exchange.makerAccounts
+
+-- | The taker's exact allocations of its sides of both transfer legs of
+-- the exchange: one per admin and account.
+takerAllocationSpecificationsOf : Time -> Exchange -> [Alloc.AllocationSpecification]
+takerAllocationSpecificationsOf settleBefore exchange =
+  exactAllocationSpecificationsOfAccounts settleBefore (exchangeTransferLegs exchange) exchange.takerAccounts
+
+-- | The exact allocations of a party's accounts on the transfer legs: those
+-- of its sending account, then those of its receiving account if it is
+-- another (exactAllocationSpecificationsOf).
+exactAllocationSpecificationsOfAccounts
+  : Time -> [(Admin, Alloc.TransferLeg)] -> Accounts -> [Alloc.AllocationSpecification]
+exactAllocationSpecificationsOfAccounts settleBefore transferLegs accounts =
+  concatMap (exactAllocationSpecificationsOf settleBefore transferLegs)
+    (dedup [accounts.sendingAccount, accounts.receivingAccount])
+
+-- The transfer legs of an exchange alone in its settlement.
+exchangeTransferLegs : Exchange -> [(Admin, Alloc.TransferLeg)]
+exchangeTransferLegs exchange =
+  [ (exchange.terms.makerSends.instrument.admin, makerSendingTransferLegOf exchange)
+  , (exchange.terms.takerSends.instrument.admin, takerSendingTransferLegOf exchange)
+  ]
+
+
+-- Checks
+---------
+
+-- | Requires the allocations to be the specified ones, one for each
+-- specification, keyed by its admin and authorizer, and no other: each is
+-- for the settlement, has every field of its specification, and cannot
+-- expire before its settlement deadline. An open allocation may reserve
+-- more than its specification.
+validateAllocationsMatchSpecifications
+  : Alloc.SettlementInfo -> [Alloc.AllocationSpecification]
+  -> [(ContractId Alloc.Allocation, Alloc.AllocationView)] -> Unmet
+validateAllocationsMatchSpecifications settlement specifications allocations =
+  [ "the allocation " <> show cid <> " was not requested"
+  | (cid, v) <- allocations
+  , null [() | s <- specifications, keyOf s == keyOf v.allocation]
+  ]
+    <> concatMap validateSpecification specifications
+  where
+    keyOf : Alloc.AllocationSpecification -> (Admin, Account)
+    keyOf s = (s.admin, s.authorizer)
+    validateSpecification s =
+      case [(cid, v) | (cid, v) <- allocations, keyOf v.allocation == keyOf s] of
+        [] -> ["no allocation of " <> show s.authorizer <> " under admin " <> show s.admin]
+        [(cid, v)] ->
+          [ "the allocation " <> show cid <> " " <> problem
+          | (False, problem) <-
+              [ (v.settlement == settlement, "is for another settlement")
+              , ((v.allocation with nextIterationFunding = s.nextIterationFunding) == s, "differs from its specification")
+              , (reservesEnough s.nextIterationFunding v.allocation.nextIterationFunding, "reserves less than its specification")
+              , (expiresNoEarlier s.settlementDeadline v.expiresAt, "can expire before its settlement deadline")
+              ]
+          ]
+        _ -> ["several allocations of " <> show s.authorizer <> " under admin " <> show s.admin]
+
+reservesEnough : Optional (TextMap Decimal) -> Optional (TextMap Decimal) -> Bool
+reservesEnough None None = True
+reservesEnough (Some needed) (Some reserved) =
+  and [ optional 0.0 identity (TextMap.lookup i reserved) >= amount | (i, amount) <- TextMap.toList needed ]
+reservesEnough _ _ = False
+
+expiresNoEarlier : Optional Time -> Optional Time -> Bool
+expiresNoEarlier (Some deadline) (Some expiresAt) = expiresAt >= deadline
+expiresNoEarlier _ _ = True

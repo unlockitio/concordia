@@ -15,10 +15,12 @@ data-dependencies:
 - ../../../../lib/splice-token-standard-utils-2.0.1.dar
 - ../../../../cap-core/authentic-id/types/.daml/dist/cap-core-authentic-id-v1-0.1.0.dar
 - ../../../../cap-core/utils/.daml/dist/cap-core-utils-0.1.0.dar
+- ../../../../lib/splice-api-token-transfer-instruction-v2-1.0.0.dar
+- ../../../../cap-exchange/exchange/.daml/dist/cap-exchange-v1-0.1.0.dar
+- ../../../../cap-exchange/utils/.daml/dist/cap-exchange-utils-0.1.0.dar
+- ../../../../cap-auctions/terms/.daml/dist/cap-auctions-terms-v1-0.1.0.dar
 - ../../../../cap-auctions/auction/.daml/dist/cap-auctions-auction-v1-0.1.0.dar
 - ../../../../cap-auctions/bid/.daml/dist/cap-auctions-bid-v1-0.1.0.dar
-- ../../../../cap-auctions/trade-proposal/.daml/dist/cap-auctions-trade-proposal-v1-0.1.0.dar
-- ../../../../cap-auctions/settlement/.daml/dist/cap-auctions-settlement-v1-0.1.0.dar
 - ../../../../cap-auctions/utils/.daml/dist/cap-auctions-utils-0.1.0.dar
 build-options:
   - --target=2.3

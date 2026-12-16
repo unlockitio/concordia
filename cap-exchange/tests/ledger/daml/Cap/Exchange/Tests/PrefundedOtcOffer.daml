@@ -1,0 +1,249 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | Ledger tests of PrefundedOtcOffer: both parties allocate their sides of
+-- both transfer legs in advance, and the acceptance settles them, one batch
+-- per admin.
+module Cap.Exchange.Tests.PrefundedOtcOffer where
+
+import DA.Assert ((===))
+import DA.Foldable (forA_)
+import DA.Time (addRelTime, microseconds)
+import Daml.Script
+
+import Splice.Api.Token.MetadataV1 (emptyMetadata)
+import qualified Splice.Api.Token.AllocationV2 as Alloc
+import Splice.Api.Token.HoldingV2 (Account (..))
+import Splice.Testing.TokenStandard.WalletClientV2 (checkAccountBalance, checkUnlockedBalance)
+import Splice.Testing.Utils
+  ( expectMessageContains, expectUnmetRequirement, queryDisclosure'
+  , submitMustFail'', submitWithDisclosures', submitWithDisclosuresMustFail', submitWithDisclosuresMustFail'' )
+
+import Cap.Exchange.ExchangeV1
+import Cap.Exchange.Testing.Env
+import Cap.Examples.Exchange.OtcOffer.PrefundedOtcOffer
+
+
+-- The offer of env.exchange, funded by the maker's allocations.
+prefundedOtcOfferOf : ExchangeEnv -> [ContractId Alloc.Allocation] -> PrefundedOtcOffer
+prefundedOtcOfferOf env makerAllocations = PrefundedOtcOffer with
+  exchange = env.exchange
+  settlement = env.settlement
+  makerAllocations
+  settleBefore = env.settleBefore
+
+
+-- Settling
+-----------
+
+-- LOT and USD have two admins: each party makes two allocations, one per
+-- admin, and the acceptance settles two batches.
+test_prefundedOtcOffer_twoAdmins : Script ()
+test_prefundedOtcOffer_twoAdmins = do
+  env <- setupExchangeEnv "prefunded-two-admins"
+  makerAllocationCids <- allocateInAdvance env env.makerP [MakerSendingTransferLeg, TakerSendingTransferLeg]
+  offerCid <- submit env.makerP $ createCmd (prefundedOtcOfferOf env makerAllocationCids)
+  takerAllocationCids <- allocateInAdvance env env.takerP [MakerSendingTransferLeg, TakerSendingTransferLeg]
+  contexts <- getAcceptanceContexts env
+  settled <- submitWithDisclosures' env.takerP contexts.disclosures $
+    exerciseCmd offerCid PrefundedOtcOffer_Accept with
+      takerAllocations = takerAllocationCids
+      settleBatchContexts = contexts.settleBatchContexts
+  (length makerAllocationCids, length takerAllocationCids, length settled) === (2, 2, 2)
+  expectExchangeSettled env
+
+-- The maker sends EUR and the taker USD, both of the cash admin: each party
+-- makes one allocation with both its sides, and the acceptance settles one
+-- batch.
+test_prefundedOtcOffer_oneAdmin : Script ()
+test_prefundedOtcOffer_oneAdmin = do
+  setupEnv <- setupExchangeEnv "prefunded-one-admin"
+  let env = setupEnv with exchange.terms.makerSends = Sending with instrument = setupEnv.eurInstrumentId; amount = 120.75; meta = emptyMetadata
+  makerAllocationCids <- allocateInAdvance env env.makerP [MakerSendingTransferLeg, TakerSendingTransferLeg]
+  offerCid <- submit env.makerP $ createCmd (prefundedOtcOfferOf env makerAllocationCids)
+  takerAllocationCids <- allocateInAdvance env env.takerP [MakerSendingTransferLeg, TakerSendingTransferLeg]
+  contexts <- getAcceptanceContexts env
+  settled <- submitWithDisclosures' env.takerP contexts.disclosures $
+    exerciseCmd offerCid PrefundedOtcOffer_Accept with
+      takerAllocations = takerAllocationCids
+      settleBatchContexts = contexts.settleBatchContexts
+  (length makerAllocationCids, length takerAllocationCids, length settled) === (1, 1, 1)
+  expectExchangeSettled env
+
+-- As test_prefundedOtcOffer_oneAdmin, with the maker receiving the USD into
+-- a second account: the maker makes two allocations under the cash admin,
+-- one per account, the acceptance settles one batch, and the USD arrives in
+-- the second account.
+test_prefundedOtcOffer_oneAdminTwoAccounts : Script ()
+test_prefundedOtcOffer_oneAdminTwoAccounts = do
+  setupEnv <- setupExchangeEnv "prefunded-two-accounts"
+  let makerUsdAccount = Account with owner = Some setupEnv.makerP; provider = None; id = "usd"
+      env = setupEnv with
+        exchange.terms.makerSends = Sending with instrument = setupEnv.eurInstrumentId; amount = 120.75; meta = emptyMetadata
+        exchange.makerAccounts.receivingAccount = makerUsdAccount
+  makerAllocationCids <- allocateInAdvance env env.makerP [MakerSendingTransferLeg, TakerSendingTransferLeg]
+  offerCid <- submit env.makerP $ createCmd (prefundedOtcOfferOf env makerAllocationCids)
+  takerAllocationCids <- allocateInAdvance env env.takerP [MakerSendingTransferLeg, TakerSendingTransferLeg]
+  contexts <- getAcceptanceContexts env
+  settled <- submitWithDisclosures' env.takerP contexts.disclosures $
+    exerciseCmd offerCid PrefundedOtcOffer_Accept with
+      takerAllocations = takerAllocationCids
+      settleBatchContexts = contexts.settleBatchContexts
+  (length makerAllocationCids, length takerAllocationCids, length settled) === (2, 1, 1)
+  expectExchangeSettled env
+  checkAccountBalance env.makerP makerUsdAccount env.usdInstrumentId 200.25
+
+-- The taker lists one of the maker's allocations among its own. The
+-- acceptance fetches each allocation once, so each batch gets it once, and
+-- the exchange settles.
+test_prefundedOtcOffer_allocationListedTwice : Script ()
+test_prefundedOtcOffer_allocationListedTwice = do
+  env <- setupExchangeEnv "prefunded-listed-twice"
+  makerAllocationCids <- allocateInAdvance env env.makerP [MakerSendingTransferLeg, TakerSendingTransferLeg]
+  offerCid <- submit env.makerP $ createCmd (prefundedOtcOfferOf env makerAllocationCids)
+  takerAllocationCids <- allocateInAdvance env env.takerP [MakerSendingTransferLeg, TakerSendingTransferLeg]
+  contexts <- getAcceptanceContexts env
+  submitWithDisclosures' env.takerP contexts.disclosures $
+    exerciseCmd offerCid PrefundedOtcOffer_Accept with
+      takerAllocations = takerAllocationCids <> take 1 makerAllocationCids
+      settleBatchContexts = contexts.settleBatchContexts
+  expectExchangeSettled env
+
+
+-- What the acceptance checks
+-----------------------------
+
+-- The taker passes the settle batch context of its own registry instead of
+-- the cash admin's: the acceptance picks each batch's context by the admins
+-- in the terms, finds none for USD, and aborts before it settles.
+test_prefundedOtcOffer_settleBatchContextOfOtherAdmin : Script ()
+test_prefundedOtcOffer_settleBatchContextOfOtherAdmin = do
+  env <- setupExchangeEnv "prefunded-other-context"
+  makerAllocationCids <- allocateInAdvance env env.makerP [MakerSendingTransferLeg, TakerSendingTransferLeg]
+  offerCid <- submit env.makerP $ createCmd (prefundedOtcOfferOf env makerAllocationCids)
+  takerAllocationCids <- allocateInAdvance env env.takerP [MakerSendingTransferLeg, TakerSendingTransferLeg]
+  contexts <- getAcceptanceContexts env
+  takerRegistryContexts <- getAcceptanceContexts (env with exchange.terms.takerSends.instrument = env.takerIssuedUsdInstrumentId)
+  submitWithDisclosuresMustFail''
+    (expectMessageContains ("no settle batch context for admin " <> show env.cashAdminP)) env.takerP
+    (contexts.disclosures <> takerRegistryContexts.disclosures) $
+    exerciseCmd offerCid PrefundedOtcOffer_Accept with
+      takerAllocations = takerAllocationCids
+      settleBatchContexts = [contexts.makerSettleBatchContext, takerRegistryContexts.takerSettleBatchContext]
+  expectExchangeNotSettled env
+
+-- After settleBefore, the registry rejects the acceptance.
+test_prefundedOtcOffer_acceptAfterClosing : Script ()
+test_prefundedOtcOffer_acceptAfterClosing = do
+  env <- setupExchangeEnv "prefunded-closed"
+  makerAllocationCids <- allocateInAdvance env env.makerP [MakerSendingTransferLeg, TakerSendingTransferLeg]
+  offerCid <- submit env.makerP $ createCmd (prefundedOtcOfferOf env makerAllocationCids)
+  takerAllocationCids <- allocateInAdvance env env.takerP [MakerSendingTransferLeg, TakerSendingTransferLeg]
+  contexts <- getAcceptanceContexts env
+  setTime (addRelTime env.settleBefore (microseconds 1))
+  submitWithDisclosuresMustFail' env.takerP contexts.disclosures $
+    exerciseCmd offerCid PrefundedOtcOffer_Accept with
+      takerAllocations = takerAllocationCids
+      settleBatchContexts = contexts.settleBatchContexts
+  expectExchangeNotSettled env
+
+-- The offer cannot be created when the maker and the taker share an
+-- account, when a party's accounts have two owners, when the executors
+-- are not the maker and the taker, or when it lists an allocation twice.
+test_prefundedOtcOffer_ensure : Script ()
+test_prefundedOtcOffer_ensure = do
+  env <- setupExchangeEnv "prefunded-ensure"
+  makerAllocationCids <- allocateInAdvance env env.makerP [MakerSendingTransferLeg, TakerSendingTransferLeg]
+  let offer = prefundedOtcOfferOf env makerAllocationCids
+  forA_
+    [ offer with exchange.takerAccounts = env.exchange.makerAccounts
+    , offer with settlement.executors = [env.makerP]
+    , offer with makerAllocations = makerAllocationCids <> take 1 makerAllocationCids
+    ] $ \invalidOffer ->
+      submitMustFail'' (expectMessageContains "Template precondition violated") (actAs env.makerP) (createCmd invalidOffer)
+  submitMustFail'' (expectMessageContains "do not have the same owner") (actAs env.makerP) $
+    createCmd offer with exchange.takerAccounts.receivingAccount = Account with owner = Some env.makerP; provider = None; id = "maker-other"
+  _ <- submit env.makerP $ createCmd offer
+  pure ()
+
+
+-- What the registry checks
+---------------------------
+
+-- The taker allocates only its receipt of the LOT, not the USD it sends.
+-- The acceptance does not check the allocations: the batch of the cash
+-- admin misses the taker's sender side, the registry aborts, and nothing
+-- moves.
+test_prefundedOtcOffer_missingAllocation : Script ()
+test_prefundedOtcOffer_missingAllocation = do
+  env <- setupExchangeEnv "prefunded-missing-allocation"
+  makerAllocationCids <- allocateInAdvance env env.makerP [MakerSendingTransferLeg, TakerSendingTransferLeg]
+  offerCid <- submit env.makerP $ createCmd (prefundedOtcOfferOf env makerAllocationCids)
+  takerReceiptCids <- allocateInAdvance env env.takerP [MakerSendingTransferLeg]
+  contexts <- getAcceptanceContexts env
+  submitWithDisclosuresMustFail'' (expectMessageContains "missing authorizations") env.takerP contexts.disclosures $
+    exerciseCmd offerCid PrefundedOtcOffer_Accept with
+      takerAllocations = takerReceiptCids
+      settleBatchContexts = contexts.settleBatchContexts
+  expectExchangeNotSettled env
+
+-- The taker labels the settlement factory of the registry it runs with the
+-- cash admin. The label passes the acceptance, as it is the admin of USD in
+-- the terms, so the batch takes the allocations under the cash admin, and
+-- the registry rejects them: they are not of its admin.
+test_prefundedOtcOffer_settlementFactoryRelabeled : Script ()
+test_prefundedOtcOffer_settlementFactoryRelabeled = do
+  env <- setupExchangeEnv "prefunded-other-factory"
+  makerAllocationCids <- allocateInAdvance env env.makerP [MakerSendingTransferLeg, TakerSendingTransferLeg]
+  offerCid <- submit env.makerP $ createCmd (prefundedOtcOfferOf env makerAllocationCids)
+  takerAllocationCids <- allocateInAdvance env env.takerP [MakerSendingTransferLeg, TakerSendingTransferLeg]
+  contexts <- getAcceptanceContexts env
+  takerRegistryContexts <- getAcceptanceContexts (env with exchange.terms.takerSends.instrument = env.takerIssuedUsdInstrumentId)
+  submitWithDisclosuresMustFail'' (expectMessageContains "allocation.admin") env.takerP
+    (contexts.disclosures <> takerRegistryContexts.disclosures) $
+    exerciseCmd offerCid PrefundedOtcOffer_Accept with
+      takerAllocations = takerAllocationCids
+      settleBatchContexts =
+        [ contexts.makerSettleBatchContext
+        , takerRegistryContexts.takerSettleBatchContext with admin = env.cashAdminP
+        ]
+  expectExchangeNotSettled env
+
+
+-- Withdrawing and rejecting
+----------------------------
+
+-- The maker's allocations are committed, so the maker cannot withdraw them
+-- before the settlement deadline. After it, the withdraw releases them,
+-- and the maker's LOT is unlocked again.
+test_prefundedOtcOffer_withdraw : Script ()
+test_prefundedOtcOffer_withdraw = do
+  env <- setupExchangeEnv "prefunded-withdraw"
+  makerAllocationCids <- allocateInAdvance env env.makerP [MakerSendingTransferLeg, TakerSendingTransferLeg]
+  offerCid <- submit env.makerP $ createCmd (prefundedOtcOfferOf env makerAllocationCids)
+  checkUnlockedBalance env.makerP env.lotInstrumentId 9.5
+  (withdrawContexts, disclosures) <- getWithdrawContexts env makerAllocationCids
+  submitWithDisclosuresMustFail''
+    (expectMessageContains "Cannot withdraw a committed allocation before its settlement deadline")
+    env.makerP disclosures $
+    exerciseCmd offerCid PrefundedOtcOffer_Withdraw with withdrawContexts
+  setTime (addRelTime env.settleBefore (microseconds 1))
+  withdrawnCids <- submitWithDisclosures' env.makerP disclosures $
+    exerciseCmd offerCid PrefundedOtcOffer_Withdraw with withdrawContexts
+  withdrawnCids === makerAllocationCids
+  checkUnlockedBalance env.makerP env.lotInstrumentId 40.0
+  expectExchangeNotSettled env
+
+-- The taker rejects the offer before the settlement deadline. The maker's
+-- allocations are cancelled with the authority of both executors, and the
+-- maker's LOT is unlocked again.
+test_prefundedOtcOffer_reject : Script ()
+test_prefundedOtcOffer_reject = do
+  env <- setupExchangeEnv "prefunded-reject"
+  makerAllocationCids <- allocateInAdvance env env.makerP [MakerSendingTransferLeg, TakerSendingTransferLeg]
+  offerCid <- submit env.makerP $ createCmd (prefundedOtcOfferOf env makerAllocationCids)
+  (cancelContexts, disclosures) <- getCancelContexts env makerAllocationCids
+  cancelledCids <- submitWithDisclosures' env.takerP disclosures $
+    exerciseCmd offerCid PrefundedOtcOffer_Reject with cancelContexts
+  cancelledCids === makerAllocationCids
+  checkUnlockedBalance env.makerP env.lotInstrumentId 40.0
+  expectExchangeNotSettled env

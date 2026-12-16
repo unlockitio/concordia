@@ -11,23 +11,20 @@ A maker offers a taker an exchange of two assets: the maker sends 10 LOT and the
 | `TakerTransferOtcOffer` | Allocates its side of the LOT transfer leg, so the LOT is locked | Accepts with its USD holdings: the acceptance transfers the USD, allocates the taker's LOT receipt and settles the LOT |
 | `MakerTransferOtcOffer` | Names the LOT holdings it sends from, and locks nothing | Allocates its side of the USD transfer leg, then accepts: the acceptance transfers the LOT, allocates the maker's USD receipt and settles the USD |
 
-Each template has an accept (the taker, before `acceptBefore`), a reject (the taker), a withdraw (the maker) and an expire (the maker or the taker, after `acceptBefore`). The acceptance of `PrefundedOtcOffer`:
+Each template has an accept (the taker), a reject (the taker) and a withdraw (the maker). In `PrefundedOtcOffer` and `TakerTransferOtcOffer`, the reject cancels the maker's allocations with the authority of both executors, and the withdraw withdraws them, which the registry allows for a committed allocation only after its settlement deadline. A template has no fields for the maker and the taker: it takes them from the owners of the accounts in the exchange (`expectSameOwner exchange.makerAccounts`). The acceptance has no deadline of its own. From `settleBefore` on, the registry rejects it, because every allocation and transfer of the exchange has that deadline. The acceptance of `PrefundedOtcOffer`:
 
 ```daml
     choice PrefundedOtcOffer_Accept : [Alloc.SettlementFactory_SettleBatchResult]
       with
         takerAllocations : [ContractId Alloc.Allocation]
         settleBatchContexts : [SettleBatchContext]
-      controller taker
+      controller expectSameOwner exchange.takerAccounts
       do
-        now <- getTime
-        requireMet (validateIsOpen "the offer" (phaseAt now (acceptanceWindow acceptBefore)))
-        makerAllocationViews <- fetchAllocations makerAllocations
-        takerAllocationViews <- fetchAllocations takerAllocations
-        settleExchangeNonIterated settlement settleBatchContexts exchange (makerAllocationViews <> takerAllocationViews)
+        allocationViews <- fetchAllocations (makerAllocations <> takerAllocations)
+        settleExchangeNonIterated settlement settleBatchContexts exchange allocationViews
 ```
 
-An acceptance that takes contexts from the taker checks each against the exchange before it calls a registry, with the check named after the side the context serves (for example `validateTakerTransferContext`, `validateTakerReceiptContext`, `validateMakerSettleBatchContext`), as `TransferOtcOffer`, `TakerTransferOtcOffer` and `MakerTransferOtcOffer` do.
+The taker supplies every context, so each acceptance checks the context of the USD transfer leg against the admin of USD in the exchange before it calls a registry. The acceptances of `TransferOtcOffer` and `TakerTransferOtcOffer` check the taker's transfer context (`validateTakerTransferContext`). The acceptance of `MakerTransferOtcOffer` checks the context of the batch that settles the USD (`validateTakerSettleBatchContext`), and that of `PrefundedOtcOffer` takes the context of each batch by the admins in the exchange. The acceptances of `TakerTransferOtcOffer` and `MakerTransferOtcOffer` also check the context of the receipt they allocate (`validateTakerReceiptContext`, `validateMakerReceiptContext`). The other contexts of the LOT transfer leg need no check: the maker's holdings or allocation fix its admin.
 
 ## Allocations and transfers
 
@@ -48,4 +45,4 @@ examples/exchange/otc-offer/
         └── MakerTransferOtcOffer.daml
 ```
 
-Build it with `dpm build --all`. The demo and the ledger tests of the templates are to be written again for the current templates; `cap-exchange/tests` holds their placeholders.
+Build it with `dpm build --all`. The ledger tests of the templates are in `cap-exchange/tests/ledger`; run them with `dpm test --package-root cap-exchange/tests/ledger`. The demo is to be written again for the current templates.

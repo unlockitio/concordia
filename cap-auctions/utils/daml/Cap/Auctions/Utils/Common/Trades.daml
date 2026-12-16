@@ -1,0 +1,99 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | What an auction adds to an exchange. Each trade of an auction is an
+-- Exchange (Cap.Exchange.ExchangeV1) between the principal, as the maker,
+-- and one winner, as the taker, and settles with cap-exchange's building
+-- blocks. Every function is pure.
+module Cap.Auctions.Utils.Common.Trades
+  ( -- * Trades
+    exchangeOfTrade
+  , validateTradesArePositive
+  , transferLegsOfTrades
+
+    -- * What each party sends and receives
+  , principalSends
+  , principalReceives
+  , bidSends
+  , bidReceives
+  ) where
+
+import Splice.Api.Token.MetadataV1 (emptyMetadata)
+import qualified Splice.Api.Token.AllocationV2 as Alloc
+import Splice.Api.Token.HoldingV2 (InstrumentId (..))
+
+import Cap.Core.Checks (Unmet)
+import Cap.Exchange.ExchangeV1 (Accounts, Admin, Exchange (..), ExchangeTerms (..), Sending (..))
+import Cap.Exchange.Utils.Common.TransferLegs (transferLegsOf)
+import Cap.Auctions.TermsV1 (AuctionTerms (..), Direction (..), Quote (..))
+
+
+-- Trades
+---------
+
+-- | The exchange of one trade, with the principal as the maker. In a
+-- forward auction the principal sends lotAmount of the lot and the winner
+-- sends paymentAmount of the payment; in a reverse auction the other way
+-- round.
+exchangeOfTrade : AuctionTerms -> Accounts -> Accounts -> Decimal -> Decimal -> Exchange
+exchangeOfTrade terms principalAccounts winnerAccounts lotAmount paymentAmount =
+  Exchange with
+    terms = case terms.direction of
+      Forward -> ExchangeTerms with makerSends = lotSending; takerSends = paymentSending
+      Reverse -> ExchangeTerms with makerSends = paymentSending; takerSends = lotSending
+    makerAccounts = principalAccounts
+    takerAccounts = winnerAccounts
+  where
+    lotSending = Sending with instrument = terms.lot; amount = lotAmount; meta = emptyMetadata
+    paymentSending = Sending with instrument = terms.payment; amount = paymentAmount; meta = emptyMetadata
+
+-- | Requires both amounts of every trade to be positive: a registry's batch
+-- rejects a transfer leg with an amount of 0. validAuctionTerms and
+-- validQuotes make every amount positive under CAP's pricing rules, so this
+-- guards a format's own rule.
+validateTradesArePositive : [(Text, Exchange)] -> Unmet
+validateTradesArePositive trades =
+  [ "trade " <> tradeId <> " sends " <> show sending.amount <> " of " <> sending.instrument.id
+  | (tradeId, exchange) <- trades
+  , sending <- [exchange.terms.makerSends, exchange.terms.takerSends]
+  , sending.amount <= 0.0
+  ]
+
+-- | The transfer legs of every trade, each paired with its admin
+-- (transferLegsOf): "<tradeId>/maker" and "<tradeId>/taker".
+transferLegsOfTrades : [(Text, Exchange)] -> [(Admin, Alloc.TransferLeg)]
+transferLegsOfTrades = concatMap (\(tradeId, exchange) -> transferLegsOf tradeId exchange)
+
+
+-- What each party sends and receives
+-------------------------------------
+
+-- | What the principal sends, and the most it can send: the supply of the
+-- lot in a forward auction, and in a reverse auction the supply at the
+-- reserve price, which bounds what every pricing rule pays.
+principalSends : AuctionTerms -> (InstrumentId, Decimal)
+principalSends terms = case terms.direction of
+  Forward -> (terms.lot, terms.supply)
+  Reverse -> (terms.payment, terms.supply * terms.reservePrice)
+
+-- | What the principal receives: the payment in a forward auction, the lot
+-- in a reverse auction.
+principalReceives : AuctionTerms -> InstrumentId
+principalReceives terms = case terms.direction of
+  Forward -> terms.payment
+  Reverse -> terms.lot
+
+-- | What a bid sends, and the most it can send if every quote wins: in a
+-- forward auction the payment of every quote at its price, which bounds what
+-- every pricing rule charges, and in a reverse auction the amount of every
+-- quote.
+bidSends : AuctionTerms -> [Quote] -> (InstrumentId, Decimal)
+bidSends terms quotes = case terms.direction of
+  Forward -> (terms.payment, sum [quote.price * quote.amount | quote <- quotes])
+  Reverse -> (terms.lot, sum [quote.amount | quote <- quotes])
+
+-- | What a bid receives: the lot in a forward auction, the payment in a
+-- reverse auction.
+bidReceives : AuctionTerms -> InstrumentId
+bidReceives terms = case terms.direction of
+  Forward -> terms.lot
+  Reverse -> terms.payment

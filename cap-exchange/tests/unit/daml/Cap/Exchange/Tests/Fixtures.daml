@@ -1,8 +1,98 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- | The fixtures the unit tests share: parties, instruments, terms and
--- accounts.
---
--- Placeholder: to be written for the current cap-exchange types and the
--- example templates.
+-- | The values that the unit tests share: parties, instruments, accounts, a
+-- valid exchange and its settlement. A test changes them one field at a
+-- time.
 module Cap.Exchange.Tests.Fixtures where
+
+import DA.Optional (fromSome)
+import Daml.Script
+
+import Splice.Api.Token.MetadataV1 (ExtraArgs (..), emptyChoiceContext, emptyMetadata)
+import Splice.Api.Token.HoldingV2 (Account (..), InstrumentId (..))
+import qualified Splice.Api.Token.AllocationV2 as Alloc
+import Splice.TokenStandard.Utils (basicAccount)
+
+import Cap.Exchange.ExchangeV1
+
+
+makerP : Party
+makerP = fromSome (partyFromText "maker")
+
+takerP : Party
+takerP = fromSome (partyFromText "taker")
+
+lotAdminP : Party
+lotAdminP = fromSome (partyFromText "lot-admin")
+
+cashAdminP : Party
+cashAdminP = fromSome (partyFromText "cash-admin")
+
+lotInstrumentId : InstrumentId
+lotInstrumentId = InstrumentId with admin = lotAdminP; id = "LOT"
+
+usdInstrumentId : InstrumentId
+usdInstrumentId = InstrumentId with admin = cashAdminP; id = "USD"
+
+-- | The account the maker receives into, other than the basic account it
+-- sends from.
+makerReceivingAccount : Account
+makerReceivingAccount = Account with owner = Some makerP; provider = None; id = "maker-receiving"
+
+-- | The account the taker receives into, other than the basic account it
+-- sends from.
+takerReceivingAccount : Account
+takerReceivingAccount = Account with owner = Some takerP; provider = None; id = "taker-receiving"
+
+-- | A valid exchange: the maker sends 30.5 LOT and the taker 200.25 USD.
+-- Each party sends from its basic account and receives into a second
+-- account.
+exchange : Exchange
+exchange = Exchange with
+  terms = ExchangeTerms with
+    makerSends = Sending with instrument = lotInstrumentId; amount = 30.5; meta = emptyMetadata
+    takerSends = Sending with instrument = usdInstrumentId; amount = 200.25; meta = emptyMetadata
+  makerAccounts = Accounts with sendingAccount = basicAccount makerP; receivingAccount = makerReceivingAccount
+  takerAccounts = Accounts with sendingAccount = basicAccount takerP; receivingAccount = takerReceivingAccount
+
+-- | The settlement of the exchange, which the maker and the taker execute.
+settlement : Alloc.SettlementInfo
+settlement = Alloc.SettlementInfo with executors = [makerP, takerP]; id = "exchange"; cid = None; meta = emptyMetadata
+
+-- | Gives a context a factory contract id, which a test cannot build
+-- without a ledger. The context checks read only the context's admin.
+template FactoryStandIn
+  with
+    owner : Party
+  where
+    signatory owner
+
+-- | Creates the stand-in factory of the contexts of a test, owned by the
+-- party.
+createStandInFactory : Party -> Script (ContractId FactoryStandIn)
+createStandInFactory ownerP = submit ownerP $ createCmd FactoryStandIn with owner = ownerP
+
+-- | A transfer context of the admin, with the stand-in factory.
+transferContextOf : ContractId FactoryStandIn -> Admin -> TransferContext
+transferContextOf factoryCid admin = TransferContext with
+  admin
+  factoryCid = coerceContractId factoryCid
+  extraArgs = noExtraArgs
+  acceptExtraArgs = noExtraArgs
+
+-- | A settle batch context of the admin, with the stand-in factory.
+settleBatchContextOf : ContractId FactoryStandIn -> Admin -> SettleBatchContext
+settleBatchContextOf factoryCid admin = SettleBatchContext with
+  admin
+  factoryCid = coerceContractId factoryCid
+  extraArgs = noExtraArgs
+
+-- | An allocate context of the admin, with the stand-in factory.
+allocateContextOf : ContractId FactoryStandIn -> Admin -> AllocateContext
+allocateContextOf factoryCid admin = AllocateContext with
+  admin
+  factoryCid = coerceContractId factoryCid
+  extraArgs = noExtraArgs
+
+noExtraArgs : ExtraArgs
+noExtraArgs = ExtraArgs with context = emptyChoiceContext; meta = emptyMetadata

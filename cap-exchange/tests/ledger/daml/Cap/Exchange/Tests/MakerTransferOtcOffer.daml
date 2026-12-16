@@ -1,0 +1,190 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | Ledger tests of MakerTransferOtcOffer: the taker allocates the USD it
+-- sends before it accepts, and the acceptance transfers the maker's LOT
+-- from the holdings the offer names, allocates the maker's receipt of the
+-- USD, and settles the USD in a batch of its own.
+module Cap.Exchange.Tests.MakerTransferOtcOffer where
+
+import DA.Foldable (forA_)
+import DA.Time (addRelTime, microseconds)
+import Daml.Script
+
+import Splice.Api.Token.HoldingV2 (Account (..))
+import Splice.Testing.TokenStandard.WalletClientV2 (listUnlockedHoldingCidsFor)
+import Splice.Testing.Utils
+  ( expectMessageContains, expectUnmetRequirement, queryDisclosure'
+  , submitMustFail'', submitWithDisclosures', submitWithDisclosuresMustFail', submitWithDisclosuresMustFail'' )
+
+import Cap.Exchange.Testing.Env
+import Cap.Examples.Exchange.OtcOffer.MakerTransferOtcOffer
+
+
+-- The offer of env.exchange, sending from all of the maker's unlocked
+-- holdings of what it sends.
+makerTransferOtcOfferOf : ExchangeEnv -> Script MakerTransferOtcOffer
+makerTransferOtcOfferOf env = do
+  makerInputHoldingCids <- listUnlockedHoldingCidsFor
+    env.exchange.makerAccounts.sendingAccount env.makerP env.exchange.terms.makerSends.instrument
+  pure MakerTransferOtcOffer with
+    exchange = env.exchange
+    settlement = env.settlement
+    makerInputHoldingCids
+    settleBefore = env.settleBefore
+
+
+-- Settling
+-----------
+
+-- The maker's LOT moves by transfer, which the acceptance approves for the
+-- taker, and the USD settles with the taker's allocation and the maker's
+-- receipt.
+test_makerTransferOtcOffer_accept : Script ()
+test_makerTransferOtcOffer_accept = do
+  env <- setupExchangeEnv "maker-transfer-accept"
+  offerCid <- submit env.makerP . createCmd =<< makerTransferOtcOfferOf env
+  takerAllocationCids <- allocateInAdvance env env.takerP [TakerSendingTransferLeg]
+  contexts <- getAcceptanceContexts env
+  submitWithDisclosures' env.takerP contexts.disclosures $
+    exerciseCmd offerCid MakerTransferOtcOffer_Accept with
+      takerAllocations = takerAllocationCids
+      makerTransferContext = contexts.makerTransferContext
+      makerReceiptContext = contexts.makerReceiptContext
+      takerSettleBatchContext = contexts.takerSettleBatchContext
+  expectExchangeSettled env
+
+
+-- What the acceptance checks
+-----------------------------
+
+-- The taker allocates USD of the registry it runs, and passes that
+-- registry's contexts for the maker's receipt and for the batch. The
+-- registry would settle its own USD to the maker, as a transfer leg names
+-- its instrument by id only: the acceptance rejects the settle batch
+-- context of another admin than the cash admin.
+test_makerTransferOtcOffer_takerPaysUnderItsOwnRegistry : Script ()
+test_makerTransferOtcOffer_takerPaysUnderItsOwnRegistry = do
+  env <- setupExchangeEnv "maker-transfer-taker-registry"
+  offerCid <- submit env.makerP . createCmd =<< makerTransferOtcOfferOf env
+  let takerRegistryEnv = env with exchange.terms.takerSends.instrument = env.takerIssuedUsdInstrumentId
+  takerAllocationCids <- allocateInAdvance takerRegistryEnv env.takerP [TakerSendingTransferLeg]
+  contexts <- getAcceptanceContexts env
+  takerRegistryContexts <- getAcceptanceContexts takerRegistryEnv
+  submitWithDisclosuresMustFail''
+    (expectMessageContains
+      ("the taker's settle batch context is of admin " <> show env.takerIssuedUsdInstrumentId.admin <> ", not " <> show env.cashAdminP))
+    env.takerP (contexts.disclosures <> takerRegistryContexts.disclosures) $
+    exerciseCmd offerCid MakerTransferOtcOffer_Accept with
+      takerAllocations = takerAllocationCids
+      makerTransferContext = contexts.makerTransferContext
+      makerReceiptContext = takerRegistryContexts.makerReceiptContext
+      takerSettleBatchContext = takerRegistryContexts.takerSettleBatchContext
+  expectExchangeNotSettled env
+
+-- After settleBefore, the registry rejects the acceptance.
+test_makerTransferOtcOffer_acceptAfterClosing : Script ()
+test_makerTransferOtcOffer_acceptAfterClosing = do
+  env <- setupExchangeEnv "maker-transfer-closed"
+  offerCid <- submit env.makerP . createCmd =<< makerTransferOtcOfferOf env
+  takerAllocationCids <- allocateInAdvance env env.takerP [TakerSendingTransferLeg]
+  contexts <- getAcceptanceContexts env
+  setTime (addRelTime env.settleBefore (microseconds 1))
+  submitWithDisclosuresMustFail' env.takerP contexts.disclosures $
+    exerciseCmd offerCid MakerTransferOtcOffer_Accept with
+      takerAllocations = takerAllocationCids
+      makerTransferContext = contexts.makerTransferContext
+      makerReceiptContext = contexts.makerReceiptContext
+      takerSettleBatchContext = contexts.takerSettleBatchContext
+  expectExchangeNotSettled env
+
+-- The offer cannot be created when the maker and the taker share an
+-- account, when a party's accounts have two owners, or when the
+-- executors are not the maker and the taker.
+test_makerTransferOtcOffer_ensure : Script ()
+test_makerTransferOtcOffer_ensure = do
+  env <- setupExchangeEnv "maker-transfer-ensure"
+  offer <- makerTransferOtcOfferOf env
+  forA_
+    [ offer with exchange.takerAccounts = env.exchange.makerAccounts
+    , offer with settlement.executors = [env.makerP]
+    ] $ \invalidOffer ->
+      submitMustFail'' (expectMessageContains "Template precondition violated") (actAs env.makerP) (createCmd invalidOffer)
+  submitMustFail'' (expectMessageContains "do not have the same owner") (actAs env.makerP) $
+    createCmd offer with exchange.takerAccounts.receivingAccount = Account with owner = Some env.makerP; provider = None; id = "maker-other"
+  _ <- submit env.makerP $ createCmd offer
+  pure ()
+
+-- The taker allocates the maker's receipt of the USD under the lot admin.
+-- The acceptance rejects the receipt context, which is not of the cash
+-- admin.
+test_makerTransferOtcOffer_receiptOfOtherAdmin : Script ()
+test_makerTransferOtcOffer_receiptOfOtherAdmin = do
+  env <- setupExchangeEnv "maker-transfer-receipt-other-admin"
+  offerCid <- submit env.makerP . createCmd =<< makerTransferOtcOfferOf env
+  takerAllocationCids <- allocateInAdvance env env.takerP [TakerSendingTransferLeg]
+  contexts <- getAcceptanceContexts env
+  submitWithDisclosuresMustFail''
+    (expectMessageContains ("the maker's receipt context is of admin " <> show env.lotAdminP <> ", not " <> show env.cashAdminP))
+    env.takerP contexts.disclosures $
+    exerciseCmd offerCid MakerTransferOtcOffer_Accept with
+      takerAllocations = takerAllocationCids
+      makerTransferContext = contexts.makerTransferContext
+      makerReceiptContext = contexts.takerReceiptContext
+      takerSettleBatchContext = contexts.takerSettleBatchContext
+  expectExchangeNotSettled env
+
+
+-- What the registry checks
+---------------------------
+
+-- As test_makerTransferOtcOffer_takerPaysUnderItsOwnRegistry, with the
+-- allocation factory and the settlement factory of the taker's registry
+-- labelled with the cash admin. The labels pass the acceptance, and the
+-- taker's registry rejects the maker's receipt, whose admin, the label, is
+-- not its own.
+test_makerTransferOtcOffer_settlementFactoryRelabeled : Script ()
+test_makerTransferOtcOffer_settlementFactoryRelabeled = do
+  env <- setupExchangeEnv "maker-transfer-relabeled"
+  offerCid <- submit env.makerP . createCmd =<< makerTransferOtcOfferOf env
+  let takerRegistryEnv = env with exchange.terms.takerSends.instrument = env.takerIssuedUsdInstrumentId
+  takerAllocationCids <- allocateInAdvance takerRegistryEnv env.takerP [TakerSendingTransferLeg]
+  contexts <- getAcceptanceContexts env
+  takerRegistryContexts <- getAcceptanceContexts takerRegistryEnv
+  submitWithDisclosuresMustFail'' (expectMessageContains "allocation.admin") env.takerP
+    (contexts.disclosures <> takerRegistryContexts.disclosures) $
+    exerciseCmd offerCid MakerTransferOtcOffer_Accept with
+      takerAllocations = takerAllocationCids
+      makerTransferContext = contexts.makerTransferContext
+      makerReceiptContext = takerRegistryContexts.makerReceiptContext with admin = env.cashAdminP
+      takerSettleBatchContext = takerRegistryContexts.takerSettleBatchContext with admin = env.cashAdminP
+  expectExchangeNotSettled env
+
+-- The taker passes the cash admin's transfer context for the maker's LOT.
+-- The acceptance does not check it: the cash admin's registry rejects the
+-- maker's holdings, whose instrument is the lot admin's.
+test_makerTransferOtcOffer_makerTransferContextOfOtherAdmin : Script ()
+test_makerTransferOtcOffer_makerTransferContextOfOtherAdmin = do
+  env <- setupExchangeEnv "maker-transfer-maker-other-admin"
+  offerCid <- submit env.makerP . createCmd =<< makerTransferOtcOfferOf env
+  takerAllocationCids <- allocateInAdvance env env.takerP [TakerSendingTransferLeg]
+  contexts <- getAcceptanceContexts env
+  submitWithDisclosuresMustFail'' (expectMessageContains "inputHolding.instrumentId") env.takerP contexts.disclosures $
+    exerciseCmd offerCid MakerTransferOtcOffer_Accept with
+      takerAllocations = takerAllocationCids
+      makerTransferContext = contexts.takerTransferContext
+      makerReceiptContext = contexts.makerReceiptContext
+      takerSettleBatchContext = contexts.takerSettleBatchContext
+  expectExchangeNotSettled env
+
+
+-- Rejecting
+------------
+
+-- The taker rejects the offer, which archives it. Nothing of the maker is
+-- locked, so nothing is released.
+test_makerTransferOtcOffer_reject : Script ()
+test_makerTransferOtcOffer_reject = do
+  env <- setupExchangeEnv "maker-transfer-reject"
+  offerCid <- submit env.makerP . createCmd =<< makerTransferOtcOfferOf env
+  submit env.takerP $ exerciseCmd offerCid MakerTransferOtcOffer_Reject
+  expectExchangeNotSettled env

@@ -36,7 +36,7 @@ import Splice.TokenStandard.Utils (basicAccount)
 
 import Cap.Core.Checks (require, requireMet)
 import Cap.Core.Time (Window (..), isClosed, phaseAt, validateIsOpen)
-import Cap.Auctions.AuctionV1 (Direction (..), PriceClock (..))
+import Cap.Auctions.TermsV1 (Direction (..), PriceClock (..))
 import Cap.Auctions.Utils.Common.Clock (dutchClockPrice, validDutchClock, validDutchClockDeadline)
 
 import Cap.Examples.NameRegistry.NameRecord (NameRecord (..))

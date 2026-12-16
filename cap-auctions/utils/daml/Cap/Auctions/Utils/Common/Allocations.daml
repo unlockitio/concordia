@@ -1,306 +1,111 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- | The allocations of a party: fetching those made in advance, checking them
--- against the auction, creating allocations at settlement, and cancelling.
+-- | The allocations a party makes before the outcome is known. Every one is
+-- open (Cap.Exchange.Utils.Common.Allocations, openAllocationSpecification):
+-- committed, due by the auction's settleBefore, without transfer leg sides.
+-- A party makes one of what it sends, reserving the most it can send, and
+-- a receipt of what it receives, which reserves nothing. Under one admin and
+-- one account, one allocation does both. A wallet creates them, or an
+-- allocation request asks for them (Cap.Exchange.Templates.AllocationRequest).
 --
--- An allocation made in advance is fetched as a pair: the
--- AllocationForAccount the party stated, and the AllocationView the ledger
--- holds. It is committed, has no transfer leg sides and enables iterated
--- settlement, because its party does not know the trade when it allocates.
--- Each check returns its unmet conditions.
+-- A receipt can be left to the close, which creates it with the owner's
+-- authority and aborts unless it completes. An account whose provider must
+-- approve the receipt leaves it pending, so only a receiving account
+-- without a provider can leave its receipt to the close.
 module Cap.Auctions.Utils.Common.Allocations
-  ( -- * Allocations made in advance
-    fetchAllocations
-  , allocationsByAdminAndAccount
+  ( -- * Specifications
+    openAllocationSpecificationsOf
+  , principalAllocationSpecificationsOf
+  , bidAllocationSpecificationsOf
 
-    -- * Checks on allocations made in advance
-  , validAllocationTerms
-  , validateTransferLegsAreEmpty
-  , validateReservedAmounts
+    -- * Checks
+  , validateOpenAllocations
   , validPrincipalAllocations
-
-    -- * Allocations made at settlement
-  , transferLegSidesOfAccounts
-  , receiverTransferLegSidesOfAccounts
-  , allocateAtSettlement
-  , expectCompletedAllocations
-  , allocateAtSettlementAndExpectCompleted
-  , allocatePrincipalReceipts
-
-    -- * Cancelling
-  , cancelAllocations
+  , validBidAllocations
+  , isReceiptLeftToClose
   ) where
 
-import DA.Action (when)
-import DA.Foldable (forA_)
-import DA.List (dedup)
-import DA.Map (Map)
-import qualified DA.Map as Map
-import DA.Optional (fromOptional, fromSomeNote, isSome)
+import DA.Optional (isNone)
 import qualified DA.TextMap as TextMap
 
-import Splice.Api.Token.MetadataV1 (ExtraArgs, emptyMetadata)
 import qualified Splice.Api.Token.AllocationV2 as Alloc
-import qualified Splice.Api.Token.AllocationInstructionV2 as AI
-import Splice.Api.Token.HoldingV2 (Account (..), Holding, InstrumentId)
-import Splice.TokenStandard.Utils (transferLegSidesWithAuthorizer)
+import Splice.Api.Token.HoldingV2 (InstrumentId (..))
 
 import Cap.Core.Checks (Unmet)
-import Cap.Auctions.AuctionV1
-  ( Admin, AllocateContext, AllocationForAccount (..), AllocationMode (..), AuctionInfo (..)
-  , AuctionSchedule (..), AuctionTerms (..), Direction (..) )
-import Cap.Auctions.Utils.Common.Accounts (receivingAccountsOf)
+import Cap.Exchange.ExchangeV1 (Accounts (..))
+import Cap.Exchange.Utils.Common.Allocations (openAllocationSpecification)
+import Cap.Exchange.Utils.Common.Specifications (validateAllocationsMatchSpecifications)
+import Cap.Auctions.TermsV1 (AuctionInfo (..), AuctionSchedule (..), AuctionTerms, Quote)
+import Cap.Auctions.Utils.Common.Trades (bidReceives, bidSends, principalReceives, principalSends)
 
 
--- Allocations made in advance
-------------------------------
+-- Specifications
+-----------------
 
--- | Fetches each allocation made InAdvance, keyed by admin, with what the
--- party stated about it. An admin whose allocation is made AtSettlement is
--- left out.
-fetchAllocations
-  : Map Admin AllocationForAccount -> Update (Map Admin (AllocationForAccount, Alloc.AllocationView))
-fetchAllocations allocations = do
-  fetched <- forA [(admin, a, cid) | (admin, a) <- Map.toList allocations, InAdvance cid <- [a.allocation]] $
-    \(admin, a, allocationCid) -> do
-      allocation <- fetch allocationCid
-      pure (admin, (a, view allocation))
-  pure (Map.fromList fetched)
+-- | The open allocations of a party with these accounts: one of what it
+-- sends, from its sending account, reserving the most it can send, and a
+-- receipt into its receiving account, unless both are one account under one
+-- admin. The receipt comes last.
+openAllocationSpecificationsOf
+  : Time -> Accounts -> (InstrumentId, Decimal) -> InstrumentId -> [Alloc.AllocationSpecification]
+openAllocationSpecificationsOf settleBefore accounts (sent, mostSent) received =
+  [ openAllocationSpecification settleBefore sent.admin accounts.sendingAccount (TextMap.fromList [(sent.id, mostSent)]) ]
+    <> [ openAllocationSpecification settleBefore received.admin accounts.receivingAccount TextMap.empty
+       | (received.admin, accounts.receivingAccount) /= (sent.admin, accounts.sendingAccount)
+       ]
 
--- | The created allocations of several parties, by admin and then by account,
--- as a batch takes them. An allocation made AtSettlement is left out. Aborts if
--- two parties have an allocation of the same account under one admin: a
--- batch could not tell which of them authorizes the account's sides.
-allocationsByAdminAndAccount : [Map Admin AllocationForAccount] -> Update (Map Admin (Map Account (ContractId Alloc.Allocation)))
-allocationsByAdminAndAccount parties = do
-  let entries =
-        [ (admin, [(a.account, allocationCid)])
-        | allocations <- parties
-        , (admin, a) <- Map.toList allocations
-        , InAdvance allocationCid <- [a.allocation]
-        ]
-      byAdmin = Map.fromListWithR (<>) entries
-  forA_ (Map.toList byAdmin) $ \(admin, byAccount) -> do
-    let accounts = map fst byAccount
-    when (accounts /= dedup accounts) $
-      abort ("two allocations of one account under admin " <> show admin <> ": " <> show accounts)
-  pure (fmap Map.fromList byAdmin)
+-- | The principal's open allocations (principalSends, principalReceives).
+principalAllocationSpecificationsOf : AuctionTerms -> AuctionSchedule -> Accounts -> [Alloc.AllocationSpecification]
+principalAllocationSpecificationsOf terms schedule accounts =
+  openAllocationSpecificationsOf schedule.settleBefore accounts (principalSends terms) (principalReceives terms)
+
+-- | A bid's open allocations for its quotes (bidSends, bidReceives).
+bidAllocationSpecificationsOf
+  : AuctionTerms -> AuctionSchedule -> Accounts -> [Quote] -> [Alloc.AllocationSpecification]
+bidAllocationSpecificationsOf terms schedule accounts quotes =
+  openAllocationSpecificationsOf schedule.settleBefore accounts (bidSends terms quotes) (bidReceives terms)
 
 
--- Checks on allocations made in advance
-----------------------------------------
--- Pass them the result of fetchAllocations. Use requireMet to abort on them,
--- or ignoreFailingAllocations (Cap.Auctions.Utils.Common.Bid) to ignore a
--- bid at the close.
+-- Checks
+---------
 
--- | Requires every allocation to be for this settlement, under its admin,
--- authorized by the account the party stated, committed, and not to expire
--- before the auction's settlement deadline, settleBefore. An allocation that
--- is not committed can be withdrawn by its owner, which would abort the
--- settling transaction.
-validAllocationTerms
-  : AuctionInfo -> AuctionSchedule -> Map Admin (AllocationForAccount, Alloc.AllocationView) -> Unmet
-validAllocationTerms auctionInfo schedule allocations =
-  [ describe stated <> " " <> errorMsg
-  | (admin, (stated, v)) <- Map.toList allocations
-  , (False, errorMsg) <-
-      [ (v.settlement == auctionInfo.settlement, "is for another settlement")
-      , (v.allocation.admin == admin, "has another admin")
-      , (v.allocation.authorizer == stated.account, "is authorized by another account")
-      , (optional True (>= schedule.settleBefore) v.allocation.settlementDeadline, "expires before the settlement deadline")
-      , (optional True (>= schedule.settleBefore) v.expiresAt, "can be expired by the registry before the settlement deadline")
-      , (v.allocation.committed, "is not committed")
-      ]
-  ]
+-- | Requires the allocations to match the specifications
+-- (validateAllocationsMatchSpecifications), each once. With
+-- receiptLeftToClose, the receipt may be missing: the close creates it.
+validateOpenAllocations
+  : Alloc.SettlementInfo -> [Alloc.AllocationSpecification] -> Bool
+  -> [(ContractId Alloc.Allocation, Alloc.AllocationView)] -> Unmet
+validateOpenAllocations settlement specifications receiptLeftToClose allocations =
+  validateAllocationsMatchSpecifications settlement (filter required specifications) allocations
+  where
+    required s = not (receiptLeftToClose && isReceipt s && isNone (find (isFor s) allocations))
+    isReceipt s = s.nextIterationFunding == Some TextMap.empty
+    isFor s (_, v) = (v.allocation.admin, v.allocation.authorizer) == (s.admin, s.authorizer)
 
--- | Requires every allocation to have no transfer leg sides and to set
--- nextIterationFunding.
-validateTransferLegsAreEmpty : Map Admin (AllocationForAccount, Alloc.AllocationView) -> Unmet
-validateTransferLegsAreEmpty allocations =
-  [ describe stated <> " " <> errorMsg
-  | (stated, v) <- Map.values allocations
-  , (False, errorMsg) <-
-      [ (null v.allocation.transferLegSides, "has transfer leg sides")
-      , (isSome v.allocation.nextIterationFunding, "does not enable iterated settlement")
-      ]
-  ]
+-- | Whether a party with these accounts can leave its receipt to the close:
+-- only when its receiving account has no provider.
+isReceiptLeftToClose : Accounts -> Bool
+isReceiptLeftToClose accounts = isNone accounts.receivingAccount.provider
 
--- | Requires the allocation under the admin of each instrument to reserve at
--- least the amount needed of that instrument, in its nextIterationFunding.
--- An instrument without an allocation under its admin is not checked: the
--- caller reports the missing allocation.
-validateReservedAmounts
-  : Map InstrumentId Decimal -> Map Admin (AllocationForAccount, Alloc.AllocationView) -> Unmet
-validateReservedAmounts neededPerInstrument allocations =
-  [ describe stated <> " reserves " <> show reserved
-      <> " of " <> instrument.id <> ", less than the " <> show needed <> " needed"
-  | (instrument, needed) <- Map.toList neededPerInstrument
-  , Some (stated, v) <- [Map.lookup instrument.admin allocations]
-  , let reserved = fromOptional 0.0 (v.allocation.nextIterationFunding >>= TextMap.lookup instrument.id)
-  , reserved < needed
-  ]
-
--- | Requires the principal's allocations to be empty transfer leg
--- allocations that meet the allocation terms (validateTransferLegsAreEmpty
--- and validAllocationTerms), and to reserve the most the principal can send
--- (validateReservedAmounts): the supply of the lot in a forward auction,
--- and the supply times the reserve price in a reverse auction.
--- Every admin the principal sends from needs an allocation made in advance.
--- Every other admin the auction trades needs an account. In
--- TradeProposal_Accept, fetch the allocations with fetchAllocations and call
--- requireMet on it: the auction cannot run without the principal.
+-- | Requires the principal's allocations to be its open allocations
+-- (principalAllocationSpecificationsOf). Its receipt may be missing if its
+-- receiving account has no provider (isReceiptLeftToClose). Pass its
+-- allocations fetched with fetchAllocations.
 validPrincipalAllocations
-  : AuctionInfo -> AuctionTerms -> AuctionSchedule -> Map Admin AllocationForAccount
-  -> Map Admin (AllocationForAccount, Alloc.AllocationView) -> Unmet
-validPrincipalAllocations auctionInfo terms schedule principalAllocations fetchedPrincipalAllocations =
-  validateTransferLegsAreEmpty fetchedPrincipalAllocations
-    <> validAllocationTerms auctionInfo schedule fetchedPrincipalAllocations
-    <> [ "no allocation under admin " <> show admin
-       | admin <- sentAdmins
-       , not (Map.member admin fetchedPrincipalAllocations)
-       ]
-    <> [ "no account under admin " <> show admin
-       | admin <- dedup [terms.payment.admin, terms.lot.admin]
-       , admin /= sent.admin
-       , not (Map.member admin principalAllocations)
-       ]
-    <> validateReservedAmounts (Map.singleton sent mostSent) fetchedPrincipalAllocations
-  where
-    sentAdmins = [sent.admin]
-    (sent, mostSent) = case terms.direction of
-      Forward -> (terms.lot, terms.lotTerms.supply)
-      Reverse -> (terms.payment, terms.lotTerms.supply * terms.lotTerms.reservePrice)
+  : AuctionInfo -> AuctionTerms -> AuctionSchedule -> Accounts
+  -> [(ContractId Alloc.Allocation, Alloc.AllocationView)] -> Unmet
+validPrincipalAllocations auctionInfo terms schedule accounts =
+  validateOpenAllocations auctionInfo.settlement
+    (principalAllocationSpecificationsOf terms schedule accounts) (isReceiptLeftToClose accounts)
 
--- The start of a message about an allocation the party stated.
-describe : AllocationForAccount -> Text
-describe stated = case stated.allocation of
-  InAdvance cid -> "allocation " <> show cid
-  AtSettlement -> "the allocation of " <> show stated.account
-
-
--- Allocations made at settlement
----------------------------------
-
--- | The transferLegSides of the allocation each account creates under its
--- admin: for every leg under that admin, the side the account authorizes,
--- the sender side where it sends and the receiver side where it receives.
--- An admin under which the account has no side is left out.
--- Example: for a buyer, the receiver side of the lot leg under the lot admin
--- and the sender side of the payment leg under the payment admin.
-transferLegSidesOfAccounts
-  : Map Admin Account -> Map Admin [Alloc.TransferLeg] -> Map Admin [Alloc.TransferLegSide]
-transferLegSidesOfAccounts = transferLegSidesOfAccountsWhere (const True)
-
--- | transferLegSidesOfAccounts with only the receiver sides: what a receiving
--- account authorizes. It never sends.
-receiverTransferLegSidesOfAccounts
-  : Map Admin Account -> Map Admin [Alloc.TransferLeg] -> Map Admin [Alloc.TransferLegSide]
-receiverTransferLegSidesOfAccounts =
-  transferLegSidesOfAccountsWhere (\side -> side.side == Alloc.ReceiverSide)
-
-transferLegSidesOfAccountsWhere
-  : (Alloc.TransferLegSide -> Bool) -> Map Admin Account -> Map Admin [Alloc.TransferLeg]
-  -> Map Admin [Alloc.TransferLegSide]
-transferLegSidesOfAccountsWhere keep accounts legsByAdmin = Map.fromList
-  [ (admin, sides)
-  | (admin, legs) <- Map.toList legsByAdmin
-  , Some account <- [Map.lookup admin accounts]
-  , let sides =
-          [ side
-          | leg <- legs
-          , (authorizer, side) <- transferLegSidesWithAuthorizer leg
-          , authorizer == account
-          , keep side
-          ]
-  , not (null sides)
-  ]
-
--- | Creates an allocation under each admin of the sides, for the account under
--- that admin, with the allocation factory and context of that account under
--- the admin: committed, due by settleBefore, not iterated, with exactly those
--- sides. The holdings under an admin fund what the account sends; a receipt
--- needs none.
-allocateAtSettlement
-  : AuctionInfo -> AuctionSchedule -> [Party] -> Map Admin Account -> Map (Admin, Account) AllocateContext
-  -> Map Admin [ContractId Holding] -> Map Admin [Alloc.TransferLegSide]
-  -> Update (Map Admin AI.AllocationInstructionResult)
-allocateAtSettlement auctionInfo schedule actors accounts allocateContexts inputHoldings sidesByAdmin = do
-  now <- getTime
-  results <- forA (Map.toList sidesByAdmin) $ \(admin, sides) -> do
-    let account = fromSomeNote ("no account under admin " <> show admin)
-          (Map.lookup admin accounts)
-        context = fromSomeNote ("no allocate context for account " <> show account <> " under admin " <> show admin)
-          (Map.lookup (admin, account) allocateContexts)
-    result <- exercise context.factoryCid AI.AllocationFactory_Allocate with
-      settlement = auctionInfo.settlement
-      allocation = Alloc.AllocationSpecification with
-        admin
-        authorizer = account
-        transferLegSides = sides
-        settlementDeadline = Some schedule.settleBefore
-        nextIterationFunding = None
-        committed = True
-        meta = emptyMetadata
-      requestedAt = now
-      inputHoldingCids = fromOptional [] (Map.lookup admin inputHoldings)
-      extraArgs = context.extraArgs
-      actors
-    pure (admin, result)
-  pure (Map.fromList results)
-
--- | The allocation each result created, with the account under its admin.
--- Aborts unless every result is Completed.
-expectCompletedAllocations
-  : Map Admin Account -> Map Admin AI.AllocationInstructionResult
-  -> Update (Map Admin AllocationForAccount)
-expectCompletedAllocations accounts results = do
-  completed <- forA (Map.toList results) $ \(admin, result) -> do
-    let account = fromSomeNote ("no account under admin " <> show admin)
-          (Map.lookup admin accounts)
-    allocationCid <- case result.output of
-      AI.AllocationInstructionResult_Completed allocationCid -> pure allocationCid
-      output -> abort ("the allocation of " <> show account <> " under admin "
-        <> show admin <> " did not complete: " <> show output)
-    pure (admin, AllocationForAccount with account; allocation = InAdvance allocationCid)
-  pure (Map.fromList completed)
-
--- | allocateAtSettlement, then expectCompletedAllocations: for a choice that
--- has the accounts' authority and settles in the same transaction.
-allocateAtSettlementAndExpectCompleted
-  : AuctionInfo -> AuctionSchedule -> [Party] -> Map Admin Account -> Map (Admin, Account) AllocateContext
-  -> Map Admin [ContractId Holding] -> Map Admin [Alloc.TransferLegSide]
-  -> Update (Map Admin AllocationForAccount)
-allocateAtSettlementAndExpectCompleted auctionInfo schedule actors accounts allocateContexts inputHoldings sidesByAdmin =
-  allocateAtSettlement auctionInfo schedule actors accounts allocateContexts inputHoldings sidesByAdmin
-    >>= expectCompletedAllocations accounts
-
--- | Allocates the principal's receiver sides under each admin where its
--- allocation is not created yet: committed, due by settleBefore, not iterated.
--- Aborts unless each completes. Needs the principal's authority, which every
--- choice on the auction has.
-allocatePrincipalReceipts
-  : AuctionInfo -> AuctionSchedule -> Party -> Map Admin AllocationForAccount -> Map (Admin, Account) AllocateContext
-  -> Map Admin [Alloc.TransferLeg] -> Update (Map Admin AllocationForAccount)
-allocatePrincipalReceipts auctionInfo schedule principal principalAllocations allocateContexts legsByAdmin =
-  allocateAtSettlementAndExpectCompleted auctionInfo schedule [principal] receivingAccounts allocateContexts
-    Map.empty (receiverTransferLegSidesOfAccounts receivingAccounts legsByAdmin)
-  where
-    receivingAccounts = receivingAccountsOf principalAllocations
-
-
--- Cancelling
--------------
-
--- | Cancels the allocations as the settlement's executors.
-cancelAllocations
-  : AuctionInfo
-  -> Map (ContractId Alloc.Allocation) ExtraArgs
-  -> [ContractId Alloc.Allocation]
-  -> Update [Alloc.AllocationResult]
-cancelAllocations auctionInfo contexts allocationCids =
-  forA allocationCids $ \allocationCid -> do
-    let extraArgs = fromSomeNote ("no cancel context for allocation " <> show allocationCid)
-          (Map.lookup allocationCid contexts)
-    exercise allocationCid Alloc.Allocation_Cancel with
-      actors = auctionInfo.settlement.executors
-      extraArgs
+-- | Requires a bid's allocations to be its open allocations for its quotes
+-- (bidAllocationSpecificationsOf): the allocation of what it sends reserves
+-- what every quote can need. Its receipt may be missing if its receiving
+-- account has no provider (isReceiptLeftToClose). Pass its allocations
+-- fetched with fetchAllocations.
+validBidAllocations
+  : AuctionInfo -> AuctionTerms -> AuctionSchedule -> Accounts -> [Quote]
+  -> [(ContractId Alloc.Allocation, Alloc.AllocationView)] -> Unmet
+validBidAllocations auctionInfo terms schedule accounts quotes =
+  validateOpenAllocations auctionInfo.settlement
+    (bidAllocationSpecificationsOf terms schedule accounts quotes) (isReceiptLeftToClose accounts)

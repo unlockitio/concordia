@@ -2,105 +2,100 @@
 
 -- | The happy path that README.md draws. The principal sells 10 LOT for USD,
 -- from a clock price of 10 down to a reserve price of 5. The operator is the
--- only authority and the only executor. The registries, parties and
--- allocation helpers come from cap-auctions/tests/ledger: LOT and USD are two
--- test-token registries, and every party starts with 100 LOT and 1000 USD.
+-- only authority and the only executor. The registries, parties and helpers
+-- come from cap-auctions/testing: LOT and USD are two test-token registries,
+-- and every party starts with 100 LOT and 1000 USD.
 module Cap.Examples.Auctions.DutchSingleLot.Demo where
 
 import DA.Action (foldlA)
 import DA.Assert ((===))
-import qualified DA.Map as Map
+import DA.Foldable (forA_)
 import DA.Time (addRelTime, hours)
 import Daml.Script
 
 import Splice.TokenStandard.Utils (basicAccount)
 import Splice.Testing.Utils (discloseMany', emptyExtraArgs, queryDisclosure')
-import Splice.Testing.Tokens.TestTokenV2.Allocation (TokenAllocationV2)
 import Splice.Testing.TokenStandard.WalletClientV2 (checkBalance, listAllocationsV2, listUnlockedHoldingCidsFor)
 
-import Cap.Auctions.AuctionV1 (AllocationMode (..), PriceClock (..))
-import Cap.Auctions.TradeProposalV1
+import Cap.Auctions.TermsV1 (PriceClock (..))
+import Cap.Auctions.AuctionV1
+import Cap.Auctions.Utils.Dutch (principalAllocationSpecificationsOf)
 
 import Cap.Examples.Auctions.DutchSingleLot.Auction
-import Cap.Examples.Auctions.DutchSingleLot.TradeProposal (DutchTradeProposal (..))
+import Cap.Examples.Auctions.DutchSingleLot.AuctionProposal (DutchAuctionProposal (..))
 
-import Cap.Auctions.Tests.Env (allocateForThisLot, getAllocateContexts, getSettleBatchContextsUnder, receivingBasicAccount, setupTest)
+import Cap.Auctions.Testing.Env
 
 
 -- | Alice claims 6 two hours after bidding opens, at 8. Bob claims 4 three
--- hours after it opens, at 7, which sells the lot. Each claim settles at once.
+-- hours after it opens, at 7, which sells the lot. Each claim settles at
+-- once.
 --
--- Only the principal locks in advance, the lot. The bidders allocate nothing
--- in advance: each claim creates the bidder's allocations and the principal's
--- receiving allocation of the payment.
+-- Only the principal allocates before the claims: an open allocation of
+-- the lot and an open receipt of the payment. Each claim creates the
+-- claimant's allocations and settles them with the principal's, which carry
+-- over to the next claim.
 dutchSingleLotPayAsBid : Script ()
 dutchSingleLotPayAsBid = do
-  env <- setupTest "dutch-claims"
-  let operator = env.authority
-      admins = [env.lotAdmin, env.paymentAdmin]
+  env <- setupAuctionEnv "dutch-claims"
+  let operatorP = env.authorityP
+      admins = [env.lotAdminP, env.cashAdminP]
+      principalAccounts = accountsOf env.principalP
 
-  -- Setup: the principal allocates the lot, states the account it receives
-  -- the payment into, and accepts the trade proposal, with a clock from 10
-  -- that falls by 1 every hour.
-  principalLot <- allocateForThisLot env env.principal env.lotInstrumentId 10.0
-  tradeProposal <- submit operator $ createCmd DutchTradeProposal with
-    principal = env.principal
+  -- Setup: the operator proposes the auction with a clock from 10 that falls
+  -- by 1 every hour. Before bidding opens, the principal makes its open
+  -- allocations and accepts.
+  auctionProposal <- submit operatorP $ createCmd DutchAuctionProposal with
+    principal = env.principalP
     auctionInfo = env.auctionInfo
     terms = env.terms
     schedule = env.schedule
     clock = PriceClock with startPrice = 10.0; priceStep = 1.0; tickInterval = hours 1
-    acceptBefore = env.schedule.biddingOpensAt
-  accepted <- submit env.principal $
-    exerciseCmd (toInterfaceContractId @TradeProposal tradeProposal) TradeProposal_Accept with
-      actors = [env.principal]
-      allocations = Map.fromList
-        [(env.lotAdmin, principalLot), (env.paymentAdmin, receivingBasicAccount env.principal)]
+  principalAllocationCids <- allocateSpecifications env env.principalP
+    (principalAllocationSpecificationsOf env.terms env.schedule principalAccounts)
+  accepted <- submit env.principalP $
+    exerciseCmd (toInterfaceContractId @AuctionProposal auctionProposal) AuctionProposal_Accept with
+      actors = [env.principalP]
+      principalAccounts
+      principalAllocationCids
       extraArgs = emptyExtraArgs
-  let auction = coerceContractId accepted.auction : ContractId DutchAuction
+  let auction = fromInterfaceContractId @DutchAuction accepted.auctionCid
 
-  -- Claims: each bidder collects its USD holdings, and discloses the auction,
-  -- the principal's allocation of the lot and the registries' factories. It
-  -- allocates nothing: the claim does. Each claim archives the auction and
-  -- creates it again with what remains, until the lot is sold.
-  sold <- foldlA (\current (bidderP, hoursOpen, amount, price) -> do
+  -- Claims: each claimant collects its USD holdings, and discloses the
+  -- auction, the principal's allocations and the holdings they lock. Each
+  -- claim archives the auction and creates it again with what remains,
+  -- until the lot is sold.
+  sold <- foldlA (\current (claimantP, hoursOpen, amount, price) -> do
       Some auctionCid <- pure current
       setTime (addRelTime env.schedule.biddingOpensAt (hours hoursOpen))
-      Some auctionC <- queryContractId operator auctionCid
-      inputHoldingCids <- listUnlockedHoldingCidsFor (basicAccount bidderP) bidderP env.paymentInstrumentId
-      auctionDisclosure <- queryDisclosure' @DutchAuction operator auctionCid
-      principalDisclosures <- forA [cid | a <- Map.values auctionC.principalAllocations, InAdvance cid <- [a.allocation]] $ \cid ->
-        queryDisclosure' @TokenAllocationV2 operator (coerceContractId cid)
-      -- The claim allocates from the bidder's accounts and into the
-      -- principal's receiving accounts, and settles legs between the
-      -- principal's and the bidder's accounts: each registry builds its
-      -- contexts from those accounts.
-      let bidderAccounts = Map.fromList [(admin, receivingBasicAccount bidderP) | admin <- admins]
-          claimAccounts = [auctionC.principalAllocations, bidderAccounts]
-      (allocateContexts, allocateDisclosures) <- getAllocateContexts env claimAccounts
-      (settleBatchContexts, settleDisclosures) <- getSettleBatchContextsUnder env admins claimAccounts
-      result <- submit (actAs bidderP <> discloseMany' (auctionDisclosure <> mconcat principalDisclosures <> allocateDisclosures <> settleDisclosures)) $
+      Some auctionC <- queryContractId operatorP auctionCid
+      inputHoldingCids <- listUnlockedHoldingCidsFor (basicAccount claimantP) claimantP env.usdInstrumentId
+      auctionDisclosure <- queryDisclosure' @DutchAuction operatorP auctionCid
+      principalDisclosures <- allocationDisclosures operatorP auctionC.principalAllocationCids
+      principalHoldingDisclosures <- lockedHoldingDisclosures env.principalP auctionC.principalAllocationCids
+      (allocateContexts, allocateDisclosures) <- getAllocateContexts env admins (basicAccount claimantP)
+      (settleBatchContexts, settleDisclosures) <- getSettleBatchContexts env admins
+      result <- submit (actAs claimantP <> discloseMany'
+          (auctionDisclosure <> principalDisclosures <> principalHoldingDisclosures <> allocateDisclosures <> settleDisclosures)) $
         exerciseCmd auctionCid DutchAuction_Claim with
-          bidder = bidderP
+          claimant = claimantP
+          claimantAccounts = accountsOf claimantP
           amount
           inputHoldingCids
           allocateContexts
           settleBatchContexts
       result.price === price
-      pure result.auction)
+      pure result.auctionCid)
     (Some auction)
-    [(env.alice, 2, 6.0, 8.0), (env.bob, 3, 4.0, 7.0)]
+    [(env.aliceP, 2, 6.0, 8.0), (env.bobP, 3, 4.0, 7.0)]
   sold === None
 
   -- Alice pays 48 and Bob 28, both to the principal.
-  checkBalance env.principal env.lotInstrumentId 90.0
-  checkBalance env.principal env.paymentInstrumentId 1076.0
-  checkBalance env.alice env.lotInstrumentId 106.0
-  checkBalance env.alice env.paymentInstrumentId 952.0
-  checkBalance env.bob env.lotInstrumentId 104.0
-  checkBalance env.bob env.paymentInstrumentId 972.0
-  principalAllocations <- listAllocationsV2 (basicAccount env.principal) env.principal
-  principalAllocations === []
-  aliceAllocations <- listAllocationsV2 (basicAccount env.alice) env.alice
-  aliceAllocations === []
-  bobAllocations <- listAllocationsV2 (basicAccount env.bob) env.bob
-  bobAllocations === []
+  checkBalance env.principalP env.lotInstrumentId 90.0
+  checkBalance env.principalP env.usdInstrumentId 1076.0
+  checkBalance env.aliceP env.lotInstrumentId 106.0
+  checkBalance env.aliceP env.usdInstrumentId 952.0
+  checkBalance env.bobP env.lotInstrumentId 104.0
+  checkBalance env.bobP env.usdInstrumentId 972.0
+  forA_ [env.principalP, env.aliceP, env.bobP] $ \partyP ->
+    listAllocationsV2 (basicAccount partyP) partyP >>= (=== [])

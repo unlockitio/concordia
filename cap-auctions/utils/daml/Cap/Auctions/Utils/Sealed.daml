@@ -1,0 +1,202 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | Everything a single-lot sealed-bid format needs, in the order its
+-- choices use them. Import only this module.
+--
+-- The outcome is fixed at the close, which the authorities submit after
+-- bidding ends:
+--
+-- * Every party allocates before the close with open allocations
+--   (Cap.Auctions.Utils.Common.Allocations): the principal what it can
+--   sell, each bid what its quotes can need, and each a receipt of what it
+--   receives. A party whose receiving account has no provider may leave its
+--   receipt to the close: Bid_Close creates a winner's, and the auction the
+--   principal's.
+-- * The close clears the lot, closes every kept bid, settles every trade in
+--   one batch per admin, each open allocation in its last iteration, and
+--   cancels the allocations that no trade uses.
+module Cap.Auctions.Utils.Sealed
+  ( -- * The auction proposal
+    -- | In its ensure clause, then in AuctionProposal_Accept.
+    validSealedAuctionProposal
+  , capPricingRules
+  , payAsBidName
+  , uniformPriceName
+  , vickreyName
+  , validAuctionProposalAccept
+  , validAuctionProposalReject
+  , validAuctionProposalWithdraw
+  , windowBefore
+  , fetchAllocations
+  , validPrincipalAllocations
+  , principalAllocationSpecificationsOf
+
+    -- * The bid proposal
+  , biddingWindow
+  , validBidProposalAccept
+  , validBidProposalWithdraw
+
+    -- * The bid
+    -- | Bid_SetAllocations and Bid_Quote run validSealedBid on the changed
+    -- bid. Bid_SetAllocations cancels the allocations it replaces, and
+    -- Bid_Close creates a receipt when the close asks for one.
+  , validBidSetAllocations
+  , validBidQuote
+  , validBidWithdraw
+  , validBidClose
+  , validBidExpiry
+  , validSealedBid
+  , bidAllocationSpecificationsOf
+  , cancelReplacedAllocations
+  , expectCancelAllocations
+  , allocateOpenReceipt
+
+    -- * The close
+  , closeSealedAuction
+  ) where
+
+import DA.Map (Map)
+import qualified DA.Map as Map
+import DA.Optional (fromSomeNote, isNone)
+import qualified DA.Set as Set
+import qualified DA.Traversable as Traversable
+
+import Splice.Api.Token.MetadataV1 (ExtraArgs)
+import qualified Splice.Api.Token.AllocationV2 as Alloc
+import Splice.Api.Token.HoldingV2 (Account)
+
+import Cap.Core.AuthenticIdV1 (AuthenticId (..))
+import Cap.Core.Checks (Ignored, Unmet, requireMet)
+import Cap.Core.Fetch (HasCheckedFetch)
+import Cap.Core.Time (phaseAt, validateIsClosed)
+import Cap.Exchange.ExchangeV1 (Accounts (..), AllocateContext, SettleBatchContext)
+import Cap.Exchange.Utils.Common.Allocations
+  ( allocateOpenReceipt, allocateOpenReceiptAndExpectCompleted, expectCancelAllocations, fetchAllocations )
+import Cap.Exchange.Utils.Common.Settlement
+  ( allocationsOnNoTransferLeg, settleTransferLegs, validateAccountsOnTransferLegsAllocated )
+import Cap.Auctions.TermsV1 (AuctionInfo (..), AuctionSchedule (..), AuctionTerms, Quote)
+import Cap.Auctions.BidV1 (Bid)
+import Cap.Auctions.Utils.Common.Allocations
+  ( bidAllocationSpecificationsOf, principalAllocationSpecificationsOf, validBidAllocations
+  , validPrincipalAllocations )
+import Cap.Auctions.Utils.Common.Bid
+  ( bidAccounts, bidAllocationCids, cancelReplacedAllocations, clearBids, closeBidAndExpectReceipt
+  , fetchBids, ignoreConflictingBids )
+import Cap.Auctions.Utils.Common.Choices
+import Cap.Auctions.Utils.Common.Clearing (capPricingRules, payAsBidName, uniformPriceName, vickreyName)
+import Cap.Auctions.Utils.Common.Lot (validQuotes)
+import Cap.Auctions.Utils.Common.Terms (biddingWindow, validAuctionInfo, validAuctionSchedule, validAuctionTerms, windowBefore)
+import Cap.Auctions.Utils.Common.Trades (bidReceives, principalReceives, transferLegsOfTrades, validateTradesArePositive)
+
+
+-- | Requires the auction info, terms and schedule to be valid, the
+-- mechanism to name one of capPricingRules, and the executors to be among
+-- the authorities: the close settles, and a bid cancels the allocations it
+-- replaces, with the authority of the authorities.
+validSealedAuctionProposal : AuctionInfo -> AuctionTerms -> AuctionSchedule -> Unmet
+validSealedAuctionProposal auctionInfo terms schedule =
+  [ "the executor " <> show executor <> " is not an authority"
+  | executor <- auctionInfo.settlement.executors
+  , not (Set.member executor auctionInfo.resolverId.authorities)
+  ]
+    <> validAuctionInfo auctionInfo
+    <> validAuctionTerms terms
+    <> validAuctionSchedule schedule
+    <> [ "the mechanism " <> auctionInfo.mechanism <> " is not supported"
+       | isNone (lookup auctionInfo.mechanism capPricingRules)
+       ]
+
+-- | Requires the bid's quotes to be valid (validQuotes), and its
+-- allocations to be the open allocations they need
+-- (validBidAllocations). The bid runs it whenever its allocations or
+-- quotes change. Pass its allocations fetched with fetchAllocations.
+validSealedBid
+  : AuctionInfo -> AuctionTerms -> AuctionSchedule -> Accounts -> [Quote]
+  -> [(ContractId Alloc.Allocation, Alloc.AllocationView)] -> Unmet
+validSealedBid auctionInfo terms schedule accounts quotes allocations =
+  validQuotes terms quotes
+    <> validBidAllocations auctionInfo terms schedule accounts quotes allocations
+
+
+-- | Closes the auction in one call, as the auction's authorities:
+--
+-- 1. requires bidding to have closed and the mechanism to be one of
+--    capPricingRules;
+-- 2. fetches the presented bids (fetchBids) and ignores those whose
+--    accounts conflict (ignoreConflictingBids);
+-- 3. clears the lot (clearBids) and requires every trade to be positive;
+-- 4. closes every kept bid (closeBidAndExpectReceipt), with a receipt
+--    context for a winner that has no receipt, and creates the principal's
+--    receipt if it has none;
+-- 5. settles every trade (settleTransferLegs) and cancels the allocations
+--    that no trade uses (allocationsOnNoTransferLeg).
+--
+-- Pass the auction contract and its id, which fetchBids checks the bids'
+-- auction against. Returns each settled allocation with its result, the
+-- allocations cancelled because no trade uses them, and the ignored bids,
+-- for the choice's result. An ignored bid stays until Bid_Expire, and its
+-- bidder withdraws its allocations after the settlement deadline. The kept
+-- bids rely on the checks they ran at submission (validSealedBid).
+closeSealedAuction
+  : (HasCheckedFetch res AuthenticId, HasFetch t, HasCheckedFetch t AuctionInfo, HasToInterface t Bid)
+  => res -> ContractId res
+  -> AuctionInfo -> AuctionTerms -> AuctionSchedule
+  -> Accounts
+  -- ^ The principal's accounts.
+  -> [ContractId Alloc.Allocation]
+  -- ^ The principal's allocations.
+  -> [ContractId t]
+  -- ^ Every bid of the auction, in the order that decides ties.
+  -> Map Account AllocateContext
+  -- ^ The allocate context of each receiving account whose receipt the
+  -- close creates.
+  -> [SettleBatchContext]
+  -> Map (ContractId Alloc.Allocation) ExtraArgs
+  -- ^ The context to cancel each allocation that no trade uses.
+  -> Update ([(ContractId Alloc.Allocation, Alloc.AllocationResult)], [ContractId Alloc.Allocation], Ignored t)
+closeSealedAuction auction auctionCid auctionInfo terms schedule principalAccounts principalAllocationCids bidCids
+    receiptContexts settleBatchContexts cancelContexts = do
+  now <- getTime
+  requireMet (validateIsClosed "the bidding window" (phaseAt now (biddingWindow schedule)))
+  let pricingRule = fromSomeNote ("the mechanism " <> auctionInfo.mechanism <> " is not supported")
+        (lookup auctionInfo.mechanism capPricingRules)
+      authorities = Set.toList auctionInfo.resolverId.authorities
+  presentedBids <- fetchBids auction auctionCid auctionInfo bidCids
+  (keptBids, ignoredBids) <- ignoreConflictingBids principalAccounts presentedBids
+
+  let trades = clearBids pricingRule terms principalAccounts keptBids
+  requireMet (validateTradesArePositive (map snd trades))
+
+  -- The allocations made before the close.
+  principalAllocations <- fetchAllocations principalAllocationCids
+  bidAllocations <- fetchAllocations (concatMap (bidAllocationCids . snd) keptBids)
+
+  -- Close every kept bid. A winner without a receipt gets one.
+  bidReceiptCids <- forA keptBids $ \bid@(bidCid, b) -> do
+    let accounts = bidAccounts b
+        needsReceipt = bidCid `elem` map fst trades
+          && not (hasAllocation (bidReceives terms) accounts.receivingAccount bidAllocations)
+    closeBidAndExpectReceipt authorities (receiptContextIf needsReceipt accounts) bid
+  -- The principal's receipt, if it has none and something is sold.
+  let principalNeedsReceipt = not (null trades)
+        && not (hasAllocation (principalReceives terms) principalAccounts.receivingAccount principalAllocations)
+  principalReceiptCid <- Traversable.forA (receiptContextIf principalNeedsReceipt principalAccounts) $ \context ->
+    allocateOpenReceiptAndExpectCompleted auctionInfo.settlement schedule.settleBefore context
+      principalAccounts.receivingAccount
+  receipts <- fetchAllocations (concat [optional [] pure cid | cid <- principalReceiptCid :: bidReceiptCids])
+
+  let allocations = principalAllocations <> bidAllocations <> receipts
+      transferLegs = transferLegsOfTrades (map snd trades)
+  requireMet (validateAccountsOnTransferLegsAllocated transferLegs allocations)
+  settled <- settleTransferLegs auctionInfo.settlement settleBatchContexts transferLegs allocations
+  cancelled <- expectCancelAllocations auctionInfo.settlement cancelContexts
+    (allocationsOnNoTransferLeg transferLegs allocations)
+  pure (settled, cancelled, ignoredBids)
+  where
+    hasAllocation instrument account allocations =
+      any (\(_, v) -> v.allocation.admin == instrument.admin && v.allocation.authorizer == account) allocations
+    receiptContextIf needed accounts =
+      if needed
+        then Some (fromSomeNote ("no receipt context for account " <> show accounts.receivingAccount)
+               (Map.lookup accounts.receivingAccount receiptContexts))
+        else None

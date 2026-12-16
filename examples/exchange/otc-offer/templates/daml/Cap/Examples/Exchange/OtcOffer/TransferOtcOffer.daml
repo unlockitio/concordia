@@ -13,92 +13,63 @@ module Cap.Examples.Exchange.OtcOffer.TransferOtcOffer
   , TransferOtcOffer_Accept (..)
   , TransferOtcOffer_Reject (..)
   , TransferOtcOffer_Withdraw (..)
-  , TransferOtcOffer_Expire (..)
   ) where
 
-import qualified Splice.Api.Token.AllocationV2 as Alloc
 import Splice.Api.Token.HoldingV2 (Holding)
 import Splice.Api.Token.TransferInstructionV2 (TransferInstructionResult)
 
-import Cap.Core.Checks (requireMet, require)
-import Cap.Core.Time (phaseAt, validateIsClosed, validateIsOpen)
+import Cap.Core.Checks (requireMet)
 import Cap.Exchange.ExchangeV1 (Exchange (..), TransferContext)
-import Cap.Exchange.Utils.Common.Terms
-  ( acceptanceWindow, validDeadlines, validExchangeTerms, validSettlementByMaker
-  , validateAccountsOwnedBy, validateMakerTransferContext, validateTakerTransferContext
-  )
+import Cap.Exchange.Utils.Common.Accounts (expectSameOwner, validateDistinctAccounts)
 import Cap.Exchange.Utils.Common.TransferLegs (makerSendingTransferLegOf, takerSendingTransferLegOf)
-import Cap.Exchange.Utils.Common.Transfers (sendTransferLegAndExpectCompleted)
+import Cap.Exchange.Utils.Common.Transfers (sendTransferLegAndExpectCompleted, validateTakerTransferContext)
 
 
 template TransferOtcOffer
   with
-    maker : Party
-    taker : Party
     exchange : Exchange
     -- ^ The terms and both parties' accounts.
-    settlement : Alloc.SettlementInfo
-    -- ^ The settlement of the exchange. Its only executor is the maker.
     makerInputHoldingCids : [ContractId Holding]
     -- ^ The maker's holdings of what it sends, which its transfer spends.
-    acceptBefore : Time
     settleBefore : Time
-    -- ^ The time before which both transfers execute, no earlier than
-    -- acceptBefore.
+    -- ^ The time before which both transfers execute. From settleBefore
+    -- on, the registry rejects the acceptance.
   where
-    signatory maker
-    observer taker
+    signatory expectSameOwner exchange.makerAccounts
+    observer expectSameOwner exchange.takerAccounts
     ensure null
-      ( validExchangeTerms exchange.terms
-          <> [ "the maker is the taker" | maker == taker ]
-          <> validateAccountsOwnedBy maker exchange.makerAccounts
-          <> validateAccountsOwnedBy taker exchange.takerAccounts
-          <> validSettlementByMaker maker settlement
-          <> validDeadlines acceptBefore settleBefore
+      ( validateDistinctAccounts [exchange.makerAccounts, exchange.takerAccounts]
       )
 
-    -- | The taker accepts with its holdings before acceptBefore. Transfers
-    -- both transfer legs, each with the context of the admin of its
-    -- instrument and of its sender, and returns the taker's transfer and the
-    -- maker's.
+    -- | The taker accepts with its holdings. Transfers both transfer
+    -- legs, each with the context of the admin of its instrument, and
+    -- returns the taker's transfer and the maker's. The taker's
+    -- transfer context must be of the admin of what the taker sends, as
+    -- the registry takes the instrument's admin from it. The maker's
+    -- needs no check: only the registry of the admin of the maker's
+    -- holdings can spend them.
     choice TransferOtcOffer_Accept : (TransferInstructionResult, TransferInstructionResult)
       with
         takerInputHoldingCids : [ContractId Holding]
         -- ^ The taker's holdings of what it sends.
         takerTransferContext : TransferContext
         makerTransferContext : TransferContext
-      controller taker
+      controller expectSameOwner exchange.takerAccounts
       do
-        now <- getTime
         let takerSendingTransferLeg = takerSendingTransferLegOf exchange
             makerSendingTransferLeg = makerSendingTransferLegOf exchange
-        requireMet
-          ( validateIsOpen "the offer" (phaseAt now (acceptanceWindow acceptBefore))
-              <> validateTakerTransferContext exchange takerTransferContext
-              <> validateMakerTransferContext exchange makerTransferContext
-          )
+        requireMet (validateTakerTransferContext exchange takerTransferContext)
         takerTransferResult <- sendTransferLegAndExpectCompleted settleBefore takerTransferContext takerInputHoldingCids takerSendingTransferLeg
         makerTransferResult <- sendTransferLegAndExpectCompleted settleBefore makerTransferContext makerInputHoldingCids makerSendingTransferLeg
         pure (takerTransferResult, makerTransferResult)
 
     -- | The taker rejects the offer.
     choice TransferOtcOffer_Reject : ()
-      controller taker
+      controller expectSameOwner exchange.takerAccounts
       do pure ()
 
     -- | The maker withdraws the offer. Nothing is locked, so nothing is
-    -- cancelled.
+    -- released.
     choice TransferOtcOffer_Withdraw : ()
-      controller maker
+      controller expectSameOwner exchange.makerAccounts
       do pure ()
-
-    -- | Once acceptBefore has passed, the maker or the taker expires the
-    -- offer.
-    choice TransferOtcOffer_Expire : ()
-      with
-        actor : Party
-      controller actor
-      do
-        require "the actor is the maker or the taker" (actor `elem` [maker, taker])
-        now <- getTime
-        requireMet (validateIsClosed "the offer" (phaseAt now (acceptanceWindow acceptBefore)))

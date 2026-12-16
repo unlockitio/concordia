@@ -30,7 +30,7 @@ import DA.Time (RelTime, convertRelTimeToMicroseconds, microseconds, subTime)
 import Splice.Api.Token.MetadataV1 (Metadata (..))
 
 import Cap.Core.Checks (Unmet)
-import Cap.Auctions.AuctionV1 (Direction (..), PriceClock (..), Quote (..))
+import Cap.Auctions.TermsV1 (Direction (..), PriceClock (..), Quote (..))
 
 
 -- Ticks

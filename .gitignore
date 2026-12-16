@@ -4,7 +4,7 @@
 
 # but vendored official Token Standard DARs are dependencies, not build output
 !lib/*.dar
-!cap-auctions/tests/lib/*.dar
+!cap-exchange/testing/lib/*.dar
 .daml-script-cache/
 
 # Local scratch build / evidence directories, at any depth
