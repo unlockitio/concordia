@@ -11,7 +11,9 @@ source = runner.read_text()
 producer_marker = '    python3 - "$HERE/../rules" "$STATE/bootstrap-input.json" "$credential_validity_seconds" <<\'PY\'\n'
 consumer_marker = '    python3 - "$STATE" <<\'PY\'\n'
 producer = source.split(producer_marker, 1)[1].split('\nPY', 1)[0]
-consumer = source.split(consumer_marker, 1)[1].split('\nPY', 1)[0]
+consumers = [block.split('\nPY', 1)[0] for block in source.split(consumer_marker)[1:]]
+consumer, = [block for block in consumers if "(s/'run-id.json').write_text" in block]
+historical_consumer, = [block for block in consumers if "Invalid historical-decider.json:" in block]
 with tempfile.TemporaryDirectory() as directory:
     state = Path(directory)
     subprocess.run([sys.executable, '-', str(root / 'examples/governance/babycdf/rules'), str(state / 'bootstrap-input.json'), '3600'], input=producer, text=True, check=True)
@@ -21,6 +23,16 @@ with tempfile.TemporaryDirectory() as directory:
     for role in ('resolver', 'executor'):
         output[role+'UserName']=user+'-'+role
         output[role+'VerifiedRights']=[dict(tag='CanActAs',value=output['opener'])]
+    def write_historical_decider(opener):
+        (state / 'historical-decider.json').write_text(json.dumps(dict(
+            opener=opener, electorateSize=7, permanentSize=5, alternateSize=2,
+            deciderInElectorate=False, deciderVotingRights=0, electorateVotingRights=7,
+            deciderGithubId=51727488, historicalBound='2020-01-01T00:00:00Z',
+            deciderParty='decider::synthetic', credentialCid='credential::synthetic',
+            authorizationCid='authorization::synthetic', authorizedDelegate=opener)))
+    write_historical_decider(output['opener'])
+    (state / 'bootstrap.json').write_text(json.dumps(output))
+    subprocess.run([sys.executable, '-', str(state)], input=historical_consumer, text=True, check=True)
     cases = [('producer-output', configured, output, True)]
     for role in ('resolver','executor'):
         for field,value in ((role+'UserName',user+'-intake'),(role+'VerifiedRights',[]),(role+'VerifiedRights',[dict(tag='CanReadAs',value=output['opener'])])):
@@ -55,6 +67,8 @@ with tempfile.TemporaryDirectory() as directory:
             response[role+'VerifiedRights']=[dict(tag='CanActAs',value=response['opener'])]
         (state / 'bootstrap-input.json').write_text(json.dumps(configured))
         (state / 'bootstrap.json').write_text(json.dumps(response))
+        write_historical_decider(response['opener'])
+        subprocess.run([sys.executable, '-', str(state)], input=historical_consumer, text=True, check=True)
         subprocess.run([sys.executable, '-', str(state)], input=consumer, text=True, check=True)
         (state / 'impl-package.json').write_text(json.dumps({'main_package_id': 'a' * 64}))
         (state / 'demo-inspect.json').write_text(json.dumps({'main_package_id': 'b' * 64}))
@@ -70,16 +84,17 @@ with tempfile.TemporaryDirectory() as directory:
         stub.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$JAVA_ARGUMENTS"\n')
         stub.chmod(0o755)
         entrypoint = runner.parent / 'compose/agents/entrypoint.sh'
-        for mode, readback in [('reviewer', 'readback'), ('intake', 'readback-intake')]:
+        for mode, readback in [('reviewer', 'readback'), ('cataloguer', 'readback-intake')]:
             arguments = state / 'java-arguments'
-            environment = dict(PATH=str(state) + ':/usr/bin:/bin', READBACK_FILE=str(state / readback), INTAKE_PACKAGE_FILE=str(state / 'intake-demo-package'), INTAKE_JOURNAL=str(state), JAVA_ARGUMENTS=str(arguments))
+            environment = dict(PATH=str(state) + ':/usr/bin:/bin', READBACK_FILE=str(state / readback), INTAKE_PACKAGE_FILE=str(state / 'intake-demo-package'), INTAKE_JOURNAL=str(state), INTAKE_LIFECYCLE='incremental', JAVA_ARGUMENTS=str(arguments))
             checked = subprocess.run(['/bin/sh', str(entrypoint), 'validate'], env=environment, text=True, capture_output=True)
             assert checked.returncode == 0, (mode, checked.stderr)
             started = subprocess.run(['/bin/sh', str(entrypoint), mode], env=environment, text=True, capture_output=True)
             assert started.returncode == 0, (mode, started.stderr)
             argv = arguments.read_text().splitlines()
             assert response['opener'] in argv and 'a' * 64 in argv, (mode, argv)
-            if mode == 'intake':
+            if mode == 'cataloguer':
+                assert argv[argv.index('--worker-role') + 1] == 'cataloguer', argv
                 assert response['intakeUserName'] in argv and 'b' * 64 in argv, argv
                 assert user not in argv, argv
     print(f'PASS: {len(cases)} schema rejection cases and 20 offline producer-to-run-id-to-both-readbacks publication cases')

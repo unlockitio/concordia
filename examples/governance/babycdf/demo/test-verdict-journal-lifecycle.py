@@ -69,7 +69,9 @@ class JournalLifecycleTest(unittest.TestCase):
                     journal.chmod(0)
                 try:
                     harness = '''set -eu
+. "$HERE/worker-lifetime.sh"
 compose() {
+  [ -d "$STATE/worker-lifetime.lock" ] || return 99
   if [ "$1" = stop ]; then
     echo STOP >> "$LOG"
     [ "$MODE" != stop-fails ] || return 1
@@ -84,17 +86,24 @@ compose() {
  case "$1" in ps) return 0 ;; images) printf '%064d\\n' 0 ;; down) echo DOWN >> "$LOG" ;; *) return 99 ;; esac
 }
 docker() {
+ [ -d "$STATE/worker-lifetime.lock" ] || return 99
+ if [ "$1" = ps ]; then return 0; fi
  if [ "$1" = volume ]; then
    [ "$MODE" != missing-volume ] || return 1
-   if [ "$2" = ls ]; then printf '%s\\n' babycdf-live_resolver-journal babycdf-live_executor-journal babycdf-live_intake-journal; fi
+   case "$2" in
+     ls) printf '%s\\n' babycdf-live_resolver-journal babycdf-live_executor-journal babycdf-live_intake-journal ;;
+     inspect) ;;
+     *) return 99 ;;
+   esac
    return 0
  fi
  printf '%s\\n' "$*" >> "$LOG"
  case "$*" in *journal-reader*) sh "$CHECK" "$JOURNAL" ;; *) return 99 ;; esac
 }
 ''' + block
-                    env = dict(os.environ, HERE=str(HERE), JOURNAL=str(journal), CHECK=str(CHECK), MODE=mode, LOG=str(root / 'calls'))
+                    env = dict(os.environ, HERE=str(HERE), STATE=str(root), JOURNAL=str(journal), CHECK=str(CHECK), MODE=mode, LOG=str(root / 'calls'))
                     done = subprocess.run(['sh', '-c', harness], env=env, capture_output=True)
+                    self.assertFalse((root / 'worker-lifetime.lock').exists(), done.stderr)
                     expected_clean = mode == 'clean'
                     if mode == 'unreadable' and os.geteuid() == 0:
                         continue
