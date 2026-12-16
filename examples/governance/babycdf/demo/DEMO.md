@@ -19,7 +19,7 @@ approval/run/round bindings remain unchanged; no live acceptance is claimed.
 
 Current worker interface: `up` starts infrastructure/bootstrap/catalogue/resolver/
 executor/reviewer, then the detached continuous vote importer. `--full` retains
-FULL-before-readiness ordering; `--historical-decider` additionally starts the
+FULL-before-readiness ordering; `--historical-attestor` additionally starts the
 continuous historical attestor using validated provisioned authority. Neither mode
 captures selections or opens rounds. Explicit opening uses
 `./run-demo.sh worker round-opener proposals --batch INDEX --size N` or
@@ -48,8 +48,9 @@ containers require an operator-owned rollout, not an automatic agent `up`/`down`
 
 `up` runs bootstrap, delegation setup and checked publication. **Intake FULL is
 opt-in and does NOT run on the default `up`**: select it with `./run-demo.sh up --full`.
-`up` accepts exactly two options, `--full` and `--historical-decider`, each at most
-once; see [Historical decider provisioning](#historical-decider-provisioning-opt-in)
+`up` accepts `--full` and `--historical-attestor`, each at most once.
+`--historical-decider` remains a compatibility alias; repeating either spelling,
+including mixing the aliases, is refused. See [Historical decider provisioning](#historical-decider-provisioning-opt-in)
 for the second. A cold FULL is about 3500 requests and can exceed the
 startup bound, and nothing requires it any more: INCREMENTAL bootstraps its own
 completed INITIAL generation. Explicit opening selects existing ledger source
@@ -87,7 +88,7 @@ retired bundled admission setting is not an automatic opening loop. A late
 parent approval requires another explicit milestone opening selection; the
 cataloguer does not open it. No worker requires a Reviewer pass. After service
 readiness and successful Reviewer/INCREMENTAL startup, `up` starts continuous vote
-import and, with `--historical-decider`, continuous historical attestation. It
+import and, with `--historical-attestor`, continuous historical attestation. It
 never captures a selection or opens a source round.
 `down` checks current and legacy journals and refuses unresolved intents while
 retaining volumes. Do not clear journals as a migration strategy.
@@ -254,7 +255,7 @@ Do not restart a live validation just to apply these renames.
 
 ## Historical decider provisioning (opt-in)
 
-`./run-demo.sh up --historical-decider` provisions a dedicated synthetic party. Without
+`./run-demo.sh up --historical-attestor` provisions a dedicated synthetic party. Without
 the flag nothing is provisioned, no decider exists, and the demo behaves exactly as it
 does today.
 
@@ -333,7 +334,7 @@ Terminal 2, the journey:
 export LEDGER_PORT=41010 AGENT_INTERVAL=5
 sh examples/governance/babycdf/demo/run-demo.sh up
 sh examples/governance/babycdf/demo/run-demo.sh up --full   # additionally run Intake FULL
-sh examples/governance/babycdf/demo/run-demo.sh up --historical-decider   # additionally provision the historical decider
+sh examples/governance/babycdf/demo/run-demo.sh up --historical-attestor   # additionally provision the historical decider
 sh examples/governance/babycdf/demo/run-demo.sh all    # or: step 2 .. step 5
 sh examples/governance/babycdf/demo/run-demo.sh down
 ```

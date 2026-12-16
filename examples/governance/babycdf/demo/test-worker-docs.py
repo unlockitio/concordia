@@ -67,7 +67,7 @@ class WorkerDocsTest(unittest.TestCase):
     def test_startup_docs_do_not_deny_automatic_consumers(self):
         demo = ' '.join((HERE / 'DEMO.md').read_text().split())
         self.assertNotIn('`up` performs no source opening, vote import or historical attestation', demo)
-        self.assertIn('`up` starts continuous vote import and, with `--historical-decider`, continuous historical attestation', demo)
+        self.assertIn('`up` starts continuous vote import and, with `--historical-attestor`, continuous historical attestation', demo)
         self.assertIn('never captures a selection or opens a source round', demo)
 
     def test_supported_role_guidance(self):

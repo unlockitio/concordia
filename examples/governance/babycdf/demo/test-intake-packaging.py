@@ -137,7 +137,7 @@ class IntakePackaging(unittest.TestCase):
         agents_full=runner.split('start_agents() {',1)[1].split('\n}',1)[0]
         self.assertIn('if [ "${UP_INTAKE_FULL:-0}" = 1 ]; then',agents_full)
         self.assertLess(agents_full.index('UP_INTAKE_FULL'),agents_full.index('intake-full'))
-        self.assertIn('only --full and --historical-decider are accepted',runner)
+        self.assertIn('only --full and --historical-attestor (--historical-decider alias) are accepted',runner)
         # Historical provisioning is opt-in on the same footing as FULL, and it
         # sits after delegation setup and before the agents bring-up.
         self.assertIn('if [ "${UP_HISTORICAL_DECIDER:-0}" = 1 ]; then',runner)

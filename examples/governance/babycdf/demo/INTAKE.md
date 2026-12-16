@@ -7,7 +7,7 @@ once with live discovery. **The default `up` does NOT run FULL**; see
 [Intake FULL is opt-in](#intake-full-is-opt-in). FULL is catalogue-only: it publishes
 a completed generation without opening rounds or importing votes. INCREMENTAL is
 also catalogue-only and bootstraps INITIAL discovery when needed. After core startup
-succeeds, `up` starts the detached continuous vote importer; `--historical-decider`
+succeeds, `up` starts the detached continuous vote importer; `--historical-attestor`
 also starts the historical attestor using validated provisioned authority. These
 consumers retain independent journals. Capture and round opening remain explicit;
 startup never opens rounds or casts ordinary votes. `up` is fresh bootstrap, not
@@ -53,7 +53,7 @@ requires their first successful cycle, even with no rounds, before the remaining
 agents start. Reviewer and Intake INCREMENTAL then start together, side by side;
 INCREMENTAL never waits for a review pass.
 After that bring-up, `up` starts the continuous vote importer and, with
-`--historical-decider`, the continuous historical attestor. Consumer startup
+`--historical-attestor`, the continuous historical attestor. Consumer startup
 failure fails `up` without rolling back earlier starts. Capture and opening stay
 explicit; see the supported API in [WORKERS.md](WORKERS.md).
 INCREMENTAL continuously catalogues only: no opening, vote registration or
@@ -706,7 +706,7 @@ votes. Those actions belong to their explicit fixed-cohort consumers.
 `batch` and the raw bundled Compose invocations above are retired and are not
 operator instructions. Use `worker round-opener proposals --limit N` (or
 `milestones --all`) for explicit finite opening. `up` starts the continuous vote
-importer and, with `--historical-decider`, the historical attestor. Consumers also
+importer and, with `--historical-attestor`, the historical attestor. Consumers also
 support standalone `run-once|watch|start|stop`, without cohort arguments. See
 [WORKERS.md](WORKERS.md) for the current API and explicit consumer stops before
 `down`. The batch contract below is retained as historical context only.
@@ -759,7 +759,9 @@ unresolved-intent gate. See
 ./run-demo.sh up --full
 ```
 
-`up` accepts `--full` and `--historical-decider`, each at most once; unknown
+`up` accepts `--full` and `--historical-attestor`, each at most once.
+`--historical-decider` is a compatibility alias; repeating either spelling,
+including mixing the aliases, is refused. Unknown
 options are refused by name with exit 2, as with `batch`. The `intake-full` service itself is unchanged and **stays in the
 `agents` Compose profile**, so `down`'s writer stop, its termination confirmation and the journal
 gate keep addressing it exactly as before.
@@ -1022,13 +1024,13 @@ journal that binary can read.
 round-opener and historical-attestor, not the catalogue services, with
 disabled defaults for ordinary mode; catalogue lifecycles open no rounds.
 Explicit historical startup validates authority and enables only the scoped
-opener/attestor settings. `./run-demo.sh up --historical-decider` provisions the
+opener/attestor settings. `./run-demo.sh up --historical-attestor` provisions the
 synthetic decider, validates provisioning JSON and starts the continuous historical
 attestor after the importer. Opening remains an explicit worker command; startup
 does not capture or open rounds. The importer receives no historical configuration.
 See [DEMO.md](DEMO.md) for role-scoped authority and the explicit later-shell handoff.
 
-Current selection: successful `up --historical-decider` validates JSON, derives
+Current selection: successful `up --historical-attestor` validates JSON, derives
 identity and authority and enables opening plus replay. An absent
 `BABYCDF_HISTORICAL_PROPOSALS` selects automatic eligible catalogue candidates;
 explicitly blank selects none; a nonempty numeric filter optionally narrows

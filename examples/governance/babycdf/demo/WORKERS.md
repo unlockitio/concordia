@@ -32,8 +32,9 @@ There is no automatic conversion of historical rounds.
 
 `up` starts infrastructure, bootstrap, catalogue, resolver, executor, reviewer,
 and the detached continuous vote importer. `--full` completes FULL before service
-readiness; `--historical-decider` additionally starts the continuous historical
-attestor after validated provisioning. Consumers start only after core startup
+readiness; `--historical-attestor` additionally starts the continuous historical
+attestor after validated provisioning. `--historical-decider` remains a compatibility
+alias; either spelling may be supplied once, not together. Consumers start only after core startup
 succeeds, rebuild their selected role, and use the existing single lifetime lock.
 Neither mode captures selections, opens rounds, casts ordinary votes, or attests
 unopened sources. `batch` is retired and exits nonzero with migration guidance.
@@ -90,7 +91,7 @@ Capture/status and consumer cohort arguments are retired. Catalogue writer
 coordination belongs only to catalogue ingestion; opening does not acquire it.
 A standalone historical attestor additionally requires validated provisioning.
 
-Ordinary startup leaves historical attestation disabled. `up --historical-decider`
+Ordinary startup leaves historical attestation disabled. `up --historical-attestor`
 validates the provisioning result, starts the attestor, and wires its authorization
 CID and delegate only to that consumer;
 opening identity goes to the opener and attestor. No voting member actAs grant
@@ -147,7 +148,7 @@ explicit inspection, never automatically broken.
 
 ## Explicit historical handoff for a later shell command
 
-`up --historical-decider` validates provisioning JSON and enables opening and
+`up --historical-attestor` validates provisioning JSON and enables opening and
 replay in its own child process. Its exports do not persist in your parent shell.
 For a later standalone opener/attestor command, an operator must explicitly load
 validated public identifiers as below. Run from this demo directory after an
@@ -239,7 +240,7 @@ readiness alone never opens rounds; use the explicit opener API above.
 
 Use `./run-demo.sh up` for the default staged startup, or
 `./run-demo.sh up --full` to opt into FULL first. Historical attestation is
-separately enabled with `--historical-decider`; without it, ordinary capture,
+separately enabled with `--historical-attestor`; without it, ordinary capture,
 opening and vote import do not require a historical filter or historical
 authority. For the historical allowlist, an absent filter admits automatic
 catalogue candidates; an explicitly blank filter selects nothing. A supplied

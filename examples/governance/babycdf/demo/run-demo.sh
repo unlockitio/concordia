@@ -761,8 +761,8 @@ start_up_consumer() (
 
 case "${1:-help}" in
   up)
-    # `up` takes NOTHING, or `--full`, or `--historical-decider`, or both of
-    # them in either order, and nothing else.
+    # `up` takes NOTHING, or `--full`, or `--historical-attestor`, or both of
+    # them in either order, and nothing else. `--historical-decider` is an alias.
     #
     # Allowlisted by name exactly like `batch --size` and `down`'s no-option
     # check, so a typo is refused rather than ignored. The argument COUNT is
@@ -788,22 +788,22 @@ case "${1:-help}" in
         --full)
           if [ "$UP_INTAKE_FULL" = 1 ]; then
             echo 'up: --full given twice.' >&2
-            echo 'Usage: ./run-demo.sh up [--full] [--historical-decider]' >&2
+            printf 'Usage: sh %s up [--full] [--historical-attestor] (--historical-decider is a compatibility alias)\n' "$0" >&2
             exit 2
           fi
           UP_INTAKE_FULL=1; UP_LAST_OPTION=$2 ;;
-        --historical-decider)
+        --historical-attestor|--historical-decider)
           if [ "$UP_HISTORICAL_DECIDER" = 1 ]; then
-            echo 'up: --historical-decider given twice.' >&2
-            echo 'Usage: ./run-demo.sh up [--full] [--historical-decider]' >&2
+            echo 'up: --historical-attestor given twice (--historical-decider is the same option).' >&2
+            printf 'Usage: sh %s up [--full] [--historical-attestor] (--historical-decider is a compatibility alias)\n' "$0" >&2
             exit 2
           fi
           UP_HISTORICAL_DECIDER=1; UP_LAST_OPTION=$2 ;;
         --*)
            # An unrecognized OPTION is always named as such, never reported as a
            # count problem, even when a valid option preceded it.
-           printf 'Unknown up option %s; only --full and --historical-decider are accepted.\n' "$2" >&2
-           echo 'Usage: ./run-demo.sh up [--full] [--historical-decider]' >&2
+           printf 'Unknown up option %s; only --full and --historical-attestor (--historical-decider alias) are accepted.\n' "$2" >&2
+           printf 'Usage: sh %s up [--full] [--historical-attestor] (--historical-decider is a compatibility alias)\n' "$0" >&2
            echo 'Intake FULL is opt-in: the default up does not run it, because' >&2
            echo 'INCREMENTAL bootstraps its own checkpoint and does not need one.' >&2
            echo 'Historical opening is opt-in too: the default up provisions no' >&2
@@ -815,11 +815,11 @@ case "${1:-help}" in
            if [ -n "$UP_LAST_OPTION" ]; then
              printf 'up takes no further arguments; got %s after %s.\n' \
                "$(( $# - 1 ))" "$UP_LAST_OPTION" >&2
-             echo 'Usage: ./run-demo.sh up [--full] [--historical-decider]' >&2
+             printf 'Usage: sh %s up [--full] [--historical-attestor] (--historical-decider is a compatibility alias)\n' "$0" >&2
              exit 2
            fi
-           printf 'Unknown up option %s; only --full and --historical-decider are accepted.\n' "$2" >&2
-           echo 'Usage: ./run-demo.sh up [--full] [--historical-decider]' >&2
+           printf 'Unknown up option %s; only --full and --historical-attestor (--historical-decider alias) are accepted.\n' "$2" >&2
+           printf 'Usage: sh %s up [--full] [--historical-attestor] (--historical-decider is a compatibility alias)\n' "$0" >&2
            echo 'Intake FULL is opt-in: the default up does not run it, because' >&2
            echo 'INCREMENTAL bootstraps its own checkpoint and does not need one.' >&2
            echo 'Historical opening is opt-in too: the default up provisions no' >&2
@@ -1373,11 +1373,12 @@ $worker_running"
     exit $?
     ;;
   help)
-    printf 'Usage: sh %s {up [--full] [--historical-decider]|worker ROLE MODE|logs|down|step N|all|help}\n' "$0"
+    printf 'Usage: sh %s {up [--full] [--historical-attestor]|worker ROLE MODE|logs|down|step N|all|help}\n' "$0"
     printf '  worker round-opener proposals --batch INDEX --size N | --all\n'
     printf '  worker round-opener milestones --all (--limit retired)\n'
     printf '  worker <vote-importer|historical-attestor> <run-once|watch|start|stop>\n'
-    printf '  up bootstraps fresh services/catalogue and continuous vote import; --historical-decider also starts attestation.\n'
+    printf '  up bootstraps fresh services/catalogue and continuous vote import; --historical-attestor also starts attestation.\n'
+     printf '  --historical-decider is a compatibility alias for --historical-attestor; specify either at most once.\n'
     printf '  No automatic capture or round opening. Existing networks/volumes are refused; up is not resume.\n'
     printf '  On partial startup failure, inspect workers; stop consumers explicitly before down. See WORKERS.md.\n'
     printf '  batch is retired. See WORKERS.md for selection resume and authority.\n'
