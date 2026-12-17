@@ -38,8 +38,7 @@ def config(env):
 OPENING = ("BABYCDF_HISTORICAL_OPENING_ENABLED", "BABYCDF_HISTORICAL_DECIDER_PARTY",
            "BABYCDF_HISTORICAL_DECIDER_CREDENTIAL_CID")
 REPLAY = ("BABYCDF_HISTORICAL_REPLAY_ENABLED", "BABYCDF_HISTORICAL_AUTHORIZATION_CID",
-          "BABYCDF_HISTORICAL_AUTHORIZED_DELEGATE", "BABYCDF_HISTORICAL_PROPOSALS",
-          "BABYCDF_HISTORICAL_CUTOFF")
+          "BABYCDF_HISTORICAL_AUTHORIZED_DELEGATE", "BABYCDF_HISTORICAL_PROPOSALS")
 java = (demo.parent / "java/src/main/java/org/concordia/babycdf").resolve()
 opening_java = (java / "HistoricalOpeningConfig.java").read_text()
 replay_java = (java / "HistoricalDecisionReplay.java").read_text()
@@ -75,8 +74,7 @@ assert intake["BABYCDF_HISTORICAL_REPLAY_ENABLED"] == ""
 # Authority is disabled by default. When enabled, an absent filter discovers
 # eligible catalogue candidates automatically; an explicitly blank filter selects none.
 assert intake["BABYCDF_HISTORICAL_PROPOSALS"] == "__BABYCDF_FILTER_UNSET__"
-# The cutoff is not widened here; empty means the approved boundary applies.
-assert intake["BABYCDF_HISTORICAL_CUTOFF"] == ""
+assert "BABYCDF_HISTORICAL_CUTOFF" not in intake
 
 # 3. Opting in to OPENING propagates the supplied identity and still does not
 #    enable replay or select any proposal.
@@ -146,7 +144,9 @@ assert 'export BABYCDF_HISTORICAL_PROPOSALS' not in run_demo
 for field in ('authorizationCid', 'authorizedDelegate'):
     assert '["'+field+'"]' in run_demo, 'validated historical result must supply '+field
 # The approved pinned values are the ones used, not invented alternatives.
-assert "2026-04-28T00:00:00Z" in run_demo, "the approved cutoff must be the supplied bound"
+assert "2026-04-28T00:00:00Z" not in run_demo
+assert "BABYCDF_HISTORICAL_CUTOFF is obsolete and unsupported" in run_demo
+assert "unsupported legacy bound-bearing authority artifact" in run_demo, "the approved cutoff must be the supplied bound"
 assert "51727488" in run_demo, "the approved decider GitHub id must be checked"
 
 # 5b. Provisioned authority does not invent a filter. The existing parser keeps

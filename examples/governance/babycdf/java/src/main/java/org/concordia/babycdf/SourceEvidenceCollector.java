@@ -331,8 +331,6 @@ public final class SourceEvidenceCollector {
    return decided.proof();
   }catch(IOException|RuntimeException unavailable){return null;}
  }
-  /** @deprecated No-op compatibility seam; opening never uses the attestor decision cutoff. */
- @Deprecated public void historicalCutoff(Instant cutoff){}
  /**
   * The externally approved opening allowlist used by the bound-snapshot re-check. Empty by
   * default, so an unconfigured or unapproved deployment treats every proposal as ordinary.

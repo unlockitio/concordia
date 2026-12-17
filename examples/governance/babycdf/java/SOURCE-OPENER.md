@@ -153,8 +153,8 @@ round binding. OPEN without GitVote and CLOSED unmerged never open a new round.
 Unknown, incomplete, contradictory, edited, spoofed, duplicate or wrong-subject
 evidence stays WAIT, never ordinary fallback. Pagination must actually terminate;
 `per_page=100` is not completeness evidence. The capability pins and revalidates the
-source head and proposal/events/comments capture. The decision cutoff does not
-select the opening route, and still rejects at-or-after-cutoff attestations.
+source head and proposal/events/comments capture. Historical decisions have no calendar
+cutoff; this does not change opening routes, authority lifetimes or future-evidence checks.
 Existing rounds and milestone issue semantics are unchanged. Historical opening
 adds no ballots or voting rights; persisted historical-only origins cannot downgrade.
 
@@ -168,7 +168,9 @@ disabled. Compose passes opening identity only to round-opener and historical-at
 authorization CID/delegate reach only historical-attestor. Cataloguer, capture,
 vote-importer, reviewer, resolver and executor receive no historical authority. A deployment that enables opening without supplying the decider party and
 credential fails closed with a reason rather than defaulting to an identity nobody chose,
-and a malformed cutoff or one later than the approved boundary is refused.
+and the obsolete `BABYCDF_HISTORICAL_CUTOFF` setting is explicitly rejected.
+Revised authority requires fresh bootstrap; old deployed contracts retain the old bound and
+need a separately authorized transition. See [MIGRATION.md](../MIGRATION.md).
 
 `./run-demo.sh up --historical-decider` provisions the synthetic decider during
 operator-owned startup and exports identifiers from its validated output. Offline

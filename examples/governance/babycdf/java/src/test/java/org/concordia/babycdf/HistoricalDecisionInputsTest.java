@@ -10,7 +10,6 @@ import static org.junit.jupiter.api.Assertions.*;
 /** Offline classifier rules. No HTTP: every capture is literal captured JSON. */
 class HistoricalDecisionInputsTest {
  private static final ObjectMapper JSON=new ObjectMapper();
- private static final Instant CUTOFF=Instant.parse("2026-04-28T00:00:00Z");
  private static final Instant OBSERVED=Instant.parse("2026-11-23T00:00:00Z");
  private static final String WEB="https://github.com/canton-foundation/canton-dev-fund/pull/";
  private static JsonNode proposal(long number,String state,String mergedAt,String mergeCommitSha,long mergedById)
@@ -34,7 +33,7 @@ class HistoricalDecisionInputsTest {
   return new HistoricalDecisionInputs.Capture(proposal,events,comments,true);
  }
  private static HistoricalDecisionInputs.Result classify(JsonNode proposal,JsonNode events)throws Exception {
-  return HistoricalDecisionInputs.classify(capture(proposal,events,JSON.createArrayNode()),CUTOFF,OBSERVED);
+  return HistoricalDecisionInputs.classify(capture(proposal,events,JSON.createArrayNode()),OBSERVED);
  }
 
  @Test void mergedByDeciderIsDecidedMerged()throws Exception {
@@ -79,16 +78,17 @@ class HistoricalDecisionInputsTest {
     events("["+closedEvent(900401,"2026-04-01T00:00:00Z",99L)+"]"));
   assertEquals("decided_by_other",closed.skipped().orElseThrow().reason());
  }
- @Test void cutoffIsStrictlyBefore()throws Exception {
-  var atCutoff=classify(proposal(202,"closed","2026-04-28T00:00:00Z","d".repeat(40),51727488L),
-    events("["+mergedEvent(900500,"2026-04-28T00:00:00Z",51727488L)+"]"));
-  assertEquals("after_cutoff",atCutoff.skipped().orElseThrow().reason());
-  var afterCutoff=classify(proposal(203,"closed","2026-05-01T00:00:00Z","e".repeat(40),51727488L),
-    events("["+mergedEvent(900501,"2026-05-01T00:00:00Z",51727488L)+"]"));
-  assertEquals("after_cutoff",afterCutoff.skipped().orElseThrow().reason());
-  var justBefore=classify(proposal(204,"closed","2026-04-27T23:59:59.999999Z","f".repeat(40),51727488L),
-    events("["+mergedEvent(900502,"2026-04-27T23:59:59.999999Z",51727488L)+"]"));
-  assertTrue(justBefore.evidence().isPresent());
+ @Test void decisionDatesBeforeEqualAndAfterFormerBoundaryAreEligible()throws Exception {
+  for(String at:List.of("2026-04-27T23:59:59.999999Z","2026-04-28T00:00:00Z","2026-05-01T00:00:00Z")) {
+   var merged=classify(proposal(202,"closed",at,"d".repeat(40),51727488L),
+     events("["+mergedEvent(900500,at,51727488L)+"]"));
+   assertEquals(HistoricalDecisionEvidence.Outcome.DECIDED_MERGED,
+     merged.evidence().orElseThrow().outcome(),at);
+   var closed=classify(proposal(202,"closed",null,null,0),
+     events("["+closedEvent(900500,at,51727488L)+"]"));
+   assertEquals(HistoricalDecisionEvidence.Outcome.DECIDED_CLOSED_UNMERGED,
+     closed.evidence().orElseThrow().outcome(),at);
+  }
  }
  @Test void openProposalIsExcluded()throws Exception {
   var result=classify(proposal(205,"open",null,null,0),JSON.createArrayNode());
@@ -102,7 +102,7 @@ class HistoricalDecisionInputsTest {
     +"\"body\":\""+CLOSURE_BODY+"\"}]");
   var result=HistoricalDecisionInputs.classify(capture(proposal(206,"closed","2026-04-01T00:00:00Z",
     "a".repeat(40),51727488L),events("["+mergedEvent(900600,"2026-04-01T00:00:00Z",51727488L)+"]"),comments),
-    CUTOFF,OBSERVED);
+    OBSERVED);
   assertEquals("gitvote_closure",result.skipped().orElseThrow().reason());
  }
  @Test void identicalClosureHeadingFromHumanOrImpostorIsNotABallotClosure()throws Exception {
@@ -116,7 +116,7 @@ class HistoricalDecisionInputsTest {
   for(String comment:untrusted) {
    var result=HistoricalDecisionInputs.classify(capture(proposal(number,"closed","2026-04-01T00:00:00Z",
      "a".repeat(40),51727488L),events("["+mergedEvent(902000+number,"2026-04-01T00:00:00Z",51727488L)+"]"),
-     JSON.readTree("["+comment+"]")),CUTOFF,OBSERVED);
+     JSON.readTree("["+comment+"]")),OBSERVED);
    assertTrue(result.evidence().isPresent(),comment);
    number++;
   }
@@ -134,7 +134,7 @@ class HistoricalDecisionInputsTest {
     "{\"id\":900004,\"event\":\"closed\",\"created_at\":\"2026-03-01T00:00:00Z\",\"actor\":{\"id\":\"51727488\"}}"};
   for(String event:broken) {
    var result=HistoricalDecisionInputs.classify(capture(good,events("["+event+"]"),JSON.createArrayNode()),
-     CUTOFF,OBSERVED);
+     OBSERVED);
    assertEquals("ambiguous_close_event",result.skipped().orElseThrow().reason(),event);
   }
   var mergedBroken=classify(proposal(231,"closed","2026-03-01T00:00:00Z","a".repeat(40),51727488L),
@@ -171,7 +171,7 @@ class HistoricalDecisionInputsTest {
   var valid=capture(proposal(253,"closed","2026-04-01T00:00:00Z","c".repeat(40),51727488L),
     events("["+mergedEvent(900202,"2026-04-01T00:00:00Z",51727488L)+"]"),JSON.createArrayNode());
   var batch=HistoricalDecisionInputs.classifyBatch(
-    List.of(floatingId,missingActor,contradictoryActor,valid),CUTOFF,OBSERVED);
+    List.of(floatingId,missingActor,contradictoryActor,valid),OBSERVED);
   assertEquals(1,batch.decided().size());
   var evidence=batch.decided().getFirst();
   assertEquals(253L,evidence.number());
@@ -187,12 +187,12 @@ class HistoricalDecisionInputsTest {
   var qualifyingEvents=events("["+mergedEvent(902600,"2026-04-01T00:00:00Z",51727488L)+"]");
   for(JsonNode comments:new JsonNode[]{null,JSON.nullNode(),JSON.readTree("{}"),
     JSON.readTree("{\"data\":[]}"),JSON.readTree("\"## Vote closed\"")}) {
-   var result=HistoricalDecisionInputs.classify(capture(qualifying,qualifyingEvents,comments),CUTOFF,OBSERVED);
+   var result=HistoricalDecisionInputs.classify(capture(qualifying,qualifyingEvents,comments),OBSERVED);
    assertEquals("malformed_comments",result.skipped().orElseThrow().reason(),String.valueOf(comments));
    assertTrue(result.evidence().isEmpty());
   }
   var empty=HistoricalDecisionInputs.classify(capture(qualifying,qualifyingEvents,JSON.createArrayNode()),
-    CUTOFF,OBSERVED);
+    OBSERVED);
   assertTrue(empty.evidence().isPresent());
  }
  @Test void malformedCommentsDoNotContaminateTheFollowingValidCapture()throws Exception {
@@ -202,7 +202,7 @@ class HistoricalDecisionInputsTest {
     events("["+closedEvent(902620,"2026-03-01T00:00:00Z",51727488L)+"]"),JSON.readTree("{}"));
   var valid=capture(proposal(263,"closed","2026-04-02T00:00:00Z","d".repeat(40),51727488L),
     events("["+mergedEvent(902630,"2026-04-02T00:00:00Z",51727488L)+"]"),JSON.createArrayNode());
-  var batch=HistoricalDecisionInputs.classifyBatch(List.of(nullComments,objectComments,valid),CUTOFF,OBSERVED);
+  var batch=HistoricalDecisionInputs.classifyBatch(List.of(nullComments,objectComments,valid),OBSERVED);
   assertEquals(1,batch.decided().size());
   var evidence=batch.decided().getFirst();
   assertEquals(263L,evidence.number());
@@ -218,7 +218,7 @@ class HistoricalDecisionInputsTest {
     +"\"body\":\"/count-vote\"}]");
   var result=HistoricalDecisionInputs.classify(capture(proposal(207,"closed","2026-04-01T00:00:00Z",
     "a".repeat(40),51727488L),events("["+mergedEvent(900700,"2026-04-01T00:00:00Z",51727488L)+"]"),comments),
-    CUTOFF,OBSERVED);
+    OBSERVED);
   assertTrue(result.evidence().isPresent());
  }
  @Test void reopenedAfterDecisionIsDeferred()throws Exception {
@@ -243,7 +243,7 @@ class HistoricalDecisionInputsTest {
   var incomplete=new HistoricalDecisionInputs.Capture(proposal(213,"closed",null,null,0),
     events("["+closedEvent(901300,"2026-03-01T00:00:00Z",51727488L)+"]"),JSON.createArrayNode(),false);
   var batch=HistoricalDecisionInputs.classifyBatch(List.of(brokenProposal,brokenEvents,incomplete,good),
-    CUTOFF,OBSERVED);
+    OBSERVED);
   assertEquals(1,batch.decided().size());
   assertEquals(211L,batch.decided().getFirst().number());
   assertEquals(List.of("malformed_proposal","malformed_events","incomplete_capture"),
@@ -251,7 +251,7 @@ class HistoricalDecisionInputsTest {
  }
  @Test void sourceSeamIsOfflineAndFailureIsASkipNotAnException() {
   HistoricalDecisionInputs.Source offline=number->{ throw new java.io.IOException("offline"); };
-  var batch=HistoricalDecisionInputs.classifyBatch(offline,List.of(197L,198L),CUTOFF,OBSERVED);
+  var batch=HistoricalDecisionInputs.classifyBatch(offline,List.of(197L,198L),OBSERVED);
   assertTrue(batch.decided().isEmpty());
   assertEquals(List.of("capture_unavailable","capture_unavailable"),
     batch.skipped().stream().map(HistoricalDecisionInputs.Skip::reason).toList());

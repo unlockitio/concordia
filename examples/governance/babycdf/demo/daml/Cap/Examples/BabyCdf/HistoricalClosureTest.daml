@@ -38,7 +38,7 @@ historicalClosures = script do
         closesAt = addRelTime now (hours 1); policy; source = Some source; primaryRights = rights
       bind roundId = submit opener $ createCmd (HistoricalRoundBinding opener roundId identity)
       resolve proposal closure ballotCids = submit opener $ exerciseCmd governor ResolveAgenda with proposalCid = proposal; closure; ballotCids
-      evidence = A.signed ((A.example authorization.historicalBound) with number = 184; sourceFingerprint = source.expectedFingerprint)
+      evidence = A.signed ((A.example authorization.validFrom) with number = 184; sourceFingerprint = source.expectedFingerprint)
   submitMustFail opener $ open "no-identity" HistoricalDeciderV1
   _ <- submit opener $ createCmd (HistoricalRoundBinding opener "wrong-identity" (identity with deciderGithubId = 1))
   submitMustFail opener $ open "wrong-identity" HistoricalDeciderV1
@@ -88,7 +88,7 @@ historicalClosures = script do
   wrongParty <- allocateParty "wrong-decider"
   wrongCredential <- submitMulti [opener, decider] [] $ createCmd HistoricalDeciderCredential with
     cdf = opener; deciderParty = decider; deciderGithubId = authorization.deciderGithubId
-    consortiumId = "foundation"; issuedAt = now; expiresAt = addRelTime now (hours 4); historicalBound = now
+    consortiumId = "foundation"; issuedAt = now; expiresAt = addRelTime now (hours 4)
   forA_ [ (original with opener = other)
         , (original with credentialCid = wrongCredential)
         , (original with deciderParty = wrongParty)
@@ -149,7 +149,7 @@ closedUnmergedResolution = script do
   proposal <- submit opener $ exerciseCmd governor ProposeAgenda with
     proposer = opener; roundId = "unmerged"; agenda = Grant subject; baseVersion = 0
     closesAt = addRelTime now (hours 1); policy = HistoricalDeciderV1; source = Some source; primaryRights = rights
-  let evidence = A.signed ((A.example authorization.historicalBound) with
+  let evidence = A.signed ((A.example authorization.validFrom) with
         number = 184; sourceFingerprint = source.expectedFingerprint
         outcome = DecidedClosedUnmerged; mergeCommitSha = "")
   recorded <- submit (actAs delegate <> readAs opener) $ exerciseCmd auth RecordHistoricalDecision with members = Set.empty; evidence

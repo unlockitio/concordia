@@ -27,12 +27,25 @@ with tempfile.TemporaryDirectory() as directory:
         (state / 'historical-decider.json').write_text(json.dumps(dict(
             opener=opener, electorateSize=7, permanentSize=5, alternateSize=2,
             deciderInElectorate=False, deciderVotingRights=0, electorateVotingRights=7,
-            deciderGithubId=51727488, historicalBound='2020-01-01T00:00:00Z',
+            deciderGithubId=51727488,
             deciderParty='decider::synthetic', credentialCid='credential::synthetic',
             authorizationCid='authorization::synthetic', authorizedDelegate=opener)))
     write_historical_decider(output['opener'])
     (state / 'bootstrap.json').write_text(json.dumps(output))
     subprocess.run([sys.executable, '-', str(state)], input=historical_consumer, text=True, check=True)
+    identifiers = runner.parent / 'historical-worker-identifiers.py'
+    current = subprocess.run([sys.executable, str(identifiers), str(state)], text=True, capture_output=True)
+    assert current.returncode == 0, current.stderr
+    legacy = json.loads((state / 'historical-decider.json').read_text())
+    legacy['historicalBound'] = '2020-01-01T00:00:00Z'
+    (state / 'historical-decider.json').write_text(json.dumps(legacy))
+    for command, script in (([sys.executable, '-', str(state)], historical_consumer),
+                            ([sys.executable, str(identifiers), str(state)], None)):
+        rejected = subprocess.run(command, input=script, text=True, capture_output=True)
+        assert rejected.returncode != 0
+        assert 'unsupported legacy bound-bearing authority artifact' in rejected.stderr
+        assert rejected.stdout == ''
+    write_historical_decider(output['opener'])
     cases = [('producer-output', configured, output, True)]
     for role in ('resolver','executor'):
         for field,value in ((role+'UserName',user+'-intake'),(role+'VerifiedRights',[]),(role+'VerifiedRights',[dict(tag='CanReadAs',value=output['opener'])])):

@@ -754,10 +754,14 @@ start_up_consumer() (
     unset BABYCDF_HISTORICAL_DECIDER_PARTY BABYCDF_HISTORICAL_DECIDER_CREDENTIAL_CID
     unset BABYCDF_HISTORICAL_REPLAY_ENABLED BABYCDF_HISTORICAL_AUTHORIZATION_CID
     unset BABYCDF_HISTORICAL_AUTHORIZED_DELEGATE BABYCDF_HISTORICAL_PROPOSALS
-    unset BABYCDF_HISTORICAL_CUTOFF
   fi
   worker_build_and_run_unlocked "$1" -d --rm --no-deps --name "babycdf-live-$1-continuous"
 )
+
+if [ "${BABYCDF_HISTORICAL_CUTOFF+x}" = x ]; then
+  echo 'BABYCDF_HISTORICAL_CUTOFF is obsolete and unsupported; remove it from the environment' >&2
+  exit 2
+fi
 
 case "${1:-help}" in
   up)
@@ -971,13 +975,9 @@ import json, sys
 from pathlib import Path
 state = Path(sys.argv[1])
 bootstrap = json.loads((state / 'bootstrap.json').read_text())
-# The approved strict historical bound, the same boundary the Java side pins as
-# HistoricalDecisionReplay.APPROVED_CUTOFF. Supplied explicitly rather than
-# defaulted inside the script, and never widened here.
 (state / 'historical-decider-input.json').write_text(json.dumps(dict(
     demoRunId=bootstrap['userName'],
-    credentialValiditySeconds=int(sys.argv[2]),
-    historicalBound='2026-04-28T00:00:00Z')) + '\n')
+    credentialValiditySeconds=int(sys.argv[2]))) + '\n')
 PY
       up_stage historical-decider-setup 'Provisioning the synthetic historical decider (attestation authority only)' \
         dpm script --dar "$HERE/.daml/dist/cap-example-babycdf-demo-0.1.0.dar" \
@@ -1006,7 +1006,8 @@ need(provisioned.get('deciderInElectorate') is False, 'the decider must be outsi
 need(provisioned.get('deciderVotingRights') == 0, 'the decider must hold no voting right')
 need(provisioned.get('electorateVotingRights') == 7, 'the seven existing voting rights must be unchanged')
 need(provisioned.get('deciderGithubId') == 51727488, 'the approved decider GitHub id is required')
-need(provisioned.get('historicalBound') is not None, 'a historical bound is required')
+need('historicalBound' not in provisioned,
+     'unsupported legacy bound-bearing authority artifact; revised authority requires fresh bootstrap and old deployed contracts require a separately authorized transition')
 party = provisioned.get('deciderParty')
 credential = provisioned.get('credentialCid')
 authorization = provisioned.get('authorizationCid')

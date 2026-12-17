@@ -54,9 +54,11 @@ final class HistoricalDecisionReplayTest {
         assertEquals(List.of(184L, 190L), HistoricalDecisionReplay.proposals(" 184 , 190 "));
     }
 
-    @Test void theApprovedCutoffIsACeilingNotADefaultToRaise() {
-        assertEquals(Instant.parse("2026-04-28T00:00:00Z"), HistoricalDecisionReplay.APPROVED_CUTOFF,
-                "the approved strict cutoff is unchanged");
+    @Test void obsoleteCutoffConfigurationIsRejectedEvenWhenReplayIsDisabled() {
+        var failure = assertThrows(IOException.class, () -> HistoricalDecisionReplay.configured(
+                Map.of("BABYCDF_HISTORICAL_CUTOFF", "2026-04-28T00:00:00Z"), null,
+                "cdf", "b".repeat(64), java.util.Set.of("m1"), null, CLOCK, line -> { }, n -> null));
+        assertTrue(failure.getMessage().contains("obsolete and unsupported"));
     }
 
     @Test void selectedMembershipOverFiftyReachesLaterCandidates() throws Exception {
@@ -66,7 +68,7 @@ final class HistoricalDecisionReplayTest {
                 HistoricalDecisionLedgerTest.MEMBERS);
         var reached=new ArrayList<Long>();
         var replay=new HistoricalDecisionReplay(number->{reached.add(number);throw new IOException("unavailable");},
-                adapter,number->null,List.of(),HistoricalDecisionReplay.APPROVED_CUTOFF,CLOCK,ignored->{});
+                adapter,number->null,List.of(),CLOCK,ignored->{});
         var selected=java.util.stream.LongStream.rangeClosed(1,101).boxed().toList();
         assertEquals(0,Intake.historicalReplaySelected(replay,selected));
         assertEquals(selected,reached);
@@ -81,13 +83,13 @@ final class HistoricalDecisionReplayTest {
         var replay = new HistoricalDecisionReplay(number -> {
             if (number != 184) throw new IOException("offline");
             return HistoricalDecisionLedgerTest.mergedCapture(number);
-        }, adapter, pins(Lineage.INITIAL), List.of(), HistoricalDecisionReplay.APPROVED_CUTOFF,
+        }, adapter, pins(Lineage.INITIAL), List.of(),
                 CLOCK, ignored -> { });
         assertEquals(0, replay.step(List.of(183L)));
         assertEquals(1, replay.step(List.of(184L)));
         assertEquals(1, ledger.sent.size());
         var restarted = new HistoricalDecisionReplay(HistoricalDecisionLedgerTest::mergedCapture,
-                adapter, pins(Lineage.INITIAL), List.of(), HistoricalDecisionReplay.APPROVED_CUTOFF,
+                adapter, pins(Lineage.INITIAL), List.of(),
                 CLOCK, ignored -> { });
         assertEquals(1, restarted.step(List.of(184L)));
         assertEquals(1, ledger.sent.size());
@@ -105,7 +107,7 @@ final class HistoricalDecisionReplayTest {
         };
         var lines = new ArrayList<String>();
         var replay = new HistoricalDecisionReplay(source, adapter, pins(Lineage.INITIAL), List.of(184L, 185L),
-                HistoricalDecisionReplay.APPROVED_CUTOFF, CLOCK, lines::add);
+                 CLOCK, lines::add);
 
         assertEquals(1, replay.step(), "exactly the one classifiable decision is recorded");
         assertEquals(1, ledger.sent.size(), "one RecordHistoricalDecision submission");
@@ -150,7 +152,7 @@ final class HistoricalDecisionReplayTest {
         HistoricalDecisionInputs.Source source = n -> HistoricalDecisionLedgerTest.mergedCapture(n);
         var lines = new ArrayList<String>();
         var replay = new HistoricalDecisionReplay(source, adapter, pins(Lineage.SUCCESSOR),
-                List.of(184L), HistoricalDecisionReplay.APPROVED_CUTOFF, CLOCK, lines::add);
+                List.of(184L),  CLOCK, lines::add);
 
         assertEquals(1, replay.step(), "a successor-pinned round is replayed, not withheld");
         var wire = IntakeLedger.field(ledger.sent.getFirst().getCommands().getCommands(0)
@@ -197,7 +199,7 @@ final class HistoricalDecisionReplayTest {
         var pin = new HistoricalDecisionReplay.Pin(1, null, pinnedDifferent.fingerprint(), pinnedDifferent);
         var lines = new ArrayList<String>();
         var replay = new HistoricalDecisionReplay(source, adapter, n -> pin, List.of(184L),
-                HistoricalDecisionReplay.APPROVED_CUTOFF, CLOCK, lines::add);
+                 CLOCK, lines::add);
 
         assertEquals(0, replay.step(), "nothing is recorded when the capture does not match the pin");
         assertTrue(ledger.sent.isEmpty(), "and no attestation is submitted");
@@ -226,7 +228,7 @@ final class HistoricalDecisionReplayTest {
         var pin = new HistoricalDecisionReplay.Pin(1, null, captured.fingerprint(), differentObservation);
         var lines = new ArrayList<String>();
         var replay = new HistoricalDecisionReplay(source, adapter, n -> pin, List.of(184L),
-                HistoricalDecisionReplay.APPROVED_CUTOFF, CLOCK, lines::add);
+                 CLOCK, lines::add);
 
         assertEquals(0, replay.step(),
                 "the observation comparison alone must reject this, since the fingerprint agrees");
@@ -254,7 +256,7 @@ final class HistoricalDecisionReplayTest {
                 captured.fingerprint(4, "b".repeat(64)), captured);
         var lines = new ArrayList<String>();
         var replay = new HistoricalDecisionReplay(source, adapter, n -> pin, List.of(184L),
-                HistoricalDecisionReplay.APPROVED_CUTOFF, CLOCK, lines::add);
+                 CLOCK, lines::add);
 
         assertEquals(0, replay.step(),
                 "the recomputation alone must reject a fingerprint the capture does not support");
@@ -271,7 +273,7 @@ final class HistoricalDecisionReplayTest {
         HistoricalDecisionInputs.Source source = n -> HistoricalDecisionLedgerTest.mergedCapture(n);
         var lines = new ArrayList<String>();
         var replay = new HistoricalDecisionReplay(source, adapter, n -> null, List.of(184L),
-                HistoricalDecisionReplay.APPROVED_CUTOFF, CLOCK, lines::add);
+                 CLOCK, lines::add);
         assertEquals(0, replay.step());
         assertTrue(lines.contains("[Historical] proposal=184 withheld=no_pinned_round"));
         assertTrue(ledger.sent.isEmpty());
@@ -284,7 +286,7 @@ final class HistoricalDecisionReplayTest {
                 HistoricalDecisionLedgerTest.OPENER, HistoricalDecisionLedgerTest.MEMBERS);
         HistoricalDecisionInputs.Source source = n -> HistoricalDecisionLedgerTest.mergedCapture(n);
         var replay = new HistoricalDecisionReplay(source, adapter, pins(Lineage.INITIAL),
-                List.of(184L), HistoricalDecisionReplay.APPROVED_CUTOFF, CLOCK, line -> { });
+                List.of(184L),  CLOCK, line -> { });
         assertEquals(1, replay.step(), "the version-1 regression case still records");
         var wire = IntakeLedger.field(ledger.sent.getFirst().getCommands().getCommands(0)
                 .getExercise().getChoiceArgument().getRecord(), "evidence").getRecord();
@@ -332,7 +334,7 @@ final class HistoricalDecisionReplayTest {
         var adapter = adapter(ledger);
         var source = new CountingSource(List.of(HistoricalDecisionLedgerTest.mergedCapture(184)));
         var replay = new HistoricalDecisionReplay(source, adapter, pins(Lineage.INITIAL),
-                List.of(184L), HistoricalDecisionReplay.APPROVED_CUTOFF, CLOCK, line -> { });
+                List.of(184L),  CLOCK, line -> { });
         assertEquals(1, replay.step());
         assertEquals(1, source.calls.get(184L),
                 "the classifier and the pin comparison must share ONE capture, not take two");
@@ -354,7 +356,7 @@ final class HistoricalDecisionReplayTest {
         var source = new CountingSource(List.of(first, matching));
         var lines = new ArrayList<String>();
         var replay = new HistoricalDecisionReplay(source, adapter, pins(Lineage.INITIAL),
-                List.of(184L), HistoricalDecisionReplay.APPROVED_CUTOFF, CLOCK, lines::add);
+                List.of(184L),  CLOCK, lines::add);
 
         assertEquals(0, replay.step(), "the first capture does not match the pin, so nothing records");
         assertEquals(1, source.calls.get(184L), "and the second capture is never taken");
@@ -379,7 +381,7 @@ final class HistoricalDecisionReplayTest {
         var source = new CountingSource(List.of(first, eligible));
         var lines = new ArrayList<String>();
         var replay = new HistoricalDecisionReplay(source, adapter, pins(Lineage.INITIAL),
-                List.of(184L), HistoricalDecisionReplay.APPROVED_CUTOFF, CLOCK, lines::add);
+                List.of(184L),  CLOCK, lines::add);
 
         assertEquals(0, replay.step(), "the ineligible first capture decides the cycle");
         assertEquals(1, source.calls.get(184L), "and no second capture is taken");
@@ -397,7 +399,7 @@ final class HistoricalDecisionReplayTest {
         };
         var lines = new ArrayList<String>();
         var replay = new HistoricalDecisionReplay(source, adapter, pins(Lineage.INITIAL),
-                List.of(184L, 185L), HistoricalDecisionReplay.APPROVED_CUTOFF, CLOCK, lines::add);
+                List.of(184L, 185L),  CLOCK, lines::add);
         assertEquals(1, replay.step(), "the healthy proposal still records");
         assertTrue(lines.contains("[Historical] proposal=185 skipped=capture_unavailable"),
                 () -> "the capture failure reason is unchanged, got " + lines);
@@ -412,10 +414,10 @@ final class HistoricalDecisionReplayTest {
     @Test void anIncompleteBindingIsRefusedAtConstruction() {
         HistoricalDecisionInputs.Source offline = number -> { throw new IOException("offline"); };
         assertThrows(IllegalArgumentException.class, () -> new HistoricalDecisionReplay(offline, null, n -> null,
-                List.of(184L), HistoricalDecisionReplay.APPROVED_CUTOFF, CLOCK, line -> { }),
+                List.of(184L),  CLOCK, line -> { }),
                 "the ledger binding is mandatory, never defaulted");
         assertThrows(IllegalArgumentException.class, () -> new HistoricalDecisionReplay(offline, null, n -> null,
-                List.of(), HistoricalDecisionReplay.APPROVED_CUTOFF, CLOCK, line -> { }),
+                List.of(),  CLOCK, line -> { }),
                 "an empty proposal list is not a valid configuration");
     }
 }

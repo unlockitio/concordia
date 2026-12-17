@@ -327,7 +327,7 @@ class HistoricalSelectionIntegrityTest {
             var collector=github.collector();
             if(scenario.equals("gitvote")) assertEquals(CatalogueLifecycle.Route.GITVOTE,
                     CatalogueLifecycle.classify(collector.historicalCapture(PROPOSAL),
-                            HistoricalDecisionReplay.APPROVED_CUTOFF,NOW,false).route());
+                            NOW,false).route());
             try(var harness=new Harness(collector,scenario.equals("historical")?selectionOver(collector):null)) {
                 if(Set.of("administrative","existing","incomplete").contains(scenario)) {
                     var proposal=(com.fasterxml.jackson.databind.node.ObjectNode)JSON.readTree(github.pull());
@@ -337,7 +337,7 @@ class HistoricalSelectionIntegrityTest {
                     var stored=SourceObservation.parse(proposal,true,NOW);
                     var annotations=new ArrayList<String>();
                     harness.scheduler.catalogueRouting(number->CatalogueLifecycle.route(number,stored,capture,
-                            HistoricalDecisionReplay.APPROVED_CUTOFF,NOW,scenario.equals("existing"),
+                            NOW,scenario.equals("existing"),
                             (n,digest)->annotations.add(digest)));
                 }
                 var catalogue=new IntakeBatchDriver.Catalogue() {
@@ -374,7 +374,7 @@ class HistoricalSelectionIntegrityTest {
                     var pinned=SourceObservation.parse(captured.proposal(),true,NOW);
                     var replay=new HistoricalDecisionReplay(number->captured,adapter,
                             number->new HistoricalDecisionReplay.Pin(1,null,pinned.fingerprint(),pinned),List.of(),
-                            HistoricalDecisionReplay.APPROVED_CUTOFF,Clock.fixed(NOW,ZoneOffset.UTC),ignored->{});
+                            Clock.fixed(NOW,ZoneOffset.UTC),ignored->{});
                     assertEquals(1,replay.step(List.of(PROPOSAL)));
                     assertEquals(1,replay.step(List.of(PROPOSAL)));
                     assertEquals(1,historicalLedger.sent.size());
@@ -431,7 +431,6 @@ class HistoricalSelectionIntegrityTest {
                     HistoricalDecisionInputs.DECIDER_GITHUB_ID));
             queue = new SourceOpenerQueue(root.toRealPath(), ledger, Duration.ofDays(21),
                     Clock.fixed(NOW, ZoneOffset.UTC));
-            collector.historicalCutoff(HistoricalDecisionReplay.APPROVED_CUTOFF);
             // Opening is gated on the externally approved list as well as eligibility.
             collector.historicalAllowlist(APPROVED);
             scheduler = new SourceOpenerScheduler(collector, ledger, queue,
@@ -451,7 +450,7 @@ class HistoricalSelectionIntegrityTest {
     /** The collector's own selection seam, so A and B come from the same scripted transport. */
     HistoricalPolicySelection selectionOver(SourceEvidenceCollector collector) {
         return new HistoricalPolicySelection(collector.historicalSource(),
-                HistoricalDecisionReplay.APPROVED_CUTOFF, APPROVED);
+                 APPROVED);
     }
 
     /** One real automaticCycle over the scripted GitHub and the ledger double. */
@@ -464,12 +463,11 @@ class HistoricalSelectionIntegrityTest {
                         Clock.fixed(NOW, ZoneOffset.UTC))) {
             ledger.historicalIdentity(new HistoricalOpeningConfig(DECIDER, CREDENTIAL,
                     HistoricalDecisionInputs.DECIDER_GITHUB_ID));
-            collector.historicalCutoff(HistoricalDecisionReplay.APPROVED_CUTOFF);
             collector.historicalAllowlist(APPROVED);
             var scheduler = new SourceOpenerScheduler(collector, ledger, queue,
                     Clock.fixed(NOW, ZoneOffset.UTC), SourceOpenerScheduler.Scope.GENERIC, m -> {})
                     .historicalSelection(new HistoricalPolicySelection(collector.historicalSource(),
-                            HistoricalDecisionReplay.APPROVED_CUTOFF, APPROVED));
+                             APPROVED));
             return scheduler.automaticCycle(null);
         }
     }
@@ -713,7 +711,7 @@ class HistoricalSelectionIntegrityTest {
             shifted.mergedAt = "2026-04-26T00:00:00Z";
             return new HistoricalDecisionInputs.Capture(JSON.readTree(shifted.pull()),
                     JSON.readTree(shifted.events()), JSON.readTree(shifted.comments()), true);
-        }, HistoricalDecisionReplay.APPROVED_CUTOFF, APPROVED);
+        },  APPROVED);
         try (var harness = new Harness(collector, divergent)) {
             harness.run();
         }

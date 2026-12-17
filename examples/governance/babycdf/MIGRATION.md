@@ -1,11 +1,22 @@
 # BabyCDF gov-interfaces baseline
 
 Proposal opening now uses a separate evidence-bound capability, not the historical
-decision classifier's pre-cutoff proof. OPEN or MERGED with trusted coherent GitVote
+decision classifier's evidence proof. OPEN or MERGED with trusted coherent GitVote
 uses BallotQuorumV1; MERGED with complete proven absence uses HistoricalDeciderV1
 with exact provisioned identity and committed binding. OPEN without GitVote and
-CLOSED unmerged do not open; uncertain evidence waits. The decision cutoff and
-already-opened policies are unchanged. No journal migration or Daml change is needed.
+CLOSED unmerged do not open; uncertain evidence waits. Already-opened policies are unchanged.
+
+Historical calendar cutoffs are removed from Java decisions and the revised Daml authority
+schemas. New provisioning JSON has no `historicalBound`; bound-bearing legacy artifacts are
+explicitly unsupported, never reused as revised authority. `BABYCDF_HISTORICAL_CUTOFF` is obsolete
+and rejected rather than ignored. Credential/authorization lifetimes, observed-at future-evidence
+checks, voting deadlines, source bindings, exact digests and uniqueness guards remain.
+
+Use a fresh bootstrap for revised authority. Old deployed contracts retain their old package
+schema and bound; this code does not mutate or upgrade them. Any transition needs separate
+authorization and package-specific planning. No automatic live migration, journal cleanup or
+reset is prescribed. Offline legacy-artifact tests establish diagnostics, not contract upgrade
+compatibility.
 
 The foundation notes below are historical. Current runtime has separate Intake,
 Reviewer, Resolver and Executor services. Startup runs bootstrap, delegation setup

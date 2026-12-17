@@ -13,7 +13,7 @@ import qualified Cap.Examples.BabyCdf.HistoricalDeciderCredentialTest as Credent
 
 setup : () -> Script (Party, Party, Party, HistoricalDeciderCredential, ContractId HistoricalDeciderCredential, ActiveHistoricalDeciderAuthorization, ContractId ActiveHistoricalDeciderAuthorization)
 setup () = do
-  setTime (time (date 2026 Jan 2) 0 0 0)
+  setTime (time (date 2026 May 2) 0 0 0)
   CredentialTest.setup ()
 
 signed : HistoricalDecisionEvidence -> HistoricalDecisionEvidence
@@ -30,7 +30,7 @@ example bound = signed HistoricalDecisionEvidence with
 happyMerged : Script ()
 happyMerged = script do
   (cdf, decider, delegate, _, credentialCid, authorization, auth) <- setup ()
-  let evidence = example authorization.historicalBound
+  let evidence = example authorization.validFrom
       members = Set.fromList [cdf, decider]
   cid <- submit (actAs delegate <> readAs cdf) $ exerciseCmd auth RecordHistoricalDecision with members; evidence
   Some actual <- queryContractId cdf cid
@@ -49,36 +49,40 @@ closedUnmerged : Script ()
 closedUnmerged = script do
   (cdf, _, delegate, _, _, authorization, auth) <- setup ()
   forA_ [(198, "0123456789abcdef0123456789abcdef01234567"), (199, "")] $ \(number, mergeCommitSha) -> do
-    let evidence = signed ((example authorization.historicalBound) with number; outcome = DecidedClosedUnmerged; mergeCommitSha)
+    let evidence = signed ((example authorization.validFrom) with number; outcome = DecidedClosedUnmerged; mergeCommitSha)
     cid <- submit (actAs delegate <> readAs cdf) $ exerciseCmd auth RecordHistoricalDecision with members = Set.empty; evidence
     Some actual <- queryContractId cdf cid
     actual.evidence.outcome === DecidedClosedUnmerged
     actual.evidence.mergeCommitSha === mergeCommitSha
 
-cutoffStrict : Script ()
-cutoffStrict = script do
+decisionDateIndependence : Script ()
+decisionDateIndependence = script do
   (cdf, _, delegate, _, _, authorization, auth) <- setup ()
-  forA_ [authorization.historicalBound, addRelTime authorization.historicalBound (microseconds 1)] $ \decidedAt -> do
-    let evidence = signed ((example authorization.historicalBound) with decidedAt)
-    submitMultiMustFail [delegate] [cdf] $ exerciseCmd auth RecordHistoricalDecision with members = Set.empty; evidence
+  let formerBoundary = time (date 2026 Apr 28) 0 0 0
+  forA_ [(197, addRelTime formerBoundary (microseconds (-1))), (198, formerBoundary),
+         (199, addRelTime formerBoundary (days 1))] $ \(number, decidedAt) -> do
+    let evidence = signed ((example authorization.validFrom) with number; decidedAt)
+    cid <- submit (actAs delegate <> readAs cdf) $ exerciseCmd auth RecordHistoricalDecision with members = Set.empty; evidence
+    Some actual <- queryContractId cdf cid
+    actual.evidence === evidence
 
 wrongId : Script ()
 wrongId = script do
   (cdf, _, delegate, _, _, authorization, auth) <- setup ()
-  let evidence = signed ((example authorization.historicalBound) with deciderGithubId = 1)
+  let evidence = signed ((example authorization.validFrom) with deciderGithubId = 1)
   submitMultiMustFail [delegate] [cdf] $ exerciseCmd auth RecordHistoricalDecision with members = Set.empty; evidence
 
 tamperedDigest : Script ()
 tamperedDigest = script do
   (cdf, _, delegate, _, _, authorization, auth) <- setup ()
-  let evidence = (example authorization.historicalBound) with githubEventId = 999
+  let evidence = (example authorization.validFrom) with githubEventId = 999
   submitMultiMustFail [delegate] [cdf] $ exerciseCmd auth RecordHistoricalDecision with members = Set.empty; evidence
 
 attestationEnsures : Script ()
 attestationEnsures = script do
   (cdf, decider, _, _, credentialCid, authorization, _) <- setup ()
   now <- getTime
-  let good = example authorization.historicalBound
+  let good = example authorization.validFrom
       attestation evidence = HistoricalDecisionAttestation with
         opener = cdf; members = Set.empty; deciderParty = decider; credentialCid; evidence; attestedAt = now
   forA_ [(good with decisionDigest = Text.sha256 "tamper"), (good with decisionDigest = "invalid")] $ \evidence ->
@@ -92,13 +96,13 @@ badMergedSha : Script ()
 badMergedSha = script do
   (cdf, _, delegate, _, _, authorization, auth) <- setup ()
   forA_ ["", "bad", "0123456789ABCDEF0123456789ABCDEF01234567"] $ \mergeCommitSha -> do
-    let evidence = signed ((example authorization.historicalBound) with mergeCommitSha)
+    let evidence = signed ((example authorization.validFrom) with mergeCommitSha)
     submitMultiMustFail [delegate] [cdf] $ exerciseCmd auth RecordHistoricalDecision with members = Set.empty; evidence
 
 revocationPreservesEvidence : Script ()
 revocationPreservesEvidence = script do
   (cdf, _, delegate, _, cid, authorization, auth) <- setup ()
-  let evidence = example authorization.historicalBound
+  let evidence = example authorization.validFrom
   recorded <- submit (actAs delegate <> readAs cdf) $ exerciseCmd auth RecordHistoricalDecision with members = Set.empty; evidence
   submit cdf $ exerciseCmd cid HistoricalDeciderCredential_Revoke
   submitMultiMustFail [delegate] [cdf] $ exerciseCmd auth RecordHistoricalDecision with
@@ -109,7 +113,7 @@ revocationPreservesEvidence = script do
 closePreservesEvidence : Script ()
 closePreservesEvidence = script do
   (cdf, _, delegate, _, _, authorization, auth) <- setup ()
-  let evidence = example authorization.historicalBound
+  let evidence = example authorization.validFrom
   recorded <- submit (actAs delegate <> readAs cdf) $ exerciseCmd auth RecordHistoricalDecision with members = Set.empty; evidence
   submit cdf $ exerciseCmd auth CloseHistoricalDeciderAuthorization
   submitMultiMustFail [delegate] [cdf] $ exerciseCmd auth RecordHistoricalDecision with
@@ -120,14 +124,14 @@ closePreservesEvidence = script do
 duplicateKey : Script ()
 duplicateKey = script do
   (cdf, _, delegate, _, _, authorization, auth) <- setup ()
-  let evidence = example authorization.historicalBound
+  let evidence = example authorization.validFrom
   submit (actAs delegate <> readAs cdf) $ exerciseCmd auth RecordHistoricalDecision with members = Set.empty; evidence
   submitMultiMustFail [delegate] [cdf] $ exerciseCmd auth RecordHistoricalDecision with members = Set.empty; evidence
 
 onlyDelegate : Script ()
 onlyDelegate = script do
   (cdf, decider, delegate, _, _, authorization, auth) <- setup ()
-  let evidence = example authorization.historicalBound
+  let evidence = example authorization.validFrom
   submitMustFail cdf $ exerciseCmd auth RecordHistoricalDecision with members = Set.empty; evidence
   submitMustFail decider $ exerciseCmd auth RecordHistoricalDecision with members = Set.empty; evidence
   submit (actAs delegate <> readAs cdf) $ exerciseCmd auth RecordHistoricalDecision with members = Set.empty; evidence
@@ -136,9 +140,8 @@ onlyDelegate = script do
 recordValidity : Script ()
 recordValidity = script do
   (cdf, decider, delegate, credential, _, authorization, _) <- setup ()
-  let evidence = example authorization.historicalBound
+  let evidence = example authorization.validFrom
   forA_ [(authorization with consortiumId = "other"), (authorization with deciderGithubId = 1)
-        , (authorization with historicalBound = addRelTime authorization.historicalBound (seconds (-1)))
         , (authorization with expiresAt = addRelTime credential.expiresAt (seconds 1))] $ \invalid -> do
     auth <- submitMulti [cdf, decider] [] $ createCmd invalid
     submitMultiMustFail [delegate] [cdf] $ exerciseCmd auth RecordHistoricalDecision with members = Set.empty; evidence

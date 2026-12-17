@@ -26,7 +26,7 @@ class WorkerDocsTest(unittest.TestCase):
             value = dict(opener='fixture-opener', electorateSize=7, permanentSize=5,
                          alternateSize=2, deciderInElectorate=False, deciderVotingRights=0,
                          electorateVotingRights=7, deciderGithubId=51727488,
-                         historicalBound='2026-04-28T00:00:00Z', deciderParty='fixture-decider',
+                         deciderParty='fixture-decider',
                          credentialCid='fixture-credential', authorizationCid='fixture-authorization',
                          authorizedDelegate='fixture-opener')
             artifact = state / 'historical-decider.json'
@@ -39,6 +39,14 @@ class WorkerDocsTest(unittest.TestCase):
             self.assertEqual(0, result.returncode, result.stderr)
             self.assertEqual(['fixture-decider', 'fixture-credential', 'fixture-authorization',
                               'fixture-opener', 'true', 'true'], result.stdout.splitlines())
+            for legacy_bound in (None, '', '2026-04-28T00:00:00Z'):
+                with self.subTest(legacy_bound=legacy_bound):
+                    artifact.write_text(json.dumps(dict(value, historicalBound=legacy_bound)))
+                    result = invoke()
+                    self.assertNotEqual(0, result.returncode)
+                    self.assertEqual('', result.stdout)
+                    self.assertIn('unsupported legacy bound-bearing authority artifact', result.stderr)
+                    self.assertIn('separately authorized transition', result.stderr)
             for key, bad in [('authorizationCid', None), ('authorizedDelegate', 'foreign'),
                              ('deciderInElectorate', True), ('electorateSize', True),
                              ('credentialCid', 'has whitespace')]:

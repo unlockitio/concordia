@@ -16,6 +16,8 @@ def load(name):
 
 bootstrap = load('bootstrap.json')
 value = load('historical-decider.json')
+if 'historicalBound' in value:
+    raise SystemExit('unsupported legacy bound-bearing authority artifact; revised authority requires fresh bootstrap; old deployed contracts require a separately authorized transition')
 opener = bootstrap.get('opener')
 expected = {'opener': opener, 'electorateSize': 7, 'permanentSize': 5,
             'alternateSize': 2, 'deciderInElectorate': False,
@@ -29,6 +31,6 @@ keys = ('deciderParty', 'credentialCid', 'authorizationCid', 'authorizedDelegate
 ids = [value.get(key) for key in keys]
 if any(not isinstance(item, str) or not item or any(c.isspace() for c in item) for item in ids):
     raise SystemExit('historical identifiers must be nonblank')
-if not isinstance(opener, str) or not opener or value.get('historicalBound') is None or ids[0] == opener or ids[3] != opener:
-    raise SystemExit('historical boundary or delegate mismatch')
+if not isinstance(opener, str) or not opener or ids[0] == opener or ids[3] != opener:
+    raise SystemExit('historical opener or delegate mismatch')
 print('\n'.join(ids))

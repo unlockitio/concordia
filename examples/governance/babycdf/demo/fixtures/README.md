@@ -13,6 +13,7 @@ Repository: `canton-foundation/canton-dev-fund`.
 The golden is evidence, not a changed rule or a live acceptance claim. A fixture
 without GitVote is not proof of absence unless comments/events pagination actually
 terminated with no relevant capture gaps. Opening uses the source-state/GitVote
-matrix, independently of the unchanged attestor decision cutoff. A trusted normal
-creation can establish GitVote before closure; malformed or partial evidence waits.
+matrix. Historical decision eligibility has no calendar cutoff; credential and authorization
+validity, observed-at future-evidence checks and voting deadlines remain independent. A trusted
+normal creation can establish GitVote before closure; malformed or partial evidence waits.
 See [SOURCE-OPENER.md](../../java/SOURCE-OPENER.md#proposal-opening-routes).

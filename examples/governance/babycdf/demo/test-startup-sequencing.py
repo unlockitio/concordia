@@ -138,7 +138,6 @@ batch_compose_unlocked() {
                                      'BABYCDF_HISTORICAL_AUTHORIZED_DELEGATE': 'opener'}
                         env.update(authority)
                         env['BABYCDF_HISTORICAL_PROPOSALS'] = '184'
-                        env['BABYCDF_HISTORICAL_CUTOFF'] = '2026-04-28T00:00:00Z'
                         result = subprocess.run(['sh', '-c', script], env=env, text=True, capture_output=True)
                         self.assertEqual(0 if not failure else 18 if failure == 'readiness' else 19 if failure == 'agents' else 24,
                                          result.returncode, result.stderr)
@@ -168,7 +167,7 @@ batch_compose_unlocked() {
                                 for key, value in authority.items():
                                     self.assertEqual(value, historical_values[key])
                                 self.assertEqual('184', historical_values['BABYCDF_HISTORICAL_PROPOSALS'])
-                                self.assertEqual('2026-04-28T00:00:00Z', historical_values['BABYCDF_HISTORICAL_CUTOFF'])
+                                self.assertNotIn('BABYCDF_HISTORICAL_CUTOFF', historical_values)
 
     def test_up_accepts_only_the_allowlisted_options(self):
         """`--full` and `--historical-decider` are the only accepted options."""

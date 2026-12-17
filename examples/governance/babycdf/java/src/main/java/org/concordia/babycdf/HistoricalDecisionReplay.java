@@ -28,10 +28,6 @@ public final class HistoricalDecisionReplay {
     static final String AUTHORIZATION_CID = "BABYCDF_HISTORICAL_AUTHORIZATION_CID";
     static final String DELEGATE = "BABYCDF_HISTORICAL_AUTHORIZED_DELEGATE";
     static final String PROPOSALS = "BABYCDF_HISTORICAL_PROPOSALS";
-    static final String CUTOFF = "BABYCDF_HISTORICAL_CUTOFF";
-
-    /** Approved strict cutoff: a decision at or after this instant is out of scope. */
-    static final Instant APPROVED_CUTOFF = Instant.parse("2026-04-28T00:00:00Z");
 
     /**
      * The authoritative pin a replayed decision must be bound to: the lineage-correct fingerprint
@@ -59,16 +55,15 @@ public final class HistoricalDecisionReplay {
     private final HistoricalDecisionLedger ledger;
     private final Pins pins;
     private final List<Long> proposals;
-    private final Instant cutoff;
     private final java.time.Clock clock;
     private final Consumer<String> log;
 
     HistoricalDecisionReplay(HistoricalDecisionInputs.Source source, HistoricalDecisionLedger ledger,
-            Pins pins, List<Long> proposals, Instant cutoff, java.time.Clock clock, Consumer<String> log) {
+            Pins pins, List<Long> proposals, java.time.Clock clock, Consumer<String> log) {
         if (source == null || ledger == null || pins == null || proposals == null
-                || cutoff == null || clock == null || log == null)
+                || clock == null || log == null)
             throw new IllegalArgumentException("BLOCKED: explicit historical replay configuration required");
-        this.source = source; this.ledger = ledger; this.pins = pins; this.cutoff = cutoff;
+        this.source = source; this.ledger = ledger; this.pins = pins;
         this.proposals = List.copyOf(proposals); this.clock = clock; this.log = log;
     }
 
@@ -81,6 +76,7 @@ public final class HistoricalDecisionReplay {
     static HistoricalDecisionReplay configured(Map<String, String> env, ServiceLedgerRpc rpc,
             String opener, String impl, Set<String> members, SourceEvidenceCollector collector,
             java.time.Clock clock, Consumer<String> log, Pins pins) throws IOException {
+        rejectObsoleteCutoff(env);
         if (!"true".equals(env.get(ENABLED))) return null;
         String authorization = env.get(AUTHORIZATION_CID);
         String delegate = env.get(DELEGATE);
@@ -88,10 +84,9 @@ public final class HistoricalDecisionReplay {
             throw new IOException("BLOCKED: historical replay requires an explicit authorization contract and delegate");
         var filter = env.get(PROPOSALS);
         var numbers = filter == null || filter.isBlank() ? List.<Long>of() : proposals(filter);
-        Instant cutoff = configuredCutoff(env);
         return new HistoricalDecisionReplay(collector.historicalSource(),
                 new HistoricalDecisionLedger(rpc, opener, impl, authorization, delegate, members),
-                pins, numbers, cutoff, clock, log);
+                pins, numbers, clock, log);
     }
 
     /**
@@ -104,22 +99,9 @@ public final class HistoricalDecisionReplay {
      * proposal pinned by MORE THAN ONE round fails closed: ambiguity is not a pin, and there is no
      * version-1 fallback for a round that is known to pin a successor.
      */
-    /**
-     * The effective historical cutoff: the approved boundary, or a narrower configured one.
-     *
-     * <p>Extracted so replay and historical OPENING share one ceiling rule rather than each parsing
-     * the value. A later cutoff would widen the approved historical window, so only a narrower one
-     * is accepted; the approved boundary is a ceiling, never a default to be raised.
-     */
-    static Instant configuredCutoff(Map<String, String> env) throws IOException {
-        String configured = env == null ? null : env.get(CUTOFF);
-        if (configured == null || configured.isBlank()) return APPROVED_CUTOFF;
-        Instant cutoff;
-        try { cutoff = Instant.parse(configured); }
-        catch (RuntimeException malformed) { throw new IOException("BLOCKED: malformed historical cutoff"); }
-        if (cutoff.isAfter(APPROVED_CUTOFF))
-            throw new IOException("BLOCKED: historical cutoff exceeds the approved boundary");
-        return cutoff;
+    static void rejectObsoleteCutoff(Map<String, String> env) throws IOException {
+        if (env != null && env.containsKey("BABYCDF_HISTORICAL_CUTOFF"))
+            throw new IOException("BLOCKED: BABYCDF_HISTORICAL_CUTOFF is obsolete and unsupported; remove it from the environment");
     }
 
     static Pins ledgerPins(ServiceLedgerRpc rpc, String opener) {
@@ -317,7 +299,7 @@ public final class HistoricalDecisionReplay {
                 continue;
             }
             // Unchanged approved classifier, over that one capture.
-            var result = HistoricalDecisionInputs.classify(capture, cutoff, observedAt);
+            var result = HistoricalDecisionInputs.classify(capture, observedAt);
             if (result.skipped().isPresent()) {
                 var skip = result.skipped().get();
                 log.accept("[Historical] proposal=" + number + " skipped=" + skip.reason());

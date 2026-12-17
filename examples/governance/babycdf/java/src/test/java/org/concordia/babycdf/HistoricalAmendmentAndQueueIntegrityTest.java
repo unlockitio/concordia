@@ -63,7 +63,6 @@ class HistoricalAmendmentAndQueueIntegrityTest {
             return new SourceEvidenceFetch.Response(200,
                     body.getBytes(java.nio.charset.StandardCharsets.UTF_8), "", "", Map.of());
         }, Clock.fixed(NOW, ZoneOffset.UTC)));
-        collector.historicalCutoff(HistoricalDecisionReplay.APPROVED_CUTOFF);
         // Opening is gated on the externally approved list as well as eligibility.
         collector.historicalAllowlist(java.util.Set.of(AMENDING, AMENDING + 1, AMENDING + 2, AMENDING + 3));
         return collector;

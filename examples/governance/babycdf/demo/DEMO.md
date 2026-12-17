@@ -266,8 +266,8 @@ automatic eligible catalogue candidates; explicitly blank selects none; a
 nonempty numeric filter optionally narrows selection and malformed values refuse.
 No externally approved proposal list is required. Opening follows the source-state
 and trusted-GitVote matrix in [SOURCE-OPENER.md](../java/SOURCE-OPENER.md#proposal-opening-routes),
-independently of the cutoff. The strict historical cutoff still applies to decision
-attestation, and actual identity and authority checks still apply to opening. Opening identity reaches only
+without a calendar cutoff. Historical decision attestation has no calendar bound;
+actual identity and authority checks still apply to opening. Opening identity reaches only
 round-opener and historical-attestor; authorization CID/delegate reach only the
 attestor. Ordinary cataloguers and vote-importer receive no historical authority.
 For later standalone commands, use the explicit validated shell handoff in
@@ -297,10 +297,15 @@ cast.
 
 **The real decider is an identity on the public record, not a party here.** The
 credential pins the approved GitHub account id; the synthetic party is a demo vehicle
-and is not a claim that anyone holds a party on this ledger. The historical bound is
-the approved strict boundary: a decision **at or after** it is refused, and a decision
-strictly before it is eligible. The validity window follows the existing governor
-conventions, issued at or before now and expiring after it.
+and is not a claim that anyone holds a party on this ledger. Historical decisions have
+no calendar cutoff. Credential and authorization validity still follows the existing
+governor conventions, issued/valid at or before use and expiring after it; future-evidence
+checks and voting deadlines remain independent.
+
+Revised authority requires fresh bootstrap. Old deployed contracts retain their old bound;
+any transition requires separate authorization. Bound-bearing legacy JSON is rejected, not
+silently reused. No automatic live upgrade, journal cleanup or reset is prescribed.
+`BABYCDF_HISTORICAL_CUTOFF` is obsolete and explicitly rejected.
 
 **Revocation is forward-only.** Revoking the credential stops every later use, and the
 delegate's authorization check then fails closed. Attestations already recorded are
@@ -1634,8 +1639,9 @@ remains catalogue-only; importer and attestor discover committed rounds independ
 
 Historical mode and authority remain explicit. An absent `BABYCDF_HISTORICAL_PROPOSALS`
 selects catalogue candidates automatically, an explicitly blank value selects none, and a
-supplied list is only an optional restriction. Actual eligibility and the strict historical
-cutoff are unchanged. Historical attestations use committed historical round bindings and ledger pins.
+supplied list is only an optional restriction. Historical decision eligibility has no calendar
+cutoff. Credential and authorization validity, observed-at future-evidence checks and voting
+deadlines remain independent. Historical attestations use committed historical round bindings and ledger pins.
 A sufficiently captured closed-never-voted source is catalogue-only `closed without vote`:
 no round, ballot, voting rejection, or grant approval. Existing outcomes are preserved;
 unknown history stays pending. This administrative status is not the zero-reaction GitVote

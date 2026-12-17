@@ -100,7 +100,7 @@ class OpenerClassificationIsolationTest {
         }, Clock.fixed(NOW, ZoneOffset.UTC)));
         var captured = collector.historicalCapture(3);
         assertEquals(incomplete ? CatalogueLifecycle.Route.WAIT : CatalogueLifecycle.Route.CLOSED_WITHOUT_VOTE,
-                CatalogueLifecycle.classify(captured, Instant.parse("2026-01-01T00:00:00Z"), NOW, false).route());
+                CatalogueLifecycle.classify(captured, NOW, false).route());
         String[] args = {"--ledger", "6865", "opener", PKG, PKG, "gov", "user", root.toRealPath().toString(),
                 "proposals", "--batch", "1", "--size", "50"};
         RoundOpenerCli.run(args, Map.of("INTAKE_LIFECYCLE", "batch"), new RoundOpenerCli.Connections() {

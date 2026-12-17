@@ -969,9 +969,12 @@ stays WAIT, never ordinary fallback. Actual pagination termination and capture g
 matter; `per_page=100` does not prove completeness.
 
 The opening capability binds the source head and exact proposal/events/comments and
-is revalidated against the bound snapshot. The cutoff never chooses the opening route;
-it remains unchanged in the decision classifier and attestor. Decisions at or after the
-cutoff remain ineligible. Existing round policies and milestone semantics are unchanged.
+is revalidated against the bound snapshot. Historical decisions have no calendar cutoff.
+Existing round policies and milestone semantics are unchanged. Credential/authorization
+lifetimes, observed-at future-evidence checks and voting deadlines remain independent.
+`BABYCDF_HISTORICAL_CUTOFF` is obsolete and explicitly rejected. Revised authority requires
+fresh bootstrap; old deployed contracts retain the old bound and need a separately
+authorized transition. No automatic live migration or reset is prescribed.
 
 It is off unless configured. With `BABYCDF_HISTORICAL_OPENING_ENABLED` unset, no proposal is exempt
 and this section changes nothing. When enabled, `BABYCDF_HISTORICAL_DECIDER_PARTY` and

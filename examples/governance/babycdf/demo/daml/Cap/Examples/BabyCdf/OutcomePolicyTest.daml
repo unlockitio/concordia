@@ -70,7 +70,6 @@ historicalDeciderWithoutEvidenceIsUndecided = script do
   credential <- submitMulti [opener, decider] [] $ createCmd HistoricalDeciderCredential with
     cdf = opener; deciderParty = decider; deciderGithubId = 51727488
     consortiumId = "policy-decider"; issuedAt = now; expiresAt = addRelTime now (hours 4)
-    historicalBound = now
   _ <- submit opener $ createCmd HistoricalRoundBinding with
     opener; roundId = "policy-decider-round"
     deciderIdentity = HistoricalRoundIdentity decider 51727488 credential

@@ -45,17 +45,17 @@ class CatalogueDispositionAdapterTest {
         var proposal=json.readTree("{\"number\":198,\"state\":\"closed\",\"merged_at\":null,\"assignees\":[],\"created_at\":\"2026-04-29T00:00:00Z\"}");
         var events=json.readTree("[{\"event\":\"closed\",\"id\":1,\"actor\":{\"id\":2},\"created_at\":\"2026-04-30T00:00:00Z\"}]");
         var capture=new HistoricalDecisionInputs.Capture(proposal,events,json.readTree("[]"),true);
-        var first=CatalogueLifecycle.classify(capture,HistoricalDecisionReplay.APPROVED_CUTOFF,now,false);
+        var first=CatalogueLifecycle.classify(capture,now,false);
         ledger.recordClosedWithoutVote(198,first.evidenceDigest());
         assertEquals(1,server.sends);
         ((com.fasterxml.jackson.databind.node.ObjectNode)proposal).put("comments_count",99);
         ((com.fasterxml.jackson.databind.node.ObjectNode)events.get(0)).put("avatar_url","changed");
-        var recomputed=CatalogueLifecycle.classify(capture,HistoricalDecisionReplay.APPROVED_CUTOFF,now,false);
+        var recomputed=CatalogueLifecycle.classify(capture,now,false);
         var restarted=new SourceCatalogueLedger(PARTY,PKG,"user",directory.toRealPath(),server);
         restarted.recordClosedWithoutVote(198,recomputed.evidenceDigest());
         ((com.fasterxml.jackson.databind.node.ObjectNode)events.get(0)).put("event","assigned");
         assertEquals(CatalogueLifecycle.Route.WAIT,CatalogueLifecycle.classify(capture,
-                HistoricalDecisionReplay.APPROVED_CUTOFF,now,false).route());
+                now,false).route());
         assertEquals(1,server.sends,"restart must reconcile authoritative annotation, not rely on 24h dedup");
         assertEquals(1,server.active.stream().filter(event->event.getTemplateId().getEntityName().equals("CatalogueDisposition")).count());
     }

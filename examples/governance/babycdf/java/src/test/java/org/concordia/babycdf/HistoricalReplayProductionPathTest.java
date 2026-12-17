@@ -198,7 +198,7 @@ final class HistoricalReplayProductionPathTest {
         // The PRODUCTION pin supplier, reading the ledger. No fake Pins.
         return new HistoricalDecisionReplay(n -> HistoricalDecisionLedgerTest.mergedCapture(n),
                 adapter, HistoricalDecisionReplay.ledgerPins(ledger, OPENER), List.of(184L),
-                HistoricalDecisionReplay.APPROVED_CUTOFF, CLOCK, lines::add);
+                 CLOCK, lines::add);
     }
 
     @Test void cohortAttestorRecordsAndRestartUsesDurableAttestation(@org.junit.jupiter.api.io.TempDir java.nio.file.Path root) throws Exception {

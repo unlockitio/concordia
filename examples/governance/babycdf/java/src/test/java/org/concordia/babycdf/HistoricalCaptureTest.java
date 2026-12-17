@@ -26,7 +26,6 @@ import org.junit.jupiter.api.Test;
 final class HistoricalCaptureTest {
     private static final String ROOT = "https://api.github.com/repos/canton-foundation/canton-dev-fund";
     private static final Instant NOW = Instant.parse("2026-05-01T00:00:00Z");
-    private static final Instant CUTOFF = Instant.parse("2026-04-28T00:00:00Z");
     private final ObjectMapper json = new ObjectMapper();
 
     /** Scripted transport: exact URL to response. Records call order so pagination is observable. */
@@ -83,7 +82,7 @@ final class HistoricalCaptureTest {
                 ROOT + "/issues/184/events?per_page=100",
                 ROOT + "/issues/184/comments?per_page=100"), transport.calls,
                 "capture must reuse exactly the existing proposal, events and comments endpoints");
-        var result = HistoricalDecisionInputs.classify(capture, CUTOFF, NOW);
+        var result = HistoricalDecisionInputs.classify(capture, NOW);
         assertTrue(result.skipped().isEmpty(), () -> "unexpected skip " + result.skipped());
         var evidence = result.evidence().orElseThrow();
         assertEquals(HistoricalDecisionEvidence.Outcome.DECIDED_MERGED, evidence.outcome());
@@ -117,7 +116,7 @@ final class HistoricalCaptureTest {
                 json.readTree(proposal(184, "\"2026-04-01T00:00:00Z\"",
                         HistoricalDecisionInputs.DECIDER_GITHUB_ID, "a".repeat(40))),
                 json.readTree("[]"), json.readTree("[]"), false);
-        var result = HistoricalDecisionInputs.classify(capture, CUTOFF, NOW);
+        var result = HistoricalDecisionInputs.classify(capture, NOW);
         assertEquals("incomplete_capture", result.skipped().orElseThrow().reason(),
                 "an incomplete capture is never attested");
         assertTrue(result.evidence().isEmpty());
@@ -128,7 +127,7 @@ final class HistoricalCaptureTest {
         var capture = collector(transport).historicalCapture(184);
         assertFalse(capture.complete(), "a failed endpoint cannot yield a complete capture");
         assertEquals("incomplete_capture",
-                HistoricalDecisionInputs.classify(capture, CUTOFF, NOW).skipped().orElseThrow().reason());
+                HistoricalDecisionInputs.classify(capture, NOW).skipped().orElseThrow().reason());
     }
 
     @Test void aPaginationCycleIsRefused() {
@@ -142,7 +141,7 @@ final class HistoricalCaptureTest {
         // 185 is deliberately unscripted, so its capture raises IOException.
         var transport = merged(184);
         var batch = HistoricalDecisionInputs.classifyBatch(collector(transport).historicalSource(),
-                List.of(184L, 185L), CUTOFF, NOW);
+                List.of(184L, 185L), NOW);
         assertEquals(1, batch.decided().size(), "the healthy proposal is still classified");
         assertEquals(184L, batch.decided().getFirst().number());
         assertEquals(1, batch.skipped().size(), "and the broken one is a reason-carrying skip");
@@ -161,6 +160,6 @@ final class HistoricalCaptureTest {
                         HistoricalDecisionInputs.DECIDER_GITHUB_ID, "a".repeat(40))),
                 json.readTree("[]"), json.readTree("{}"), true);
         assertEquals("malformed_comments",
-                HistoricalDecisionInputs.classify(capture, CUTOFF, NOW).skipped().orElseThrow().reason());
+                HistoricalDecisionInputs.classify(capture, NOW).skipped().orElseThrow().reason());
     }
 }

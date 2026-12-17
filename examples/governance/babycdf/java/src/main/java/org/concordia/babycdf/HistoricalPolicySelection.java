@@ -11,12 +11,13 @@ import java.util.Set;
  * Which outcome policy a round must be opened under, decided BEFORE the champion gate and before
  * any opening, and bound to the exact evidence the decision was made from.
  *
- * <p>The decision is grounded in the UNCHANGED approved classifier
+ * <p>The decision is grounded in the evidence classifier
  * ({@link HistoricalDecisionInputs#classify}): a proposal is historical exactly when that classifier
- * returns decided evidence from a complete capture inside the approved cutoff. Nothing here
- * re-implements eligibility, loosens the cutoff, or reinterprets a GitVote closure: a skip of any
- * kind, including {@code gitvote_closure}, {@code incomplete_capture}, {@code after_cutoff} and
- * {@code decided_by_other}, means the proposal is ORDINARY and keeps the ballot policy with its
+ * returns decided evidence from a complete capture, independently of calendar date. Credential and
+ * authorization validity, observed-at future-evidence checks and voting deadlines remain separate.
+ * Nothing here re-implements eligibility or reinterprets a GitVote closure: a skip of any kind,
+ * including {@code gitvote_closure}, {@code incomplete_capture} and {@code decided_by_other},
+ * means the proposal is ORDINARY and keeps the ballot policy with its
  * champion requirement intact.
  *
  * <p>Selection order matters and is the point of this class. The champion gate lives inside
@@ -85,22 +86,20 @@ final class HistoricalPolicySelection {
     private static final Selection ORDINARY = new Selection(BALLOT, "not_historical");
 
     private final HistoricalDecisionInputs.Source source;
-    private final Instant cutoff;
     private final Set<Long> allowlist;
 
     /**
      * Selection with an absent filter discovers candidates automatically. Eligibility still
      * requires complete evidence under the unchanged classifier; an explicit empty filter selects none.
      */
-    HistoricalPolicySelection(HistoricalDecisionInputs.Source source, Instant cutoff) {
-        this(source, cutoff, null);
+    HistoricalPolicySelection(HistoricalDecisionInputs.Source source) {
+        this(source, null);
     }
 
-    HistoricalPolicySelection(HistoricalDecisionInputs.Source source, Instant cutoff,
-            Set<Long> allowlist) {
-        if (source == null || cutoff == null)
+    HistoricalPolicySelection(HistoricalDecisionInputs.Source source, Set<Long> allowlist) {
+        if (source == null)
             throw new IllegalArgumentException("BLOCKED: explicit historical selection inputs required");
-        this.source = source; this.cutoff = cutoff;
+        this.source = source;
         this.allowlist = allowlist == null ? null : Set.copyOf(allowlist);
     }
 
@@ -165,7 +164,7 @@ final class HistoricalPolicySelection {
      */
     private Selection classify(long number, HistoricalDecisionInputs.Capture capture, Instant observedAt) {
         if (!allowlisted(number)) return new Selection(BALLOT, "historical_selection_not_approved");
-        var result = HistoricalDecisionInputs.classify(capture, cutoff, observedAt);
+        var result = HistoricalDecisionInputs.classify(capture, observedAt);
         if (result.skipped().isPresent())
             return new Selection(BALLOT, result.skipped().get().reason());
         var evidence = result.evidence().orElse(null);

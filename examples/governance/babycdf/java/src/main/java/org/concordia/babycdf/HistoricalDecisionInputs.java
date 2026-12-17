@@ -46,13 +46,13 @@ public final class HistoricalDecisionInputs {
         Capture capture(long number) throws IOException;
     }
 
-    public static Batch classifyBatch(Iterable<Capture> captures, Instant cutoff, Instant observedAt) {
+    public static Batch classifyBatch(Iterable<Capture> captures, Instant observedAt) {
         var decided = new ArrayList<HistoricalDecisionEvidence>();
         var skipped = new ArrayList<Skip>();
         for (var capture : captures) {
             Result result;
             try {
-                result = classify(capture, cutoff, observedAt);
+                result = classify(capture, observedAt);
             } catch (RuntimeException unexpected) {
                 result = Result.skip(0, "malformed_capture");
             }
@@ -62,13 +62,13 @@ public final class HistoricalDecisionInputs {
         return new Batch(decided, skipped);
     }
 
-    public static Batch classifyBatch(Source source, Iterable<Long> numbers, Instant cutoff, Instant observedAt) {
+    public static Batch classifyBatch(Source source, Iterable<Long> numbers, Instant observedAt) {
         var decided = new ArrayList<HistoricalDecisionEvidence>();
         var skipped = new ArrayList<Skip>();
         for (long number : numbers) {
             Result result;
             try {
-                result = classify(source.capture(number), cutoff, observedAt);
+                result = classify(source.capture(number), observedAt);
             } catch (IOException | RuntimeException unavailable) {
                 result = Result.skip(number, "capture_unavailable");
             }
@@ -78,7 +78,7 @@ public final class HistoricalDecisionInputs {
         return new Batch(decided, skipped);
     }
 
-    public static Result classify(Capture capture, Instant cutoff, Instant observedAt) {
+    public static Result classify(Capture capture, Instant observedAt) {
         if (capture == null || capture.proposal() == null || !capture.proposal().isObject())
             return Result.skip(0, "malformed_proposal");
         var proposal = capture.proposal();
@@ -136,7 +136,6 @@ public final class HistoricalDecisionInputs {
             // captured value is preserved faithfully in the evidence; only merged_at decides the
             // outcome, so carrying the sha never turns a closed-unmerged decision into a merge.
         }
-        if (!decidedAt.isBefore(cutoff)) return Result.skip(number, "after_cutoff");
         if (reopenedAfter(events, decidedAt)) return Result.skip(number, "reopened_after_decision");
 
         String fingerprint;

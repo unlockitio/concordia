@@ -508,6 +508,7 @@ public final class Intake {
             // (which consults it BEFORE the collector's champion gate) and the approved decider
             // identity on the opener (which binds it before ProposeAgenda). Both halves are
             // installed together: a selection without an identity would fail closed at opening.
+            HistoricalDecisionReplay.rejectObsoleteCutoff(config.environment());
             var historical=HistoricalOpeningConfig.configured(config.environment());
             if (historical!=null) {
                 opener.historicalIdentity(historical);
@@ -534,10 +535,10 @@ public final class Intake {
                         || catalogueQueue.snapshot().stream().anyMatch(row->row.binding().number()==number);
                 var observedAt=config.clock().instant();
                 var reason=CatalogueLifecycle.route(number,stored.observation(),captured,
-                        HistoricalDecisionReplay.configuredCutoff(config.environment()),observedAt,existing,
+                        observedAt,existing,
                         catalogueSources::recordClosedWithoutVote);
                 var disposition=CatalogueLifecycle.classify(captured,
-                        HistoricalDecisionReplay.configuredCutoff(config.environment()),observedAt,existing);
+                        observedAt,existing);
                 System.out.println("[Intake] subject=#"+number+" lifecycle="+disposition.route()
                         +" reason="+(reason==IntakeBatchOutcome.SkipReason.LIFECYCLE_PENDING
                                 ?"pending_catalogue_or_history_reconciliation":disposition.reason()));

@@ -47,10 +47,6 @@ import Cap.Examples.BabyCdf.RuleVote
 data HistoricalDeciderSetupInput = HistoricalDeciderSetupInput with
     demoRunId : Text
     credentialValiditySeconds : Int
-    -- The approved strict historical bound. SUPPLIED, never defaulted here: the
-    -- Java side pins the same boundary (HistoricalDecisionReplay.APPROVED_CUTOFF)
-    -- and a decision at or after it is out of scope.
-    historicalBound : Time
   deriving (Eq, Show)
 
 data HistoricalDeciderSetupOutput = HistoricalDeciderSetupOutput with
@@ -61,7 +57,6 @@ data HistoricalDeciderSetupOutput = HistoricalDeciderSetupOutput with
     authorizationCid : ContractId ActiveHistoricalDeciderAuthorization
     deciderGithubId : Int
     consortiumId : Text
-    historicalBound : Time
     issuedAt : Time
     validFrom : Time
     expiresAt : Time
@@ -84,13 +79,6 @@ validityIssues validitySeconds =
   [ "configured credential validity must be whole hours between 1h and 365d"
   | not (validitySeconds >= 3600 && validitySeconds <= 365 * 24 * 60 * 60
       && validitySeconds % 3600 == 0) ]
-
--- The historical bound must already be in the past. A future bound would widen
--- the approved historical window, so it is refused here before any submission;
--- the invitation's own acceptance choice refuses it independently too.
-boundIssues : Time -> Time -> [Text]
-boundIssues bound now =
-  [ "the historical bound must not be in the future" | not (bound <= now) ]
 
 -- Fail-closed checks evaluated BEFORE any submission. Daml re-checks the same
 -- properties inside every transaction; this never replaces that.
@@ -184,13 +172,13 @@ electorateRightsOf opener electorate = do
 -- `now + validity` window. That stricter test made a rerun at a later wall
 -- clock abort on a credential that was still perfectly valid, which is a false
 -- refusal. Reuse also never extends an expiry and never renews: a matching
--- credential that has EXPIRED is a fail-closed stop asking for an explicit
--- reset, because silently issuing a replacement would widen authority, and a
+-- credential that has EXPIRED is a fail-closed stop requiring a separately
+-- authorized transition, because silently issuing a replacement would widen authority, and a
 -- revoked (archived) credential simply is not in the active set, so it cannot
 -- be resurrected here.
-ensureCredential : Party -> Party -> Int -> Text -> Time -> Time -> Time
+ensureCredential : Party -> Party -> Int -> Text -> Time -> Time
   -> Script (EnsureResult HistoricalDeciderCredential)
-ensureCredential opener decider githubId consortiumId bound now expiresAt = do
+ensureCredential opener decider githubId consortiumId now expiresAt = do
   existing <- query @HistoricalDeciderCredential opener
   let matching =
         [ (cid, credential)
@@ -199,21 +187,20 @@ ensureCredential opener decider githubId consortiumId bound now expiresAt = do
         , credential.deciderParty == decider
         , credential.deciderGithubId == githubId
         , credential.consortiumId == consortiumId
-        , credential.historicalBound == bound
         ]
       usable = DA.List.sortOn (\(cid, _) -> show cid)
         [ (cid, credential) | (cid, credential) <- matching
         , credentialCurrent credential now ]
   assertMsg "multiple reusable historical decider credentials for one decider" (length usable <= 1)
   case reuseDecision (length matching) (length usable) of
-    Expired -> pure (Refused "an expired historical decider credential for this identity is still active; take the demo down first")
+    Expired -> pure (Refused "an expired historical decider credential for this identity is still active; a separately authorized authority transition is required")
     Reusable -> case usable of
       ((cid, credential) :: _) -> pure (Resolved (Ensured cid credential False))
       [] -> pure (Refused "inconsistent historical decider credential reuse state")
     Issue -> do
       invitation <- submit opener $ createCmd HistoricalDeciderInvitation with
         cdf = opener; deciderParty = decider; deciderGithubId = githubId
-        consortiumId; expiresAt; historicalBound = bound
+        consortiumId; expiresAt
       -- The decider itself accepts its own credential: multi-signatory through
       -- the existing invitation choice, never an opener-side fabrication.
       cid <- submit decider $ exerciseCmd invitation AcceptHistoricalDeciderCredential
@@ -225,8 +212,8 @@ ensureCredential opener decider githubId consortiumId bound now expiresAt = do
 -- which is what `checkHistoricalDeciderValidity` re-checks on every use. A
 -- fresh later expiry is deliberately NOT required: demanding one aborted a
 -- rerun whose grant was still live, which is a false refusal. A matching but
--- expired grant is a fail-closed stop asking for an explicit reset, never a
--- silent renewal, so authority is never widened here.
+-- expired grant is a fail-closed stop requiring a separately authorized transition,
+-- never a silent renewal, so authority is never widened here.
 ensureAuthorization : Party -> Party -> Party -> ContractId HistoricalDeciderCredential
   -> HistoricalDeciderCredential -> Time
   -> Script (EnsureResult ActiveHistoricalDeciderAuthorization)
@@ -241,14 +228,13 @@ ensureAuthorization opener decider delegate credentialCid credential now = do
         , authorization.credentialCid == credentialCid
         , authorization.consortiumId == credential.consortiumId
         , authorization.deciderGithubId == credential.deciderGithubId
-        , authorization.historicalBound == credential.historicalBound
         ]
       usable = DA.List.sortOn (\(cid, _) -> show cid)
         [ (cid, authorization) | (cid, authorization) <- matching
         , authorizationCurrent authorization now ]
   assertMsg "multiple live historical decider authorizations match the configuration" (length usable <= 1)
   case reuseDecision (length matching) (length usable) of
-    Expired -> pure (Refused "an expired historical decider authorization for this configuration is still active; take the demo down first")
+    Expired -> pure (Refused "an expired historical decider authorization for this configuration is still active; a separately authorized authority transition is required")
     Reusable -> case usable of
       ((cid, authorization) :: _) -> do
         -- A live grant is authoritative and is never duplicated. Proving it with
@@ -262,7 +248,6 @@ ensureAuthorization opener decider delegate credentialCid credential now = do
             credentialCid; consortiumId = credential.consortiumId
             deciderGithubId = credential.deciderGithubId
             validFrom = credential.issuedAt; expiresAt = credential.expiresAt
-            historicalBound = credential.historicalBound
       cid <- submitMulti [opener, decider] [] $ createCmd authorization
       submit delegate $ exerciseCmd cid CheckHistoricalDeciderAuthorization
       pure (Resolved (Ensured cid authorization True))
@@ -282,11 +267,11 @@ ensureDeciderParty = do
   case existing of
     [party] -> pure party
     [] -> allocatePartyWithHint deciderPartyHint (PartyIdHint deciderPartyHint)
-    _ -> abort "more than one synthetic historical decider party exists; take the demo down first"
+    _ -> abort "more than one synthetic historical decider party exists; a separately authorized identity reconciliation is required"
 
-setupHistoricalDecider : Party -> ContractId AgendaGovernor -> Int -> Time
+setupHistoricalDecider : Party -> ContractId AgendaGovernor -> Int
   -> Script HistoricalDeciderSetupOutput
-setupHistoricalDecider opener governorCid validitySeconds bound = do
+setupHistoricalDecider opener governorCid validitySeconds = do
   known <- queryContractId opener governorCid
   governor <- case known of
     Some governor -> pure governor
@@ -307,14 +292,14 @@ setupHistoricalDecider opener governorCid validitySeconds bound = do
   -- second allocation fails with PartyAlreadyExists and would make a rerun
   -- after a partial setup unrecoverable.
   decider <- ensureDeciderParty
-  let issues = validityIssues validitySeconds <> boundIssues bound now
+  let issues = validityIssues validitySeconds
         <> deciderIssues opener decider governor.permanent governor.alternates
   assertMsg ("refused historical decider configuration: " <> Text.intercalate "; " issues) (null issues)
   -- Each helper RETURNS its decision; the thin caller turns a refusal into the
   -- same abort as before, so the fail-closed path is observable in a test while
   -- the script's behaviour is unchanged.
   credentialEnsured <- requireEnsured =<< ensureCredential opener decider
-    historicalDeciderGithubId governor.consortiumId bound now expiresAt
+    historicalDeciderGithubId governor.consortiumId now expiresAt
   let credentialCid = credentialEnsured.cid
       credential = credentialEnsured.payload
       createdCredential = credentialEnsured.created
@@ -341,7 +326,6 @@ setupHistoricalDecider opener governorCid validitySeconds bound = do
     credentialCid; authorizationCid
     deciderGithubId = credential.deciderGithubId
     consortiumId = credential.consortiumId
-    historicalBound = credential.historicalBound
     issuedAt = credential.issuedAt
     validFrom = authorization.validFrom
     expiresAt = authorization.expiresAt
@@ -374,4 +358,4 @@ provisionHistoricalDecider input = do
   -- (`ServiceLedgerRpc.submit`), so the opener is the only possible authorized
   -- delegate. A different delegate would be configuration, never an implicit
   -- default, and would need authority this service does not have.
-  setupHistoricalDecider opener governorCid input.credentialValiditySeconds input.historicalBound
+  setupHistoricalDecider opener governorCid input.credentialValiditySeconds

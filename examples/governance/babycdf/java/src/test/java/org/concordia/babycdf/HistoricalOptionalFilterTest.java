@@ -17,7 +17,7 @@ class HistoricalOptionalFilterTest {
     @Test void absentFilterSelectsCatalogueCandidates() throws Exception {
         var config=HistoricalOpeningConfig.configured(enabled());
         var selection=new HistoricalPolicySelection(number -> null,
-                HistoricalDecisionReplay.APPROVED_CUTOFF,config.allowlist());
+                config.allowlist());
         assertTrue(selection.allowlisted(104));
         assertTrue(selection.allowlisted(198));
     }
@@ -26,7 +26,7 @@ class HistoricalOptionalFilterTest {
         var env=enabled(); env.put(HistoricalDecisionReplay.PROPOSALS,"");
         var config=HistoricalOpeningConfig.configured(env);
         var selection=new HistoricalPolicySelection(number -> null,
-                HistoricalDecisionReplay.APPROVED_CUTOFF,config.allowlist());
+                config.allowlist());
         assertFalse(selection.allowlisted(104));
     }
 

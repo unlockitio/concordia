@@ -106,7 +106,7 @@ class SourceCatalogueHundredsTest {
                 var capture=new HistoricalDecisionInputs.Capture(proposal,
                         mapper.readTree("[{\"id\":1,\"event\":\"closed\",\"actor\":{\"id\":2},\"created_at\":\"2026-04-30T00:00:00Z\"}]"),
                         mapper.readTree("[]"),number%3!=0);
-                var disposition=CatalogueLifecycle.classify(capture,HistoricalDecisionReplay.APPROVED_CUTOFF,
+                var disposition=CatalogueLifecycle.classify(capture,
                         java.time.Instant.parse("2026-05-01T00:00:00Z"),number%3==1);
                 assertEquals(number%3==2?CatalogueLifecycle.Route.CLOSED_WITHOUT_VOTE:CatalogueLifecycle.Route.WAIT,
                         disposition.route(),"skip/pending candidates must not prevent traversal to "+number);

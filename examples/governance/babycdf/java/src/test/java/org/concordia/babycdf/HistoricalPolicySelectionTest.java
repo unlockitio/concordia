@@ -17,7 +17,6 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 class HistoricalPolicySelectionTest {
 
-    static final Instant CUTOFF = Instant.parse("2026-04-28T00:00:00Z");
     static final Instant OBSERVED = Instant.parse("2026-11-23T00:00:00Z");
     static final ObjectMapper JSON = new ObjectMapper();
 
@@ -50,7 +49,7 @@ class HistoricalPolicySelectionTest {
     static final Set<Long> APPROVED = Set.of(197L);
 
     HistoricalPolicySelection selection(HistoricalDecisionInputs.Source source) {
-        return new HistoricalPolicySelection(source, CUTOFF, APPROVED);
+        return new HistoricalPolicySelection(source, APPROVED);
     }
 
     @Test void anEligibleProposalThatIsNotApprovedStaysOrdinary() throws Exception {
@@ -58,18 +57,18 @@ class HistoricalPolicySelectionTest {
         // The SAME capture that is historical under an approving allowlist.
         assertTrue(selection(number -> capture).select(197, "proposal", OBSERVED).historical());
         // With no approved list, nothing is historical: this is the state until a list is reviewed.
-        var none = new HistoricalPolicySelection(number -> capture, CUTOFF, Set.of());
+        var none = new HistoricalPolicySelection(number -> capture, Set.of());
         var chosen = none.select(197, "proposal", OBSERVED);
         assertFalse(chosen.historical(), "an empty approved list must make every proposal ordinary");
         assertEquals(HistoricalPolicySelection.BALLOT, chosen.policy());
         assertEquals("historical_selection_not_approved", chosen.reason());
         assertNull(chosen.proof(), "an unapproved selection carries no proof");
         // The default constructor is the safe one.
-        assertTrue(new HistoricalPolicySelection(number -> capture, CUTOFF)
+        assertTrue(new HistoricalPolicySelection(number -> capture)
                 .select(197, "proposal", OBSERVED).historical(),
                 "the absent filter discovers eligible candidates without manual approval");
         // A different approved number does not approve this one.
-        var other = new HistoricalPolicySelection(number -> capture, CUTOFF, Set.of(198L));
+        var other = new HistoricalPolicySelection(number -> capture, Set.of(198L));
         assertFalse(other.select(197, "proposal", OBSERVED).historical(),
                 "only the listed numbers are approved");
         assertTrue(other.allowlist().contains(198L));
@@ -82,25 +81,28 @@ class HistoricalPolicySelectionTest {
         assertTrue(genuine.historical());
         // The TOCTOU re-check is gated too, so a proof taken while approved cannot be honoured by a
         // selector whose allowlist no longer approves the number.
-        var withdrawn = new HistoricalPolicySelection(number -> capture, CUTOFF, Set.of());
+        var withdrawn = new HistoricalPolicySelection(number -> capture, Set.of());
         var rechecked = withdrawn.reclassify(197, capture, OBSERVED, genuine.proof());
         assertFalse(rechecked.historical(), "reclassify must not bypass the approved allowlist");
         assertEquals("historical_selection_not_approved", rechecked.reason());
     }
 
-    @Test void anApprovedPreCutoffMergeIsSelectedHistorical() throws Exception {
+    @Test void anApprovedDeciderMergeIsSelectedHistorical() throws Exception {
         var capture = merged("2026-04-27T23:59:59Z", HistoricalDecisionInputs.DECIDER_GITHUB_ID);
         var chosen = selection(number -> capture).select(197, "proposal", OBSERVED);
-        assertTrue(chosen.historical(), "an approved pre-cutoff merge must select the historical policy");
+        assertTrue(chosen.historical(), "an approved decider merge must select the historical policy");
         assertEquals(HistoricalPolicySelection.HISTORICAL, chosen.policy());
     }
 
-    @Test void theCutoffIsStrictSoAnEqualTimestampIsOrdinary() throws Exception {
-        var capture = merged("2026-04-28T00:00:00Z", HistoricalDecisionInputs.DECIDER_GITHUB_ID);
-        var chosen = selection(number -> capture).select(197, "proposal", OBSERVED);
-        assertFalse(chosen.historical(), "the cutoff is strict: an equal timestamp is not historical");
-        assertEquals(HistoricalPolicySelection.BALLOT, chosen.policy());
-        assertFalse(chosen.reason().isBlank(), "an ordinary selection must state its own reason");
+    @Test void decisionDateDoesNotChangeHistoricalSelection() throws Exception {
+        for (String at : java.util.List.of("2026-04-27T23:59:59Z", "2026-04-28T00:00:00Z",
+                "2026-04-29T00:00:00Z")) {
+            var capture = merged(at, HistoricalDecisionInputs.DECIDER_GITHUB_ID);
+            var chosen = selection(number -> capture).select(197, "proposal", OBSERVED);
+            assertTrue(chosen.historical(), at);
+            assertEquals(HistoricalPolicySelection.HISTORICAL, chosen.policy());
+            assertNotNull(chosen.proof());
+        }
     }
 
     @Test void anotherActorsMergeIsOrdinaryNotHistorical() throws Exception {
@@ -204,16 +206,8 @@ class HistoricalPolicySelectionTest {
         assertFalse(chosen.historical());
         assertEquals("decided_by_other", chosen.reason(),
                 "the classifier's specific skip reason must survive, not be replaced by a default");
-        // After the cutoff: again a specific, named skip reason.
-        var late = merged("2026-04-29T00:00:00Z", HistoricalDecisionInputs.DECIDER_GITHUB_ID);
-        var afterCutoff = selection(number -> late).select(197, "proposal", OBSERVED);
-        assertFalse(afterCutoff.historical());
-        assertEquals("after_cutoff", afterCutoff.reason());
-        assertNotEquals("not_historical", afterCutoff.reason(),
-                "a real skip must never be reported as the generic ordinary verdict");
         // A skipped proposal carries no proof, so it can never authorise an exemption.
         assertNull(chosen.proof());
-        assertNull(afterCutoff.proof());
     }
 
     @Test void anIncompleteProofCannotBeConstructed() {
@@ -228,8 +222,7 @@ class HistoricalPolicySelectionTest {
 
     @Test void selectionRequiresExplicitInputs() {
         assertThrows(IllegalArgumentException.class,
-                () -> new HistoricalPolicySelection(null, CUTOFF));
-        assertThrows(IllegalArgumentException.class,
-                () -> new HistoricalPolicySelection(number -> null, null));
+                () -> new HistoricalPolicySelection(null));
+        assertTrue(new HistoricalPolicySelection(number -> null, null).allowlist() == null);
     }
 }

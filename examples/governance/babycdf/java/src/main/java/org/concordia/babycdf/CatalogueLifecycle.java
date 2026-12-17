@@ -8,14 +8,14 @@ final class CatalogueLifecycle {
     enum Route { BALLOT, WAIT, GITVOTE, HISTORICAL, CLOSED_WITHOUT_VOTE }
     record Disposition(Route route, String reason, String evidenceDigest) { }
 
-    static Disposition classify(HistoricalDecisionInputs.Capture capture, Instant cutoff, Instant observedAt,
+    static Disposition classify(HistoricalDecisionInputs.Capture capture, Instant observedAt,
             boolean existingRoundOrDecision) {
         if (existingRoundOrDecision) return pending("existing_round_or_decision_preserved");
         if (capture == null || !capture.complete() || capture.proposal() == null
                 || capture.events() == null || !capture.events().isArray()
                 || capture.comments() == null || !capture.comments().isArray())
             return pending("incomplete_history");
-        var historical=HistoricalDecisionInputs.classify(capture,cutoff,observedAt);
+        var historical=HistoricalDecisionInputs.classify(capture,observedAt);
         if (historical.evidence().isPresent()) return new Disposition(Route.HISTORICAL,"eligible_historical_decision","");
         if (historical.skipped().isPresent() && historical.skipped().get().reason().equals("gitvote_closure"))
             return new Disposition(Route.GITVOTE,"trusted_completed_vote","");
@@ -84,7 +84,7 @@ final class CatalogueLifecycle {
     @FunctionalInterface interface Writer { void record(long number,String digest)throws java.io.IOException; }
 
     static IntakeBatchOutcome.SkipReason route(long number, SourceObservation stored,
-            HistoricalDecisionInputs.Capture capture, Instant cutoff, Instant observedAt,
+            HistoricalDecisionInputs.Capture capture, Instant observedAt,
             boolean existing, Writer writer) throws java.io.IOException {
         if(stored==null || !stored.state().equals("closed")) return null;
         if(capture!=null && capture.complete()) {
@@ -92,7 +92,7 @@ final class CatalogueLifecycle {
             if(current==null || !HistoricalDecisionReplay.canonicallyEqual(current,stored))
                 return IntakeBatchOutcome.SkipReason.LIFECYCLE_PENDING;
         }
-        var disposition=classify(capture,cutoff,observedAt,existing);
+        var disposition=classify(capture,observedAt,existing);
         if(disposition.route()==Route.CLOSED_WITHOUT_VOTE) {
             writer.record(number,SourceObservation.hash("catalogue-admin-proof/v1|"+stored.fingerprint()
                     +"|"+disposition.evidenceDigest()));

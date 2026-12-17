@@ -49,7 +49,7 @@ class HistoricalOpeningProductionWiringTest {
         assertNull(config.allowlist(), "absent filter permits catalogue discovery, not implicit eligibility");
         // And the selection the production path builds from it approves nothing either.
         var selection = new HistoricalPolicySelection(offlineCollector().historicalSource(),
-                HistoricalDecisionReplay.configuredCutoff(enabled()), config.allowlist());
+                config.allowlist());
         assertNull(selection.allowlist());
         assertTrue(selection.allowlisted(197L), "catalogue candidates still require classifier eligibility");
     }
@@ -62,7 +62,7 @@ class HistoricalOpeningProductionWiringTest {
         assertEquals(Set.of(49L, 67L, 107L), config.allowlist(),
                 "the approved list must come from the existing bounded parser");
         var selection = new HistoricalPolicySelection(offlineCollector().historicalSource(),
-                HistoricalDecisionReplay.configuredCutoff(env), config.allowlist());
+                config.allowlist());
         assertTrue(selection.allowlisted(67L));
         assertFalse(selection.allowlisted(198L),
                 "a number outside the approved list is never historical");
@@ -139,28 +139,23 @@ class HistoricalOpeningProductionWiringTest {
         assertThrows(IOException.class, () -> HistoricalOpeningConfig.configured(blank));
     }
 
-    @Test void theProductionCutoffDefaultsToTheApprovedBoundary() throws Exception {
-        assertEquals(HistoricalDecisionReplay.APPROVED_CUTOFF,
-                HistoricalDecisionReplay.configuredCutoff(Map.of()),
-                "the default cutoff is the approved 2026-04-28 boundary");
+    @Test void noHistoricalCutoffConfigurationIsRequired() throws Exception {
+        assertDoesNotThrow(() -> HistoricalDecisionReplay.rejectObsoleteCutoff(Map.of()));
     }
 
-    @Test void aNarrowerCutoffIsAcceptedAndAWiderOneIsRefused() throws Exception {
-        var narrower = Instant.parse("2026-01-01T00:00:00Z");
-        assertEquals(narrower, HistoricalDecisionReplay.configuredCutoff(
-                Map.of(HistoricalDecisionReplay.CUTOFF, narrower.toString())));
-        assertThrows(IOException.class, () -> HistoricalDecisionReplay.configuredCutoff(
-                Map.of(HistoricalDecisionReplay.CUTOFF, "2026-04-29T00:00:00Z")),
-                "a later cutoff would widen the approved window and must be refused");
-        assertThrows(IOException.class, () -> HistoricalDecisionReplay.configuredCutoff(
-                Map.of(HistoricalDecisionReplay.CUTOFF, "not-a-time")));
+    @Test void obsoleteHistoricalCutoffIsExplicitlyRejected() {
+        for (String value : java.util.List.of("", "2026-01-01T00:00:00Z", "2026-04-29T00:00:00Z", "not-a-time")) {
+            var failure = assertThrows(IOException.class, () -> HistoricalDecisionReplay.rejectObsoleteCutoff(
+                    Map.of("BABYCDF_HISTORICAL_CUTOFF", value)));
+            assertTrue(failure.getMessage().contains("obsolete and unsupported"));
+        }
     }
 
     @Test void theSelectionTheProductionPathBuildsUsesTheConfiguredCutoff() throws Exception {
         // Exactly the two arguments Intake.liveAdapters passes.
         var collector = offlineCollector();
         var selection = new HistoricalPolicySelection(collector.historicalSource(),
-                HistoricalDecisionReplay.configuredCutoff(Map.of()), Set.of(197L));
+                Set.of(197L));
         assertNotNull(selection, "the production selection must be constructible from the real seams");
         // A milestone is refused without any capture, which proves the instance is usable and that
         // the grant-only rule holds on the production-shaped instance.
@@ -203,7 +198,7 @@ class HistoricalOpeningProductionWiringTest {
         assertNotNull(config);
         var collector = offlineCollector();
         var selection = new HistoricalPolicySelection(collector.historicalSource(),
-                HistoricalDecisionReplay.configuredCutoff(enabled()), Set.of(197L));
+                Set.of(197L));
         assertNotNull(selection);
         // And the scheduler accepts it, which is the call Intake.liveAdapters makes.
         assertNotNull(new SourceOpenerScheduler(collector, null, null, java.time.Clock.systemUTC(),

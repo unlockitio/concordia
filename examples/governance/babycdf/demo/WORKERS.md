@@ -32,8 +32,12 @@ There is no automatic conversion of historical rounds. Proposal opening uses the
 [source-state/GitVote matrix](../java/SOURCE-OPENER.md#proposal-opening-routes):
 OPEN/MERGED with trusted coherent GitVote uses ballot policy; MERGED with proven
 complete absence requires historical identity and binding; OPEN without GitVote and
-CLOSED unmerged do not open. Uncertain evidence waits. The decision cutoff never
-chooses an opening route and existing receipt policies never change.
+CLOSED unmerged do not open. Uncertain evidence waits. Historical decisions have no
+calendar cutoff and existing receipt policies never change. Credential/authorization
+lifetimes, future-evidence checks and voting deadlines remain. Revised authority requires
+fresh bootstrap; old deployed contracts retain the old bound and need a separately
+authorized transition. Bound-bearing legacy authority artifacts and the obsolete
+`BABYCDF_HISTORICAL_CUTOFF` setting are explicitly rejected.
 
 `up` starts infrastructure, bootstrap, catalogue, resolver, executor, reviewer,
 and the detached continuous vote importer. `--full` completes FULL before service
@@ -203,8 +207,10 @@ for key, wanted in expected.items():
     actual = value.get(key)
     if type(actual) is not type(wanted) or actual != wanted:
         raise SystemExit('provisioning invariant mismatch: ' + key)
-if value.get('historicalBound') is None or ids[0] == opener or ids[3] != opener:
-    raise SystemExit('historical boundary or delegate mismatch')
+if 'historicalBound' in value:
+    raise SystemExit('unsupported legacy bound-bearing authority artifact; revised authority requires fresh bootstrap; old deployed contracts require a separately authorized transition')
+if ids[0] == opener or ids[3] != opener:
+    raise SystemExit('historical opener or delegate mismatch')
 print('\n'.join(ids))
 PY
 ) || { printf '%s\n' 'Historical handoff refused; no identifiers exported.' >&2; exit 2; }

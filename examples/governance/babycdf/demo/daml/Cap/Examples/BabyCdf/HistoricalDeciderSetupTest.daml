@@ -2,7 +2,7 @@
 -- Offline proof that provisioning the synthetic historical decider grants
 -- attestation authority ONLY: the seven-member electorate and its rights are
 -- untouched, the decider is disjoint and rightless, and the recorded identity,
--- bounds and delegate are the configured ones.
+-- credential lifetimes and delegate are the configured ones.
 module Cap.Examples.BabyCdf.HistoricalDeciderSetupTest where
 
 import DA.Assert ((===))
@@ -20,10 +20,9 @@ import Cap.Examples.BabyCdf.Rights
 import Cap.Examples.BabyCdf.RuleVote
 import Cap.Examples.BabyCdf.SourceAgendaFixtures
 
--- The approved strict bound. A static-time ledger starts before it, so the
--- tests advance past it first: the bound must be in the past to provision.
-approvedBound : Time
-approvedBound = time (date 2026 Apr 28) 0 0 0
+-- Former calendar boundary retained only as a regression-test reference.
+formerBoundary : Time
+formerBoundary = time (date 2026 Apr 28) 0 0 0
 
 setupRunId : Text
 setupRunId = "historical-decider-setup"
@@ -33,12 +32,12 @@ setupRunId = "historical-decider-setup"
 baseline : Script (LiveState, Time)
 baseline = do
   state <- bootstrap (BootstrapInput setupRunId 5 ruleRefV1 ruleRefV2)
-  setTime (addRelTime approvedBound (hours 1))
+  setTime (addRelTime formerBoundary (hours 48))
   now <- getTime
   pure (state, now)
 
-setupInput : Time -> HistoricalDeciderSetupInput
-setupInput bound = HistoricalDeciderSetupInput setupRunId (24 * 3600) bound
+setupInput : HistoricalDeciderSetupInput
+setupInput = HistoricalDeciderSetupInput setupRunId (24 * 3600)
 
 -- The whole point of the slice: authority to attest, and nothing else.
 provisioningGrantsAttestationOnlyAndPreservesTheElectorate : Script ()
@@ -46,7 +45,7 @@ provisioningGrantsAttestationOnlyAndPreservesTheElectorate = script do
   (state, _) <- baseline
   before <- query @RegisteredVotingRight state.opener
   Some governorBefore <- queryContractId state.opener state.governor
-  output <- provisionHistoricalDecider (setupInput approvedBound)
+  output <- provisionHistoricalDecider setupInput
 
   -- The seven-member electorate is byte-identical, five permanent and two
   -- alternates, and the decider is in neither set.
@@ -77,11 +76,10 @@ provisioningGrantsAttestationOnlyAndPreservesTheElectorate = script do
     assert (not (Set.member output.deciderParty
       (Set.union governor.permanent governor.alternates)))
 
-  -- The recorded identity, consortium and bound are the configured ones, and
+  -- The recorded identity and consortium are the configured ones, and
   -- the delegate is the opener the service guard actually acts as.
   output.deciderGithubId === historicalDeciderGithubId
   output.consortiumId === governorAfter.consortiumId
-  output.historicalBound === approvedBound
   output.authorizedDelegate === output.opener
   output.createdCredential === True
   output.createdAuthorization === True
@@ -91,24 +89,20 @@ provisioningGrantsAttestationOnlyAndPreservesTheElectorate = script do
   credential.cdf === output.opener
   credential.deciderParty === output.deciderParty
   credential.deciderGithubId === historicalDeciderGithubId
-  credential.historicalBound === approvedBound
   Some authorization <- queryContractId output.opener output.authorizationCid
   authorization.credentialCid === output.credentialCid
   authorization.authorizedDelegate === output.opener
   authorization.deciderParty === output.deciderParty
-  authorization.historicalBound === approvedBound
 
 -- The validity window follows the existing governor conventions: issued at or
--- before now, expiring after it, with the historical bound strictly behind.
+-- before now and expiring after it, independently of decision dates.
 provisionedWindowFollowsExistingConventions : Script ()
 provisionedWindowFollowsExistingConventions = script do
   (_, now) <- baseline
-  output <- provisionHistoricalDecider (setupInput approvedBound)
+  output <- provisionHistoricalDecider setupInput
   assert (output.issuedAt <= now)
   assert (output.validFrom <= now)
   assert (now < output.expiresAt)
-  assert (output.historicalBound <= output.validFrom)
-  assert (output.historicalBound < output.expiresAt)
   output.expiresAt === addRelTime output.validFrom (hours 24)
   -- The delegate's check passes inside the window and fails once it closes.
   submit (actAs output.authorizedDelegate <> readAs output.opener) $
@@ -125,10 +119,10 @@ provisionedWindowFollowsExistingConventions = script do
 provisioningIsIdempotentAcrossTheClock : Script ()
 provisioningIsIdempotentAcrossTheClock = script do
   _ <- baseline
-  first <- provisionHistoricalDecider (setupInput approvedBound)
+  first <- provisionHistoricalDecider setupInput
   -- Well inside the 24h window, but a different instant than the first run.
   setTime (addRelTime first.validFrom (hours 6))
-  second <- provisionHistoricalDecider (setupInput approvedBound)
+  second <- provisionHistoricalDecider setupInput
   second.credentialCid === first.credentialCid
   second.authorizationCid === first.authorizationCid
   -- Reuse must NOT renew: the window is the original one, not a fresh one.
@@ -139,7 +133,7 @@ provisioningIsIdempotentAcrossTheClock = script do
   second.createdAuthorization === False
   -- A third run near the end of the window still reuses.
   setTime (addRelTime first.expiresAt (hours (-1)))
-  third <- provisionHistoricalDecider (setupInput approvedBound)
+  third <- provisionHistoricalDecider setupInput
   third.credentialCid === first.credentialCid
   third.authorizationCid === first.authorizationCid
   third.expiresAt === first.expiresAt
@@ -149,12 +143,12 @@ provisioningIsIdempotentAcrossTheClock = script do
   authorizations <- query @ActiveHistoricalDeciderAuthorization first.opener
   length authorizations === 1
 
--- Once the grant has EXPIRED, a rerun fails closed asking for an explicit reset
+-- Once the grant has EXPIRED, a rerun requires a separately authorized transition
 -- rather than silently renewing it, so authority is never widened by a retry.
 anExpiredGrantFailsClosedInsteadOfRenewing : Script ()
 anExpiredGrantFailsClosedInsteadOfRenewing = script do
   (state, _) <- baseline
-  first <- provisionHistoricalDecider (setupInput approvedBound)
+  first <- provisionHistoricalDecider setupInput
   -- The credential and the authorization are both past their window now.
   setTime (addRelTime first.expiresAt (hours 1))
   now <- getTime
@@ -173,7 +167,7 @@ anExpiredGrantFailsClosedInsteadOfRenewing = script do
   -- caller turns it into the abort, so the fail-closed path is observable.
   Some governor <- queryContractId first.opener state.governor
   credentialResult <- ensureCredential first.opener first.deciderParty
-    historicalDeciderGithubId governor.consortiumId approvedBound now
+    historicalDeciderGithubId governor.consortiumId now
     (addRelTime now (hours 24))
   case credentialResult of
     Refused reason -> assert (isInfixOf "expired historical decider credential" reason)
@@ -209,11 +203,11 @@ anExpiredGrantFailsClosedInsteadOfRenewing = script do
 revocationKillsTheOldGrantAndAnOptInRerunIssuesAFreshOne : Script ()
 revocationKillsTheOldGrantAndAnOptInRerunIssuesAFreshOne = script do
   (state, _) <- baseline
-  first <- provisionHistoricalDecider (setupInput approvedBound)
+  first <- provisionHistoricalDecider setupInput
   (source, _) <- fixtureSource first.opener False
   let evidence = signedEvidence HistoricalDecisionEvidence with
         repo = "canton-foundation/canton-dev-fund"; number = 184
-        outcome = DecidedMerged; decidedAt = addRelTime approvedBound (hours (-1))
+        outcome = DecidedMerged; decidedAt = addRelTime formerBoundary (hours (-1))
         deciderGithubId = historicalDeciderGithubId; githubEventId = 25008855082
         mergeCommitSha = "0123456789abcdef0123456789abcdef01234567"
         sourceFingerprint = source.expectedFingerprint; decisionDigest = ""
@@ -231,7 +225,7 @@ revocationKillsTheOldGrantAndAnOptInRerunIssuesAFreshOne = script do
 
   -- A rerun is a deliberate OPT-IN action, and it issues a FRESH grant rather
   -- than resurrecting or extending the revoked one.
-  second <- provisionHistoricalDecider (setupInput approvedBound)
+  second <- provisionHistoricalDecider setupInput
   second.createdCredential === True
   second.createdAuthorization === True
   assert (second.credentialCid /= first.credentialCid)
@@ -239,7 +233,6 @@ revocationKillsTheOldGrantAndAnOptInRerunIssuesAFreshOne = script do
   -- Same synthetic party and same pinned identity: a new grant, not a new actor.
   second.deciderParty === first.deciderParty
   second.deciderGithubId === historicalDeciderGithubId
-  second.historicalBound === approvedBound
   -- The fresh grant works; the revoked one stays dead.
   submit second.authorizedDelegate $
     exerciseCmd second.authorizationCid CheckHistoricalDeciderAuthorization
@@ -282,7 +275,7 @@ revocationKillsTheOldGrantAndAnOptInRerunIssuesAFreshOne = script do
 theDelegateCheckNeedsOpenerAuthorityOnly : Script ()
 theDelegateCheckNeedsOpenerAuthorityOnly = script do
   _ <- baseline
-  output <- provisionHistoricalDecider (setupInput approvedBound)
+  output <- provisionHistoricalDecider setupInput
   output.authorizedDelegate === output.opener
   -- Opener alone, no readAs at all: the production-shaped submission.
   submit output.opener $ exerciseCmd output.authorizationCid CheckHistoricalDeciderAuthorization
@@ -290,7 +283,7 @@ theDelegateCheckNeedsOpenerAuthorityOnly = script do
   (source, _) <- fixtureSource output.opener False
   let evidence = signedEvidence HistoricalDecisionEvidence with
         repo = "canton-foundation/canton-dev-fund"; number = 184
-        outcome = DecidedMerged; decidedAt = addRelTime approvedBound (hours (-1))
+        outcome = DecidedMerged; decidedAt = addRelTime formerBoundary (hours (-1))
         deciderGithubId = historicalDeciderGithubId; githubEventId = 25008855082
         mergeCommitSha = "0123456789abcdef0123456789abcdef01234567"
         sourceFingerprint = source.expectedFingerprint; decisionDigest = ""
@@ -302,8 +295,8 @@ theDelegateCheckNeedsOpenerAuthorityOnly = script do
 provisioningIsIdempotent : Script ()
 provisioningIsIdempotent = script do
   _ <- baseline
-  first <- provisionHistoricalDecider (setupInput approvedBound)
-  second <- provisionHistoricalDecider (setupInput approvedBound)
+  first <- provisionHistoricalDecider setupInput
+  second <- provisionHistoricalDecider setupInput
   second.credentialCid === first.credentialCid
   second.authorizationCid === first.authorizationCid
   second.deciderParty === first.deciderParty
@@ -323,7 +316,7 @@ provisioningIsIdempotent = script do
 --
 -- These are the pure seams, asserted directly: a Script abort is not a
 -- catchable exception, so the refusal is proven here and at the ledger level by
--- futureBoundIsRefusedByTheTemplate below, not through try/catch.
+-- credential and authorization lifetime tests, not through try/catch.
 badConfigurationIsRefusedBeforeAnySubmission : Script ()
 badConfigurationIsRefusedBeforeAnySubmission = script do
   -- Whole hours, 1h..365d. Anything else carries a reason.
@@ -345,20 +338,13 @@ badConfigurationIsRefusedBeforeAnySubmission = script do
     assert (deciderIssues opener member permanent alternates /= [])
   assert (deciderIssues opener decider (Set.fromList (take 4 members)) alternates /= [])
   assert (deciderIssues opener decider permanent (Set.fromList (drop 6 members)) /= [])
-  -- A future historical bound is refused before any submission; a past one and
-  -- the bound exactly equal to now are accepted.
-  now <- getTime
-  boundIssues now now === []
-  boundIssues (addRelTime now (hours (-1))) now === []
-  assert (boundIssues (addRelTime now (microseconds 1)) now /= [])
-  assert (boundIssues (addRelTime now (hours 24)) now /= [])
 
 -- The rights invariants are counted from the ledger, so dropping the count
 -- helpers or letting a right exist for the decider is observable here.
 rightsAreCountedFromTheLedger : Script ()
 rightsAreCountedFromTheLedger = script do
   (state, _) <- baseline
-  output <- provisionHistoricalDecider (setupInput approvedBound)
+  output <- provisionHistoricalDecider setupInput
   let electorate = Set.fromList state.core
   -- The decider genuinely holds nothing, read back independently of the output.
   deciderRights <- votingRightsOf output.opener output.deciderParty
@@ -378,28 +364,23 @@ rightsAreCountedFromTheLedger = script do
   -- And the decider is not among the right holders at all.
   assert (null [() | (_, right) <- registered, right.member == output.deciderParty])
 
--- The ledger refuses a future historical bound on its own authority: the
--- existing acceptance choice asserts the bound is in the past, so even a
--- bypassed host check cannot issue a forward-dated credential.
-futureBoundIsRefusedByTheTemplate : Script ()
-futureBoundIsRefusedByTheTemplate = script do
+invitationLifetimeRemainsIndependent : Script ()
+invitationLifetimeRemainsIndependent = script do
   (state, now) <- baseline
-  decider <- allocateParty "future-bound-decider"
-  forA_ [ addRelTime now (microseconds 1), addRelTime now (hours 24) ] $ \future -> do
-    invitation <- submit state.opener $ createCmd HistoricalDeciderInvitation with
-      cdf = state.opener; deciderParty = decider
-      deciderGithubId = historicalDeciderGithubId
-      consortiumId = "demo-cdf"; expiresAt = addRelTime now (hours 48)
-      historicalBound = future
-    submitMustFail decider $ exerciseCmd invitation AcceptHistoricalDeciderCredential
+  decider <- allocateParty "lifetime-decider"
+  invitation <- submit state.opener $ createCmd HistoricalDeciderInvitation with
+    cdf = state.opener; deciderParty = decider
+    deciderGithubId = historicalDeciderGithubId
+    consortiumId = "demo-cdf"; expiresAt = addRelTime now (hours 48)
+  _ <- submit decider $ exerciseCmd invitation AcceptHistoricalDeciderCredential
   credentials <- query @HistoricalDeciderCredential state.opener
-  length credentials === 0
+  length credentials === 1
 
 -- Only the authorized delegate may record, and only the issuer may revoke.
 recordAndRevokeAreRestricted : Script ()
 recordAndRevokeAreRestricted = script do
   (state, _) <- baseline
-  output <- provisionHistoricalDecider (setupInput approvedBound)
+  output <- provisionHistoricalDecider setupInput
   outsider <- allocateParty "historical-outsider"
 
   -- The decider itself is not the delegate and cannot record or check.
@@ -424,9 +405,9 @@ recordAndRevokeAreRestricted = script do
 revocationStopsLaterUseAndKeepsRecordedDecisions : Script ()
 revocationStopsLaterUseAndKeepsRecordedDecisions = script do
   (state, now) <- baseline
-  output <- provisionHistoricalDecider (setupInput approvedBound)
+  output <- provisionHistoricalDecider setupInput
   (source, _) <- fixtureSource output.opener False
-  let decided = addRelTime approvedBound (hours (-1))
+  let decided = addRelTime formerBoundary (hours (-1))
       evidence = signedEvidence HistoricalDecisionEvidence with
         repo = "canton-foundation/canton-dev-fund"; number = 184
         outcome = DecidedMerged; decidedAt = decided
@@ -448,11 +429,11 @@ revocationStopsLaterUseAndKeepsRecordedDecisions = script do
   attestation.evidence.number === 184
   attestation.deciderParty === output.deciderParty
 
--- A decision at or after the strict bound is refused; one before it is allowed.
-historicalBoundIsStrict : Script ()
-historicalBoundIsStrict = script do
+-- Calendar date does not restrict historical decision evidence.
+decisionDateIndependence : Script ()
+decisionDateIndependence = script do
   _ <- baseline
-  output <- provisionHistoricalDecider (setupInput approvedBound)
+  output <- provisionHistoricalDecider setupInput
   (source, _) <- fixtureSource output.opener False
   let evidenceAt decidedAt number = signedEvidence HistoricalDecisionEvidence with
         repo = "canton-foundation/canton-dev-fund"; number
@@ -463,15 +444,11 @@ historicalBoundIsStrict = script do
       record number evidence = submit (actAs output.authorizedDelegate <> readAs output.opener) $
         exerciseCmd output.authorizationCid RecordHistoricalDecision with
           members = Set.empty; evidence
-      refuse evidence = submitMustFail (actAs output.authorizedDelegate <> readAs output.opener) $
-        exerciseCmd output.authorizationCid RecordHistoricalDecision with
-          members = Set.empty; evidence
-  -- Strictly before the bound: accepted.
-  _ <- record 49 (evidenceAt (addRelTime approvedBound (microseconds (-1))) 49)
-  -- Exactly at the bound, and after it: refused.
-  refuse (evidenceAt approvedBound 67)
-  refuse (evidenceAt (addRelTime approvedBound (microseconds 1)) 107)
-  refuse (evidenceAt (addRelTime approvedBound (hours 24)) 159)
+  _ <- record 49 (evidenceAt (addRelTime formerBoundary (microseconds (-1))) 49)
+  _ <- record 67 (evidenceAt formerBoundary 67)
+  _ <- record 107 (evidenceAt (addRelTime formerBoundary (microseconds 1)) 107)
+  _ <- record 159 (evidenceAt (addRelTime formerBoundary (hours 24)) 159)
+  pure ()
 
 -- Helper: completes the digest the template requires over the given evidence.
 signedEvidence : HistoricalDecisionEvidence -> HistoricalDecisionEvidence
@@ -483,7 +460,7 @@ staleBootstrapClockUsesCredentialIssuedAt = script do
   (state, t0) <- baseline
   decider <- allocateParty "stale-clock-decider"
   setTime (addRelTime t0 (seconds 1))
-  credentialResult <- ensureCredential state.opener decider 51727488 "stale-clock-consortium" approvedBound t0 (addRelTime t0 (hours 24))
+  credentialResult <- ensureCredential state.opener decider 51727488 "stale-clock-consortium" t0 (addRelTime t0 (hours 24))
   case credentialResult of
     Resolved (Ensured credentialCid credential _) -> do
       assert (credential.issuedAt > t0)

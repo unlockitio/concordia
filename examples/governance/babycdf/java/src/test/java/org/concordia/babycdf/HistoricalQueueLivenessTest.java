@@ -102,8 +102,7 @@ class HistoricalQueueLivenessTest {
                 return new SourceEvidenceFetch.Response(200,
                         body.getBytes(java.nio.charset.StandardCharsets.UTF_8), "", "", Map.of());
             }, Clock.fixed(NOW, ZoneOffset.UTC)));
-            collector.historicalCutoff(HistoricalDecisionReplay.APPROVED_CUTOFF);
-        // Opening is gated on the externally approved list as well as eligibility.
+            // Opening is gated on the externally approved list as well as eligibility.
         collector.historicalAllowlist(APPROVED);
             return collector;
         }
@@ -244,7 +243,7 @@ class HistoricalQueueLivenessTest {
                     Clock.fixed(NOW, ZoneOffset.UTC), SourceOpenerScheduler.Scope.GENERIC,
                     diagnostics::add)
                     .historicalSelection(new HistoricalPolicySelection(collector.historicalSource(),
-                            HistoricalDecisionReplay.APPROVED_CUTOFF, APPROVED));
+                             APPROVED));
         }
 
         Exception cycle() {
@@ -403,7 +402,7 @@ class HistoricalQueueLivenessTest {
                     Clock.fixed(NOW, ZoneOffset.UTC), SourceOpenerScheduler.Scope.GENERIC,
                     diagnostics::add)
                     .historicalSelection(new HistoricalPolicySelection(collector.historicalSource(),
-                            HistoricalDecisionReplay.APPROVED_CUTOFF, APPROVED));
+                             APPROVED));
             scheduler.automaticCycle(null);
 
             // The stop was ARMED, and the cycle says so in its own aggregate diagnostic.

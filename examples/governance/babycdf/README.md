@@ -7,7 +7,10 @@ HistoricalDeciderV1 only with the provisioned exact identity and committed bindi
 OPEN without GitVote and CLOSED unmerged do not open. Unresolved evidence waits.
 Existing rounds and milestone rules are unchanged. See
 [java/SOURCE-OPENER.md](java/SOURCE-OPENER.md#proposal-opening-routes) for the matrix
-and evidence requirements. The attestor's strict decision cutoff remains unchanged.
+and evidence requirements. Historical decisions have no calendar cutoff. Credential and
+authorization lifetimes, observed-at future-evidence checks and voting deadlines remain independent.
+Revised authority requires a fresh bootstrap; old deployed contracts retain their old bound and
+require a separately authorized transition. No automatic live migration or reset is prescribed.
 
 Intake live GitHub discovery requires its own explicit file-backed token, separate
 from Reviewer credentials: [secure token setup](demo/GITHUB-TOKEN.md).
