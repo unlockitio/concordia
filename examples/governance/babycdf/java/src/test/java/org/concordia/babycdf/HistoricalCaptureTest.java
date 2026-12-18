@@ -115,7 +115,7 @@ final class HistoricalCaptureTest {
         var capture = new HistoricalDecisionInputs.Capture(
                 json.readTree(proposal(184, "\"2026-04-01T00:00:00Z\"",
                         HistoricalDecisionInputs.DECIDER_GITHUB_ID, "a".repeat(40))),
-                json.readTree("[]"), json.readTree("[]"), false);
+                json.readTree("[]"), json.readTree("[]"), false, null);
         var result = HistoricalDecisionInputs.classify(capture, NOW);
         assertEquals("incomplete_capture", result.skipped().orElseThrow().reason(),
                 "an incomplete capture is never attested");
@@ -158,7 +158,7 @@ final class HistoricalCaptureTest {
         var capture = new HistoricalDecisionInputs.Capture(
                 json.readTree(proposal(184, "\"2026-04-01T00:00:00Z\"",
                         HistoricalDecisionInputs.DECIDER_GITHUB_ID, "a".repeat(40))),
-                json.readTree("[]"), json.readTree("{}"), true);
+                json.readTree("[]"), json.readTree("{}"), true, null);
         assertEquals("malformed_comments",
                 HistoricalDecisionInputs.classify(capture, NOW).skipped().orElseThrow().reason());
     }

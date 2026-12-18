@@ -38,7 +38,7 @@ public final class HistoricalDecisionInputs {
         }
     }
     /** Captured per-proposal JSON; completeness and provenance belong to the caller. */
-    public record Capture(JsonNode proposal, JsonNode events, JsonNode comments, boolean complete) { }
+    public record Capture(JsonNode proposal, JsonNode events, JsonNode comments, boolean complete, JsonNode edits) { }
 
     /** Read-only capture seam so later ledger wiring can supply the existing fetch helper. */
     @FunctionalInterface
@@ -96,6 +96,7 @@ public final class HistoricalDecisionInputs {
         var comments = capture.comments();
         if (comments == null || !comments.isArray()) return Result.skip(number, "malformed_comments");
         if (gitVoteClosed(comments)) return Result.skip(number, "gitvote_closure");
+        if (!editsRetrieved(comments, capture.edits())) return Result.skip(number, "edit_history_unavailable");
         if (!proposal.hasNonNull("state") || !proposal.get("state").isTextual())
             return Result.skip(number, "malformed_proposal");
         if (proposal.get("state").textValue().equals("open")) return Result.skip(number, "still_open");
@@ -172,6 +173,15 @@ public final class HistoricalDecisionInputs {
                 return true;
         }
         return false;
+    }
+
+    private static boolean editsRetrieved(JsonNode comments, JsonNode edits) {
+        for (var comment : comments) {
+            if (!CommentEditHistory.edited(comment)) continue;
+            var entry = edits == null || !edits.isObject() ? null : edits.get(comment.path("id").asText(""));
+            if (entry == null || !entry.path("complete").isBoolean() || !entry.path("complete").booleanValue()) return false;
+        }
+        return true;
     }
 
     private static final String GITVOTE_BOT_LOGIN = "git-vote[bot]";

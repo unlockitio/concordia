@@ -73,7 +73,7 @@ public final class HistoricalDecisionReplay {
      * rest of the configuration is missing or malformed, so a half-configured deployment fails
      * closed instead of silently replaying nothing.
      */
-    static HistoricalDecisionReplay configured(Map<String, String> env, ServiceLedgerRpc rpc,
+    static HistoricalDecisionReplay configured(Map<String, String> env, ServiceLedgerRpc rpc, String user,
             String opener, String impl, Set<String> members, SourceEvidenceCollector collector,
             java.time.Clock clock, Consumer<String> log, Pins pins) throws IOException {
         rejectObsoleteCutoff(env);
@@ -85,7 +85,7 @@ public final class HistoricalDecisionReplay {
         var filter = env.get(PROPOSALS);
         var numbers = filter == null || filter.isBlank() ? List.<Long>of() : proposals(filter);
         return new HistoricalDecisionReplay(collector.historicalSource(),
-                new HistoricalDecisionLedger(rpc, opener, impl, authorization, delegate, members),
+                new HistoricalDecisionLedger(rpc, user, opener, impl, authorization, delegate, members),
                 pins, numbers, clock, log);
     }
 

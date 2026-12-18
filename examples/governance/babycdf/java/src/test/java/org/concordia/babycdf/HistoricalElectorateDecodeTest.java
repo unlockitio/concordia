@@ -98,7 +98,7 @@ class HistoricalElectorateDecodeTest {
 
     static OpeningPolicySelection.Proof proof(long number) {
         String d = "c".repeat(64);
-        return new OpeningPolicySelection.Proof(number, "a".repeat(40), d, d, d);
+        return new OpeningPolicySelection.Proof(number, "a".repeat(40), d, d, d, d);
     }
 
     /** Attempts a historical opening against the supplied governor. */

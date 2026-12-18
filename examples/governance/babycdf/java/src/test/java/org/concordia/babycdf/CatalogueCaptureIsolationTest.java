@@ -19,7 +19,7 @@ class CatalogueCaptureIsolationTest extends AllEligibleSourceRoundsTest {
         var reached=new ArrayList<Long>();
         var handled=new ArrayList<Long>();
         scheduler.catalogueRouting(n->{reached.add(n);if(n==1)throw new IOException("unavailable");
-            return new HistoricalDecisionInputs.Capture(null,null,null,false);},
+            return new HistoricalDecisionInputs.Capture(null,null,null,false, null);},
             (n,capture)->{handled.add(n);return IntakeBatchOutcome.SkipReason.CLOSED_WITHOUT_VOTE;});
         scheduler.batchCycleOfKind(List.of(1L,2L,3L,4L),null,false);
         assertEquals(List.of(1L,2L,3L,4L),reached);

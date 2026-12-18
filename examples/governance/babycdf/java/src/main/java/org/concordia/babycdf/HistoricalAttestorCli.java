@@ -87,7 +87,7 @@ final class HistoricalAttestorCli {
                                     }).toList();
                                 }
                             };
-                            var replay = HistoricalDecisionReplay.configured(environment, guarded, configuration.owner(),
+                            var replay = HistoricalDecisionReplay.configured(environment, guarded, configuration.user(), configuration.owner(),
                                     configuration.implementationPackage(), members, collector, clock, System.out::println,
                                     HistoricalDecisionReplay.ledgerPins(scopedPins, configuration.owner()));
                             replay.selectedStep(java.util.List.of(number));

@@ -11,7 +11,7 @@ class OpeningPolicySelectionTest {
                                                      boolean complete) throws Exception {
         return new HistoricalDecisionInputs.Capture(JSON.readTree("{\"number\":197,\"state\":\""
                 + state + "\",\"merged_at\":" + merged + ",\"head\":{\"sha\":\""
-                + "a".repeat(40) + "\"}}"), JSON.readTree("[]"), JSON.readTree(comments), complete);
+                + "a".repeat(40) + "\"}}"), JSON.readTree("[]"), JSON.readTree(comments), complete, null);
     }
 
     private String vote(String heading, long actor, String subject) {

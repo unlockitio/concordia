@@ -39,16 +39,17 @@ final class HistoricalDecisionLedger {
     }
 
     private final ServiceLedgerRpc rpc;
-    private final String opener, impl, authorizationCid, authorizedDelegate;
+    private final String user, opener, impl, authorizationCid, authorizedDelegate;
     private final Set<String> members;
 
-    HistoricalDecisionLedger(ServiceLedgerRpc rpc, String opener, String impl, String authorizationCid,
+    HistoricalDecisionLedger(ServiceLedgerRpc rpc, String user, String opener, String impl, String authorizationCid,
             String authorizedDelegate, Set<String> members) {
-        if (rpc == null || opener == null || opener.isBlank() || impl == null || !impl.matches("[0-9a-f]{64}")
+        if (rpc == null || user == null || user.isBlank()
+                || opener == null || opener.isBlank() || impl == null || !impl.matches("[0-9a-f]{64}")
                 || authorizationCid == null || authorizationCid.isBlank()
                 || authorizedDelegate == null || authorizedDelegate.isBlank() || members == null || members.isEmpty())
             throw new IllegalArgumentException("BLOCKED: explicit historical decision binding required");
-        this.rpc = rpc; this.opener = opener; this.impl = impl;
+        this.rpc = rpc; this.user = user; this.opener = opener; this.impl = impl;
         this.authorizationCid = authorizationCid; this.authorizedDelegate = authorizedDelegate;
         this.members = Set.copyOf(members);
     }
@@ -152,7 +153,7 @@ final class HistoricalDecisionLedger {
                 .setContractId(authorizationCid).setChoice("RecordHistoricalDecision")
                 .setChoiceArgument(ServiceLedgerValues.recordValue(argument));
         return CommandServiceOuterClass.SubmitAndWaitRequest.newBuilder()
-                .setCommands(CommandsOuterClass.Commands.newBuilder().addActAs(opener)
+                .setCommands(CommandsOuterClass.Commands.newBuilder().setUserId(user).addActAs(opener)
                         .setCommandId(identity(evidence))
                         .addCommands(CommandsOuterClass.Command.newBuilder().setExercise(exercise)))
                 .build().toByteArray();

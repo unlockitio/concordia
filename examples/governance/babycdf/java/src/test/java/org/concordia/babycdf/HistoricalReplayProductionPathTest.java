@@ -193,7 +193,7 @@ final class HistoricalReplayProductionPathTest {
     }
 
     private static HistoricalDecisionReplay replay(Ledger ledger, List<String> lines) {
-        var adapter = new HistoricalDecisionLedger(ledger, OPENER, PKG, AUTH, OPENER,
+        var adapter = new HistoricalDecisionLedger(ledger, "user", OPENER, PKG, AUTH, OPENER,
                 Set.copyOf(MEMBERS));
         // The PRODUCTION pin supplier, reading the ledger. No fake Pins.
         return new HistoricalDecisionReplay(n -> HistoricalDecisionLedgerTest.mergedCapture(n),

@@ -24,17 +24,17 @@ final class HistoricalDecisionReplayTest {
     }
 
     @Test void replayIsOffUnlessExplicitlyEnabled() throws Exception {
-        assertNull(HistoricalDecisionReplay.configured(Map.of(), null, "cdf", "b".repeat(64),
+        assertNull(HistoricalDecisionReplay.configured(Map.of(), null, "user", "cdf", "b".repeat(64),
                 java.util.Set.of("m1"), null, CLOCK, line -> { }, n -> null),
                 "an unconfigured deployment gets no replay at all");
         assertNull(HistoricalDecisionReplay.configured(
-                env(HistoricalDecisionReplay.ENABLED, "false"), null, "cdf", "b".repeat(64),
+                env(HistoricalDecisionReplay.ENABLED, "false"), null, "user", "cdf", "b".repeat(64),
                 java.util.Set.of("m1"), null, CLOCK, line -> { }, n -> null));
     }
 
     @Test void enabledWithoutAuthorizationFailsClosed() {
         var failure = assertThrows(IOException.class, () -> HistoricalDecisionReplay.configured(
-                env(HistoricalDecisionReplay.ENABLED, "true"), null, "cdf", "b".repeat(64),
+                env(HistoricalDecisionReplay.ENABLED, "true"), null, "user", "cdf", "b".repeat(64),
                 java.util.Set.of("m1"), null, CLOCK, line -> { }, n -> null));
         assertEquals("BLOCKED: historical replay requires an explicit authorization contract and delegate",
                 failure.getMessage());
@@ -56,14 +56,14 @@ final class HistoricalDecisionReplayTest {
 
     @Test void obsoleteCutoffConfigurationIsRejectedEvenWhenReplayIsDisabled() {
         var failure = assertThrows(IOException.class, () -> HistoricalDecisionReplay.configured(
-                Map.of("BABYCDF_HISTORICAL_CUTOFF", "2026-04-28T00:00:00Z"), null,
+                Map.of("BABYCDF_HISTORICAL_CUTOFF", "2026-04-28T00:00:00Z"), null, "user",
                 "cdf", "b".repeat(64), java.util.Set.of("m1"), null, CLOCK, line -> { }, n -> null));
         assertTrue(failure.getMessage().contains("obsolete and unsupported"));
     }
 
     @Test void selectedMembershipOverFiftyReachesLaterCandidates() throws Exception {
         var ledger=new HistoricalDecisionLedgerTest.Ledger();
-        var adapter=new HistoricalDecisionLedger(ledger,HistoricalDecisionLedgerTest.OPENER,
+        var adapter=new HistoricalDecisionLedger(ledger, "user", HistoricalDecisionLedgerTest.OPENER,
                 HistoricalDecisionLedgerTest.PKG,"authorization-1",HistoricalDecisionLedgerTest.OPENER,
                 HistoricalDecisionLedgerTest.MEMBERS);
         var reached=new ArrayList<Long>();
@@ -77,7 +77,7 @@ final class HistoricalDecisionReplayTest {
 
     @Test void selectedChunksResumeAndReuseLedgerAttestations() throws Exception {
         var ledger = new HistoricalDecisionLedgerTest.Ledger();
-        var adapter = new HistoricalDecisionLedger(ledger, HistoricalDecisionLedgerTest.OPENER,
+        var adapter = new HistoricalDecisionLedger(ledger, "user", HistoricalDecisionLedgerTest.OPENER,
                 HistoricalDecisionLedgerTest.PKG, "authorization-1",
                 HistoricalDecisionLedgerTest.OPENER, HistoricalDecisionLedgerTest.MEMBERS);
         var replay = new HistoricalDecisionReplay(number -> {
@@ -97,7 +97,7 @@ final class HistoricalDecisionReplayTest {
 
     @Test void theEntrypointDrivesCaptureClassifyAndRecordAndNarratesBothOutcomes() throws Exception {
         var ledger = new HistoricalDecisionLedgerTest.Ledger();
-        var adapter = new HistoricalDecisionLedger(ledger, HistoricalDecisionLedgerTest.OPENER,
+        var adapter = new HistoricalDecisionLedger(ledger, "user", HistoricalDecisionLedgerTest.OPENER,
                 HistoricalDecisionLedgerTest.PKG, "authorization-1",
                 HistoricalDecisionLedgerTest.OPENER, HistoricalDecisionLedgerTest.MEMBERS);
         // 184 classifies; 185 has no capture at all and must be a reasoned skip, not a batch failure.
@@ -146,7 +146,7 @@ final class HistoricalDecisionReplayTest {
 
     @Test void aSuccessorPinIsSelectedAndRecordedWithTheRecomputedDigest() throws Exception {
         var ledger = new HistoricalDecisionLedgerTest.Ledger();
-        var adapter = new HistoricalDecisionLedger(ledger, HistoricalDecisionLedgerTest.OPENER,
+        var adapter = new HistoricalDecisionLedger(ledger, "user", HistoricalDecisionLedgerTest.OPENER,
                 HistoricalDecisionLedgerTest.PKG, "authorization-1",
                 HistoricalDecisionLedgerTest.OPENER, HistoricalDecisionLedgerTest.MEMBERS);
         HistoricalDecisionInputs.Source source = n -> HistoricalDecisionLedgerTest.mergedCapture(n);
@@ -186,7 +186,7 @@ final class HistoricalDecisionReplayTest {
 
     @Test void aCaptureThatDiffersFromThePinIsWithheldWithAReason() throws Exception {
         var ledger = new HistoricalDecisionLedgerTest.Ledger();
-        var adapter = new HistoricalDecisionLedger(ledger, HistoricalDecisionLedgerTest.OPENER,
+        var adapter = new HistoricalDecisionLedger(ledger, "user", HistoricalDecisionLedgerTest.OPENER,
                 HistoricalDecisionLedgerTest.PKG, "authorization-1",
                 HistoricalDecisionLedgerTest.OPENER, HistoricalDecisionLedgerTest.MEMBERS);
         HistoricalDecisionInputs.Source source = n -> HistoricalDecisionLedgerTest.mergedCapture(n);
@@ -215,7 +215,7 @@ final class HistoricalDecisionReplayTest {
      */
     @Test void aPinWhoseObservationDiffersIsWithheldEvenWhenTheFingerprintAgrees() throws Exception {
         var ledger = new HistoricalDecisionLedgerTest.Ledger();
-        var adapter = new HistoricalDecisionLedger(ledger, HistoricalDecisionLedgerTest.OPENER,
+        var adapter = new HistoricalDecisionLedger(ledger, "user", HistoricalDecisionLedgerTest.OPENER,
                 HistoricalDecisionLedgerTest.PKG, "authorization-1",
                 HistoricalDecisionLedgerTest.OPENER, HistoricalDecisionLedgerTest.MEMBERS);
         HistoricalDecisionInputs.Source source = n -> HistoricalDecisionLedgerTest.mergedCapture(n);
@@ -245,7 +245,7 @@ final class HistoricalDecisionReplayTest {
      */
     @Test void aPinFingerprintTheCaptureDoesNotDigestToIsWithheld() throws Exception {
         var ledger = new HistoricalDecisionLedgerTest.Ledger();
-        var adapter = new HistoricalDecisionLedger(ledger, HistoricalDecisionLedgerTest.OPENER,
+        var adapter = new HistoricalDecisionLedger(ledger, "user", HistoricalDecisionLedgerTest.OPENER,
                 HistoricalDecisionLedgerTest.PKG, "authorization-1",
                 HistoricalDecisionLedgerTest.OPENER, HistoricalDecisionLedgerTest.MEMBERS);
         HistoricalDecisionInputs.Source source = n -> HistoricalDecisionLedgerTest.mergedCapture(n);
@@ -267,7 +267,7 @@ final class HistoricalDecisionReplayTest {
 
     @Test void aProposalWithNoPinningRoundIsWithheld() throws Exception {
         var ledger = new HistoricalDecisionLedgerTest.Ledger();
-        var adapter = new HistoricalDecisionLedger(ledger, HistoricalDecisionLedgerTest.OPENER,
+        var adapter = new HistoricalDecisionLedger(ledger, "user", HistoricalDecisionLedgerTest.OPENER,
                 HistoricalDecisionLedgerTest.PKG, "authorization-1",
                 HistoricalDecisionLedgerTest.OPENER, HistoricalDecisionLedgerTest.MEMBERS);
         HistoricalDecisionInputs.Source source = n -> HistoricalDecisionLedgerTest.mergedCapture(n);
@@ -281,7 +281,7 @@ final class HistoricalDecisionReplayTest {
 
     @Test void anInitialPinStillRecordsTheClassifierFingerprintUnchanged() throws Exception {
         var ledger = new HistoricalDecisionLedgerTest.Ledger();
-        var adapter = new HistoricalDecisionLedger(ledger, HistoricalDecisionLedgerTest.OPENER,
+        var adapter = new HistoricalDecisionLedger(ledger, "user", HistoricalDecisionLedgerTest.OPENER,
                 HistoricalDecisionLedgerTest.PKG, "authorization-1",
                 HistoricalDecisionLedgerTest.OPENER, HistoricalDecisionLedgerTest.MEMBERS);
         HistoricalDecisionInputs.Source source = n -> HistoricalDecisionLedgerTest.mergedCapture(n);
@@ -352,7 +352,7 @@ final class HistoricalDecisionReplayTest {
         var firstProposal = new ObjectMapper().readTree(
                 matching.proposal().toString().replace("\"Proposal 184\"", "\"Tampered title\""));
         var first = new HistoricalDecisionInputs.Capture(firstProposal, matching.events(),
-                matching.comments(), true);
+                matching.comments(), true, null);
         var source = new CountingSource(List.of(first, matching));
         var lines = new ArrayList<String>();
         var replay = new HistoricalDecisionReplay(source, adapter, pins(Lineage.INITIAL),
@@ -377,7 +377,7 @@ final class HistoricalDecisionReplayTest {
         var closed = new ObjectMapper().readTree("[{\"body\":\"## Vote closed\\nresult\","
                 + "\"user\":{\"login\":\"git-vote[bot]\",\"type\":\"Bot\",\"id\":106591916}}]");
         var first = new HistoricalDecisionInputs.Capture(eligible.proposal(), eligible.events(),
-                closed, true);
+                closed, true, null);
         var source = new CountingSource(List.of(first, eligible));
         var lines = new ArrayList<String>();
         var replay = new HistoricalDecisionReplay(source, adapter, pins(Lineage.INITIAL),
@@ -406,7 +406,7 @@ final class HistoricalDecisionReplayTest {
     }
 
     private static HistoricalDecisionLedger adapter(HistoricalDecisionLedgerTest.Ledger ledger) {
-        return new HistoricalDecisionLedger(ledger, HistoricalDecisionLedgerTest.OPENER,
+        return new HistoricalDecisionLedger(ledger, "user", HistoricalDecisionLedgerTest.OPENER,
                 HistoricalDecisionLedgerTest.PKG, "authorization-1",
                 HistoricalDecisionLedgerTest.OPENER, HistoricalDecisionLedgerTest.MEMBERS);
     }

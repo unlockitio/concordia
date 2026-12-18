@@ -37,7 +37,7 @@ class HistoricalPolicySelectionTest {
                 + ",\"actor\":{\"id\":" + deciderId + ",\"login\":\"hythloda\"}}"
                 + ",{\"id\":900101,\"event\":\"closed\",\"created_at\":\"" + mergedAt + "\""
                 + ",\"actor\":{\"id\":" + deciderId + ",\"login\":\"hythloda\"}}]");
-        return new HistoricalDecisionInputs.Capture(proposal, events, JSON.createArrayNode(), true);
+        return new HistoricalDecisionInputs.Capture(proposal, events, JSON.createArrayNode(), true, null);
     }
 
     /**
@@ -114,7 +114,7 @@ class HistoricalPolicySelectionTest {
 
     @Test void anIncompleteCaptureIsOrdinaryAndNeverHistorical() throws Exception {
         var full = merged("2026-04-27T00:00:00Z", HistoricalDecisionInputs.DECIDER_GITHUB_ID);
-        var partial = new HistoricalDecisionInputs.Capture(full.proposal(), full.events(), full.comments(), false);
+        var partial = new HistoricalDecisionInputs.Capture(full.proposal(), full.events(), full.comments(), false, null);
         var chosen = selection(number -> partial).select(197, "proposal", OBSERVED);
         assertFalse(chosen.historical(), "an incomplete capture must never attest a historical decision");
         assertEquals(HistoricalPolicySelection.BALLOT, chosen.policy());
@@ -130,7 +130,7 @@ class HistoricalPolicySelectionTest {
     @Test void aStillOpenProposalIsOrdinary() throws Exception {
         var proposal = JSON.readTree("{\"number\":197,\"state\":\"open\",\"title\":\"t\",\"body\":\"b\""
                 + ",\"updated_at\":\"2026-01-02T00:00:00Z\",\"created_at\":\"2026-01-01T00:00:00Z\"}");
-        var capture = new HistoricalDecisionInputs.Capture(proposal, JSON.readTree("[]"), JSON.readTree("[]"), true);
+        var capture = new HistoricalDecisionInputs.Capture(proposal, JSON.readTree("[]"), JSON.readTree("[]"), true, null);
         var chosen = selection(number -> capture).select(197, "proposal", OBSERVED);
         assertFalse(chosen.historical(), "an open proposal is a live ballot, never a replay");
     }

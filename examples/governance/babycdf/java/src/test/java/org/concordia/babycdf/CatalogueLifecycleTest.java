@@ -11,7 +11,7 @@ class CatalogueLifecycleTest {
     private final Instant now=Instant.parse("2026-05-01T00:00:00Z");
     private HistoricalDecisionInputs.Capture closed(boolean complete,String events,String comments) throws Exception {
         return new HistoricalDecisionInputs.Capture(json.readTree("{\"number\":198,\"state\":\"closed\",\"merged_at\":null,\"assignees\":[],\"created_at\":\"2026-04-29T00:00:00Z\"}"),
-                json.readTree(events),json.readTree(comments),complete);
+                json.readTree(events),json.readTree(comments),complete, null);
     }
     @Test void completeUnchampionedClosedSourceIsAdministrativeOnly() throws Exception {
         var disposition=CatalogueLifecycle.classify(closed(true,"[{\"event\":\"closed\",\"id\":1,\"actor\":{\"id\":2},\"created_at\":\"2026-04-29T00:00:00Z\"}]","[]"),

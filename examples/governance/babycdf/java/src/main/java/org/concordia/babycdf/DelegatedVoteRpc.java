@@ -190,8 +190,22 @@ public final class DelegatedVoteRpc implements DelegatedVoteLedger.Rpc, AutoClos
             String code = failure.getStatus().getCode().name();
             // Definite rejections did not record a vote; everything else stays uncertain and the
             // caller must reconcile against durable ledger state rather than resubmit.
-            throw new IOException("delegated vote submission status=" + code);
+            throw new IOException("delegated vote submission status=" + code
+                    + " command=" + request.getCommands().getCommandId()
+                    + " description=" + redactedDescription(failure.getStatus().getDescription()));
         }
+    }
+
+    static String redactedDescription(String description) {
+        if (description == null || description.isBlank()) return "none";
+        String redacted = description
+                .replaceAll("(?i)(\"?(?:proxy-)?authorization\"?\\s*[:=]\\s*)[^\\r\\n]*", "$1<redacted>")
+                .replaceAll("(?i)\\b(bearer|basic)\\s+[^\\s\"',;]+", "$1 <redacted>")
+                .replaceAll("(?i)(\"?[a-z0-9_-]*(?:token|secret|password|api[_-]?key|credential)[a-z0-9_-]*\"?\\s*[:=]\\s*)(\"[^\"]*\"|'[^']*'|[^\\s,;&}]+)", "$1<redacted>")
+                .replaceAll("eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]*", "<redacted>")
+                .replaceAll("(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]+", "<redacted>")
+                .replaceAll("\\p{Cntrl}", " ");
+        return redacted.length() > 256 ? redacted.substring(0, 256) + "..." : redacted;
     }
 
     /** Where an observation came from. Only LEDGER_RECORD_TIME and STATIC_TIME_SERVICE are ledger time. */

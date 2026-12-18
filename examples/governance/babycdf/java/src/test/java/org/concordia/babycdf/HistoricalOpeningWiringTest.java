@@ -94,7 +94,7 @@ class HistoricalOpeningWiringTest {
     /** An opening proof bound to one proposal number and executable head. */
     static OpeningPolicySelection.Proof proof(long number) {
         String d = "a".repeat(64);
-        return new OpeningPolicySelection.Proof(number, "a".repeat(40), d, d, d);
+        return new OpeningPolicySelection.Proof(number, "a".repeat(40), d, d, d, d);
     }
 
     HistoricalOpeningConfig identity() {
@@ -149,7 +149,7 @@ class HistoricalOpeningWiringTest {
             ledger.historicalIdentity(identity());
             String digest = "a".repeat(64);
             ledger.selectHistorical(b.roundId(), new OpeningPolicySelection.Proof(197,
-                    "f".repeat(40), digest, digest, digest));
+                    "f".repeat(40), digest, digest, digest, digest));
             assertThrows(java.io.IOException.class, () -> ledger.openAt(b, NOW.plusSeconds(120)));
             assertTrue(sent.isEmpty(), "a wrong-head proof must submit neither binding nor opening");
         }

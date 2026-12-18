@@ -44,7 +44,7 @@ class CatalogueDispositionAdapterTest {
         var json=new com.fasterxml.jackson.databind.ObjectMapper();
         var proposal=json.readTree("{\"number\":198,\"state\":\"closed\",\"merged_at\":null,\"assignees\":[],\"created_at\":\"2026-04-29T00:00:00Z\"}");
         var events=json.readTree("[{\"event\":\"closed\",\"id\":1,\"actor\":{\"id\":2},\"created_at\":\"2026-04-30T00:00:00Z\"}]");
-        var capture=new HistoricalDecisionInputs.Capture(proposal,events,json.readTree("[]"),true);
+        var capture=new HistoricalDecisionInputs.Capture(proposal,events,json.readTree("[]"),true, null);
         var first=CatalogueLifecycle.classify(capture,now,false);
         ledger.recordClosedWithoutVote(198,first.evidenceDigest());
         assertEquals(1,server.sends);

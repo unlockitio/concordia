@@ -8,10 +8,11 @@ import java.util.HashSet;
 final class OpeningPolicySelection {
     enum Route { BALLOT, HISTORICAL, NO_OPEN, WAIT }
     record Proof(long number, String head, String proposalDigest, String eventsDigest,
-                 String commentsDigest) {
+                 String commentsDigest, String editsDigest) {
         Proof {
             if (number < 1 || head == null || !head.matches("[0-9a-f]{40}")
-                    || !digest(proposalDigest) || !digest(eventsDigest) || !digest(commentsDigest))
+                    || !digest(proposalDigest) || !digest(eventsDigest) || !digest(commentsDigest)
+                    || !digest(editsDigest))
                 throw new IllegalArgumentException("incomplete opening proof");
         }
         boolean matches(Proof other) { return equals(other); }
@@ -52,6 +53,7 @@ final class OpeningPolicySelection {
         var proposal = capture.proposal();
         var events = capture.events();
         var comments = capture.comments();
+        var edits = capture.edits();
         if (proposal == null || !proposal.isObject() || proposal.path("number").asLong() != number
                 || events == null || !events.isArray() || comments == null || !comments.isArray())
             return waitFor("malformed_capture");
@@ -77,8 +79,11 @@ final class OpeningPolicySelection {
             boolean closure = body.startsWith("## Vote closed");
             Instant created = timestamp(comment.path("created_at"));
             Instant updated = timestamp(comment.path("updated_at"));
-            if (created == null || updated == null || !created.equals(updated))
-                return waitFor("mutable_comment_evidence");
+            if (created == null || updated == null) return waitFor("mutable_comment_evidence");
+            if (!created.equals(updated)) {
+                String edited = editedCommentVerdict(comment, body, edits);
+                if (edited != null) return waitFor(edited);
+            }
             String commentSubject = comment.path("issue_url").asText("");
             if (!commentSubject.equals("https://api.github.com/repos/" + SourceEvidenceCollector.REPO
                     + "/issues/" + number)) return waitFor("wrong_comment_subject");
@@ -142,8 +147,35 @@ final class OpeningPolicySelection {
         if (!head.matches("[0-9a-f]{40}")) return waitFor("missing_source_head");
         return new Selection(Route.HISTORICAL, "complete_gitvote_absence",
                 new Proof(number, head, SourceObservation.hash(proposal.toString()),
-                        SourceObservation.hash(events.toString()), SourceObservation.hash(comments.toString())));
+                        SourceObservation.hash(events.toString()), SourceObservation.hash(comments.toString()),
+                        SourceObservation.hash(edits == null ? "{}" : edits.toString())));
     }
+
+    private static String editedCommentVerdict(JsonNode comment, String body, JsonNode edits) {
+        var actor = comment.path("user");
+        if (actor.path("login").asText("").equals("git-vote[bot]")
+                || (actor.path("id").isIntegralNumber() && actor.path("id").asLong() == 106591916L))
+            return "edited_gitvote_comment";
+        if (voteEvidence(body)) return "edited_vote_evidence";
+        var history = edits == null || !edits.isObject() ? null : edits.get(comment.path("id").asText(""));
+        if (history == null || !history.path("complete").isBoolean() || !history.path("complete").booleanValue())
+            return "edit_history_unavailable";
+        var bodies = history.path("bodies");
+        if (!bodies.isArray() || bodies.size() < 2 || !bodies.get(0).isTextual()
+                || !normalized(bodies.get(0).textValue()).equals(normalized(body)))
+            return "edit_history_inconsistent";
+        for (var revision : bodies) {
+            if (!revision.isTextual()) return "edit_history_inconsistent";
+            if (voteEvidence(revision.textValue())) return "edited_vote_evidence";
+        }
+        return null;
+    }
+
+    private static boolean voteEvidence(String body) {
+        return SourceEvidence.voteCommand(body) || body.startsWith("## Vote created") || body.startsWith("## Vote closed");
+    }
+
+    private static String normalized(String body) { return body.replace("\r\n", "\n"); }
 
     private static Selection waitFor(String reason) { return new Selection(Route.WAIT, reason, null); }
     private static Instant timestamp(JsonNode value) {

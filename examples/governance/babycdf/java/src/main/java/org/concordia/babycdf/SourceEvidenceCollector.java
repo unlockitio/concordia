@@ -105,8 +105,9 @@ public final class SourceEvidenceCollector {
   var proposal=object("/pulls/"+positive(number));
   var events=array("/issues/"+number+"/events?per_page=100");
   var comments=array("/issues/"+number+"/comments?per_page=100");
+  var edits=edits(comments);
   return new HistoricalDecisionInputs.Capture(proposal.data(),events.data(),comments.data(),
-    proposal.complete()&&events.complete()&&comments.complete());
+    proposal.complete()&&events.complete()&&comments.complete()&&CommentEditHistory.retrieved(edits),edits);
  }
  /** Capture seam bound to this collector; one reason-carrying skip per unavailable proposal. */
  public HistoricalDecisionInputs.Source historicalSource(){return this::historicalCapture;}
@@ -117,7 +118,9 @@ public final class SourceEvidenceCollector {
    if(!events.complete())throw new IOException("opening events "+events.status());
    var comments=array("/issues/"+number+"/comments?per_page=100");
    if(!comments.complete())throw new IOException("opening comments "+comments.status());
-   return new HistoricalDecisionInputs.Capture(proposal.data(),events.data(),comments.data(),true);
+   var edits=edits(comments);
+   if(CommentEditHistory.failed(edits))throw new IOException("opening comment edit history unavailable");
+   return new HistoricalDecisionInputs.Capture(proposal.data(),events.data(),comments.data(),true,edits);
   };}
  public Set<Long> observedSourceIds(long number)throws IOException {
   var comments=array("/issues/"+positive(number)+"/comments?per_page=100");if(!comments.complete())throw new IOException("amendment source comments incomplete");var ids=new HashSet<Long>();for(var c:comments.data())if(commentSource(c,number)&&time(c,"created_at").equals(time(c,"updated_at"))&&c.path("body").asText().matches("(?s).*\\bamends:[1-9][0-9]*\\b.*"))ids.add(c.path("id").asLong());return Set.copyOf(ids);
@@ -267,8 +270,9 @@ public final class SourceEvidenceCollector {
     var boundProposal=lastBoundProposal.get(number);
     var events=array("/issues/"+number+"/events?per_page=100");
     var comments=array("/issues/"+number+"/comments?per_page=100");
+    var boundEdits=edits(comments);
     var route=OpeningPolicySelection.classify(number,new HistoricalDecisionInputs.Capture(
-      boundProposal.data(),events.data(),comments.data(),boundProposal.complete()&&events.complete()&&comments.complete()));
+      boundProposal.data(),events.data(),comments.data(),boundProposal.complete()&&events.complete()&&comments.complete()&&CommentEditHistory.retrieved(boundEdits),boundEdits));
     if(route.route()!=OpeningPolicySelection.Route.BALLOT) {
      proposalRejections.put(number,"historical_evidence_changed");return Optional.empty();
     }
@@ -323,7 +327,9 @@ public final class SourceEvidenceCollector {
    var events=array("/issues/"+number+"/events?per_page=100");
    var comments=array("/issues/"+number+"/comments?per_page=100");
    if(!events.complete()||!comments.complete())return null;
-   var capture=new HistoricalDecisionInputs.Capture(bound.data(),events.data(),comments.data(),true);
+   var edits=edits(comments);
+   if(!CommentEditHistory.retrieved(edits))return null;
+   var capture=new HistoricalDecisionInputs.Capture(bound.data(),events.data(),comments.data(),true,edits);
    // Preserve the scheduler's optional filter on the final evidence-bound re-check.
    var selection=new OpeningPolicySelection(ignored->capture,historicalAllowlist);
    var decided=selection.select(number);
@@ -356,12 +362,18 @@ public final class SourceEvidenceCollector {
   // Production enables the bounded Retry-After retry: a GitHub secondary rate limit names an
   // authoritative short wait, and abandoning the whole collection instead of waiting it out cost a
   // cycle for no reason. The wait uses the real-clock pause below; tests inject their own.
-  return new SourceEvidenceCollector(new SourceEvidenceFetch(IntakeGitHub.configured(env).evidenceTransport(),clock,
+  var github=IntakeGitHub.configured(env);
+  var collector=new SourceEvidenceCollector(new SourceEvidenceFetch(github.evidenceTransport(),clock,
     reset->{
      while(clock.instant().isBefore(reset))try{Thread.sleep(Math.min(1000,Math.max(1,java.time.Duration.between(clock.instant(),reset).toMillis())));}
      catch(InterruptedException interrupted){Thread.currentThread().interrupt();throw new IOException("evidence retry wait interrupted",interrupted);}
     },System.out::println,true));
+  collector.editHistory(new CommentEditHistory(github.graphqlTransport()));
+  return collector;
  }
+ private CommentEditHistory editHistory=new CommentEditHistory(null);
+ void editHistory(CommentEditHistory history){editHistory=Objects.requireNonNull(history);}
+ private JsonNode edits(Capture comments){return comments.complete()?editHistory.capture(comments.data()):json.createObjectNode();}
  private Capture object(String path)throws IOException {
   var pages=fetch.pages(ROOT+path,1,1,Duration.ofSeconds(10));
   if(pages.pages().isEmpty())return new Capture(json.nullNode(),Instant.EPOCH,false,pages.status());

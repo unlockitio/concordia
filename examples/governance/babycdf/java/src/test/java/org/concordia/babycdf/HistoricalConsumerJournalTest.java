@@ -20,7 +20,7 @@ class HistoricalConsumerJournalTest {
     @Test void shutdownRemainsBlockedUntilExactAuthoritativeCompletionIsDurable() throws Exception {
         var ledger=new HistoricalDecisionLedgerTest.Ledger();
         var members=java.util.Set.of("m1","m2");
-        var adapter=new HistoricalDecisionLedger(ledger,HistoricalDecisionLedgerTest.OPENER,HistoricalDecisionLedgerTest.PKG,
+        var adapter=new HistoricalDecisionLedger(ledger, "user", HistoricalDecisionLedgerTest.OPENER,HistoricalDecisionLedgerTest.PKG,
                 "authorization-1",HistoricalDecisionLedgerTest.OPENER,members);
         var evidence=HistoricalDecisionEvidence.of(SourceEvidenceCollector.REPO,184,HistoricalDecisionEvidence.Outcome.DECIDED_MERGED,
                 java.time.Instant.parse("2026-04-01T00:00:00Z"),HistoricalDecisionInputs.DECIDER_GITHUB_ID,9001L,"a".repeat(40),"c".repeat(64));

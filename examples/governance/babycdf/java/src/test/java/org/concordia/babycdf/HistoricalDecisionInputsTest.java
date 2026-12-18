@@ -30,7 +30,7 @@ class HistoricalDecisionInputsTest {
     +",\"login\":\"hythloda\"}}";
  }
  private static HistoricalDecisionInputs.Capture capture(JsonNode proposal,JsonNode events,JsonNode comments) {
-  return new HistoricalDecisionInputs.Capture(proposal,events,comments,true);
+  return new HistoricalDecisionInputs.Capture(proposal,events,comments,true, null);
  }
  private static HistoricalDecisionInputs.Result classify(JsonNode proposal,JsonNode events)throws Exception {
   return HistoricalDecisionInputs.classify(capture(proposal,events,JSON.createArrayNode()),OBSERVED);
@@ -241,7 +241,7 @@ class HistoricalDecisionInputsTest {
   var brokenEvents=capture(proposal(212,"closed",null,null,0),JSON.readTree("{}"),JSON.createArrayNode());
   var brokenProposal=capture(JSON.readTree("{\"number\":0}"),JSON.createArrayNode(),JSON.createArrayNode());
   var incomplete=new HistoricalDecisionInputs.Capture(proposal(213,"closed",null,null,0),
-    events("["+closedEvent(901300,"2026-03-01T00:00:00Z",51727488L)+"]"),JSON.createArrayNode(),false);
+    events("["+closedEvent(901300,"2026-03-01T00:00:00Z",51727488L)+"]"),JSON.createArrayNode(),false, null);
   var batch=HistoricalDecisionInputs.classifyBatch(List.of(brokenProposal,brokenEvents,incomplete,good),
     OBSERVED);
   assertEquals(1,batch.decided().size());

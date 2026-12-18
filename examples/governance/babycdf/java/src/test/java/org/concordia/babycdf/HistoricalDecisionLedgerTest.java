@@ -88,11 +88,11 @@ final class HistoricalDecisionLedgerTest {
                 + "\"updated_at\":\"2026-04-01T00:00:00Z\"}");
         var events = json.readTree("[{\"event\":\"merged\",\"id\":9001,\"actor\":{\"id\":"
                 + HistoricalDecisionInputs.DECIDER_GITHUB_ID + "},\"created_at\":\"2026-04-01T00:00:00Z\"}]");
-        return new HistoricalDecisionInputs.Capture(proposal, events, json.readTree("[]"), true);
+        return new HistoricalDecisionInputs.Capture(proposal, events, json.readTree("[]"), true, null);
     }
 
     private static HistoricalDecisionLedger adapter(Ledger ledger, String delegate) {
-        return new HistoricalDecisionLedger(ledger, OPENER, PKG, AUTH, delegate, MEMBERS);
+        return new HistoricalDecisionLedger(ledger, "user", OPENER, PKG, AUTH, delegate, MEMBERS);
     }
 
     @Test void recordsTheChoiceOnTheWireWithOpenerAuthorityAndCanonicalEvidence() throws Exception {

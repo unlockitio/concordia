@@ -151,7 +151,12 @@ closed results table. MERGED with proven complete GitVote absence selects
 `HistoricalDeciderV1`, with the explicitly provisioned exact identity and committed
 round binding. OPEN without GitVote and CLOSED unmerged never open a new round.
 Unknown, incomplete, contradictory, edited, spoofed, duplicate or wrong-subject
-evidence stays WAIT, never ordinary fallback. Pagination must actually terminate;
+evidence stays WAIT, never ordinary fallback. An edited non-GitVote comment is
+accepted only with its complete GraphQL `userContentEdits` history in which no
+revision is a vote command or GitVote heading; the historical proof binds that edit
+evidence. Edited bot comments and unavailable or incomplete history stay WAIT
+(`edited_gitvote_comment`, `edited_vote_evidence`, `edit_history_unavailable`,
+`edit_history_inconsistent`). Pagination must actually terminate;
 `per_page=100` is not completeness evidence. The capability pins and revalidates the
 source head and proposal/events/comments capture. Historical decisions have no calendar
 cutoff; this does not change opening routes, authority lifetimes or future-evidence checks.

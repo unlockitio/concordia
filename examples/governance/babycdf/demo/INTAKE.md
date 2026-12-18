@@ -965,7 +965,9 @@ creation does not require a closed results table. MERGED with proven complete Gi
 absence selects `HistoricalDeciderV1` only with the provisioned exact identity and
 committed binding. OPEN without GitVote and CLOSED unmerged do not open new rounds.
 Unknown, incomplete, contradictory, edited, spoofed, duplicate or wrong-subject evidence
-stays WAIT, never ordinary fallback. Actual pagination termination and capture gaps
+stays WAIT, never ordinary fallback. An edited human comment counts only when its
+complete GitHub GraphQL edit history shows no vote evidence in any revision; edited
+GitVote comments and missing history stay WAIT. Actual pagination termination and capture gaps
 matter; `per_page=100` does not prove completeness.
 
 The opening capability binds the source head and exact proposal/events/comments and

@@ -333,7 +333,7 @@ class HistoricalSelectionIntegrityTest {
                     var proposal=(com.fasterxml.jackson.databind.node.ObjectNode)JSON.readTree(github.pull());
                     proposal.put("merged_at",(String)null);
                     var events=JSON.readTree("[{\"id\":1,\"event\":\"closed\",\"actor\":{\"id\":2},\"created_at\":\"2026-05-01T00:00:00Z\"}]");
-                    var capture=new HistoricalDecisionInputs.Capture(proposal,events,JSON.readTree("[]"),!scenario.equals("incomplete"));
+                    var capture=new HistoricalDecisionInputs.Capture(proposal,events,JSON.readTree("[]"),!scenario.equals("incomplete"), null);
                     var stored=SourceObservation.parse(proposal,true,NOW);
                     var annotations=new ArrayList<String>();
                     harness.scheduler.catalogueRouting(number->CatalogueLifecycle.route(number,stored,capture,
@@ -367,7 +367,7 @@ class HistoricalSelectionIntegrityTest {
                 if(scenario.equals("administrative"))assertEquals(0,result.count(IntakeBatchOutcome.OPENED));
                 if(scenario.equals("historical")) {
                     var historicalLedger=new HistoricalDecisionLedgerTest.Ledger();
-                    var adapter=new HistoricalDecisionLedger(historicalLedger,HistoricalDecisionLedgerTest.OPENER,
+                    var adapter=new HistoricalDecisionLedger(historicalLedger, "user", HistoricalDecisionLedgerTest.OPENER,
                             HistoricalDecisionLedgerTest.PKG,"authorization-1",HistoricalDecisionLedgerTest.OPENER,
                             HistoricalDecisionLedgerTest.MEMBERS);
                     var captured=HistoricalDecisionLedgerTest.mergedCapture(PROPOSAL);
@@ -408,7 +408,7 @@ class HistoricalSelectionIntegrityTest {
                     (number,capture)->{throw new AssertionError("failed capture must not reach ledger routing");});
             assertNull(harness.run());
             assertTrue(sent.isEmpty());
-            harness.scheduler.catalogueRouting(number->new HistoricalDecisionInputs.Capture(null,null,null,false),
+            harness.scheduler.catalogueRouting(number->new HistoricalDecisionInputs.Capture(null,null,null,false, null),
                     (number,capture)->{throw new java.io.IOException("ledger unavailable");});
             assertNotNull(harness.run(),"ledger failure must not become a benign evidence skip");
         }
@@ -710,7 +710,7 @@ class HistoricalSelectionIntegrityTest {
             var shifted = new Github();
             shifted.mergedAt = "2026-04-26T00:00:00Z";
             return new HistoricalDecisionInputs.Capture(JSON.readTree(shifted.pull()),
-                    JSON.readTree(shifted.events()), JSON.readTree(shifted.comments()), true);
+                    JSON.readTree(shifted.events()), JSON.readTree(shifted.comments()), true, null);
         },  APPROVED);
         try (var harness = new Harness(collector, divergent)) {
             harness.run();

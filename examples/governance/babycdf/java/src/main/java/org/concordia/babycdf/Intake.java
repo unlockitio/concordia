@@ -628,7 +628,7 @@ public final class Intake {
                             .filter(event->event.getContractId().equals(config.governor())).toList();
                     if(governors.size()!=1) throw new IOException("historical batch governor missing or ambiguous");
                     var electorate=ServiceLedgerValues.parties(governors.getFirst().getCreateArguments(),"permanent");
-                    var replay=HistoricalDecisionReplay.configured(config.environment(),rpc,config.party(),config.impl(),
+                    var replay=HistoricalDecisionReplay.configured(config.environment(),rpc,config.user(),config.party(),config.impl(),
                             electorate,SourceEvidenceCollector.configured(config.environment(),config.clock()),
                             config.clock(),System.out::println,HistoricalDecisionReplay.ledgerPins(rpc,config.party()));
                     String filter=config.environment().get(HistoricalDecisionReplay.PROPOSALS);
@@ -825,7 +825,7 @@ public final class Intake {
             var members=ServiceLedgerValues.parties(governors.getFirst().getCreateArguments(),"permanent");
             // The authoritative current pin comes from the ledger too, not just the electorate:
             // a replayed decision is bound to the round's validated snapshot fingerprint.
-            var replay=HistoricalDecisionReplay.configured(environment,rpc,party,impl,members,collector,
+            var replay=HistoricalDecisionReplay.configured(environment,rpc,user,party,impl,members,collector,
                     clock,System.out::println,HistoricalDecisionReplay.ledgerPins(rpc,party));
             if(replay==null)return false;
             List<Long> candidates=List.of();

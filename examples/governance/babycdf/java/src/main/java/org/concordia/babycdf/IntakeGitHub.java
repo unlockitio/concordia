@@ -113,6 +113,26 @@ final class IntakeGitHub {
             catch(IOException failure){throw EvidenceTransportFailure.of(failure);}
         };
     }
+    static final URI GRAPHQL=URI.create("https://api.github.com/graphql");
+    CommentEditHistory.Transport graphqlTransport() {
+        HttpClient client=client();
+        return graphqlTransport(request->client.send(request,HttpResponse.BodyHandlers.ofInputStream()));
+    }
+    CommentEditHistory.Transport graphqlTransport(EvidenceSender sender) {
+        return body->{
+            var request=HttpRequest.newBuilder(GRAPHQL).timeout(Duration.ofSeconds(10))
+                    .header("Accept","application/json").header("Content-Type","application/json");
+            authorizeRead(request,GRAPHQL);
+            try {
+                var response=sender.send(request.POST(HttpRequest.BodyPublishers.ofByteArray(body)).build());
+                byte[] bytes;try(var input=response.body()){bytes=input.readNBytes(2*1024*1024+1);}
+                if(bytes.length>2*1024*1024)throw new IOException("edit history response bound");
+                if(response.statusCode()!=200)throw new IOException("edit history status="+response.statusCode());
+                return bytes;
+            }catch(InterruptedException interrupted){Thread.currentThread().interrupt();throw new IOException("edit history transport interrupted");}
+            catch(IOException failure){throw EvidenceTransportFailure.of(failure);}
+        };
+    }
     private static boolean safeTarget(URI uri) {
         if(uri==null || !"https".equals(uri.getScheme()) || !"api.github.com".equals(uri.getRawAuthority())
                 || uri.getFragment()!=null || uri.getUserInfo()!=null || uri.toString().length()>4096)return false;
