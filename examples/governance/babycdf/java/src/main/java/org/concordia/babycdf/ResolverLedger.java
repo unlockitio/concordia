@@ -236,7 +236,7 @@ final class ResolverLedger implements Resolver.Transport {
             var exercise = event.getExercised();
             if (!exercise.getContractId().equals(governor) || !exercise.getChoice().equals("ResolveAgenda")
                     || !exercise.getTemplateId().equals(expected.getTemplateId()) || !exercise.hasChoiceArgument()
-                    || !exercise.getChoiceArgument().equals(expected.getChoiceArgument())) continue;
+                    || !sameValue(exercise.getChoiceArgument(), expected.getChoiceArgument())) continue;
             if (found != null || !exercise.getActingPartiesList().equals(List.of(opener)) || !exercise.hasExerciseResult()
                     || !exercise.getExerciseResult().hasRecord() || tx.getUpdateId().isBlank())
                 throw new IOException("BLOCKED: ambiguous or incomplete resolution proof");

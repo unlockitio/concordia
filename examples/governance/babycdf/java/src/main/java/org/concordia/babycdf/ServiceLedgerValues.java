@@ -61,4 +61,56 @@ final class ServiceLedgerValues {
     static ValueOuterClass.Value recordValue(ValueOuterClass.Record.Builder record) {
         return ValueOuterClass.Value.newBuilder().setRecord(record).build();
     }
+    static boolean sameValue(ValueOuterClass.Value a, ValueOuterClass.Value b) {
+        if (a.getSumCase() != b.getSumCase()) return false;
+        return switch (a.getSumCase()) {
+            case RECORD -> {
+                var left = a.getRecord().getFieldsList();
+                var right = b.getRecord().getFieldsList();
+                int common = Math.min(left.size(), right.size());
+                for (int i = 0; i < common; i++) {
+                    String l = left.get(i).getLabel(), r = right.get(i).getLabel();
+                    if (!l.isEmpty() && !r.isEmpty() && !l.equals(r)) yield false;
+                    if (!sameValue(left.get(i).getValue(), right.get(i).getValue())) yield false;
+                }
+                var longer = left.size() > right.size() ? left : right;
+                for (int i = common; i < longer.size(); i++) {
+                    var elided = longer.get(i).getValue();
+                    if (!elided.hasOptional() || elided.getOptional().hasValue()) yield false;
+                }
+                yield true;
+            }
+            case VARIANT -> a.getVariant().getConstructor().equals(b.getVariant().getConstructor())
+                    && sameValue(a.getVariant().getValue(), b.getVariant().getValue());
+            case ENUM -> a.getEnum().getConstructor().equals(b.getEnum().getConstructor());
+            case OPTIONAL -> a.getOptional().hasValue() == b.getOptional().hasValue()
+                    && sameValue(a.getOptional().getValue(), b.getOptional().getValue());
+            case LIST -> {
+                var left = a.getList().getElementsList();
+                var right = b.getList().getElementsList();
+                if (left.size() != right.size()) yield false;
+                for (int i = 0; i < left.size(); i++) if (!sameValue(left.get(i), right.get(i))) yield false;
+                yield true;
+            }
+            case TEXT_MAP -> {
+                var left = a.getTextMap().getEntriesList();
+                var right = b.getTextMap().getEntriesList();
+                if (left.size() != right.size()) yield false;
+                for (int i = 0; i < left.size(); i++)
+                    if (!left.get(i).getKey().equals(right.get(i).getKey())
+                            || !sameValue(left.get(i).getValue(), right.get(i).getValue())) yield false;
+                yield true;
+            }
+            case GEN_MAP -> {
+                var left = a.getGenMap().getEntriesList();
+                var right = b.getGenMap().getEntriesList();
+                if (left.size() != right.size()) yield false;
+                for (int i = 0; i < left.size(); i++)
+                    if (!sameValue(left.get(i).getKey(), right.get(i).getKey())
+                            || !sameValue(left.get(i).getValue(), right.get(i).getValue())) yield false;
+                yield true;
+            }
+            default -> a.equals(b);
+        };
+    }
 }
