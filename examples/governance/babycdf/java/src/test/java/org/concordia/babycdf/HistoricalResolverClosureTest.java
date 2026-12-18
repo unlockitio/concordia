@@ -489,4 +489,82 @@ final class HistoricalResolverClosureTest {
                 () -> "expected the REJECTED narration, got " + lines);
         assertTrue(lines.stream().anyMatch(l -> l.contains("outcome=Undecided")));
     }
+
+    private static final class Recording implements Resolver.Transport {
+        final List<Resolver.Candidate> candidates;
+        final Instant now;
+        final List<Resolver.Candidate> submitted = new ArrayList<>();
+        Recording(List<Resolver.Candidate> candidates, Instant now) { this.candidates = candidates; this.now = now; }
+        @Override public List<Resolver.Candidate> discover() { return candidates; }
+        @Override public Instant now() { return now; }
+        @Override public Resolver.Resolution reconcile(Resolver.Candidate candidate) {
+            return submitted.isEmpty() ? null : new Resolver.Resolution("DecidedYes", List.of(), "proof:1");
+        }
+        @Override public void submit(Resolver.Candidate candidate) { submitted.add(candidate); }
+        @Override public String roundId(Resolver.Candidate candidate) { return "round"; }
+    }
+
+    private static java.nio.file.Path journal() throws IOException {
+        return Files.createTempDirectory(java.nio.file.Path.of(System.getProperty("java.io.tmpdir")), "resolver-early");
+    }
+
+    @Test void anAttestedHistoricalRoundResolvesBeforeClosesAtWithNoBallotsAndItsAttestation() throws Exception {
+        var ledger = round("HistoricalDeciderV1", true, MATCHING, 0);
+        var candidate = ledgerUnder(ledger).discover().getFirst();
+        assertTrue(ledger.clock.isBefore(candidate.closesAt()));
+        assertTrue(Resolver.ready(candidate, ledger.clock));
+        var transport = new Recording(List.of(candidate), ledger.clock);
+        assertEquals(1, new Resolver(transport, journal(), line -> { }).step());
+        assertEquals(1, transport.submitted.size());
+        var argument = closureOf(transport.submitted.getFirst());
+        assertEquals(0, IntakeLedger.field(argument, "ballotCids").getList().getElementsCount());
+        var closure = IntakeLedger.field(argument, "closure");
+        assertEquals("HistoricalClosure", closure.getVariant().getConstructor());
+        assertEquals("attestation-184", IntakeLedger.field(closure.getVariant().getValue().getRecord(),
+                "attestationCid").getOptional().getValue().getContractId());
+    }
+
+    @Test void anUnattestedHistoricalRoundWaitsForClosesAt() throws Exception {
+        var ledger = round("HistoricalDeciderV1", false, MATCHING, 0);
+        var candidate = ledgerUnder(ledger).discover().getFirst();
+        assertFalse(Resolver.ready(candidate, ledger.clock));
+        assertFalse(Resolver.ready(candidate, candidate.closesAt().minusNanos(1000)));
+        var transport = new Recording(List.of(candidate), ledger.clock);
+        assertEquals(0, new Resolver(transport, journal(), line -> { }).step());
+        assertTrue(transport.submitted.isEmpty());
+        assertTrue(Resolver.ready(candidate, candidate.closesAt()));
+    }
+
+    @Test void aMismatchedAttestationDoesNotMakeAHistoricalRoundReadyEarly() throws Exception {
+        var ledger = round("HistoricalDeciderV1", true, "f".repeat(64), 0);
+        var candidate = ledgerUnder(ledger).discover().getFirst();
+        assertFalse(Resolver.ready(candidate, ledger.clock));
+        assertTrue(Resolver.ready(candidate, candidate.closesAt()));
+    }
+
+    @Test void anOpaqueCommandFollowsTheBallotRuleButStepStillFails() throws Exception {
+        var closes = Instant.parse("2026-12-01T00:00:00Z");
+        for (int yes = 0; yes <= 5; yes++) {
+            var candidate = new Resolver.Candidate("proposal", GOVERNOR, OPENER, yes, closes, new byte[]{1});
+            assertEquals(yes >= 3, Resolver.ready(candidate, closes.minusSeconds(1)));
+            assertTrue(Resolver.ready(candidate, closes));
+        }
+        var candidate = new Resolver.Candidate("proposal", GOVERNOR, OPENER, 3, closes, new byte[]{1});
+        var transport = new Recording(List.of(candidate), closes);
+        assertThrows(IOException.class, () -> new Resolver(transport, journal(), line -> { }).step());
+        assertTrue(transport.submitted.isEmpty());
+    }
+
+    @Test void ballotRoundReadinessStillNeedsThreeYesOrClosesAt() throws Exception {
+        for (String policy : java.util.Arrays.asList(null, "BallotQuorumV1")) {
+            for (int yes = 0; yes <= 5; yes++) {
+                var ledger = round(policy, true, MATCHING, yes);
+                var candidate = ledgerUnder(ledger).discover().getFirst();
+                assertEquals("BallotClosure", IntakeLedger.field(closureOf(candidate), "closure").getVariant().getConstructor());
+                assertEquals(yes >= 3, Resolver.ready(candidate, ledger.clock));
+                assertEquals(yes >= 3, Resolver.ready(candidate, candidate.closesAt().minusNanos(1000)));
+                assertTrue(Resolver.ready(candidate, candidate.closesAt()));
+            }
+        }
+    }
 }

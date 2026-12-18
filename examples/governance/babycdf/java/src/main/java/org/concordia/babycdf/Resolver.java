@@ -59,11 +59,19 @@ public final class Resolver {
         return primaryYes >= 3 || !now.isBefore(closesAt);
     }
 
+    static boolean ready(Candidate candidate, Instant now) throws IOException {
+        com.daml.ledger.api.v2.ValueOuterClass.Value attestation;
+        try { attestation = historicalAttestation(candidate); }
+        catch (com.google.protobuf.InvalidProtocolBufferException opaque) { attestation = null; }
+        if (attestation == null) return ready(candidate.primaryYes(), now, candidate.closesAt());
+        return attestation.hasOptional() && attestation.getOptional().hasValue() && attestation.getOptional().getValue().hasContractId() || !now.isBefore(candidate.closesAt());
+    }
+
     public Resolution resolve(Candidate candidate) throws IOException {
         String id = ServiceOperationJournal.resolveIdentity(candidate.proposalCid(), candidate.governorCid(), candidate.opener());
         var observed = transport.reconcile(candidate);
         if (observed != null) return observed;
-        if (!ready(candidate.primaryYes(), transport.now(), candidate.closesAt())) return null;
+        if (!ready(candidate, transport.now())) return null;
         if (!journal.recordIntent(id, candidate.command())) {
             observed = transport.reconcile(candidate);
             if (observed == null) throw new IOException("BLOCKED: existing resolve intent without exercise-result proof; no replay");
@@ -80,23 +88,27 @@ public final class Resolver {
     }
 
     private static boolean missingHistoricalEvidence(Candidate candidate) throws IOException {
+        var attestation = historicalAttestation(candidate);
+        return attestation != null && attestation.hasOptional() && !attestation.getOptional().hasValue();
+    }
+
+    private static com.daml.ledger.api.v2.ValueOuterClass.Value historicalAttestation(Candidate candidate) throws IOException {
         var request = com.daml.ledger.api.v2.CommandServiceOuterClass.SubmitAndWaitRequest.parseFrom(candidate.command());
-        if (request.getCommands().getCommandsCount() != 1) return false;
+        if (request.getCommands().getCommandsCount() != 1) return null;
         var exercise = request.getCommands().getCommands(0).getExercise();
-        if (!exercise.getChoice().equals("ResolveAgenda") || !exercise.getChoiceArgument().hasRecord()) return false;
-        if (exercise.getChoiceArgument().getRecord().getFieldsCount() == 0) return false;
+        if (!exercise.getChoice().equals("ResolveAgenda") || !exercise.getChoiceArgument().hasRecord()) return null;
+        if (exercise.getChoiceArgument().getRecord().getFieldsCount() == 0) return null;
         var closure = IntakeLedger.field(exercise.getChoiceArgument().getRecord(), "closure");
         if (!closure.hasVariant() || !closure.getVariant().getConstructor().equals("HistoricalClosure"))
-            return false;
+            return null;
         // RuleVote.daml declares `HistoricalClosure with attestationCid`, and a Daml variant with a
         // field block is a RECORD on the wire, exactly as the EvidencePin constructors are read
         // elsewhere. The attestation therefore lives under its own label, and a declared trailing
         // None may be elided, which optionalField resolves to None. A bare Optional is the older
         // encoding and states the same fact, so both are accepted and neither is inferred.
         var value = closure.getVariant().getValue();
-        var attestation = value.hasRecord()
+        return value.hasRecord()
                 ? IntakeLedger.optionalField(value.getRecord(), "attestationCid") : value;
-        return attestation.hasOptional() && !attestation.getOptional().hasValue();
     }
 
     public int step() throws IOException {
@@ -117,8 +129,9 @@ public final class Resolver {
         var candidates = transport.discover();
         if (candidates.size() > 10000) throw new IOException("BLOCKED: resolver candidate bound exceeded");
         var now = transport.now();
-        long ready = candidates.stream().filter(c -> ready(c.primaryYes(), now, c.closesAt())).count();
-        String status = "[Resolver] open=" + candidates.size() + " ready=" + ready;
+        long readyCount = 0;
+        for (var candidate : candidates) if (ready(candidate, now)) readyCount++;
+        String status = "[Resolver] open=" + candidates.size() + " ready=" + readyCount;
         if (!status.equals(heartbeat)) { log.accept(status); heartbeat = status; }
         int resolved = 0;
         for (var candidate : candidates) {

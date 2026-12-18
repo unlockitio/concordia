@@ -5,6 +5,7 @@
 Separate Java main classes and Compose containers consume the published primary-ballot
 protocol. Resolver discovers source Grant/Milestone proposals, validates their copied
 snapshot and exact five-primary ballot set, and resolves on three YES votes or closure.
+HISTORICAL rounds resolve as soon as a matching attestation exists, otherwise at closure.
 It neither casts nor executes. Executor discovers active affirmative pinned executions,
 requires ResolveAgenda exercise-result lineage and executes only the returned CID.
 It never resolves, casts or allocates coupons. Both act only as opener with no added
