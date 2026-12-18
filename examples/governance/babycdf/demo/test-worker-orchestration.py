@@ -68,4 +68,12 @@ worker_build_and_run "$ROLE" $FLAGS
         self.assertIn('start_up_consumer vote-importer',agents)
         self.assertIn('start_up_consumer historical-attestor',agents)
 
+    def test_watch_launches_through_start_and_round_opener_has_no_lifecycle(self):
+        control=(HERE/'worker-control.sh').read_text()
+        watch=control.split('worker_watch() {',1)[1].split('\n}\n',1)[0]
+        self.assertLess(watch.index('worker_locked start'),watch.index('docker logs -f'))
+        self.assertIn('WR_CLASS=one-shot',control)
+        worker=SOURCE.split('  worker)\n',1)[1].split('\n  provision)\n',1)[0]
+        self.assertIn('worker round-opener proposals --batch N --size M',worker)
+
 if __name__=='__main__': unittest.main()

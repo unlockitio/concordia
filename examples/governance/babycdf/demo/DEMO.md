@@ -24,16 +24,16 @@ continuous historical attestor using validated provisioned authority. Neither mo
 captures selections or opens rounds. Explicit opening uses
 `./run-demo.sh worker round-opener proposals --batch INDEX --size N` or
 `./run-demo.sh worker round-opener milestones --all`. Consumers independently use
-`./run-demo.sh worker vote-importer run-once|watch|start|stop` and
-`./run-demo.sh worker historical-attestor run-once|watch|start|stop`.
+`./run-demo.sh worker vote-importer run-once|watch|start|stop|restart|rebuild|status` and
+`./run-demo.sh worker historical-attestor run-once|watch|start|stop|restart|rebuild|status`.
 `batch` and consumer cohort arguments are retired. See [WORKERS.md](WORKERS.md)
 for current retry, provisioning and authority details. Worker launch rebuilds the
 selected role before running it; a failed build launches nothing. Historical
 submission intents block teardown until the attestor verifies authoritative
 completion and persists matching reconciliation evidence.
 
-`up` remains fresh bootstrap and refuses existing networks or volumes; it is not
-resume. A failed stage returns nonzero without rolling back earlier starts. Inspect
+`up` remains fresh bootstrap and refuses existing networks, volumes or containers
+from a previous run; it is not resume. A failed stage returns nonzero without rolling back earlier starts. Inspect
 partial startup before retrying. Explicitly run `worker vote-importer stop` and,
 if enabled, `worker historical-attestor stop` before `down`, whose running-worker
 refusal and journal checks remain in force.
@@ -1592,6 +1592,11 @@ if [ "$#" -eq 1 ]; then
 fi
 docker compose -p babycdf-live --profile agents -f compose/compose.yaml -f compose/intake-auth.yaml -f compose/agents-github-auth.yaml -f compose/llm-auth.yaml up -d --no-deps --build --force-recreate reviewer
 ```
+
+For an ordinary Reviewer rebuild, `./run-demo.sh worker reviewer rebuild` loads the
+same overlays from `INTAKE_GITHUB_TOKEN_FILE`, `BABYCDF_LLM_ENABLED=1` and
+`LLM_API_KEY_FILE`, and refuses before stopping Reviewer when the running container's
+secrets or LLM/AGENT settings could not be reproduced (see [WORKERS.md](WORKERS.md)).
 
 ## Intake summary before proposal/milestone steps
 

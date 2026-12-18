@@ -63,6 +63,50 @@ class HistoricalAttestorCli(unittest.TestCase):
         self.assertIn('export UP_INTAKE_FULL UP_HISTORICAL_DECIDER', PARSER)
         self.assertIn('--historical-attestor|--historical-decider)', PARSER)
 
+    def provision(self, state, dpm_status=0):
+        begin = SOURCE.index('historical_export() {')
+        functions = SOURCE[begin:SOURCE.index('\n}\n', begin) + 3]
+        begin = SOURCE.index('provision_historical_attestor() {')
+        functions += SOURCE[begin:SOURCE.index('\n}\n', begin) + 3]
+        value = dict(opener='opener::a', electorateSize=7, permanentSize=5, alternateSize=2,
+                     deciderInElectorate=False, deciderVotingRights=0, electorateVotingRights=7,
+                     deciderGithubId=51727488, deciderParty='decider::a', credentialCid='credential-a',
+                     authorizationCid='authorization-a', authorizedDelegate='opener::a')
+        script = 'set -eu\nHERE=' + str(HERE) + '\n' + functions + '''
+up_stage() { shift 2; printf 'DPM\\n' >> "$STATE/calls"; [ "$DPM_STATUS" = 0 ] || return "$DPM_STATUS"; printf '%s' "$ARTIFACT" > "$STATE/historical-decider.json"; }
+provision_historical_attestor 3600
+printf '%s\\n' "$BABYCDF_HISTORICAL_AUTHORIZATION_CID" "$BABYCDF_HISTORICAL_REPLAY_ENABLED"
+'''
+        import json
+        return subprocess.run(['sh', '-c', script], text=True, capture_output=True,
+                              env=dict(os.environ, STATE=str(state), DPM_STATUS=str(dpm_status), LEDGER_PORT='41000',
+                                       ARTIFACT=json.dumps(value)))
+
+    def test_single_provisioning_function_reuses_and_refuses_foreign_state(self):
+        import json
+        self.assertEqual(1, SOURCE.count('HistoricalDeciderSetup:provisionHistoricalDecider'))
+        self.assertEqual(2, SOURCE.count('provision_historical_attestor "$credential_validity_seconds"'))
+        with tempfile.TemporaryDirectory(dir=os.environ["BABYCDF_BUILD_ROOT"]) as work:
+            state = Path(work)
+            (state / 'bootstrap.json').write_text(json.dumps({'userName': 'run-a', 'opener': 'opener::a'}))
+            first = self.provision(state)
+            self.assertEqual(0, first.returncode, first.stderr)
+            self.assertEqual(['authorization-a', 'true'], first.stdout.splitlines())
+            second = self.provision(state)
+            self.assertEqual(0, second.returncode, second.stderr)
+            self.assertIn('reusing it, no second authorization created', second.stdout)
+            self.assertEqual('DPM\n', (state / 'calls').read_text())
+            (state / 'bootstrap.json').write_text(json.dumps({'userName': 'run-b', 'opener': 'opener::a'}))
+            foreign = self.provision(state)
+            self.assertEqual(2, foreign.returncode)
+            self.assertIn('No second authorization was created', foreign.stderr)
+            self.assertEqual('DPM\n', (state / 'calls').read_text())
+            (state / 'historical-decider.json').unlink()
+            (state / 'bootstrap.json').write_text(json.dumps({'userName': 'run-a', 'opener': 'opener::a'}))
+            interrupted = self.provision(state)
+            self.assertEqual(2, interrupted.returncode)
+            self.assertEqual('DPM\n', (state / 'calls').read_text())
+
 
 if __name__ == "__main__":
     unittest.main()

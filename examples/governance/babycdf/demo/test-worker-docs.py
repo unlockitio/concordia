@@ -105,6 +105,24 @@ class WorkerDocsTest(unittest.TestCase):
         self.assertIn('standalone workers validate the structured historical-decider state', source)
         self.assertIn('No parent-shell export', source)
 
+    def test_worker_lifecycle_api_is_documented(self):
+        workers = ' '.join((HERE / 'WORKERS.md').read_text().split())
+        for required in ('./run-demo.sh worker resolver rebuild', './run-demo.sh provision historical-attestor',
+                         './run-demo.sh worker-lock recover', 'exited(CODE)', 'duplicate',
+                         '0 running, 3 absent, 4 exited, 5 starting or unhealthy, 6 duplicate',
+                         'never prints contract IDs or credentials', 'demoRunId',
+                         'follows `docker logs -f ID` without it', 'a replacement container started meanwhile is left alone',
+                         'missing or malformed pid is treated as held', 'deliberately unlocked',
+                         'exits with the `docker logs` exit code', 'agents-github-auth.yaml',
+                         'even when the `demoRunId` text is the same', 'stop_grace_period: 15s',
+                         'creates no second authorization', 'never starts `round-opener`'):
+            self.assertIn(required, workers)
+        help_text = (HERE / 'run-demo.sh').read_text().split('  help)', 1)[1]
+        for role in ('resolver', 'executor', 'reviewer', 'vote-importer', 'historical-attestor', 'round-opener'):
+            self.assertIn(role, help_text)
+        for verb in ('status', 'restart', 'rebuild', 'provision historical-attestor', 'run-once|watch'):
+            self.assertIn(verb, help_text)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -11,7 +11,7 @@ succeeds, `up` starts the detached continuous vote importer; `--historical-attes
 also starts the historical attestor using validated provisioned authority. These
 consumers retain independent journals. Capture and round opening remain explicit;
 startup never opens rounds or casts ordinary votes. `up` is fresh bootstrap, not
-resume, and refuses existing networks or volumes. Partial startup is not rolled
+resume, and refuses existing networks, volumes or containers from a previous run. Partial startup is not rolled
 back: inspect it and explicitly stop consumers before `down` (see [WORKERS.md](WORKERS.md)).
 INCREMENTAL reports `collected=N unchanged_skipped=M`. Durable per-source
 catalogue `updated_at` watermarks skip unchanged settled rounds (`proven_open`,
@@ -74,7 +74,7 @@ No live acceptance has been performed.
 `./run-demo.sh worker round-opener proposals --batch INDEX --size N` or
 `./run-demo.sh worker round-opener milestones --all` for finite explicit opening.
 `up` starts independent continuous consumers; standalone consumers support
-`run-once|watch|start|stop`. See [WORKERS.md](WORKERS.md) for the supported API,
+`run-once|watch|start|stop|restart|rebuild|status`. See [WORKERS.md](WORKERS.md) for the supported API,
 separate journals, host lifetime serialization, and explicit stops before `down`. The legacy environment and raw Compose examples below describe
 the retired bundled implementation, not supported commands; use the wrapper.
 

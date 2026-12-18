@@ -135,7 +135,7 @@ STOPPED=0
         self.assertIn('batch_compose_unlocked run "$@" "$_build_role"', run_batch)
         self.assertIn('worker_build_and_run round-opener --rm --no-deps -T', source)
         self.assertIn('worker_build_and_run "$_role" --rm --no-deps -T', source)
-        self.assertIn('worker_build_and_run "$_role" -d --rm --no-deps', source)
+        self.assertIn('worker_build_and_run_unlocked "$1" -d --rm --no-deps', source)
         self.assertIn('batch is retired;', source)
         self.assertNotIn('export INTAKE_BATCH', builder)
         self.assertNotIn('export INTAKE_BATCH', run_batch)

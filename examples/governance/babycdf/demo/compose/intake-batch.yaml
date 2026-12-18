@@ -29,6 +29,7 @@ services:
       service: intake
     profiles: !override [batch]
     command: [vote-importer]
+    stop_grace_period: 15s
     volumes: !override
       - ./state:/state:ro
       - vote-importer-journal:/journal
@@ -43,6 +44,7 @@ services:
       service: intake
     profiles: !override [historical]
     command: [historical-attestor]
+    stop_grace_period: 15s
     volumes: !override
       - ./state:/state:ro
       - historical-attestor-journal:/journal

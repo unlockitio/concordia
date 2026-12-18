@@ -11,8 +11,8 @@ The supported worker API is:
 ./run-demo.sh worker vote-importer stop
 ```
 
-Consumers accept `run-once`, foreground `watch`, detached `start`, and role-only
-`stop`. They discover committed round receipts, not operator cohorts or current
+Consumers accept `run-once`, foreground `watch`, detached `start`, role-only
+`stop`, `restart`, `rebuild` and `status`. They discover committed round receipts, not operator cohorts or current
 catalogue positions. Empty discovery is successful idle work. Importer selects
 ballot-policy rounds before their deadline; attestor selects historical-policy
 receipts with the exact provisioned binding. Journals and volumes survive stop.
@@ -49,17 +49,22 @@ Neither mode captures selections, opens rounds, casts ordinary votes, or attests
 unopened sources. `batch` is retired and exits nonzero with migration guidance.
 `cohort capture/status` is removed; no manifest is required by opening or consumers.
 
-`up` is fresh bootstrap, not resume: existing networks and volumes are refused.
+`up` is fresh bootstrap, not resume: existing networks, volumes and any
+`babycdf-live` container left by a previous run (running or stopped workers
+included) are refused with the container names. `up` never starts `round-opener`.
 Startup failure returns nonzero without rolling back earlier stages. Inspect any
 partially started services and named consumers before retrying. Before `down`,
 explicitly stop the importer with `./run-demo.sh worker vote-importer stop` and,
 when started, the attestor with `./run-demo.sh worker historical-attestor stop`.
 Their names are `babycdf-live-vote-importer-continuous` and
 `babycdf-live-historical-attestor-continuous`; `down` retains its running-worker
-refusal and journal checks.
+refusal and journal checks, and removes stopped (exited, created or dead)
+`intake-batch`, `round-opener`, `vote-importer` and `historical-attestor`
+leftovers by Compose label before removing their journal volumes.
 
 Standalone historical workers load `state/historical-decider.json` through the
-validator against `bootstrap.json`. They never source shell exports or reprovision.
+validator against `bootstrap.json`. They never source shell exports or reprovision;
+without valid provisioning for the current network they refuse to start.
 The artifacts must belong to the current network; offline file validation is not
 live ledger proof. Only opener and attestor receive historical identity, including the identity-enable
 flag required by the attestor validator; this does not launch opening. Replay
@@ -153,7 +158,91 @@ service labels and through teardown. A running one-shot or competing launch
 refuses shutdown before any stop/delete; a held shutdown lock refuses launches.
 The conservative lock is held for each synchronous one-shot, so concurrent
 launches retry after the current command completes. A stale lock is retained for
-explicit inspection, never automatically broken.
+explicit inspection, never automatically broken; see
+[worker lifecycle](#worker-lifecycle) for its metadata and recovery.
+
+## Worker lifecycle
+
+```sh
+./run-demo.sh worker <resolver|executor|reviewer> <status|start|stop|restart|rebuild>
+./run-demo.sh worker <vote-importer|historical-attestor> <status|start|stop|restart|rebuild|run-once|watch>
+./run-demo.sh worker round-opener <status|stop>
+./run-demo.sh provision historical-attestor
+./run-demo.sh worker-lock recover
+```
+
+| Role | Class | Container | Healthcheck | Journal volume |
+| --- | --- | --- | --- | --- |
+| `resolver`, `executor` | compose service, `agents` profile | `babycdf-live-ROLE-1` | yes (`--wait`) | `babycdf-live_ROLE-journal` |
+| `reviewer` | compose service, `agents` profile | `babycdf-live-reviewer-1` | no | none |
+| `vote-importer` | continuous consumer, `batch` profile | `babycdf-live-vote-importer-continuous` | no | `babycdf-live_vote-importer-rounds-journal` |
+| `historical-attestor` | continuous consumer, `historical` profile | `babycdf-live-historical-attestor-continuous` | no | `babycdf-live_historical-attestor-rounds-journal` |
+| `round-opener` | one-shot | `run --rm` | no | `babycdf-live_opener-sources-journal` |
+
+Containers are found by Compose labels (project `babycdf-live`, service, one-off),
+never by name. `status` is read-only: it never takes the lifetime lock, only probes
+it, and prints `role`, `class`, `state` (`running`, `unhealthy`, `starting`,
+`exited(CODE)`, `absent`, `duplicate`), `health`, a short image ID and
+`operation` (`none`, `held` for an operation in progress, `stale`). It never
+prints contract IDs or credentials. Exit codes: 0 running, 3 absent, 4 exited,
+5 starting or unhealthy, 6 duplicate, 2 usage or Docker error.
+
+`start` refuses while a live instance exists. For services it runs
+`compose up -d --no-deps` (with `--wait --wait-timeout` for resolver and executor);
+consumers reuse the `up` consumer launch. `stop` is `compose stop` for services and a
+graceful `docker stop` of the consumer (Compose `stop_grace_period: 15s`).
+`restart` stops gracefully and force-recreates without rebuilding; `rebuild` builds
+first and then force-recreates. Both run under one lifetime lock acquisition. The
+manual resolver recreate is now `./run-demo.sh worker resolver rebuild`. No worker
+verb passes `--volumes`, `-v`, `-V` or removes a volume, so journals survive
+`stop`, `restart` and `rebuild`. `round-opener` is finite: `start`, `restart` and
+`rebuild` are refused; open a selection with
+`./run-demo.sh worker round-opener proposals --batch N --size M`.
+
+`up` (inside its lifetime lock) and every successful start, restart or rebuild
+write `state/worker-launch-ROLE.json` with `INTAKE_BATCH_KIND`, `INTAKE_BATCH_INDEX`,
+`INTAKE_BATCH_SIZE`, `OPERATOR_BATCH_INDEX`, `COHORT_NAME`, `WORKER_MODE`, the
+`demoRunId`, a SHA-256 of `bootstrap.json` as the network identity, the mounted
+secret names, the effective overlay filenames and SHA-256 fingerprints of the
+role's runtime settings (`LLM_*`, `AGENT_*`, `BABYCDF_LLM_*`, `DEMO_AGENT_VERBOSE`
+for Reviewer; poll/interval settings for the others; `LLM_API_KEY` only as set or
+empty). No value or secret content is stored or printed. `restart` reuses the batch
+values. A record from another bootstrap makes `start`, `restart` and `rebuild`
+refuse, even when the `demoRunId` text is the same; `down` removes the records.
+
+Before stopping anything, `start`, `restart` and `rebuild` compare the new launch
+with the running container (or, when stopped, the record): every mounted
+`/run/secrets` file and every runtime setting must be reproducible from the current
+shell. Otherwise they refuse and name what to export, for example
+`INTAKE_GITHUB_TOKEN_FILE`, `BABYCDF_LLM_ENABLED=1 and LLM_API_KEY_FILE` or
+`LLM_MODEL`. With `INTAKE_GITHUB_TOKEN_FILE` set, Reviewer is launched with
+`intake-auth.yaml` and `agents-github-auth.yaml`, and the consumers with
+`intake-batch-auth.yaml`. The command prints only the effective overlay filenames.
+If a consumer was stopped but its relaunch fails, the command says so: the
+journal volume is intact and `./run-demo.sh worker ROLE start` starts it again.
+
+Foreground `watch` launches the detached consumer under the lock, records that
+container's exact ID, releases the lock, then follows `docker logs -f ID` without
+it; `watch` exits with the `docker logs` exit code. Ctrl-C (INT) or TERM stops that
+ID only if it is still running; a replacement container started meanwhile is left
+alone. `run-once` keeps holding the lock for its whole run, so `status` may report a
+running `run-once` instance of a consumer. `worker round-opener stop` is
+deliberately unlocked so a finite opener can be stopped while its launch holds the
+lock.
+
+The lifetime lock records `pid`, `operation` and `started` (UTC). A lock whose
+pid is no longer running is reported as stale with its operation. After checking
+the workers that operation was changing, `./run-demo.sh worker-lock recover`
+removes it. A lock with a missing or malformed pid is treated as held, never as
+stale: recovery refuses, and only manual inspection and removal of
+`compose/state/worker-lifetime.lock` can clear it. Nothing removes a potentially
+live lock automatically.
+
+`./run-demo.sh provision historical-attestor` is the only provisioning
+implementation; `up --historical-attestor` calls the same function. A second
+provisioning for the same `demoRunId` reuses the validated existing result and
+creates no second authorization; an incomplete or foreign earlier attempt is
+refused.
 
 ## Explicit historical handoff for a later shell command
 

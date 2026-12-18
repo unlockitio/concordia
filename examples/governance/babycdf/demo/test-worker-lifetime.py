@@ -89,4 +89,43 @@ docker() {
             self.assertEqual(2,result.returncode)
             self.assertEqual('999999999\n',(lock/'pid').read_text())
 
+    def test_lock_records_metadata_and_stale_lock_is_recoverable(self):
+        with tempfile.TemporaryDirectory(dir=os.environ['BABYCDF_BUILD_ROOT']) as directory:
+            lock=Path(directory)/'worker-lifetime.lock'
+            script='''. "$HELPER"
+WORKER_LIFETIME_OPERATION='worker resolver restart'
+worker_lifetime_run sh -c 'cat "$STATE/worker-lifetime.lock/operation" "$STATE/worker-lifetime.lock/started"; . "$HELPER"; worker_lifetime_probe'
+'''
+            result=subprocess.run(['sh','-c',script],env=self.environment(directory),text=True,capture_output=True)
+            self.assertEqual(0,result.returncode,result.stderr)
+            lines=result.stdout.splitlines()
+            self.assertEqual('worker resolver restart',lines[0])
+            self.assertRegex(lines[1],r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$')
+            self.assertEqual('held',lines[2])
+            self.assertFalse(lock.exists())
+            lock.mkdir();(lock/'pid').write_text('999999999\n');(lock/'operation').write_text('worker vote-importer restart\n')
+            refused=subprocess.run(['sh','-c','. "$HELPER"; worker_lifetime_acquire'],env=self.environment(directory),text=True,capture_output=True)
+            self.assertEqual(2,refused.returncode)
+            self.assertIn('worker vote-importer restart',refused.stderr)
+            self.assertIn('./run-demo.sh worker-lock recover',refused.stderr)
+            probe=subprocess.run(['sh','-c','. "$HELPER"; worker_lifetime_probe'],env=self.environment(directory),text=True,capture_output=True)
+            self.assertEqual('stale\n',probe.stdout)
+            (lock/'pid').write_text(str(os.getpid())+'\n')
+            live=subprocess.run(['sh','-c','. "$HELPER"; worker_lifetime_recover'],env=self.environment(directory),text=True,capture_output=True)
+            self.assertEqual(2,live.returncode)
+            self.assertTrue(lock.exists())
+            (lock/'pid').write_text('999999999\n')
+            recovered=subprocess.run(['sh','-c','. "$HELPER"; worker_lifetime_recover'],env=self.environment(directory),text=True,capture_output=True)
+            self.assertEqual(0,recovered.returncode,recovered.stderr)
+            self.assertFalse(lock.exists())
+        self.assertIn('  worker-lock)\n',SOURCE)
+        for pid in ('', 'not-a-pid'):
+            with tempfile.TemporaryDirectory(dir=os.environ['BABYCDF_BUILD_ROOT']) as directory:
+                lock=Path(directory)/'worker-lifetime.lock';lock.mkdir()
+                if pid: (lock/'pid').write_text(pid+'\n')
+                probe=subprocess.run(['sh','-c','. "$HELPER"; worker_lifetime_probe; worker_lifetime_recover'],env=self.environment(directory),text=True,capture_output=True)
+                self.assertTrue(probe.stdout.startswith('held\n'),probe.stdout)
+                self.assertEqual(2,probe.returncode)
+                self.assertTrue(lock.exists())
+
 if __name__=='__main__': unittest.main()

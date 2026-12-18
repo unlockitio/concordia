@@ -141,8 +141,10 @@ assert "HistoricalDeciderSetup:provisionHistoricalDecider" in run_demo
 assert "export BABYCDF_HISTORICAL_OPENING_ENABLED" in run_demo
 assert 'BABYCDF_HISTORICAL_REPLAY_ENABLED=true' in run_demo
 assert 'export BABYCDF_HISTORICAL_PROPOSALS' not in run_demo
+assert 'historical_export() {' in run_demo and '"$HERE/historical-worker-identifiers.py" "$STATE"' in run_demo, \
+    'validated historical result must supply the identifiers through the shared validator'
 for field in ('authorizationCid', 'authorizedDelegate'):
-    assert '["'+field+'"]' in run_demo, 'validated historical result must supply '+field
+    assert "'"+field+"'" in (demo / 'historical-worker-identifiers.py').read_text(), 'validated historical result must supply '+field
 # The approved pinned values are the ones used, not invented alternatives.
 assert "2026-04-28T00:00:00Z" not in run_demo
 assert "BABYCDF_HISTORICAL_CUTOFF is obsolete and unsupported" in run_demo
@@ -194,12 +196,18 @@ for required in ("electorateSize') == 7", "permanentSize') == 5", "alternateSize
 #    the flag, so the step list of an ordinary run is unchanged.
 historical_start = run_demo.index('    # Opt-in only: ordinary startup provisions no historical decider authority.')
 gated = run_demo.index('"${UP_HISTORICAL_DECIDER:-0}" = 1', historical_start)
-step = run_demo.index("HistoricalDeciderSetup:provisionHistoricalDecider", historical_start)
+step = run_demo.index('provision_historical_attestor "$credential_validity_seconds"', historical_start)
 assert gated < step, "provisioning must sit inside the gated block"
+assert run_demo.count('provision_historical_attestor "$credential_validity_seconds"') == 2, \
+    "up and the provision command must share the single provisioning function"
+assert run_demo.count("HistoricalDeciderSetup:provisionHistoricalDecider") == 1, \
+    "exactly one provisioning implementation"
 
 # 8. No secret or token is read or echoed by the historical path.
 historical_end = run_demo.index('    up_inspect_demo() {', step)
-historical_block = run_demo[historical_start:historical_end]
+provision_start = run_demo.index('provision_historical_attestor() {')
+historical_block = run_demo[historical_start:historical_end] + \
+    run_demo[provision_start:run_demo.index('\n}\n', provision_start)]
 for leak in ("TOKEN", "API_KEY", "Authorization", "Bearer"):
     assert leak not in historical_block, "the historical path must not touch secrets: " + leak
 

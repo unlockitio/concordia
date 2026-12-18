@@ -142,9 +142,11 @@ class IntakePackaging(unittest.TestCase):
         # sits after delegation setup and before the agents bring-up.
         self.assertIn('if [ "${UP_HISTORICAL_DECIDER:-0}" = 1 ]; then',runner)
         self.assertLess(runner.index('up_stage delegation-publication'),
-                        runner.index('up_stage historical-decider-setup'))
-        self.assertLess(runner.index('up_stage historical-decider-setup'),
+                        runner.index('      provision_historical_attestor "$credential_validity_seconds"'))
+        self.assertLess(runner.index('      provision_historical_attestor "$credential_validity_seconds"'),
                         runner.index('    worker_lifetime_run start_agents'))
+        provision=runner.split('provision_historical_attestor() {',1)[1].split('\n}\n',1)[0]
+        self.assertIn('up_stage historical-decider-setup',provision)
         compose=(HERE/'compose/compose.yaml').read_text().split('  intake:\n')[1].split('  reviewer:\n')[0]
         for required in ['intake-journal:/journal','read_only: true','cap_drop: [ALL]','no-new-privileges:true','restart: "no"','network_mode: "service:canton"']:
             self.assertIn(required,compose)
@@ -212,7 +214,7 @@ class IntakePackaging(unittest.TestCase):
         self.assertNotIn('batch_compose run --rm --no-deps -T "$_operator_service"',runner)
         self.assertIn('worker_build_and_run round-opener --rm --no-deps -T',runner)
         self.assertIn('worker_build_and_run "$_role" --rm --no-deps -T',runner)
-        self.assertIn('worker_build_and_run "$_role" -d --rm --no-deps',runner)
+        self.assertIn('worker_build_and_run_unlocked "$1" -d --rm --no-deps',runner)
         build=runner.split('worker_build_and_run_unlocked() {',1)[1].split('\n}',1)[0]
         self.assertLess(build.index('batch_compose_unlocked build'),build.index('batch_compose_unlocked run'))
         self.assertIn('|| return $?',build)

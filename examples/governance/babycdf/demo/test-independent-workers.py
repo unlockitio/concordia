@@ -27,8 +27,11 @@ class IndependentWorkers(unittest.TestCase):
 
     def test_stop_names_only_selected_role(self):
         source = (HERE / 'run-demo.sh').read_text()
-        self.assertIn('stop) docker stop "babycdf-live-$_role-continuous" ;;', source)
-        self.assertIn('worker_build_and_run "$_role" -d --rm --no-deps --name "babycdf-live-$_role-continuous"', source)
+        control = (HERE / 'worker-control.sh').read_text()
+        stop = control.split('worker_stop_unlocked() {', 1)[1].split('\n}\n', 1)[0]
+        self.assertIn('docker stop "$_wst_name"', stop)
+        self.assertIn('label=com.docker.compose.service=$WR_ROLE', control)
+        self.assertIn('worker_build_and_run_unlocked "$1" -d --rm --no-deps --name "babycdf-live-$1-continuous"', source)
 
     def test_worker_build_failure_prevents_launch_and_success_builds_first(self):
         source = (HERE / 'run-demo.sh').read_text()

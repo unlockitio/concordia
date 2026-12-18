@@ -5,6 +5,7 @@ HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 COMPOSE="$HERE/compose/compose.yaml"
 STATE="$HERE/compose/state"
 . "$HERE/worker-lifetime.sh"
+. "$HERE/worker-control.sh"
 LEDGER_PORT=${LEDGER_PORT:-41000}
 export LEDGER_PORT
 . "$HERE/../build-root.sh"
@@ -32,6 +33,9 @@ compose() {
       /*) ;;
       *) echo 'INTAKE_GITHUB_TOKEN_FILE must be an absolute host path.' >&2; return 2 ;;
     esac
+    if [ "${WR_GITHUB_OVERLAY:-0}" = 1 ]; then
+      set -- -f "$HERE/compose/agents-github-auth.yaml" "$@"
+    fi
     set -- -f "$HERE/compose/intake-auth.yaml" "$@"
   fi
   docker compose -p babycdf-live --profile agents -f "$COMPOSE" "$@"
@@ -746,7 +750,7 @@ start_agents() {
   fi
 }
 
-start_up_consumer() (
+consumer_authority_scope() {
   export INTAKE_BATCH_KIND=proposals INTAKE_BATCH_INDEX=0 INTAKE_BATCH_SIZE=1
   export OPERATOR_BATCH_INDEX=independent COHORT_NAME=independent WORKER_MODE=watch
   if [ "$1" = vote-importer ]; then
@@ -755,8 +759,104 @@ start_up_consumer() (
     unset BABYCDF_HISTORICAL_REPLAY_ENABLED BABYCDF_HISTORICAL_AUTHORIZATION_CID
     unset BABYCDF_HISTORICAL_AUTHORIZED_DELEGATE BABYCDF_HISTORICAL_PROPOSALS
   fi
+}
+
+start_agents_recorded() {
+  start_agents || return $?
+  for started_role in resolver executor reviewer vote-importer; do
+    python3 "$HERE/worker-launch-record.py" write "$STATE" "$started_role" || return $?
+  done
+  if [ "${UP_HISTORICAL_DECIDER:-0}" = 1 ]; then
+    python3 "$HERE/worker-launch-record.py" write "$STATE" historical-attestor || return $?
+  fi
+}
+
+start_up_consumer() (
+  consumer_authority_scope "$1"
   worker_build_and_run_unlocked "$1" -d --rm --no-deps --name "babycdf-live-$1-continuous"
 )
+
+historical_export() {
+  _he_ids=$(python3 "$HERE/historical-worker-identifiers.py" "$STATE") || return 2
+  BABYCDF_HISTORICAL_DECIDER_PARTY=$(printf '%s\n' "$_he_ids" | sed -n '1p')
+  BABYCDF_HISTORICAL_DECIDER_CREDENTIAL_CID=$(printf '%s\n' "$_he_ids" | sed -n '2p')
+  BABYCDF_HISTORICAL_AUTHORIZATION_CID=$(printf '%s\n' "$_he_ids" | sed -n '3p')
+  BABYCDF_HISTORICAL_AUTHORIZED_DELEGATE=$(printf '%s\n' "$_he_ids" | sed -n '4p')
+  BABYCDF_HISTORICAL_OPENING_ENABLED=true
+  BABYCDF_HISTORICAL_REPLAY_ENABLED=true
+  export BABYCDF_HISTORICAL_DECIDER_PARTY BABYCDF_HISTORICAL_DECIDER_CREDENTIAL_CID
+  export BABYCDF_HISTORICAL_AUTHORIZATION_CID BABYCDF_HISTORICAL_AUTHORIZED_DELEGATE
+  export BABYCDF_HISTORICAL_OPENING_ENABLED BABYCDF_HISTORICAL_REPLAY_ENABLED
+}
+
+provision_historical_attestor() {
+  _ph_run=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["userName"])' "$STATE/bootstrap.json" 2>/dev/null) || {
+    echo 'Refused provision: no readable bootstrap.json for the current network; run up first.' >&2
+    return 2
+  }
+  if [ -e "$STATE/historical-decider.json" ] || [ -e "$STATE/historical-decider-input.json" ]; then
+    _ph_prior=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["demoRunId"])' "$STATE/historical-decider-input.json" 2>/dev/null) || _ph_prior=''
+    if [ "$_ph_prior" != "$_ph_run" ] || [ ! -f "$STATE/historical-decider.json" ]; then
+      echo 'Refused provision: an earlier historical provisioning attempt is incomplete or belongs to another demoRunId.' >&2
+      echo 'No second authorization was created. Reconcile read-only, or run down then up for a fresh network.' >&2
+      return 2
+    fi
+    historical_export || return 2
+    printf '[INIT] historical decider already provisioned for %s; reusing it, no second authorization created.\n' "$_ph_run"
+    return 0
+  fi
+  python3 - "$STATE" "$1" <<'PY'
+import json, sys
+from pathlib import Path
+state = Path(sys.argv[1])
+bootstrap = json.loads((state / 'bootstrap.json').read_text())
+(state / 'historical-decider-input.json').write_text(json.dumps(dict(
+    demoRunId=bootstrap['userName'],
+    credentialValiditySeconds=int(sys.argv[2]))) + '\n')
+PY
+  up_stage historical-decider-setup 'Provisioning the synthetic historical decider (attestation authority only)' \
+    dpm script --dar "$HERE/.daml/dist/cap-example-babycdf-demo-0.1.0.dar" \
+    --script-name Cap.Examples.BabyCdf.HistoricalDeciderSetup:provisionHistoricalDecider \
+    --input-file "$STATE/historical-decider-input.json" --ledger-host 127.0.0.1 \
+    --ledger-port "$LEDGER_PORT" --wall-clock-time \
+    --output-file "$STATE/historical-decider.json" || return $?
+  {
+    python3 - "$STATE" <<'PY'
+import json, re, sys
+from pathlib import Path
+state = Path(sys.argv[1])
+provisioned = json.loads((state / 'historical-decider.json').read_text())
+bootstrap = json.loads((state / 'bootstrap.json').read_text())
+opener = bootstrap['opener']
+def need(condition, message):
+    if not condition:
+        raise SystemExit('Invalid historical-decider.json: ' + message)
+need(provisioned.get('opener') == opener, 'opener must match bootstrap.json')
+need(provisioned.get('electorateSize') == 7, 'the electorate must still have seven members')
+need(provisioned.get('permanentSize') == 5, 'five permanent members required')
+need(provisioned.get('alternateSize') == 2, 'two alternates required')
+need(provisioned.get('deciderInElectorate') is False, 'the decider must be outside the electorate')
+need(provisioned.get('deciderVotingRights') == 0, 'the decider must hold no voting right')
+need(provisioned.get('electorateVotingRights') == 7, 'the seven existing voting rights must be unchanged')
+need(provisioned.get('deciderGithubId') == 51727488, 'the approved decider GitHub id is required')
+need('historicalBound' not in provisioned,
+     'unsupported legacy bound-bearing authority artifact; revised authority requires fresh bootstrap and old deployed contracts require a separately authorized transition')
+party = provisioned.get('deciderParty')
+credential = provisioned.get('credentialCid')
+authorization = provisioned.get('authorizationCid')
+delegate = provisioned.get('authorizedDelegate')
+for name, value in (('deciderParty', party), ('credentialCid', credential),
+                    ('authorizationCid', authorization), ('authorizedDelegate', delegate)):
+    need(isinstance(value, str) and value and not any(c.isspace() for c in value),
+         name + ' must be a nonblank identifier')
+need(party != opener, 'the decider must not be the opener')
+# The service transport accepts actAs=[opener] with an EMPTY readAs and nothing
+# else, so the opener is the only delegate it can submit as.
+need(delegate == opener, 'the authorized delegate must be the opener')
+PY
+  } || return 2
+  historical_export || { echo 'Invalid historical-decider.json; nothing was exported.' >&2; return 2; }
+}
 
 if [ "${BABYCDF_HISTORICAL_CUTOFF+x}" = x ]; then
   echo 'BABYCDF_HISTORICAL_CUTOFF is obsolete and unsupported; remove it from the environment' >&2
@@ -872,6 +972,17 @@ case "${1:-help}" in
       echo 'Already running: down first before a second up (dedicated user creation is not idempotent).' >&2
       exit 2
     fi
+    previous_containers=$(docker ps -a --filter 'label=com.docker.compose.project=babycdf-live' --format '{{.Names}}') || exit 2
+    if [ -n "$previous_containers" ]; then
+      echo 'Refused up: containers from a previous babycdf-live run still exist:' >&2
+      printf '%s\n' "$previous_containers" | while read -r previous_container; do
+        [ -n "$previous_container" ] || continue
+        printf '  %s\n' "$previous_container" >&2
+      done
+      echo 'up is a fresh bootstrap and never resumes. Stop running workers explicitly, run down, then up.' >&2
+      echo 'To keep the current network, use ./run-demo.sh worker ROLE start|restart instead.' >&2
+      exit 2
+    fi
     for writer in intake resolver executor; do
       if docker volume inspect "babycdf-live_${writer}-journal" >/dev/null 2>&1; then
         echo "Existing $writer journal volume: run dedicated demo down first; never delete individual markers." >&2
@@ -970,69 +1081,7 @@ PY
       python3 "$HERE/publish-delegation.py" "$STATE"
     # Opt-in only: ordinary startup provisions no historical decider authority.
     if [ "${UP_HISTORICAL_DECIDER:-0}" = 1 ]; then
-      python3 - "$STATE" "$credential_validity_seconds" <<'PY'
-import json, sys
-from pathlib import Path
-state = Path(sys.argv[1])
-bootstrap = json.loads((state / 'bootstrap.json').read_text())
-(state / 'historical-decider-input.json').write_text(json.dumps(dict(
-    demoRunId=bootstrap['userName'],
-    credentialValiditySeconds=int(sys.argv[2]))) + '\n')
-PY
-      up_stage historical-decider-setup 'Provisioning the synthetic historical decider (attestation authority only)' \
-        dpm script --dar "$HERE/.daml/dist/cap-example-babycdf-demo-0.1.0.dar" \
-        --script-name Cap.Examples.BabyCdf.HistoricalDeciderSetup:provisionHistoricalDecider \
-        --input-file "$STATE/historical-decider-input.json" --ledger-host 127.0.0.1 \
-        --ledger-port "$LEDGER_PORT" --wall-clock-time \
-        --output-file "$STATE/historical-decider.json"
-      # Checked before anything is exported: the script's own result must show
-      # the electorate untouched, the decider disjoint and rightless, and the
-      # delegate equal to the opener the service guard actually acts as.
-      python3 - "$STATE" <<'PY'
-import json, re, sys
-from pathlib import Path
-state = Path(sys.argv[1])
-provisioned = json.loads((state / 'historical-decider.json').read_text())
-bootstrap = json.loads((state / 'bootstrap.json').read_text())
-opener = bootstrap['opener']
-def need(condition, message):
-    if not condition:
-        raise SystemExit('Invalid historical-decider.json: ' + message)
-need(provisioned.get('opener') == opener, 'opener must match bootstrap.json')
-need(provisioned.get('electorateSize') == 7, 'the electorate must still have seven members')
-need(provisioned.get('permanentSize') == 5, 'five permanent members required')
-need(provisioned.get('alternateSize') == 2, 'two alternates required')
-need(provisioned.get('deciderInElectorate') is False, 'the decider must be outside the electorate')
-need(provisioned.get('deciderVotingRights') == 0, 'the decider must hold no voting right')
-need(provisioned.get('electorateVotingRights') == 7, 'the seven existing voting rights must be unchanged')
-need(provisioned.get('deciderGithubId') == 51727488, 'the approved decider GitHub id is required')
-need('historicalBound' not in provisioned,
-     'unsupported legacy bound-bearing authority artifact; revised authority requires fresh bootstrap and old deployed contracts require a separately authorized transition')
-party = provisioned.get('deciderParty')
-credential = provisioned.get('credentialCid')
-authorization = provisioned.get('authorizationCid')
-delegate = provisioned.get('authorizedDelegate')
-for name, value in (('deciderParty', party), ('credentialCid', credential),
-                    ('authorizationCid', authorization), ('authorizedDelegate', delegate)):
-    need(isinstance(value, str) and value and not any(c.isspace() for c in value),
-         name + ' must be a nonblank identifier')
-need(party != opener, 'the decider must not be the opener')
-# The service transport accepts actAs=[opener] with an EMPTY readAs and nothing
-# else, so the opener is the only delegate it can submit as.
-need(delegate == opener, 'the authorized delegate must be the opener')
-PY
-      # Validated provisioning enables opening and attestation in separate workers.
-      # An absent filter selects eligible catalogue evidence automatically; an
-      # explicitly blank filter selects none. This flag never populates the filter.
-      BABYCDF_HISTORICAL_REPLAY_ENABLED=true
-      BABYCDF_HISTORICAL_AUTHORIZATION_CID=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["authorizationCid"])' "$STATE/historical-decider.json")
-      BABYCDF_HISTORICAL_AUTHORIZED_DELEGATE=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["authorizedDelegate"])' "$STATE/historical-decider.json")
-      export BABYCDF_HISTORICAL_REPLAY_ENABLED BABYCDF_HISTORICAL_AUTHORIZATION_CID BABYCDF_HISTORICAL_AUTHORIZED_DELEGATE
-      BABYCDF_HISTORICAL_OPENING_ENABLED=true
-      BABYCDF_HISTORICAL_DECIDER_PARTY=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["deciderParty"])' "$STATE/historical-decider.json")
-      BABYCDF_HISTORICAL_DECIDER_CREDENTIAL_CID=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["credentialCid"])' "$STATE/historical-decider.json")
-      export BABYCDF_HISTORICAL_OPENING_ENABLED BABYCDF_HISTORICAL_DECIDER_PARTY \
-        BABYCDF_HISTORICAL_DECIDER_CREDENTIAL_CID
+      provision_historical_attestor "$credential_validity_seconds" || exit $?
       printf '[INIT] historical decider PROVISIONED; eligible catalogue candidates use historical opening.\n'
       printf '[INIT] BABYCDF_HISTORICAL_PROPOSALS is an optional filter; explicit empty selects none.\n'
       printf '[INIT] Historical attestor enabled with provisioned authorization; ordinary eligibility rules remain.\n'
@@ -1092,7 +1141,8 @@ if not isinstance(package,str) or not re.fullmatch('[0-9a-f]{64}',package):
     raise SystemExit('Invalid deployed Executable package')
 (state/'executable-package').write_text(package+'\n')
 PY
-    worker_lifetime_run start_agents
+    WORKER_LIFETIME_OPERATION=up
+    worker_lifetime_run start_agents_recorded
     ;;
   cataloguer)
     case "${2:-}" in
@@ -1102,25 +1152,47 @@ PY
     esac ;;
   worker)
     _role=${2:-}; _mode=${3:-}
+    worker_role "$_role" || { echo 'Unknown worker role; use resolver|executor|reviewer|vote-importer|historical-attestor|round-opener.' >&2; exit 2; }
+    case "$_mode" in
+      status)
+        [ "$#" -eq 3 ] || { echo 'worker ROLE status takes no further arguments.' >&2; exit 2; }
+        _status_code=0
+        worker_status || _status_code=$?
+        exit "$_status_code" ;;
+      start|restart|rebuild)
+        if [ "$WR_CLASS" = one-shot ]; then
+          printf 'Refused: round-opener is a finite one-shot opener and has no %s.\n' "$_mode" >&2
+          echo 'Open an explicit selection instead: ./run-demo.sh worker round-opener proposals --batch N --size M (or KIND --all).' >&2
+          exit 2
+        fi ;;
+    esac
+    if [ "$_mode" = stop ] && [ "$WR_CLASS" = one-shot ]; then
+      [ "$#" -eq 3 ] || { echo 'worker ROLE stop takes no further arguments.' >&2; exit 2; }
+      worker_stop_unlocked
+      exit $?
+    fi
+    if [ "$WR_CLASS" = compose-service ]; then
+      [ "$#" -eq 3 ] || { echo 'worker ROLE MODE takes no further arguments.' >&2; exit 2; }
+      case "$_mode" in
+        start|stop|restart|rebuild) worker_locked "$_mode"; exit $? ;;
+        *) printf 'Service mode must be status|start|stop|restart|rebuild for %s.\n' "$_role" >&2; exit 2 ;;
+      esac
+    fi
     if [ "$_mode" != stop ] && { [ "$_role" = historical-attestor ] || { [ "$_role" = round-opener ] && [ -f "$STATE/historical-decider.json" ]; }; }; then
-      _historical_ids=$(python3 "$HERE/historical-worker-identifiers.py" "$STATE") || exit 2
-      BABYCDF_HISTORICAL_DECIDER_PARTY=$(printf '%s\n' "$_historical_ids" | sed -n '1p')
-      BABYCDF_HISTORICAL_DECIDER_CREDENTIAL_CID=$(printf '%s\n' "$_historical_ids" | sed -n '2p')
-      BABYCDF_HISTORICAL_AUTHORIZATION_CID=$(printf '%s\n' "$_historical_ids" | sed -n '3p')
-      BABYCDF_HISTORICAL_AUTHORIZED_DELEGATE=$(printf '%s\n' "$_historical_ids" | sed -n '4p')
-      export BABYCDF_HISTORICAL_DECIDER_PARTY BABYCDF_HISTORICAL_DECIDER_CREDENTIAL_CID
-      export BABYCDF_HISTORICAL_AUTHORIZATION_CID BABYCDF_HISTORICAL_AUTHORIZED_DELEGATE
-      export BABYCDF_HISTORICAL_OPENING_ENABLED=true BABYCDF_HISTORICAL_REPLAY_ENABLED=true
+      historical_export || {
+        echo 'Refused: no valid historical-attestor provisioning for the current network; run ./run-demo.sh provision historical-attestor first.' >&2
+        exit 2
+      }
     fi
     export INTAKE_BATCH_KIND=proposals INTAKE_BATCH_INDEX=0 INTAKE_BATCH_SIZE=1 OPERATOR_BATCH_INDEX=independent COHORT_NAME=independent
     case "$_role" in
       vote-importer|historical-attestor)
-        [ "$#" -eq 3 ] || { echo 'Consumers take run-once|watch|start|stop only; cohort arguments are retired.' >&2; exit 2; }
-        case "$_mode" in run-once|watch|start|stop) ;; *) echo 'Consumer mode must be run-once|watch|start|stop' >&2; exit 2 ;; esac
+        [ "$#" -eq 3 ] || { echo 'Consumers take run-once|watch|start|stop|restart|rebuild|status only; cohort arguments are retired.' >&2; exit 2; }
+        case "$_mode" in run-once|watch|start|stop|restart|rebuild) ;; *) echo 'Consumer mode must be run-once|watch|start|stop|restart|rebuild|status' >&2; exit 2 ;; esac
         export WORKER_MODE=$_mode
         case "$_mode" in
-          start) export WORKER_MODE=watch; worker_build_and_run "$_role" -d --rm --no-deps --name "babycdf-live-$_role-continuous" ;;
-          stop) docker stop "babycdf-live-$_role-continuous" ;;
+          start|stop|restart|rebuild) export WORKER_MODE=watch; worker_locked "$_mode" ;;
+          watch) worker_watch ;;
           *) worker_build_and_run "$_role" --rm --no-deps -T < /dev/null ;;
         esac ;;
       round-opener)
@@ -1147,10 +1219,25 @@ PY
         worker_build_and_run round-opener --rm --no-deps -T < /dev/null ;;
       *) echo 'Unknown worker role' >&2; exit 2 ;;
     esac ;;
+  provision)
+    [ "${2:-}" = historical-attestor ] && [ "$#" -eq 2 ] || { echo 'Usage: ./run-demo.sh provision historical-attestor' >&2; exit 2; }
+    credential_validity_seconds=$(python3 "$HERE/credential_validity.py" "${BABYCDF_CREDENTIAL_VALIDITY:-30d}") || exit $?
+    if [ -z "$RAW_DIR" ]; then
+      babycdf_build_root "$HERE/.." || exit 2
+      RAW_DIR="$BABYCDF_BUILD_ROOT/demo-logs/provision-$(date +%Y%m%d-%H%M%S)-$$"
+    fi
+    WORKER_LIFETIME_OPERATION='provision historical-attestor'
+    worker_lifetime_run provision_historical_attestor "$credential_validity_seconds" || exit $?
+    echo 'Historical attestor provisioned. Start it with ./run-demo.sh worker historical-attestor start.'
+    ;;
+  worker-lock)
+    [ "${2:-}" = recover ] && [ "$#" -eq 2 ] || { echo 'Usage: ./run-demo.sh worker-lock recover' >&2; exit 2; }
+    worker_lifetime_recover ;;
   cohort) echo 'cohort capture/status retired; use worker round-opener proposals --batch INDEX --size N or KIND --all' >&2; exit 2 ;;
   batch) echo 'batch is retired; use worker round-opener proposals --batch INDEX --size N or KIND --all, then independent consumers' >&2; exit 2 ;;
   logs) compose logs -f --timestamps ;;
   down)
+    WORKER_LIFETIME_OPERATION=down
     worker_lifetime_acquire || exit $?
     trap 'worker_lifetime_release' EXIT
     trap 'exit 2' HUP INT TERM
@@ -1271,11 +1358,16 @@ $worker_running"
     # refusal above already guaranteed no batch container is live, so every
     # container matched here has stopped on its own; `docker rm` (never -f)
     # cannot stop a running one either way.
-    batch_leftovers=$(docker ps -a \
-      --filter 'label=com.docker.compose.project=babycdf-live' \
-      --filter 'label=com.docker.compose.service=intake-batch' \
-      --filter 'status=exited' --filter 'status=created' --filter 'status=dead' \
-      --format '{{.ID}}' 2>/dev/null || :)
+    batch_leftovers=''
+    for leftover_service in intake-batch round-opener vote-importer historical-attestor; do
+      service_leftovers=$(docker ps -a \
+        --filter 'label=com.docker.compose.project=babycdf-live' \
+        --filter "label=com.docker.compose.service=$leftover_service" \
+        --filter 'status=exited' --filter 'status=created' --filter 'status=dead' \
+        --format '{{.ID}}' 2>/dev/null || :)
+      [ -z "$service_leftovers" ] || batch_leftovers="$batch_leftovers
+$service_leftovers"
+    done
     if [ -n "$batch_leftovers" ]; then
       echo 'Removing exited leftover batch containers from an interrupted run --rm.' >&2
       printf '%s\n' "$batch_leftovers" | while read -r leftover; do
@@ -1349,6 +1441,8 @@ $worker_running"
     for snapshot in "$STATE"/manual-verdicts-*; do [ ! -d "$snapshot" ] || rmdir "$snapshot" 2>/dev/null || :; done
     rmdir "$STATE/step-4.lock" 2>/dev/null || :
     rmdir "$STATE/step-5.lock" 2>/dev/null || :
+    rm -f -- "$STATE"/watch-launch-*
+    rm -f -- "$STATE/worker-launch-resolver.json" "$STATE/worker-launch-executor.json" "$STATE/worker-launch-reviewer.json" "$STATE/worker-launch-vote-importer.json" "$STATE/worker-launch-historical-attestor.json"
     ;;
   step) run_manual_step "${2:-}" "${3:-}" ;;
   opt-step) run_opt_step "${2:-}" ;;
@@ -1374,13 +1468,20 @@ $worker_running"
     exit $?
     ;;
   help)
-    printf 'Usage: sh %s {up [--full] [--historical-attestor]|worker ROLE MODE|logs|down|step N|all|help}\n' "$0"
+    printf 'Usage: sh %s {up [--full] [--historical-attestor]|worker ROLE MODE|provision historical-attestor|worker-lock recover|logs|down|step N|all|help}\n' "$0"
+    printf '  worker <resolver|executor|reviewer> <status|start|stop|restart|rebuild>\n'
+    printf '  worker <vote-importer|historical-attestor> <status|start|stop|restart|rebuild|run-once|watch>\n'
     printf '  worker round-opener proposals --batch INDEX --size N | --all\n'
     printf '  worker round-opener milestones --all (--limit retired)\n'
-    printf '  worker <vote-importer|historical-attestor> <run-once|watch|start|stop>\n'
-    printf '  up bootstraps fresh services/catalogue and continuous vote import; --historical-attestor also starts attestation.\n'
-     printf '  --historical-decider is a compatibility alias for --historical-attestor; specify either at most once.\n'
-    printf '  No automatic capture or round opening. Existing networks/volumes are refused; up is not resume.\n'
+    printf '  worker round-opener <status|stop>; start/restart/rebuild are refused (it is a finite opener).\n'
+    printf '  restart recreates without rebuilding; rebuild builds then force-recreates (--wait for resolver/executor).\n'
+    printf '  Journals survive stop/restart/rebuild; no worker verb removes volumes. watch follows logs without holding the lock.\n'
+    printf '  status exit codes: 0 running, 3 absent, 4 exited, 5 starting/unhealthy, 6 duplicate, 2 error.\n'
+    printf '  provision historical-attestor provisions once per demoRunId; a repeat reuses it.\n'
+    printf '  worker-lock recover removes a stale worker lifetime lock whose owner is gone.\n'
+    printf '  up bootstraps fresh services/catalogue and continuous vote import; --historical-attestor also provisions and starts attestation.\n'
+    printf '  --historical-decider is a compatibility alias for --historical-attestor; specify either at most once.\n'
+    printf '  No automatic capture or round opening. Containers or volumes from a previous run are refused; up is not resume.\n'
     printf '  On partial startup failure, inspect workers; stop consumers explicitly before down. See WORKERS.md.\n'
     printf '  batch is retired. See WORKERS.md for selection resume and authority.\n'
     printf '  step 3 R  cast missing votes for an existing proposal round selected by round id or trigger comment id.\n'

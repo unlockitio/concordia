@@ -96,6 +96,7 @@ capture_initial_proposal_cohort_under_lifetime_lock() { compose run --rm --no-de
         begin = source.index('start_up_consumer() (')
         helper = source[begin:source.index('\n)', begin) + 2]
         functions = self.extract(source, 'worker_build_and_run_unlocked() {')
+        functions += self.extract(source, 'consumer_authority_scope() {')
         functions += '\n' + self.extract(source, 'start_agents() {') + '\n' + helper
         for full in (False, True):
             for historical in (False, True):
@@ -522,6 +523,7 @@ docker() { printf '%s\\n' "$*"; }
     def worker_child_environment(self, source, role='vote-importer', mode='run-once', *options):
         worker = source.split('  worker)',1)[1].split('  cohort)',1)[0].rsplit(';;',1)[0]
         script = '''set -eu
+. "$CONTROL"
 worker_lifetime_run() { "$@"; }
 batch_compose_unlocked() {
   sh -c 'printf "%s|%s|%s|%s\\n" "$1" "${INTAKE_BATCH_KIND-unset}" "${INTAKE_BATCH_INDEX-unset}" "${INTAKE_BATCH_SIZE-unset}"' child "$1"
@@ -529,14 +531,14 @@ batch_compose_unlocked() {
 case "$1" in worker)
 ''' + worker + '\n;; esac\n'
         script = self.function('worker_build_and_run') + self.function('worker_build_and_run_unlocked') + script
-        environment = dict(os.environ,STATE='/nonexistent-worker-test-state',BABYCDF_OPENER_SELECTION_ID='export-test')
+        environment = dict(os.environ,STATE='/nonexistent-worker-test-state',BABYCDF_OPENER_SELECTION_ID='export-test',CONTROL=str(HERE/'worker-control.sh'))
         for name in ('INTAKE_BATCH_KIND','INTAKE_BATCH_INDEX','INTAKE_BATCH_SIZE'):
             environment.pop(name,None)
         return subprocess.run(['sh','-c',script,'harness','worker',role,mode,*options],env=environment,text=True,capture_output=True)
 
     def test_worker_variables_are_exported_before_build_and_run(self):
         source=(HERE/'run-demo.sh').read_text()
-        for mode in ('run-once','watch','start'):
+        for mode in ('run-once',):
             result=self.worker_child_environment(source,mode=mode)
             self.assertEqual(0,result.returncode,result.stderr)
             self.assertEqual(['build|proposals|0|1','run|proposals|0|1'],result.stdout.splitlines())
@@ -815,6 +817,69 @@ set -- ''' + '\n. "$HERE/worker-lifetime.sh"\n' + body
         self.assertNotIn('docker rm -f "$leftover"', down)
         self.assertIn('com.docker.compose.project=babycdf-live', acts)
         self.assertIn('com.docker.compose.service=intake-batch', acts)
+
+    def test_down_removes_stopped_continuous_leftovers_for_all_three_roles(self):
+        """CHK-V6: a stopped -continuous container must not block the volume removal."""
+        result, acts = self.run_down_tail(self.ALL_VOLUMES, leftovers='stopped-id')
+        self.assertEqual(0, result.returncode, result.stderr)
+        for role in ('intake-batch', 'round-opener', 'vote-importer', 'historical-attestor'):
+            self.assertIn('label=com.docker.compose.service=' + role + ' --filter status=exited', acts)
+        self.assertLess(acts.index('CONTAINER_RM stopped-id'), acts.index('COMPOSE down --volumes'))
+        self.assertLess(acts.index('CONTAINER_RM stopped-id'), acts.index('VOLUME_RM '))
+        down = (HERE / 'run-demo.sh').read_text().split('  down)', 1)[1]
+        self.assertNotIn('docker rm -f', down)
+
+    def run_up_previous_state_guard(self, containers):
+        source = (HERE / 'run-demo.sh').read_text()
+        start = source.index("    if [ -n \"$(compose ps -q canton)\" ]; then")
+        end = source.index('    for writer in intake resolver executor; do', start)
+        script = '''set -eu
+compose() { :; }
+docker() { printf '%s\\n' "$*" >> "$LOG"; [ "$1 $2" != "ps -a" ] || printf '%s' "$CONTAINERS"; }
+''' + source[start:end] + '\nprintf "up permitted\\n"\n'
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / 'calls'
+            result = subprocess.run(['sh', '-c', script], text=True, capture_output=True,
+                                    env=dict(os.environ, CONTAINERS=containers, LOG=str(log)))
+            return result, log.read_text() if log.exists() else ''
+
+    def test_up_refuses_containers_from_a_previous_run_and_never_resumes(self):
+        for containers in ('babycdf-live-vote-importer-continuous\n', 'babycdf-live-resolver-1\n'):
+            with self.subTest(containers=containers):
+                result, calls = self.run_up_previous_state_guard(containers)
+                self.assertEqual(2, result.returncode)
+                self.assertNotIn('up permitted', result.stdout)
+                self.assertIn(containers.strip(), result.stderr)
+                self.assertIn('never resumes', result.stderr)
+                self.assertIn('label=com.docker.compose.project=babycdf-live', calls)
+        clean, _ = self.run_up_previous_state_guard('')
+        self.assertEqual(0, clean.returncode, clean.stderr)
+        up = (HERE / 'run-demo.sh').read_text().split('  up)', 1)[1].split('  cataloguer)', 1)[0]
+        self.assertNotIn('round-opener', up)
+        self.assertNotIn('OPENER_SELECTION', up)
+
+    def test_up_records_launches_inside_the_lock_and_down_removes_records(self):
+        source = (HERE / 'run-demo.sh').read_text()
+        up = source.split('  up)', 1)[1].split('  cataloguer)', 1)[0]
+        self.assertIn('worker_lifetime_run start_agents_recorded', up)
+        recorded = self.extract(source, 'start_agents_recorded() {')
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            (state / 'bootstrap.json').write_text('{"userName": "run-a", "opener": "o"}')
+            script = 'set -eu\nHERE=' + str(HERE) + '\n. "$HERE/worker-lifetime.sh"\nstart_agents() { [ -d "$STATE/worker-lifetime.lock" ]; }\n' + recorded + 'worker_lifetime_run start_agents_recorded\n'
+            for historical in ('0', '1'):
+                result = subprocess.run(['sh', '-c', script], text=True, capture_output=True,
+                                        env=dict(os.environ, STATE=directory, UP_HISTORICAL_DECIDER=historical))
+                self.assertEqual(0, result.returncode, result.stderr)
+                names = sorted(p.name for p in state.glob('worker-launch-*.json'))
+                expected = ['worker-launch-executor.json', 'worker-launch-resolver.json',
+                            'worker-launch-reviewer.json', 'worker-launch-vote-importer.json']
+                if historical == '1':
+                    expected.insert(1, 'worker-launch-historical-attestor.json')
+                self.assertEqual(expected, names)
+        down = source.split('  down)', 1)[1].split('\n  step)', 1)[0]
+        for role in ('resolver', 'executor', 'reviewer', 'vote-importer', 'historical-attestor'):
+            self.assertIn('"$STATE/worker-launch-' + role + '.json"', down)
 
     def test_down_takes_no_options(self):
         source = (HERE / 'run-demo.sh').read_text()

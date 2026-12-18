@@ -122,6 +122,11 @@ docker() {
                 finally:
                     journal.chmod(0o700)
 
+    def test_worker_lifecycle_never_reads_or_removes_journals(self):
+        control = (HERE / 'worker-control.sh').read_text()
+        for forbidden in ('journal-reader', 'volume rm', '--volumes', ' -v ', ' -V ', 'down'):
+            self.assertNotIn(forbidden, control)
+
 
 if __name__ == '__main__':
     unittest.main()

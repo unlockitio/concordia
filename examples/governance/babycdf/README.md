@@ -134,7 +134,7 @@ votes, or attests historical outcomes.
 Opening is explicit: `worker round-opener proposals --limit N` or
 `worker round-opener milestones --all` captures a finite selection. Importer and
 historical attestor independently discover committed round receipts through
-`worker ROLE run-once|watch|start|stop`, without operator cohorts. `batch` is retired.
+`worker ROLE run-once|watch|start|stop|restart|rebuild|status`, without operator cohorts. `batch` is retired.
 See [WORKERS.md](demo/WORKERS.md) for resume identities, authority boundaries and
 state-preserving operator commands. Offline tests do not establish live acceptance.
 

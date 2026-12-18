@@ -79,6 +79,26 @@ class WorkerComposeTest(unittest.TestCase):
             self.assertFalse(services[name].get("secrets"), name)
         for name in ("intake", "intake-full", "round-opener", "vote-importer", "historical-attestor"):
             self.assertEqual("intake_github_token", services[name]["secrets"][0]["source"])
+    def test_reviewer_auth_overlay_mounts_the_token_only_for_reviewer(self):
+        env = dict(os.environ, INTAKE_GITHUB_TOKEN_FILE="/synthetic/config-only-token")
+        result = subprocess.run(["docker", "compose", "-p", "babycdf-live", "--profile", "agents",
+                                 "-f", "compose/compose.yaml", "-f", "compose/intake-auth.yaml",
+                                 "-f", "compose/agents-github-auth.yaml", "config", "--format", "json"],
+                                cwd=HERE, env=env, capture_output=True, text=True)
+        self.assertEqual(0, result.returncode, result.stderr)
+        services = json.loads(result.stdout)["services"]
+        self.assertEqual("intake_github_token", services["reviewer"]["secrets"][0]["source"])
+        for name in ("resolver", "executor"):
+            self.assertFalse(services[name].get("secrets"), name)
+        runner = (HERE / "run-demo.sh").read_text().split("compose() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn('[ "${WR_GITHUB_OVERLAY:-0}" = 1 ]', runner)
+        self.assertIn("agents-github-auth.yaml", runner)
+
+    def test_continuous_consumers_get_a_graceful_stop_period(self):
+        services = self.render(historical=True)["services"]
+        for role in ("vote-importer", "historical-attestor"):
+            self.assertEqual("15s", services[role]["stop_grace_period"])
+
 
 if __name__ == "__main__":
     unittest.main()
