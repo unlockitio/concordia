@@ -104,8 +104,9 @@ class ServiceLifecycleTest {
         }
         @Override List<EventOuterClass.CreatedEvent> active(String type) { return acs.getOrDefault(type,List.of()); }
         @Override Instant now() { return clock; }
-        @Override List<TransactionOuterClass.Transaction> history() throws java.io.IOException {
-            if(pruned) throw new java.io.IOException("pruned history"); return List.copyOf(transactions);
+        @Override List<TransactionOuterClass.Transaction> history(String queryKey, long beginExclusive,
+                java.util.function.Predicate<TransactionOuterClass.Transaction> keep) throws java.io.IOException {
+            if(pruned) throw new java.io.IOException("pruned history"); return transactions.stream().filter(keep).toList();
         }
         @Override void submit(byte[] bytes) throws java.io.IOException {
             var request = CommandServiceOuterClass.SubmitAndWaitRequest.parseFrom(bytes);

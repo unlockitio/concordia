@@ -169,10 +169,30 @@ final class ExecutorLedger implements Executor.Transport {
                 ValueOuterClass.GenMap.Entry.newBuilder().setKey(key).setValue(cid(registry.getContractId())))).build();
     }
 
+    private List<TransactionOuterClass.Transaction> history(Executor.Candidate candidate) throws IOException {
+        String cid = candidate.executableCid();
+        var governorTemplate = IntakeLedger.id(impl, ServiceLedgerRpc.RULE, "AgendaGovernor");
+        return rpc.history(ServiceOperationJournal.executeIdentity(cid, opener), 0, tx -> tx.getEventsList().stream().anyMatch(event -> {
+            if (event.hasCreated()) return event.getCreated().getContractId().equals(cid);
+            if (!event.hasExercised()) return false;
+            var exercised = event.getExercised();
+            if (exercised.getContractId().equals(cid) && exercised.getChoice().equals("Executable_Execute")) return true;
+            if (!exercised.getChoice().equals("ResolveAgenda") || !exercised.getContractId().equals(governor)
+                    || !exercised.getTemplateId().equals(governorTemplate)) return false;
+            if (!exercised.getActingPartiesList().equals(List.of(opener)) || !exercised.hasExerciseResult()
+                    || !exercised.getExerciseResult().hasRecord()) return true;
+            try {
+                var returned = value(exercised.getExerciseResult().getRecord(), "executions");
+                return !returned.hasList() || returned.getList().getElementsList().stream()
+                        .anyMatch(v -> v.hasContractId() && v.getContractId().equals(cid));
+            } catch (IOException malformed) { return true; }
+        }));
+    }
+
     private Executor.Execution reconcileRules(Executor.Candidate candidate, ValueOuterClass.Record args) throws IOException {
         validateRules(args);
         Executor.Execution found = null;
-        for (var tx : rpc.history()) for (var event : tx.getEventsList()) {
+        for (var tx : history(candidate)) for (var event : tx.getEventsList()) {
             if (!event.hasExercised()) continue;
             var exercised = event.getExercised();
             if (!exercised.getContractId().equals(candidate.executableCid())
@@ -207,7 +227,7 @@ final class ExecutorLedger implements Executor.Transport {
         var active = candidates.get(candidate.executableCid());
         if (active != null) return active;
         EventOuterClass.CreatedEvent found = null;
-        for (var tx : rpc.history()) for (var event : tx.getEventsList()) {
+        for (var tx : history(candidate)) for (var event : tx.getEventsList()) {
             if (!event.hasCreated() || !event.getCreated().getContractId().equals(candidate.executableCid())) continue;
             if (found != null) throw new IOException("BLOCKED: ambiguous historical execution");
             found = event.getCreated();
@@ -235,7 +255,7 @@ final class ExecutorLedger implements Executor.Transport {
             throw new IOException("BLOCKED: persisted executor authority mismatch");
         var active = snapshot(candidate);
         int matches = 0;
-        for (var tx : rpc.history()) for (var event : tx.getEventsList()) {
+        for (var tx : history(candidate)) for (var event : tx.getEventsList()) {
             if (!event.hasExercised()) continue;
             var exercised = event.getExercised();
             if (!exercised.getChoice().equals("ResolveAgenda") || !exercised.getContractId().equals(governor)
@@ -286,7 +306,7 @@ final class ExecutorLedger implements Executor.Transport {
         }).toList();
         if (approvals.size() > 1) throw new IOException("BLOCKED: duplicate matching approvals");
         Executor.Execution found = null;
-        for (var tx : rpc.history()) for (var event : tx.getEventsList()) {
+        for (var tx : history(candidate)) for (var event : tx.getEventsList()) {
             if (!event.hasExercised()) continue;
             var exercised = event.getExercised();
             if (!exercised.getContractId().equals(candidate.executableCid()) || !exercised.getChoice().equals("Executable_Execute")) continue;

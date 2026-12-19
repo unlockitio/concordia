@@ -30,7 +30,8 @@ class ResolverVerboseReconcileTest {
                     .setCreateArguments(record).build());
         }
         @Override Instant now() { return Instant.parse("2026-12-18T10:49:20Z"); }
-        @Override List<TransactionOuterClass.Transaction> history() { return List.copyOf(transactions); }
+        @Override List<TransactionOuterClass.Transaction> history(String queryKey, long beginExclusive,
+                java.util.function.Predicate<TransactionOuterClass.Transaction> keep) { return transactions.stream().filter(keep).toList(); }
         @Override void submit(byte[] command) { submits++; }
     }
 
@@ -211,7 +212,7 @@ class ResolverVerboseReconcileTest {
                 }).build().start();
         try (var rpc = new ServiceLedgerRpc(server.getPort(), OPENER, PKG)) {
             rpc.active("AgendaExecution");
-            rpc.history();
+            rpc.history("query", 0, tx -> true);
             assertEquals(Boolean.TRUE, acsVerbose.get());
             assertEquals(acsVerbose.get(), historyVerbose.get());
         } finally { server.shutdownNow(); server.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS); }

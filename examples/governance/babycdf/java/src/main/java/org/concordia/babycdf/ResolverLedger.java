@@ -219,6 +219,11 @@ final class ResolverLedger implements Resolver.Transport {
         if (proposals.size() != 1) throw new IOException("BLOCKED: resolution round unavailable");
         return IntakeLedger.text(proposals.getFirst().getCreateArguments(), "roundId");
     }
+    private static boolean sameProposal(ValueOuterClass.Value actual, ValueOuterClass.Value expected) {
+        if (!actual.hasRecord() || !expected.hasRecord()) return false;
+        try { return sameValue(value(actual.getRecord(), "proposalCid"), value(expected.getRecord(), "proposalCid")); }
+        catch (IOException malformed) { return false; }
+    }
     @Override public java.time.Instant now() { return rpc.now(); }
     @Override public void submit(Resolver.Candidate candidate) throws IOException { rpc.submit(candidate.command()); }
     @Override public Resolver.Resolution reconcile(Resolver.Candidate candidate) throws IOException {
@@ -231,7 +236,11 @@ final class ResolverLedger implements Resolver.Transport {
                 || !commands.getCommandId().equals(ServiceOperationJournal.resolveIdentity(candidate.proposalCid(), governor, opener)))
             throw new IOException("BLOCKED: persisted resolver authority mismatch");
         var expected = commands.getCommands(0).getExercise();
-        for (var tx : rpc.history()) for (var event : tx.getEventsList()) {
+        var history = rpc.history(commands.getCommandId(), 0, tx -> tx.getEventsList().stream().anyMatch(event -> event.hasExercised()
+                && event.getExercised().getContractId().equals(governor) && event.getExercised().getChoice().equals("ResolveAgenda")
+                && event.getExercised().getTemplateId().equals(expected.getTemplateId()) && event.getExercised().hasChoiceArgument()
+                && sameProposal(event.getExercised().getChoiceArgument(), expected.getChoiceArgument())));
+        for (var tx : history) for (var event : tx.getEventsList()) {
             if (!event.hasExercised()) continue;
             var exercise = event.getExercised();
             if (!exercise.getContractId().equals(governor) || !exercise.getChoice().equals("ResolveAgenda")

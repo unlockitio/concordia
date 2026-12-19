@@ -76,7 +76,8 @@ final class HistoricalResolverClosureTest {
                 throw new IOException("BLOCKED: service authority differs from opener");
             sent.add(command);
         }
-        @Override List<TransactionOuterClass.Transaction> history() { return List.of(); }
+        @Override List<TransactionOuterClass.Transaction> history(String queryKey, long beginExclusive,
+                java.util.function.Predicate<TransactionOuterClass.Transaction> keep) { return List.of(); }
     }
 
     private static EventOuterClass.CreatedEvent created(String cid, ValueOuterClass.Value arguments) {

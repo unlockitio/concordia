@@ -83,13 +83,14 @@ class ServiceTransportTest {
                     }
                 }).build().start();
         try (var rpc = new ServiceLedgerRpc(server.getPort(),"opener","a".repeat(64))) {
-            assertThrows(java.io.IOException.class,rpc::history);
+            java.util.function.Predicate<TransactionOuterClass.Transaction> all = tx -> true;
+            assertThrows(java.io.IOException.class,()->rpc.history("query",0,all));
             ledgerEnd.set(9000);
-            assertThrows(java.io.IOException.class,rpc::history);
-            assertEquals(3,rpc.history().size());
+            assertThrows(java.io.IOException.class,()->rpc.history("query",0,all));
+            assertEquals(3,rpc.history("query",0,all).size());
             assertEquals(3,pages.get());
             ledgerEnd.set(2001);
-            assertEquals(3,rpc.history().size());
+            assertEquals(3,rpc.history("query",0,all).size());
             assertEquals(3,pages.get());
         } finally { server.shutdownNow(); server.awaitTermination(5,java.util.concurrent.TimeUnit.SECONDS); }
     }

@@ -98,7 +98,8 @@ final class HistoricalReplayProductionPathTest {
             return active(entity);
         }
         @Override java.time.Instant now() { return CLOCK.instant(); }
-        @Override List<TransactionOuterClass.Transaction> history() { return List.of(); }
+        @Override List<TransactionOuterClass.Transaction> history(String queryKey, long beginExclusive,
+                java.util.function.Predicate<TransactionOuterClass.Transaction> keep) { return List.of(); }
 
         @Override void submit(byte[] command) throws IOException {
             var request = CommandServiceOuterClass.SubmitAndWaitRequest.parseFrom(command);

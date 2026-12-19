@@ -67,47 +67,62 @@ class ServiceLedgerRpc implements AutoCloseable {
         inventory.submit(request);
     }
 
-    private final java.util.Map<Long, TransactionOuterClass.Transaction> history = new java.util.TreeMap<>();
-    private long historyOffset;
-    private long historyBytes;
-    private long historyTarget;
+    private static final class Scan {
+        final long begin;
+        long cursor, target;
+        final List<TransactionOuterClass.Transaction> matches = new ArrayList<>();
+        Scan(long begin) { this.begin = begin; cursor = begin; target = begin; }
+    }
+    int scanCapacity = 20_000;
+    private final java.util.Map<String, Scan> scans = new java.util.LinkedHashMap<>(16, 0.75f, true) {
+        @Override protected boolean removeEldestEntry(java.util.Map.Entry<String, Scan> eldest) { return size() > scanCapacity; }
+    };
 
-    List<TransactionOuterClass.Transaction> history() throws IOException {
+    List<TransactionOuterClass.Transaction> history(String queryKey, long beginExclusive,
+            java.util.function.Predicate<TransactionOuterClass.Transaction> keep) throws IOException {
+        if (queryKey == null || queryKey.isBlank() || beginExclusive < 0 || keep == null)
+            throw new IOException("BLOCKED: invalid history query");
+        var scan = scans.get(queryKey);
+        if (scan == null || scan.begin != beginExclusive) {
+            scan = new Scan(beginExclusive);
+            scans.put(queryKey, scan);
+        }
         try {
-            var state = StateServiceGrpc.newBlockingStub(channel).withDeadlineAfter(15, TimeUnit.SECONDS);
-            long observedEnd = state.getLedgerEnd(StateServiceOuterClass.GetLedgerEndRequest.getDefaultInstance()).getOffset();
-            if (historyTarget <= historyOffset) historyTarget = observedEnd;
-            long end = historyTarget;
-            if (end <= 0) return List.of();
-            if (historyOffset >= end) return List.copyOf(history.values());
-            long pageEnd = Math.min(end, Math.addExact(historyOffset, Math.min(1000L, end - historyOffset)));
+            if (scan.cursor >= scan.target) {
+                var state = StateServiceGrpc.newBlockingStub(channel).withDeadlineAfter(15, TimeUnit.SECONDS);
+                long observedEnd = state.getLedgerEnd(StateServiceOuterClass.GetLedgerEndRequest.getDefaultInstance()).getOffset();
+                if (observedEnd < scan.cursor) throw new IOException("BLOCKED: ledger end regressed below history cursor");
+                scan.target = observedEnd;
+            }
+            if (scan.cursor >= scan.target) return List.copyOf(scan.matches);
+            long pageEnd = Math.addExact(scan.cursor, Math.min(1000L, scan.target - scan.cursor));
             var filters = TransactionFilterOuterClass.Filters.newBuilder().addCumulative(
                     TransactionFilterOuterClass.CumulativeFilter.newBuilder().setWildcardFilter(
                             TransactionFilterOuterClass.WildcardFilter.getDefaultInstance()));
             var format = TransactionFilterOuterClass.EventFormat.newBuilder().setVerbose(true).putFiltersByParty(opener, filters.build());
             var stream = UpdateServiceGrpc.newBlockingStub(channel).withDeadlineAfter(15, TimeUnit.SECONDS).getUpdates(
-                    UpdateServiceOuterClass.GetUpdatesRequest.newBuilder().setBeginExclusive(historyOffset).setEndInclusive(pageEnd)
+                    UpdateServiceOuterClass.GetUpdatesRequest.newBuilder().setBeginExclusive(scan.cursor).setEndInclusive(pageEnd)
                             .setUpdateFormat(TransactionFilterOuterClass.UpdateFormat.newBuilder().setIncludeTransactions(
                                     TransactionFilterOuterClass.TransactionFormat.newBuilder().setEventFormat(format)
                                             .setTransactionShape(TransactionFilterOuterClass.TransactionShape.TRANSACTION_SHAPE_LEDGER_EFFECTS))).build());
-            var result = new ArrayList<TransactionOuterClass.Transaction>();
-            int count = 0; long bytes = 0;
+            var page = new ArrayList<TransactionOuterClass.Transaction>();
+            int count = 0; long bytes = 0; long last = scan.cursor;
             while (stream.hasNext()) {
                 var update = stream.next(); bytes += update.getSerializedSize();
-                if (++count > 10000 || bytes > 20_000_000) throw new IOException("BLOCKED: history bound exceeded; no incomplete proof");
-                if (update.hasTransaction()) result.add(update.getTransaction());
+                if (++count > 10000 || bytes > 20_000_000) throw new IOException("BLOCKED: history page bound exceeded; no incomplete proof");
+                if (!update.hasTransaction()) continue;
+                var transaction = update.getTransaction();
+                if (transaction.getOffset() <= last || transaction.getOffset() > pageEnd)
+                    throw new IOException("BLOCKED: inconsistent history page; no incomplete proof");
+                last = transaction.getOffset();
+                if (keep.test(transaction)) page.add(transaction);
             }
-            for (var transaction : result) {
-                if (!history.containsKey(transaction.getOffset())) {
-                    historyBytes += transaction.getSerializedSize();
-                    if (history.size() >= 10000 || historyBytes > 20_000_000)
-                        throw new IOException("BLOCKED: retained history bound exceeded");
-                    history.put(transaction.getOffset(), transaction);
-                }
-            }
-            historyOffset = pageEnd;
-            if (pageEnd < end) throw new IOException("PENDING: bounded history page retained; next cycle continues at offset " + historyOffset);
-            return List.copyOf(history.values());
+            if (scan.matches.size() + page.size() > 16)
+                throw new IOException("BLOCKED: ambiguous history matches exceed retained bound");
+            scan.matches.addAll(page);
+            scan.cursor = pageEnd;
+            if (scan.cursor < scan.target) throw new IOException("PENDING: bounded history scan continues at offset " + scan.cursor);
+            return List.copyOf(scan.matches);
         } catch (io.grpc.StatusRuntimeException unavailable) {
             throw new IOException("BLOCKED: resolution/execution history missing or pruned", unavailable);
         }

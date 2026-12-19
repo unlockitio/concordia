@@ -16,8 +16,12 @@ journal. Exact command bytes are durable before transmission. Existing intents n
 permit another RPC, even after deduplication expiry. Restart reconciliation scans
 persisted intents and actual exercise results, including consumed-contract history;
 contract disappearance is not proof. History reads use verbose ledger effects, 15-second
-RPC deadlines, 1000-offset continuation pages, and 10000-event/20MB retained bounds.
-A history gap or pruning blocks proof. ACS remains bounded at 10000 rows/20MB.
+RPC deadlines and one 1000-offset page per cycle (10000 updates/20MB per page), scanned
+from offset 0 to a ledger end frozen at scan start. Each intent keeps only its own matching
+transactions (at most 16; more blocks as ambiguous) and reports PENDING until the target
+is reached, then continues incrementally. Scan state is in memory: a restart rescans from
+offset 0 without receipt or resubmission. Out-of-order offsets, pruning or a history gap
+block proof. ACS remains bounded at 10000 rows/20MB.
 These are explicit limits, not completeness claims for an arbitrary participant.
 
 Dedicated service users are provisioned and rights read back at bootstrap. Health
