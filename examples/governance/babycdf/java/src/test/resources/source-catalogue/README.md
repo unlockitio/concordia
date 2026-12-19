@@ -23,3 +23,12 @@ including created effects and checkpoint scan fingerprint against historical ACS
 Mutations test changed choice arguments, missing required fields, and an invalid
 revision without previousDigest. The immutable original raw captures and the
 original failing replay log remain under BabyCDF `.build/attestation-*` locally.
+
+`intake-stopped-20261218.bin.gz` holds the exact bytes of the two receiptless
+source intents copied read-only from the stopped live Intake journal on
+2026-12-18: the CommitBatch `babycdf-source-v2-6184e4b0…` (BEGIN 10415, empty
+FullSweep page, LOCAL_VERDICT_TIMEOUT) and the initial keyed CREATE
+`babycdf-source-v2-04dee330…` (BEGIN 194). Gzip wraps a DataOutputStream: count
+int, then per intent a UTF file name, length int and the raw intent bytes. They
+carry only the ephemeral local demo party, user, package and checkpoint CID; no
+credentials or observation bodies. The ledger side is simulated in the test.

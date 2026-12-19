@@ -71,6 +71,68 @@ cursor unchanged. It is not confirmation and deliberately blocks a subsequent sc
 Correct authorization/payload problems and arrange explicit reviewed recovery;
 restarting is not a retry authorization. Uncertain errors never write rejection.
 
+Settled rejection is the only automatic terminal outcome for a receiptless
+CommitBatch intent without transaction proof. Reconciliation reads ledger end once
+and writes a settled REJECTED record only when all of these hold at that end:
+
+1. Ledger end is strictly after the intent's begin offset, and the bounded
+   GetUpdates read from begin (exclusive) to end (inclusive) completes without
+   any transaction carrying the command ID. A transaction that exists but does
+   not attest is uncertainty, not absence.
+2. The SourceCheckpoint the intent consumes is still the active checkpoint at
+   that end. CommitBatch is consuming, so an applied batch would have archived it.
+3. The command completion stream for the intent's user and party, read from the
+   begin offset, reaches an OffsetCheckpoint at or past that end within 10,000
+   responses, and contains exactly one completion for the command ID. That
+   completion has gRPC status ABORTED, no update ID, matching user and actAs, an
+   offset within the window, and an error ID on the allowlist. The allowlist holds
+   only LOCAL_VERDICT_TIMEOUT. Every other error ID, status, a stream past the
+   response bound, or a stream that fails or ends early keeps the intent pending.
+4. The intent's own deduplication duration is at least the 24h the adapter submits,
+   and the OffsetCheckpoint's synchronizer record time is strictly later than the
+   completion's record time plus that duration. Local wall-clock time is never used.
+
+What this evidence does and does not establish. LOCAL_VERDICT_TIMEOUT is a
+participant-side rejection after the request was sequenced, so the sequencer
+max_sequencing_time bound does not apply to it. Canton does not document that a
+failed completion can never be followed by a commit of the same submission, nor
+that deduplication expiry prevents late acceptance; deduplication only rejects
+duplicates of successful completions. Condition 4 therefore only guarantees that
+the participant no longer deduplicates this command ID; it is not a finality proof.
+
+The backstop is the ledger itself. CommitBatch consumes the exact checkpoint CID
+recorded in the intent, and every rebuilt batch consumes the active checkpoint, so
+at most one batch against a given checkpoint can ever commit. If the settled batch
+nevertheless landed late, its effects are on the ledger and the next cycle follows
+the ledger's new checkpoint; a rebuilt batch still bound to the old CID fails.
+That failure is either a definite rejection with an ordinary REJECTED record or an
+unconfirmed submission, and neither can settle because the consumed checkpoint is
+no longer active, so both block for the operator. The
+settled record is local adapter state, not a ledger fact: it releases the journal
+gate, it is never returned as proof, and it does not claim the command cannot apply.
+
+The settled record keeps the gRPC code and is bound to the exact intent hash. It
+carries begin, end, completion offset, completion checkpoint offset, the error ID,
+both record times and the active checkpoint CID as evidence. The intent is never
+resubmitted. The next cycle rereads the active checkpoint and discovers a fresh page
+as if the batch never existed. If that page derives a settled command ID, the
+engine moves to a distinct derived ID; at most 16 command IDs, the original and 15
+derived, are considered per checkpoint/page, after which the cycle fails for the
+operator. The completion stream is cancelled once it has been read.
+
+Any condition that cannot be shown keeps the intent pending and blocks catalogue
+writes as before: archived or changed checkpoint, ledger end at or before begin,
+an incomplete or erroring update or completion read, a missing, duplicate,
+successful or non-allowlisted completion, or a deduplication window that is still
+open or shorter than submitted. Those cases, unsettled definite rejections, pruned
+history and legacy intents still need independently reviewed operator recovery.
+Initial keyed CREATE intents are outside this rule; key/CID readback continues to
+resolve them and they never receive a receipt.
+
+Rollback: a binary without this rule rejects a settled REJECTED record as an
+invalid receipt and stops. Do not run an older Intake against a journal that
+contains settled records; do not edit or delete them to make it start.
+
 CONFIRMED receipts are compact trusted local completion status, bound to the exact
 intent hash, transaction offset and update ID. They prevent checkpoint() from
 rescanning completed history. They are never returned as Proof: proof() fetches

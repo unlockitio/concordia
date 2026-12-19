@@ -18,6 +18,10 @@ public final class SourceCatalogueLedger implements JavaSourceIngestion.Ledger, 
         Iterator<StateServiceOuterClass.GetActiveContractsResponse> active(StateServiceOuterClass.GetActiveContractsRequest request) throws IOException;
         TransactionOuterClass.Transaction submit(CommandServiceOuterClass.SubmitAndWaitForTransactionRequest request) throws IOException;
         Iterator<UpdateServiceOuterClass.GetUpdatesResponse> updates(UpdateServiceOuterClass.GetUpdatesRequest request) throws IOException;
+        default Iterator<CommandCompletionServiceOuterClass.CompletionStreamResponse> completions(
+                CommandCompletionServiceOuterClass.CompletionStreamRequest request) throws IOException {
+            return Collections.emptyIterator();
+        }
     }
     private final String party,pkg,user;
     TransactionOuterClass.Transaction submitScoped(
@@ -46,6 +50,8 @@ public final class SourceCatalogueLedger implements JavaSourceIngestion.Ledger, 
         return this;
     }
     private static final int MAX_EVENTS=10000, MAX_BYTES=20_000_000;
+    private static final long DEDUPLICATION_SECONDS=86400;
+    private static final Set<String> SETTLED_ERRORS=Set.of("LOCAL_VERDICT_TIMEOUT");
     record State(String cid,ValueOuterClass.Record record,long high,long generation,String phase,String token,
                  boolean progress,long full,long overlaps,String fingerprint) {
         JavaSourceIngestion.Checkpoint checkpoint() {return new JavaSourceIngestion.Checkpoint(cid,generation,token,progress);}
@@ -64,6 +70,8 @@ public final class SourceCatalogueLedger implements JavaSourceIngestion.Ledger, 
                 return CommandServiceGrpc.newBlockingStub(channel).withDeadlineAfter(15,TimeUnit.SECONDS).submitAndWaitForTransaction(r).getTransaction();}
             public Iterator<UpdateServiceOuterClass.GetUpdatesResponse> updates(UpdateServiceOuterClass.GetUpdatesRequest r) {
                 return UpdateServiceGrpc.newBlockingStub(channel).withDeadlineAfter(15,TimeUnit.SECONDS).getUpdates(r);}
+            public Iterator<CommandCompletionServiceOuterClass.CompletionStreamResponse> completions(CommandCompletionServiceOuterClass.CompletionStreamRequest r) {
+                return CommandCompletionServiceGrpc.newBlockingStub(channel).withDeadlineAfter(15,TimeUnit.SECONDS).completionStream(r);}
         },channel);
     }
     SourceCatalogueLedger(String party,String pkg,String user,Path journal,Rpc rpc) {this(party,pkg,user,journal,rpc,null);}
@@ -146,7 +154,7 @@ public final class SourceCatalogueLedger implements JavaSourceIngestion.Ledger, 
     }
     private CommandsOuterClass.Commands commands(String command,CommandsOuterClass.Command action) {
         return CommandsOuterClass.Commands.newBuilder().setUserId(user).setCommandId(command).addActAs(party)
-                .setDeduplicationDuration(com.google.protobuf.Duration.newBuilder().setSeconds(86400)).addCommands(action).build();
+                .setDeduplicationDuration(com.google.protobuf.Duration.newBuilder().setSeconds(DEDUPLICATION_SECONDS)).addCommands(action).build();
     }
     private CommandServiceOuterClass.SubmitAndWaitForTransactionRequest request(CommandsOuterClass.Commands commands) {
         return CommandServiceOuterClass.SubmitAndWaitForTransactionRequest.newBuilder().setCommands(commands)
@@ -198,22 +206,97 @@ public final class SourceCatalogueLedger implements JavaSourceIngestion.Ledger, 
                     String terminal=new String(IntakeLedger.readMarker(receipt),StandardCharsets.US_ASCII);
                     String binding=SourceObservation.hash(Base64.getEncoder().encodeToString(bytes));
                     var status=receipt(terminal,binding,beginOffset(bytes));
-                    if(status.rejected) throw new IOException("source command definitely rejected; operator reconciliation required; no automatic retry");
+                    if(status.rejected && !status.settled) throw new IOException("source command definitely rejected; operator reconciliation required; no automatic retry");
                     continue; // Local completion status only. proof() still requires ledger evidence.
                 }
-                var exercise=commands.getCommands(0).getExercise();
-                long begin=java.nio.ByteBuffer.wrap(bytes).getLong();
-                var pre=checkpoint(active(begin,"SourceCheckpoint"))
-                        .orElseThrow(()->new IOException("historical source checkpoint unavailable; reconciliation blocked"));
-                if(!pre.cid.equals(exercise.getContractId())) throw new IOException("historical source checkpoint CID mismatch");
-                var args=fields(exercise.getChoiceArgument().getRecord(),Set.of("items","scanPhase","nextToken","complete"));
-                var observations=new ArrayList<SourceObservation>();
-                for(var value:args.get("items").getList().getElementsList()) observations.add(observation(value.getRecord()));
-                var batch=new JavaSourceIngestion.Batch(pre.checkpoint(),new JavaSourceIngestion.Page(observations,
-                        text(args.get("nextToken")),args.get("complete").getBool()),commands.getCommandId());
-                if(proof(batch).isEmpty()) throw new JavaSourceIngestion.CatalogueUncertainException("pending source command requires transaction proof; no new scan or replay");
+                var batch=pendingBatch(bytes,commands);
+                if(proof(batch).isEmpty() && !settle(batch,bytes,commands))
+                    throw new JavaSourceIngestion.CatalogueUncertainException("pending source command requires transaction proof; no new scan or replay");
             }
         }
+    }
+    private JavaSourceIngestion.Batch pendingBatch(byte[] bytes,CommandsOuterClass.Commands commands) throws IOException {
+        var exercise=commands.getCommands(0).getExercise();
+        long begin=java.nio.ByteBuffer.wrap(bytes).getLong();
+        var pre=checkpoint(active(begin,"SourceCheckpoint"))
+                .orElseThrow(()->new IOException("historical source checkpoint unavailable; reconciliation blocked"));
+        if(!pre.cid.equals(exercise.getContractId())) throw new IOException("historical source checkpoint CID mismatch");
+        var args=fields(exercise.getChoiceArgument().getRecord(),Set.of("items","scanPhase","nextToken","complete"));
+        var observations=new ArrayList<SourceObservation>();
+        for(var value:args.get("items").getList().getElementsList()) observations.add(observation(value.getRecord()));
+        return new JavaSourceIngestion.Batch(pre.checkpoint(),new JavaSourceIngestion.Page(observations,
+                text(args.get("nextToken")),args.get("complete").getBool()),commands.getCommandId());
+    }
+    @Override public synchronized boolean settledRejection(JavaSourceIngestion.Batch batch) throws IOException {
+        String command=batch.commandId();
+        Path path=marker(command,".intent");
+        if(!Files.exists(path,LinkOption.NOFOLLOW_LINKS)) return false;
+        byte[] bytes=IntakeLedger.readMarker(path);
+        long begin=beginOffset(bytes);
+        var commands=CommandServiceOuterClass.SubmitAndWaitForTransactionRequest.parseFrom(Arrays.copyOfRange(bytes,8,bytes.length)).getCommands();
+        if(!commands.getCommandId().equals(command) || commands.getCommandsCount()!=1 || !commands.getCommands(0).hasExercise()) return false;
+        Path receipt=marker(command,".receipt");
+        if(Files.exists(receipt,LinkOption.NOFOLLOW_LINKS))
+            return receipt(new String(IntakeLedger.readMarker(receipt),StandardCharsets.US_ASCII),
+                    SourceObservation.hash(Base64.getEncoder().encodeToString(bytes)),begin).settled;
+        return settle(pendingBatch(bytes,commands),bytes,commands);
+    }
+    private boolean settle(JavaSourceIngestion.Batch batch,byte[] bytes,CommandsOuterClass.Commands commands) throws IOException {
+        long begin=beginOffset(bytes),end=end();
+        if(end<=begin) return false;
+        var search=search(batch,end);
+        if(!search.absent()) return false;
+        String consumed=commands.getCommands(0).getExercise().getContractId();
+        var current=checkpoint(active(end,"SourceCheckpoint"));
+        if(current.isEmpty() || !current.get().cid.equals(consumed)) return false;
+        var rejection=rejection(commands,begin,end);
+        if(rejection.isEmpty()) return false;
+        var r=rejection.get();
+        terminal(commands.getCommandId(),bytes,"REJECTED",r.code()+"|settled;begin="+begin+";end="+end+";completion="+r.offset()
+                +";checkpoint="+r.checkpoint()+";error="+r.error()+";record="+r.record()+";observed="+r.observed()+";active="+consumed);
+        return true;
+    }
+    private record Rejection(String code,String error,long offset,long checkpoint,java.time.Instant record,java.time.Instant observed) { }
+    private static java.time.Instant instant(com.google.protobuf.Timestamp time) {
+        return java.time.Instant.ofEpochSecond(time.getSeconds(),time.getNanos());
+    }
+    private Optional<Rejection> rejection(CommandsOuterClass.Commands commands,long begin,long end) throws IOException {
+        var window=java.time.Duration.ofSeconds(commands.getDeduplicationDuration().getSeconds(),commands.getDeduplicationDuration().getNanos());
+        if(window.compareTo(java.time.Duration.ofSeconds(DEDUPLICATION_SECONDS))<0) return Optional.empty();
+        var scope=io.grpc.Context.current().withCancellation();
+        var previous=scope.attach();
+        try {
+            var stream=rpc.completions(CommandCompletionServiceOuterClass.CompletionStreamRequest.newBuilder()
+                    .setUserId(user).addParties(party).setBeginExclusive(begin).build());
+            CompletionOuterClass.Completion match=null;int count=0;
+            while(stream.hasNext()) {
+                var response=stream.next();
+                if(++count>MAX_EVENTS) return Optional.empty();
+                if(response.hasCompletion()) {
+                    var completion=response.getCompletion();
+                    if(!completion.getCommandId().equals(commands.getCommandId())) continue;
+                    if(match!=null) return Optional.empty();
+                    match=completion;
+                } else if(response.hasOffsetCheckpoint() && response.getOffsetCheckpoint().getOffset()>=end) {
+                    if(match==null || !match.hasStatus() || match.getStatus().getCode()==0 || !match.getUpdateId().isEmpty()
+                            || !match.getUserId().equals(user) || !match.getActAsList().equals(List.of(party))
+                            || match.getOffset()<=begin || match.getOffset()>end || !match.hasSynchronizerTime()) return Optional.empty();
+                    var code=io.grpc.Status.fromCodeValue(match.getStatus().getCode()).getCode();
+                    var error=java.util.regex.Pattern.compile("^([A-Z0-9_]{1,64})\\(").matcher(match.getStatus().getMessage());
+                    if(code!=io.grpc.Status.Code.ABORTED || !error.find() || !SETTLED_ERRORS.contains(error.group(1))) return Optional.empty();
+                    var time=match.getSynchronizerTime();
+                    var observed=response.getOffsetCheckpoint().getSynchronizerTimesList().stream()
+                            .filter(t->t.getSynchronizerId().equals(time.getSynchronizerId()) && t.hasRecordTime()).findFirst();
+                    if(!time.hasRecordTime() || observed.isEmpty()) return Optional.empty();
+                    var record=instant(time.getRecordTime());var now=instant(observed.get().getRecordTime());
+                    if(!now.isAfter(record.plus(window))) return Optional.empty();
+                    return Optional.of(new Rejection(code.name(),error.group(1),match.getOffset(),
+                            response.getOffsetCheckpoint().getOffset(),record,now));
+                }
+            }
+            return Optional.empty();
+        } catch(io.grpc.StatusRuntimeException e) {return Optional.empty();}
+        finally {scope.detach(previous);scope.cancel(null);}
     }
     /**
      * The catalogue's own PR-number high-water mark, but ONLY when it can be trusted as COMPLETE.
@@ -532,7 +615,7 @@ public final class SourceCatalogueLedger implements JavaSourceIngestion.Ledger, 
             throw new JavaSourceIngestion.CatalogueUncertainException("source submission unconfirmed; reconcile only",failure);
         }
     }
-    record Receipt(boolean rejected,long offset,String updateId) { }
+    record Receipt(boolean rejected,boolean settled,long offset,String updateId) { }
     private static long beginOffset(byte[] bytes) throws IOException {
         if(bytes.length<9) throw new IOException("invalid source intent");
         long begin=java.nio.ByteBuffer.wrap(bytes).getLong();
@@ -542,13 +625,15 @@ public final class SourceCatalogueLedger implements JavaSourceIngestion.Ledger, 
         var parts=value.split("[|]",-1);
         if(parts.length!=4 || !parts[1].equals(binding)) throw new IOException("invalid source terminal receipt binding");
         if(parts[0].equals("REJECTED")) {
+            if(parts[3].startsWith("settled;") && parts[2].matches("[A-Z_]{1,32}") && parts[3].matches("settled;[A-Za-z0-9_;=:.,-]{1,900}"))
+                return new Receipt(true,true,0,"");
             if(!IntakeLedger.definite(parts[2]) || !parts[3].equals("-")) throw new IOException("invalid source rejection receipt");
-            return new Receipt(true,0,"");
+            return new Receipt(true,false,0,"");
         }
         if(!parts[0].equals("CONFIRMED") || !parts[2].matches("[0-9]{1,19}")
                 || !parts[3].matches("[A-Za-z0-9_:-]{1,255}")) throw new IOException("invalid source confirmation receipt");
         try {long offset=Long.parseLong(parts[2]);if(offset<=begin) throw new IOException("invalid source confirmation offset");
-            return new Receipt(false,offset,parts[3]);}
+            return new Receipt(false,false,offset,parts[3]);}
         catch(NumberFormatException e) {throw new IOException("invalid source confirmation offset");}
     }
     private void terminal(String command,byte[] intent,String outcome,String detail) throws IOException {
@@ -560,25 +645,30 @@ public final class SourceCatalogueLedger implements JavaSourceIngestion.Ledger, 
         } else IntakeLedger.recordSourceMarker(journal,command+".receipt",payload);
     }
     public synchronized Optional<JavaSourceIngestion.Proof> proof(JavaSourceIngestion.Batch expected) throws IOException {
+        return search(expected,-1).found();
+    }
+    record Search(Optional<JavaSourceIngestion.Proof> found,boolean absent) { }
+    private Search search(JavaSourceIngestion.Batch expected,long horizon) throws IOException {
+        var none=new Search(Optional.empty(),false);
         Path path=marker(expected.commandId(),".intent");
-        if(!Files.exists(path,LinkOption.NOFOLLOW_LINKS)) return Optional.empty();
+        if(!Files.exists(path,LinkOption.NOFOLLOW_LINKS)) return none;
         byte[] bytes=IntakeLedger.readMarker(path);
         if(bytes.length<9) throw new IOException("invalid source intent");
         var buffer=java.nio.ByteBuffer.wrap(bytes);long begin=buffer.getLong();
         // Local intent binds the lookup range and the pre-checkpoint, never establishes execution.
         var request=CommandServiceOuterClass.SubmitAndWaitForTransactionRequest.parseFrom(Arrays.copyOfRange(bytes,8,bytes.length));
-        if(!request.getCommands().getCommandId().equals(expected.commandId())) return Optional.empty();
-        long end=end();
+        if(!request.getCommands().getCommandId().equals(expected.commandId())) return none;
+        long end=horizon<0?end():horizon;
         String terminalUpdateId=null;
         Path receipt=marker(expected.commandId(),".receipt");
         if(Files.exists(receipt,LinkOption.NOFOLLOW_LINKS)) {
             String outcome=new String(IntakeLedger.readMarker(receipt),StandardCharsets.US_ASCII);
             String binding=SourceObservation.hash(Base64.getEncoder().encodeToString(bytes));
             var terminal=receipt(outcome,binding,begin);
-            if(terminal.rejected) return Optional.empty();
+            if(terminal.rejected) return none;
             end=terminal.offset;terminalUpdateId=terminal.updateId;
         }
-        if(terminalUpdateId==null && end<=begin) {
+        if(horizon<0 && terminalUpdateId==null && end<=begin) {
             long started=proofClock.getAsLong(),remaining=proofWaitMillis;
             while(end<=begin && remaining>0) {
                 long interval=Math.min(250,remaining);
@@ -592,23 +682,24 @@ public final class SourceCatalogueLedger implements JavaSourceIngestion.Ledger, 
                 end=end();
             }
         }
-        if(end<=begin) return Optional.empty();
+        if(end<=begin) return none;
         try {
             var updates=rpc.updates(UpdateServiceOuterClass.GetUpdatesRequest.newBuilder().setBeginExclusive(begin).setEndInclusive(end)
                     .setUpdateFormat(TransactionFilterOuterClass.UpdateFormat.newBuilder().setIncludeTransactions(transactions())).build());
-            int count=0,size=0;Optional<JavaSourceIngestion.Proof> found=Optional.empty();
+            int count=0,size=0;Optional<JavaSourceIngestion.Proof> found=Optional.empty();boolean seen=false;
             while(updates.hasNext()) {
                 var response=updates.next();size+=response.getSerializedSize();
                 if(++count>MAX_EVENTS || size>MAX_BYTES) throw new IOException("source reconciliation window exceeds bound");
                 if(response.hasTransaction() && response.getTransaction().getCommandId().equals(expected.commandId())) {
+                    seen=true;
                     if(found.isPresent()) throw new IOException("ambiguous source command transactions");
                     if(terminalUpdateId!=null && (!terminalUpdateId.equals(response.getTransaction().getUpdateId())
-                            || response.getTransaction().getOffset()!=end)) return Optional.empty();
+                            || response.getTransaction().getOffset()!=end)) return none;
                     found=attest(response.getTransaction(),request,expected,begin);
                     if(found.isPresent()) terminal(expected.commandId(),bytes,"CONFIRMED",response.getTransaction().getOffset()+"|"+response.getTransaction().getUpdateId());
                 }
             }
-            return found;
+            return new Search(found,!seen);
         } catch(io.grpc.StatusRuntimeException e) {throw new IOException("source transaction evidence unavailable",e);}
     }
     // Verbose readback enriches type IDs absent from submitted values. Compare

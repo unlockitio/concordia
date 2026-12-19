@@ -41,6 +41,7 @@ public final class JavaSourceIngestion {
         void commit(Batch batch) throws IOException;
         /** Transaction proof must bind consumed CID, command ID, item effects and resulting checkpoint. */
         Optional<Proof> proof(Batch batch) throws IOException;
+        default boolean settledRejection(Batch batch) throws IOException { return false; }
     }
     private final Ledger ledger;
     private final Discovery discovery;
@@ -64,7 +65,8 @@ public final class JavaSourceIngestion {
     }
     public synchronized void cycle() throws IOException {
         if(uncertain!=null) {
-            if(!confirmed(uncertain)) throw new CatalogueUncertainException("uncertain source commit; proof required, no blind replay");
+            if(!confirmed(uncertain) && !ledger.settledRejection(uncertain))
+                throw new CatalogueUncertainException("uncertain source commit; proof required, no blind replay");
             uncertain=null;
             return; // Do not invent mutation labels after loss of pre-state.
         }
@@ -93,6 +95,10 @@ public final class JavaSourceIngestion {
                 .append('|').append(page.nextToken()).append('|').append(page.complete());
         page.items().forEach(o->identity.append('|').append(o.fingerprint()));
         Batch batch=new Batch(checkpoint,page,"babycdf-source-v2-"+SourceObservation.hash(identity.toString()));
+        for(int attempt=1;ledger.settledRejection(batch);attempt++) {
+            if(attempt>=16) throw new IOException("settled source rejection bound exceeded; operator reconciliation required");
+            batch=new Batch(checkpoint,page,"babycdf-source-v2-"+SourceObservation.hash(identity+"|settled-attempt:"+attempt));
+        }
         // Catch a competing writer before submit; a ledger consuming choice remains the final concurrency guard.
         if(!ledger.checkpoint().equals(checkpoint)) throw new IOException("stale source checkpoint; reread next cycle");
         uncertain=batch;

@@ -44,6 +44,7 @@ final class WorkerRoleFactory {
                 return rpc.submit(request);
             }
             public java.util.Iterator<UpdateServiceOuterClass.GetUpdatesResponse> updates(UpdateServiceOuterClass.GetUpdatesRequest request) throws IOException { policy.authorizeParties(request.getUpdateFormat().getIncludeTransactions().getEventFormat().getFiltersByPartyMap().keySet()); return rpc.updates(request); }
+            public java.util.Iterator<CommandCompletionServiceOuterClass.CompletionStreamResponse> completions(CommandCompletionServiceOuterClass.CompletionStreamRequest request) throws IOException { policy.authorizeParties(Set.copyOf(request.getPartiesList())); return rpc.completions(request); }
         };
         return new SourceCatalogueLedger(actor, demoPackage, implPackage, user, journal, scoped);
     }
