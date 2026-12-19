@@ -84,7 +84,7 @@ public final class Intake {
         return liveSourcePages(IntakeGitHub.configured(System.getenv()).transport());
     }
     static GitHubSourcePages liveSourcePages(GitHubDiscovery.Transport transport) {
-        return new GitHubSourcePages(transport,java.time.Clock.systemUTC());
+        return new GitHubSourcePages(transport,java.time.Clock.systemUTC(),System.out::println);
     }
     static final class SourceStatus {
         String error;

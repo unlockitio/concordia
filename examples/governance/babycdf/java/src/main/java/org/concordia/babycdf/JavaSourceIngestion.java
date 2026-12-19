@@ -78,12 +78,17 @@ public final class JavaSourceIngestion {
         Map<Long,Stored> previous=ledger.items(numbers);
         List<SourceObservation> accepted=new ArrayList<>();
         List<String> changes=new ArrayList<>();
+        Map<Long,String> parentChanged=new TreeMap<>();
         for(var observation:fetched.items().stream().sorted(Comparator.comparingLong(SourceObservation::number)).toList()) {
             Stored old=previous.get(observation.number());
             if(old!=null) {
                 if(old.observation().kind()!=observation.kind()) throw new IOException("source kind conflict; reconcile required");
                 if(observation.updatedAt().isBefore(old.observation().updatedAt())
                         || observation.observedAt().isBefore(old.observation().observedAt())) continue;
+                if(old.observation().parentPR()!=null && !old.observation().parentPR().equals(observation.parentPR())) {
+                    parentChanged.put(observation.number(),SourceObservation.PARENT_CHANGED);
+                    continue;
+                }
                 if(old.observation().fingerprint().equals(observation.fingerprint())) continue;
             }
             accepted.add(observation);
@@ -110,5 +115,6 @@ public final class JavaSourceIngestion {
         if(!confirmed(batch)) throw new CatalogueUncertainException("source submit lacks authoritative proof");
         uncertain=null;
         changes.forEach(log);
+        if(!parentChanged.isEmpty()) log.accept(SourceObservation.rejectionSummary("[Intake] catalogue",parentChanged));
     }
 }

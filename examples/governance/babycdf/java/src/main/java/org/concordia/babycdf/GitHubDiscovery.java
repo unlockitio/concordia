@@ -20,7 +20,6 @@ import static org.concordia.babycdf.DiscoveryReport.*;
 /** Bounded read-only GitHub inventory. Does not implement the curated planning catalogue. */
 public final class GitHubDiscovery {
     private static final String ROOT = "https://api.github.com/repos/canton-foundation/canton-dev-fund/";
-    private static final Pattern MILESTONE = Pattern.compile("^.+ #\\d+ - Milestone \\d+: .+$");
     private final Transport transport;
     private final Limits limits;
     private final Clock clock;
@@ -110,6 +109,7 @@ public final class GitHubDiscovery {
                            Map<Long,SourceObservation> observations,Instant receipt) {
         Map<Long, Item> items = new LinkedHashMap<>();
         Set<Long> milestones = new LinkedHashSet<>();
+        Map<Long, String> rejections = new TreeMap<>();
         Set<URI> visited = new HashSet<>();
         URI uri = URI.create(ROOT + endpoint + "?state=all&per_page=100");
         int requests = 0;
@@ -200,8 +200,15 @@ public final class GitHubDiscovery {
                     sourcePage.forEach(observations::putIfAbsent);
                 }
                 page.forEach(items::putIfAbsent);
-                if (endpoint.equals("issues")) for (Item item : page.values())
-                    if (MILESTONE.matcher(item.title()).matches()) milestones.add(item.number());
+                if (endpoint.equals("issues")) for (JsonNode row : rows) {
+                    if (row.has("pull_request")) continue;
+                    long number = row.get("number").longValue();
+                    var link = SourceObservation.milestoneLink(number, row.get("title").textValue(),
+                            row.path("body").isTextual() ? row.get("body").textValue() : "");
+                    if (link == null) continue;
+                    if (link.parent() != null) milestones.add(number);
+                    else rejections.putIfAbsent(number, link.rejection());
+                }
                 uri = next(r.links(), uri, endpoint);
                 }
             } catch (UnsafeLink e) { stop = StopReason.UNSAFE_LINK; break;
@@ -210,7 +217,8 @@ public final class GitHubDiscovery {
             } catch (IOException e) { stop = StopReason.INVALID_RESPONSE; break;
             } catch (RuntimeException e) { stop = StopReason.INVALID_RESPONSE; break; }
         }
-        return new Inventory(new LinkedHashSet<>(items.values()), milestones, requests, stop);
+        rejections.keySet().removeAll(milestones);
+        return new Inventory(new LinkedHashSet<>(items.values()), milestones, rejections, requests, stop);
     }
     private boolean expired(long aggregateStart, long requestStart) {
         long now = nanoTime.getAsLong();

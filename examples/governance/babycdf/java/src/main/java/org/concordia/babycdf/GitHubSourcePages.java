@@ -8,6 +8,7 @@ import java.net.URI;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.*;
+import java.util.function.Consumer;
 
 /** One bounded request per engine cycle. Tokens are data, never URLs. Full sweeps only. */
 public final class GitHubSourcePages implements JavaSourceIngestion.Discovery {
@@ -19,12 +20,16 @@ public final class GitHubSourcePages implements JavaSourceIngestion.Discovery {
     private static final int OBSERVATION_BUDGET=700_000;
     private final GitHubDiscovery.Transport transport;
     private final Clock clock;
+    private final Consumer<String> log;
     private final ObjectMapper mapper=new ObjectMapper(com.fasterxml.jackson.core.JsonFactory.builder()
             .streamReadConstraints(com.fasterxml.jackson.core.StreamReadConstraints.builder().maxNestingDepth(32)
                     .maxStringLength(256*1024).maxNumberLength(20).build()).build())
             .enable(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
     public GitHubSourcePages(GitHubDiscovery.Transport transport,Clock clock) {
-        this.transport=Objects.requireNonNull(transport);this.clock=Objects.requireNonNull(clock);
+        this(transport,clock,line->{});
+    }
+    public GitHubSourcePages(GitHubDiscovery.Transport transport,Clock clock,Consumer<String> log) {
+        this.transport=Objects.requireNonNull(transport);this.clock=Objects.requireNonNull(clock);this.log=Objects.requireNonNull(log);
     }
     // Observed GitHub cursor is standard padded base64. Keep it opaque and bounded;
     // never persist a supplied URL or use it as a repository/query selector.
@@ -82,18 +87,24 @@ public final class GitHubSourcePages implements JavaSourceIngestion.Discovery {
             }
             if(c.index()>rows.size())throw new IOException("GitHub remainder no longer exists");
             List<SourceObservation> all=new ArrayList<>();
+            List<String> reasons=new ArrayList<>();
             Set<Long> seen=new HashSet<>();
             var receipt=clock.instant().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
             for(JsonNode row:rows) {
                 SourceObservation o=SourceObservation.parse(row,c.endpoint().equals("pulls"),receipt);
                 if(o!=null && !seen.add(o.number()))throw new IOException("duplicate source number in page");
                 all.add(o);
+                reasons.add(o==null && c.endpoint().equals("issues")?SourceObservation.milestoneRejection(row):null);
             }
             List<SourceObservation> accepted=new ArrayList<>();
+            Map<Long,String> rejected=new TreeMap<>();
             int size=0,index=c.index();
             for(;index<all.size();index++) {
                 SourceObservation o=all.get(index);
-                if(o==null)continue;
+                if(o==null) {
+                    if(reasons.get(index)!=null)rejected.put(rows.get(index).get("number").longValue(),reasons.get(index));
+                    continue;
+                }
                 // Measure the actual certified protobuf observation; reserve 300KB for
                 // the bounded command/checkpoint envelope. Adapter rechecks exact request bytes.
                 int cost=SourceCatalogueCodec.observation(o).getSerializedSize()+1024;
@@ -101,6 +112,7 @@ public final class GitHubSourcePages implements JavaSourceIngestion.Discovery {
                 if(size+cost>OBSERVATION_BUDGET)break;
                 accepted.add(o);size+=cost;
             }
+            if(!rejected.isEmpty())log.accept(SourceObservation.rejectionSummary("[Intake] source page "+c.endpoint()+":"+c.page(),rejected));
             if(index<all.size())return new JavaSourceIngestion.Page(accepted,new Cursor(c.endpoint(),c.page(),index,digest,c.after()).token(),false);
             Cursor next=nextCursor(response.links(),uri,c);
             if(next!=null)return new JavaSourceIngestion.Page(accepted,next.token(),false);

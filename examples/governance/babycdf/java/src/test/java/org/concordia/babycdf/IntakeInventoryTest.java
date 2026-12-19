@@ -17,7 +17,7 @@ class IntakeInventoryTest {
    assertFalse(text.contains("independently verified"));
  }
  @Test void partialFailureNeverClaimsCompleteOrRepositoryTotal() {
-   var inventory=new DiscoveryReport.Inventory(Set.of(),Set.of(),1,DiscoveryReport.StopReason.FORBIDDEN);
+   var inventory=new DiscoveryReport.Inventory(Set.of(),Set.of(),java.util.Map.of(),1,DiscoveryReport.StopReason.FORBIDDEN);
    var text=IntakeInventory.render("live",new DiscoveryReport(Instant.EPOCH,inventory,inventory));
    assertTrue(text.contains("complete=false")); assertTrue(text.contains("FORBIDDEN"));
    assertTrue(text.contains("partial counts are not repository totals"));

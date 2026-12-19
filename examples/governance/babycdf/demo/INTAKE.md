@@ -1305,7 +1305,26 @@ with a fixed 2026-01-01 timestamp; it starts no source worker and does not creat
 SourceItems. This is offline test data, NOT a fresh GitHub observation. Neither
 mode supplies governance authority. Observations are not atomic snapshots, and
 only issues matching the milestone-title convention are milestone candidates;
-PR mirrors and ordinary issues are excluded. See `../java/SOURCE-RUNTIME.md` for
+PR mirrors and ordinary issues are excluded. The convention is either
+`<project> #<proposal> - Milestone <k>: <text>` or the legacy
+`<project> [#]<proposal> Milestone <k>[: <text>]`. A legacy title links to its
+parent only through exactly one body trailer
+`_Originally posted by @<user> in https://github.com/canton-foundation/canton-dev-fund/issues/<proposal>#issuecomment-<id>_`
+that ends the body (only whitespace may follow) and whose proposal equals the
+title's number; a title number never links alone. Proposal numbers longer than
+18 digits are not recognized. When a single valid final trailer is present on a
+current title it must agree too; a current title with two trailers or a malformed
+or foreign trailer is still accepted by its title. A current title whose trailer
+disagrees is no longer observed, so its catalogue entry stops being updated and
+the earlier credential stays. A milestone whose parent would be itself is
+rejected. Issues that mention Milestone in the title but are not catalogued are
+counted per page and logged by number with a stable reason
+(`milestone_title_unrecognized`, `milestone_parent_mismatch`,
+`milestone_parent_trailer_missing`, `milestone_parent_self`); the page still
+commits. A catalogued parent is immutable: an observation of the same milestone
+with a different `parentPR` writes no revision, keeps the earlier credential and
+is logged as `milestone_parent_changed` by number, without failing the sweep.
+Body edits that keep the parent still produce a normal revision. See `../java/SOURCE-RUNTIME.md` for
 exact batch bounds and unresolved live-acceptance limits.
 
 Only explicit fixture mode prints the synthetic bounded report and atomically
