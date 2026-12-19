@@ -2,6 +2,8 @@ package org.concordia.babycdf;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 
 /** Read-only opening classification, independent of historical decision eligibility. */
@@ -20,7 +22,11 @@ final class OpeningPolicySelection {
             return value != null && value.matches("[0-9a-f]{64}");
         }
     }
-    record Selection(Route route, String reason, Proof proof) { }
+    record Selection(Route route, String reason, Proof proof, long revoteCreation) {
+        Selection(Route route, String reason, Proof proof) { this(route, reason, proof, 0L); }
+    }
+    static final String ACTIONS_BOT_LOGIN = "github-actions[bot]";
+    static final long ACTIONS_BOT_ID = 41898282L;
 
     private final HistoricalDecisionInputs.Source source;
     private final java.util.Set<Long> allowlist;
@@ -67,8 +73,6 @@ final class OpeningPolicySelection {
         var ids = new HashSet<Long>();
         boolean vote = false;
         boolean commandPresent = false;
-        int creations = 0;
-        int closures = 0;
         for (var comment : comments) {
             var id = comment.path("id");
             if (!id.isIntegralNumber() || !id.canConvertToLong() || id.longValue() <= 0
@@ -103,45 +107,68 @@ final class OpeningPolicySelection {
             if (!html.equals(repository + "/issues" + suffix)
                     && !html.equals(repository + "/pull" + suffix))
                 return waitFor("wrong_gitvote_comment_url");
-            if (creation) {
-                creations++;
-                if (!body.contains("(#" + number + ")")) return waitFor("missing_vote_interval");
-            } else closures++;
+            if (creation && !body.contains("(#" + number + ")")) return waitFor("missing_vote_interval");
             vote = true;
         }
         if (commandPresent && !vote) return waitFor("unresolved_vote_command");
-        if (creations > 1 || closures > 1) return waitFor("ambiguous_gitvote_interval");
+        long revoteCreation = 0L;
+        Instant firstCreation = null;
         if (vote) {
-            var commands = new java.util.ArrayList<JsonNode>();
-            JsonNode creation = null;
-            JsonNode closure = null;
+            var timeline = new ArrayList<JsonNode>();
             for (var comment : comments) {
                 String body = comment.path("body").asText("");
-                if (SourceEvidence.voteCommand(body)) commands.add(comment);
-                if (body.startsWith("## Vote created")) creation = comment;
-                if (body.startsWith("## Vote closed")) closure = comment;
+                if (voteEvidence(body)) timeline.add(comment);
             }
-            if (creation == null || commands.size() != 1) return waitFor("ambiguous_vote_trigger");
-            Instant triggerAt = timestamp(commands.getFirst().path("created_at"));
-            Instant creationAt = timestamp(creation.path("created_at"));
-            if (triggerAt == null || creationAt.isBefore(triggerAt)
-                    || java.time.Duration.between(triggerAt, creationAt).compareTo(java.time.Duration.ofMinutes(5)) > 0
-                    || (closure != null && timestamp(closure.path("created_at")).isBefore(creationAt)))
-                return waitFor("incoherent_vote_interval");
+            timeline.sort(Comparator.comparing((JsonNode c) -> timestamp(c.path("created_at")))
+                    .thenComparingLong(c -> c.path("id").longValue()));
+            var intervals = new ArrayList<JsonNode[]>();
+            JsonNode[] current = null;
+            for (var comment : timeline) {
+                String body = comment.path("body").asText("");
+                Instant at = timestamp(comment.path("created_at"));
+                if (body.startsWith("## Vote created")) {
+                    if (current == null || current[1] != null) return waitFor("ambiguous_vote_trigger");
+                    Instant triggerAt = timestamp(current[0].path("created_at"));
+                    if (at.isBefore(triggerAt)
+                            || java.time.Duration.between(triggerAt, at).compareTo(java.time.Duration.ofMinutes(5)) > 0)
+                        return waitFor("incoherent_vote_interval");
+                    current[1] = comment;
+                } else if (body.startsWith("## Vote closed")) {
+                    if (current == null || current[1] == null || current[2] != null)
+                        return waitFor("incoherent_vote_interval");
+                    current[2] = comment;
+                } else {
+                    if (current != null && current[1] == null) return waitFor("ambiguous_vote_trigger");
+                    if (current != null && current[2] == null) return waitFor("ambiguous_gitvote_interval");
+                    current = new JsonNode[3];
+                    current[0] = comment;
+                    intervals.add(current);
+                }
+            }
+            for (int i = 0; i < intervals.size() - 1; i++)
+                if (!failedClosure(intervals.get(i)[2])) return waitFor("ambiguous_gitvote_interval");
+            var last = intervals.getLast();
+            if (last[1] == null) return waitFor("ambiguous_vote_trigger");
+            firstCreation = timestamp(intervals.getFirst()[1].path("created_at"));
+            if (intervals.size() > 1) revoteCreation = last[1].path("id").longValue();
         }
         var eventIds = new HashSet<Long>();
+        var ordered = new ArrayList<JsonNode>();
         for (var event : events) {
             String kind = event.path("event").asText("");
             var eventId = event.path("id");
             if (!eventId.isIntegralNumber() || !eventId.canConvertToLong() || eventId.longValue() <= 0
                     || !eventIds.add(eventId.longValue()) || timestamp(event.path("created_at")) == null) return waitFor("invalid_event_evidence");
-            if (kind.isEmpty() || kind.equals("reopened") || kind.equals("comment_deleted"))
+            if (kind.isEmpty() || kind.equals("comment_deleted"))
                 return waitFor("ambiguous_event_history");
             if ((kind.equals("labeled") || kind.equals("unlabeled"))
                     && event.path("label").path("name").asText("").equalsIgnoreCase("vote")
                     && !vote) return waitFor("unresolved_vote_history");
+            ordered.add(event);
         }
-        if (vote) return new Selection(Route.BALLOT, "trusted_gitvote", null);
+        Instant cutoff = firstCreation != null ? firstCreation : merged != null ? merged : Instant.MAX;
+        if (!automaticReopensOnly(ordered, cutoff, merged)) return waitFor("ambiguous_event_history");
+        if (vote) return new Selection(Route.BALLOT, "trusted_gitvote", null, revoteCreation);
         if (state.equals("open")) return new Selection(Route.NO_OPEN, "open_without_gitvote", null);
         String head = proposal.path("head").path("sha").asText("");
         if (!head.matches("[0-9a-f]{40}")) return waitFor("missing_source_head");
@@ -169,6 +196,43 @@ final class OpeningPolicySelection {
             if (voteEvidence(revision.textValue())) return "edited_vote_evidence";
         }
         return null;
+    }
+
+    private static boolean failedClosure(JsonNode closure) {
+        if (closure == null) return false;
+        String body = closure.path("body").asText("");
+        return !body.contains("**passed**")
+                && (body.contains("**failed**") || body.toLowerCase(java.util.Locale.ROOT).contains("not pass"));
+    }
+
+    static boolean automaticReopensOnly(java.util.List<JsonNode> events, Instant cutoff, Instant merged) {
+        var lifecycle = new ArrayList<JsonNode>();
+        for (var event : events) {
+            String kind = event.path("event").asText("");
+            if (kind.equals("closed") && merged != null && merged.equals(timestamp(event.path("created_at")))) continue;
+            if (kind.equals("closed") || kind.equals("reopened")) lifecycle.add(event);
+        }
+        lifecycle.sort(Comparator.comparing((JsonNode e) -> timestamp(e.path("created_at")))
+                .thenComparingLong(e -> e.path("id").longValue()));
+        for (int i = 0; i < lifecycle.size(); i++) {
+            var event = lifecycle.get(i);
+            boolean reopen = event.path("event").asText("").equals("reopened");
+            if (!reopen && !automaticClose(event)) continue;
+            var close = reopen ? (i == 0 ? null : lifecycle.get(i - 1)) : event;
+            var reopened = reopen ? event : (i + 1 < lifecycle.size() ? lifecycle.get(i + 1) : null);
+            if (close == null || reopened == null || !automaticClose(close)
+                    || !reopened.path("event").asText("").equals("reopened")
+                    || !timestamp(reopened.path("created_at")).isBefore(cutoff)) return false;
+        }
+        return true;
+    }
+
+    private static boolean automaticClose(JsonNode event) {
+        var actor = event.path("actor");
+        return event.path("event").asText("").equals("closed")
+                && actor.path("login").asText("").equals(ACTIONS_BOT_LOGIN)
+                && actor.path("type").asText("").equals("Bot")
+                && actor.path("id").isIntegralNumber() && actor.path("id").asLong() == ACTIONS_BOT_ID;
     }
 
     private static boolean voteEvidence(String body) {

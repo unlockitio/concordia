@@ -76,14 +76,31 @@ public final class SourceEvidenceCollector {
   if(subject.kind().equals("proposal")) {
    // Proposal opening identity does not contain a command ID. Only a unique captured
    // command interval can bind it; multiple historical commands are ambiguous.
-   if(!(round.equals(subject.repository()+"/pull/"+subject.number())
-      ||round.matches(java.util.regex.Pattern.quote(subject.repository()+"/pull/"+subject.number())+"/retry/[0-9a-f]{64}"))||batch.entries().size()!=1)
+   String base=Pattern.quote(subject.repository()+"/pull/"+subject.number());
+   var revote=Pattern.compile(base+"/vote/([1-9][0-9]*)(?:/retry/[0-9a-f]{64})?").matcher(round);
+   var entry=revote.matches()?revoteEntry(batch.entries(),comments.data(),Long.parseLong(revote.group(1)))
+     :round.matches(base+"(?:/retry/[0-9a-f]{64})?")&&batch.entries().size()==1?batch.entries().getFirst():null;
+   if(entry==null)
     return new VoteCapture(new Batch(List.of(),List.of("ambiguous proposal vote interval"),asOf,batch.retrievedAt()),comments.data(),false);
-   var entry=batch.entries().getFirst();
    var rebound=new SourceEvidence.Entry(entry.at(),entry.type(),entry.repo(),entry.number(),entry.numericId(),round,entry.supersedes(),entry.payload());
    batch=new Batch(List.of(rebound),batch.gaps(),batch.replayAsOf(),batch.retrievedAt());
   }
   return new VoteCapture(batch,comments.data(),complete);
+ }
+ static String revoteRound(long number,long creation){return REPO+"/pull/"+number+"/vote/"+creation;}
+ private static SourceEvidence.Entry revoteEntry(List<SourceEvidence.Entry> entries,JsonNode comments,long creation) {
+  if(entries.isEmpty())return null;
+  var last=entries.stream().max(Comparator.comparing(SourceEvidence.Entry::at).thenComparingLong(SourceEvidence.Entry::numericId)).orElseThrow();
+  var created=java.util.stream.StreamSupport.stream(comments.spliterator(),false).filter(c->c.path("id").asLong()==creation).toList();
+  if(created.size()!=1||!trustedBot(created.getFirst())||!created.getFirst().path("body").asText().startsWith("## Vote created"))return null;
+  Instant at=time(created.getFirst(),"created_at");
+  boolean later=java.util.stream.StreamSupport.stream(comments.spliterator(),false).anyMatch(c->c.path("id").asLong()!=creation&&trustedBot(c)
+    &&c.path("body").asText().startsWith("## Vote created")&&!time(c,"created_at").isBefore(at));
+  boolean earlierPassed=java.util.stream.StreamSupport.stream(comments.spliterator(),false).anyMatch(c->trustedBot(c)
+    &&c.path("body").asText().startsWith("## Vote closed")&&time(c,"created_at").isBefore(at)
+    &&(c.path("body").asText().contains("**passed**")||!(c.path("body").asText().contains("**failed**")||c.path("body").asText().toLowerCase(Locale.ROOT).contains("not pass"))));
+  if(later||earlierPassed||at.isBefore(last.at())||Duration.between(last.at(),at).compareTo(Duration.ofMinutes(5))>0)return null;
+  return last;
  }
  /** Actual captured issue comments for a subject; GitVote closure tables are parsed from these. */
  public JsonNode voteComments(long number)throws IOException {
@@ -266,6 +283,7 @@ public final class SourceEvidenceCollector {
   // capability as an ordinary one: an unchampioned Ready carries historical=true or it does not
   // exist. No third capture is taken by the caller; a championed
   // proposal without historical intent follows its own ballot-route re-check.
+  String round=entry.roundId();
   if(!historicallyExempt(number)&&openingMatrixRequired) {
     var boundProposal=lastBoundProposal.get(number);
     var events=array("/issues/"+number+"/events?per_page=100");
@@ -276,8 +294,9 @@ public final class SourceEvidenceCollector {
     if(route.route()!=OpeningPolicySelection.Route.BALLOT) {
      proposalRejections.put(number,"historical_evidence_changed");return Optional.empty();
     }
+    if(route.revoteCreation()>0)round=revoteRound(number,route.revoteCreation());
    }
-   var capability=new Ready(number,entry.roundId(),String.valueOf(entry.payload().get("head")),pin,
+   var capability=new Ready(number,round,String.valueOf(entry.payload().get("head")),pin,
     String.valueOf(entry.payload().get("body_digest")),entry.at());
   capability.championed=championed;
   if(historicallyExempt(number)) {

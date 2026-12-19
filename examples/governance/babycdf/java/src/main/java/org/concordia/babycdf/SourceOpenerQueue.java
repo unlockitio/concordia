@@ -30,6 +30,23 @@ public final class SourceOpenerQueue implements AutoCloseable {
   */
  /** Reason prefix for the liveness hold a historical-only row takes without current evidence. */
  static final String HISTORICAL_EVIDENCE_REQUIRED="historical_evidence_required";
+ static final String SUPERSEDED_ROUND_IDENTITY="superseded_round_identity";
+ private static long voteRank(Binding b) {
+  var m=java.util.regex.Pattern.compile(java.util.regex.Pattern.quote(b.repo()+"/pull/"+b.number())+"/vote/([1-9][0-9]{0,17})(?:/|$)").matcher(b.roundId());
+  return m.lookingAt()?Long.parseLong(m.group(1)):0L;
+ }
+ private String superseded(Binding candidate) {
+  if(!candidate.kind().equals("proposal"))return null;
+  long own=voteRank(candidate);
+  for(var other:rows.values()) {
+   var b=other.binding();
+   if(!b.repo().equals(candidate.repo())||b.number()!=candidate.number()||!b.kind().equals(candidate.kind()))continue;
+   long theirs=voteRank(b);
+   if(theirs>own)return "later round "+b.roundId();
+   if(theirs<own&&other.state()==State.completed)return "prior round "+b.roundId()+" completed";
+  }
+  return null;
+ }
  public enum Origin { ordinary,historical_only }
  public record Row(Binding binding,State state,String reason,Origin origin) {
   public Row(Binding binding,State state,String reason){this(binding,state,reason,Origin.ordinary);}
@@ -462,6 +479,8 @@ public final class SourceOpenerQueue implements AutoCloseable {
   // Each submission remains serialized; pending independent subjects do not gate the queue.
   for(var row:ordered())if(row.state()==State.queued&&inScope(scope,row.binding().roundId())) {
     Binding candidate=row.binding();
+     String superseded=superseded(candidate);
+     if(superseded!=null){rows.put(candidate.roundId(),new Row(candidate,State.blocked,SUPERSEDED_ROUND_IDENTITY+": "+superseded,row.origin()));persist();continue;}
     if(rows.values().stream().anyMatch(other->!other.binding().roundId().equals(candidate.roundId())&&other.binding().repo().equals(candidate.repo())&&other.binding().number()==candidate.number()&&other.binding().kind().equals(candidate.kind())&&(other.state()==State.submission_uncertain||other.state()==State.proven_open||(candidate.kind().equals("milestone")&&other.state()==State.completed))))continue;
    if(!verifiedThisProcess.contains(row.binding().roundId())) {
      if(row.origin()==Origin.historical_only&&!ledger.historicalIntentHeld(row.binding().roundId())) {

@@ -156,7 +156,31 @@ accepted only with its complete GraphQL `userContentEdits` history in which no
 revision is a vote command or GitVote heading; the historical proof binds that edit
 evidence. Edited bot comments and unavailable or incomplete history stay WAIT
 (`edited_gitvote_comment`, `edited_vote_evidence`, `edit_history_unavailable`,
-`edit_history_inconsistent`). Pagination must actually terminate;
+`edit_history_inconsistent`). A `reopened` event is tolerated only when it immediately
+follows a `closed` event by `github-actions[bot]` (id 41898282) and both precede the
+first trusted `## Vote created` (ballot) or the merge (historical); a human close, a
+later reopen, an unpaired bot close, `comment_deleted` or an empty event kind stays
+WAIT (`ambiguous_event_history`). The bot close must carry actor type `Bot`. The `closed` event
+at the merge instant belongs to the merge, not to this rule; who merged is decided by
+the existing historical decider rule (`decided_by_other`). GitVote evidence is ordered by time into intervals
+of one `/vote`, one trusted creation within 5 minutes and at most one closure. Every
+earlier interval must be complete and failed; the last one selects the ballot, and is
+open when it has no closure. A passed earlier interval, an incomplete or overlapping
+interval or an unpaired command stays WAIT. A re-vote binds round
+`<repo>/pull/<n>/vote/<creation comment id>`, so it cannot deduplicate against the
+earlier vote, and the vote importer reads only that interval's closure table, and
+only when every earlier trusted closure failed. In the opener journal a later re-vote
+supersedes an earlier round of the same proposal: a still `queued` earlier row is
+blocked before submission as `superseded_round_identity: later round <id>`. An earlier
+`proven_open` or `submission_uncertain` row holds the re-vote in `queued` without
+failing the tick and is never resent. An earlier `completed` row blocks the re-vote
+before submission as `superseded_round_identity: prior round <id> completed`, so a
+round the ledger already decided is never resubmitted and never retried each tick.
+Without that journal row, a ledger rejection follows the existing no-replay rule: the
+row stays `submission_uncertain` for reconciliation and is not resent. An amendment
+binds whatever round its capability carries, including a re-vote round, and finds its
+original by number in the active receipts; `amendmentEntry` evidence keeps the
+`/pull/<n>` subject and does not bind a round. Pagination must actually terminate;
 `per_page=100` is not completeness evidence. The capability pins and revalidates the
 source head and proposal/events/comments capture. Historical decisions have no calendar
 cutoff; this does not change opening routes, authority lifetimes or future-evidence checks.
