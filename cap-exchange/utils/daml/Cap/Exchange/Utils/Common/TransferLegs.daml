@@ -6,70 +6,75 @@
 -- checks against the admin of the instrument in the terms. So a transfer
 -- leg here is a bare Alloc.TransferLeg. Every function is pure.
 --
--- Several exchanges can settle in one settlement, such as the trades of an
--- auction's close. A batch requires each transfer leg id once, and the
--- transfer legs of every exchange under one admin settle in one batch. So
--- each exchange of such a settlement has an id, and its transfer legs are
--- "<id>/maker" and "<id>/taker", paired with the admin of their instrument
--- (makerTransferLegOf, takerTransferLegOf).
+-- A batch requires each transfer leg id once, and the transfer legs of
+-- every exchange under one admin settle in one batch. So each exchange of a
+-- settlement has an ExchangeId, and its transfer legs are
+-- "<exchangeId>/maker" and "<exchangeId>/taker"
+-- (mkMakerSendingTransferLeg, mkTakerSendingTransferLeg). An allocation
+-- states these ids in its transfer leg sides, so the parties agree on the
+-- ExchangeId with the terms.
+-- mkTransferLegBatches groups the transfer legs of the exchanges by the
+-- admin of their instrument, one batch each. mkMakerSendingTransferLegBatch
+-- is the batch of the transfer leg the maker sends, for a choice that
+-- settles the other transfer leg by transfer.
 module Cap.Exchange.Utils.Common.TransferLegs
-  ( -- * One exchange in its settlement
-    makerSendingTransferLegOf
-  , takerSendingTransferLegOf
-
-    -- * Several exchanges in one settlement
-  , makerTransferLegOf
-  , takerTransferLegOf
-  , transferLegsOf
+  ( mkMakerSendingTransferLeg
+  , mkTakerSendingTransferLeg
+  , mkMakerSendingTransferLegBatch
+  , mkTransferLegBatches
   ) where
+
+import DA.Map (Map)
+import qualified DA.Map as Map
 
 import qualified Splice.Api.Token.AllocationV2 as Alloc
 
-import Cap.Exchange.ExchangeV1 (Admin, Exchange (..))
+import Cap.Exchange.ExchangeV1 (TransferLegBatches, Exchange (..), ExchangeId)
 
 
--- | The transfer leg the maker sends (transfer leg id "maker"), from the
--- maker's sending account to the taker's receiving account. It settles
--- under the admin of exchange.terms.makerSends.instrument.
-makerSendingTransferLegOf : Exchange -> Alloc.TransferLeg
-makerSendingTransferLegOf exchange = Alloc.TransferLeg with
-  transferLegId = "maker"
+-- | The transfer leg the maker sends, with the id "<exchangeId>/maker",
+-- from the maker's sending account to the taker's receiving account. It
+-- settles under the admin of exchange.terms.makerSends.instrument.
+mkMakerSendingTransferLeg : ExchangeId -> Exchange -> Alloc.TransferLeg
+mkMakerSendingTransferLeg exchangeId exchange = Alloc.TransferLeg with
+  transferLegId = exchangeId <> "/maker"
   sender = exchange.makerAccounts.sendingAccount
   receiver = exchange.takerAccounts.receivingAccount
   amount = exchange.terms.makerSends.amount
   instrumentId = exchange.terms.makerSends.instrument.id
   meta = exchange.terms.makerSends.meta
 
--- | The transfer leg the taker sends (transfer leg id "taker"), from the
--- taker's sending account to the maker's receiving account. It settles
--- under the admin of exchange.terms.takerSends.instrument.
-takerSendingTransferLegOf : Exchange -> Alloc.TransferLeg
-takerSendingTransferLegOf exchange = Alloc.TransferLeg with
-  transferLegId = "taker"
+-- | The transfer leg the taker sends, with the id "<exchangeId>/taker",
+-- from the taker's sending account to the maker's receiving account. It
+-- settles under the admin of exchange.terms.takerSends.instrument.
+mkTakerSendingTransferLeg : ExchangeId -> Exchange -> Alloc.TransferLeg
+mkTakerSendingTransferLeg exchangeId exchange = Alloc.TransferLeg with
+  transferLegId = exchangeId <> "/taker"
   sender = exchange.takerAccounts.sendingAccount
   receiver = exchange.makerAccounts.receivingAccount
   amount = exchange.terms.takerSends.amount
   instrumentId = exchange.terms.takerSends.instrument.id
   meta = exchange.terms.takerSends.meta
 
+-- | The batch of the transfer leg the maker sends
+-- (mkMakerSendingTransferLeg), under the admin of
+-- exchange.terms.makerSends.instrument. For a choice that settles only that
+-- transfer leg by allocation, because the taker sends its own by transfer.
+-- The batch needs an allocation for both sides of the transfer leg: the
+-- maker's allocation and the taker's receipt.
+mkMakerSendingTransferLegBatch : ExchangeId -> Exchange -> TransferLegBatches
+mkMakerSendingTransferLegBatch exchangeId exchange =
+  Map.fromList [(exchange.terms.makerSends.instrument.admin, [mkMakerSendingTransferLeg exchangeId exchange])]
 
--- | The transfer leg the maker sends, with the id "<exchangeId>/maker", and
--- the admin it settles under.
-makerTransferLegOf : Text -> Exchange -> (Admin, Alloc.TransferLeg)
-makerTransferLegOf exchangeId exchange =
-  ( exchange.terms.makerSends.instrument.admin
-  , (makerSendingTransferLegOf exchange) with transferLegId = exchangeId <> "/maker"
-  )
-
--- | The transfer leg the taker sends, with the id "<exchangeId>/taker", and
--- the admin it settles under.
-takerTransferLegOf : Text -> Exchange -> (Admin, Alloc.TransferLeg)
-takerTransferLegOf exchangeId exchange =
-  ( exchange.terms.takerSends.instrument.admin
-  , (takerSendingTransferLegOf exchange) with transferLegId = exchangeId <> "/taker"
-  )
-
--- | Both transfer legs of the exchange, with the admin of each.
-transferLegsOf : Text -> Exchange -> [(Admin, Alloc.TransferLeg)]
-transferLegsOf exchangeId exchange =
-  [makerTransferLegOf exchangeId exchange, takerTransferLegOf exchangeId exchange]
+-- | Both transfer legs of every exchange, grouped by the admin they settle
+-- under: one batch per admin. Within an admin, the transfer legs follow the
+-- order of the exchanges, the maker's before the taker's.
+mkTransferLegBatches : Map ExchangeId Exchange -> TransferLegBatches
+mkTransferLegBatches exchanges = Map.fromListWithR (<>)
+  [ transferLeg
+  | (exchangeId, exchange) <- Map.toList exchanges
+  , transferLeg <-
+      [ (exchange.terms.makerSends.instrument.admin, [mkMakerSendingTransferLeg exchangeId exchange])
+      , (exchange.terms.takerSends.instrument.admin, [mkTakerSendingTransferLeg exchangeId exchange])
+      ]
+  ]

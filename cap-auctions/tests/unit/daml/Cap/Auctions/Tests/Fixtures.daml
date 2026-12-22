@@ -23,7 +23,7 @@ import Cap.Auctions.BidV1
 
 
 -- | The supply, amount step and reserve price of a test case, which
--- termsOf completes into AuctionTerms.
+-- mkTerms completes into AuctionTerms.
 data LotTerms = LotTerms with
     supply : Decimal
     amountStep : Decimal
@@ -31,8 +31,8 @@ data LotTerms = LotTerms with
   deriving (Eq, Show)
 
 -- | The test auction's terms in the direction, with the lot terms.
-termsOf : Direction -> LotTerms -> AuctionTerms
-termsOf direction lotTerms = auctionTerms with
+mkTerms : Direction -> LotTerms -> AuctionTerms
+mkTerms direction lotTerms = auctionTerms with
   direction
   supply = lotTerms.supply
   amountStep = lotTerms.amountStep
@@ -63,13 +63,13 @@ template TestBid
       bid_expireImpl _ _ = abort "not used in unit tests"
 
 -- The test bid of the bidder, quoting 4 at 6 from its basic account.
-testBidOf : Party -> TestBid
-testBidOf bidder = TestBid with
+mkTestBid : Party -> TestBid
+mkTestBid bidder = TestBid with
   bidder
   auctionInfo = auction
   terms = auctionTerms
   schedule = auctionSchedule
-  accounts = accountsOf bidder
+  accounts = mkAccounts bidder
   quotes = [Quote with price = 6.0; amount = 4.0]
 
 -- Gives the checks a contract id to report, since an allocation contract id
@@ -135,11 +135,11 @@ auctionTerms = AuctionTerms with
 
 -- The auction terms with the lot instrument and the lot terms given.
 withLot : InstrumentId -> LotTerms -> AuctionTerms
-withLot instrument lotTerms = (termsOf Forward lotTerms) with lot = instrument
+withLot instrument lotTerms = (mkTerms Forward lotTerms) with lot = instrument
 
 -- The party's basic account, to send from and to receive into.
-accountsOf : Party -> Accounts
-accountsOf party = Accounts with sendingAccount = basicAccount party; receivingAccount = basicAccount party
+mkAccounts : Party -> Accounts
+mkAccounts party = Accounts with sendingAccount = basicAccount party; receivingAccount = basicAccount party
 
 auctionSchedule : AuctionSchedule
 auctionSchedule = AuctionSchedule with

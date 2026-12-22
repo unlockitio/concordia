@@ -50,7 +50,7 @@
 <rect x="368.3" y="275.0" width="267.4" height="17" fill="#f8f9fb"/>
 <text x="502.0" y="286.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">the lot&#x27;s allocation and a USD account</text>
 <rect x="333.4" y="291.0" width="337.2" height="17" fill="#f8f9fb"/>
-<text x="502.0" y="302.0" font-size="12" font-weight="400" fill="#9a4a00" text-anchor="middle" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace">fetchAllocations · validPrincipalAllocations</text>
+<text x="502.0" y="302.0" font-size="12" font-weight="400" fill="#9a4a00" text-anchor="middle" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace">fetchAllocations · validPrincipalSendAndReceiptAllocations</text>
 <line x1="116.0" y1="336" x2="886.0" y2="336" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
 <rect x="425.8" y="316.0" width="152.4" height="18" fill="#f8f9fb"/>
 <text x="502.0" y="328.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">invite the bidders</text>
@@ -87,7 +87,7 @@
 <text x="404.0" y="774.0" font-size="12" font-weight="400" fill="#9a4a00" text-anchor="middle" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace">fetchBids · ignoreConflictingBids</text>
 <path d="M704.0,794 h30 v24 h-22" fill="none" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
 <rect x="740.0" y="793.0" width="321.1" height="17" fill="#f8f9fb"/>
-<text x="744.0" y="804.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">award the lot, build the trades and their legs</text>
+<text x="744.0" y="804.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">award the lot, build the exchanges and their legs</text>
 <rect x="740.0" y="809.0" width="315.1" height="17" fill="#f8f9fb"/>
 <text x="744.0" y="820.0" font-size="12" font-weight="400" fill="#9a4a00" text-anchor="start" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace">clearBids</text>
 <line x1="704.0" y1="856" x2="886.0" y2="856" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
@@ -109,7 +109,7 @@
 <rect x="774.9" y="992.0" width="238.2" height="18" fill="#f8f9fb"/>
 <text x="894.0" y="1004.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">settle one batch per registry</text>
 <rect x="767.0" y="1019.0" width="253.9" height="17" fill="#f8f9fb"/>
-<text x="894.0" y="1030.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">cancel the allocations no trade uses</text>
+<text x="894.0" y="1030.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">cancel the allocations no exchange uses</text>
 <rect x="840.0" y="1035.0" width="108.1" height="17" fill="#f8f9fb"/>
 <text x="894.0" y="1046.0" font-size="12" font-weight="400" fill="#9a4a00" text-anchor="middle" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace">settleAtClose</text>
 <text x="22" y="1104" font-size="12.5" fill="#9a4a00" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace">helper</text><text x="84" y="1104" font-size="12.5" fill="#17202c">A helper of cap-auctions-utils that the step calls.</text>

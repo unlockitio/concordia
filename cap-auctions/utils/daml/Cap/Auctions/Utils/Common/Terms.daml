@@ -1,13 +1,19 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- | The auction's info, terms and schedule, which every other module of
--- cap-auctions-utils reads: the checks that they are well formed, and the
--- windows of the schedule. Each check returns its unmet conditions.
+-- cap-auctions-utils reads: the checks that they are well formed, the
+-- checks of an amount of the lot and of a bid's quotes against the terms,
+-- and the windows of the schedule. Every function is pure, and each check
+-- returns its unmet conditions.
 module Cap.Auctions.Utils.Common.Terms
-  ( -- * Checks
+  ( -- * The auction's info, terms and schedule
     validAuctionInfo
   , validAuctionTerms
   , validAuctionSchedule
+
+    -- * Values against the terms
+  , validateLotAmount
+  , validQuotes
 
     -- * Windows
   , biddingWindow
@@ -18,11 +24,11 @@ import qualified DA.Text as T
 
 import Cap.Core.Checks (Unmet)
 import Cap.Core.Time (Window (..))
-import Cap.Auctions.TermsV1 (AuctionInfo (..), AuctionSchedule (..), AuctionTerms (..))
+import Cap.Auctions.TermsV1 (AuctionInfo (..), AuctionSchedule (..), AuctionTerms (..), Direction (..), Quote (..))
 
 
--- Checks
----------
+-- The auction's info, terms and schedule
+------------------------------------------
 
 -- | Requires the settlement to have executors, and its id to be at most 255
 -- characters long, as the Token Standard requires.
@@ -64,6 +70,45 @@ validAuctionSchedule : AuctionSchedule -> Unmet
 validAuctionSchedule schedule =
   [ "the bidding window is empty" | schedule.biddingOpensAt >= schedule.biddingClosesAt ]
     <> [ "the settlement deadline is not after bidding closes" | schedule.settleBefore <= schedule.biddingClosesAt ]
+
+
+-- Values against the terms
+---------------------------
+
+-- | Checks an amount of the lot that a quote or a claim asks for: it is
+-- positive, a multiple of the amount step and at most the supply. A format
+-- that sells the lot in parts also checks it against what remains.
+validateLotAmount : AuctionTerms -> Decimal -> Unmet
+validateLotAmount terms amount =
+  [ "the amount " <> show amount <> " is not positive" | amount <= 0.0 ]
+    <> [ "the amount " <> show amount <> " is not a multiple of the amount step"
+       | intToDecimal (floor (amount / terms.amountStep)) * terms.amountStep /= amount
+       ]
+    <> [ "the amount " <> show amount <> " is more than the supply " <> show terms.supply
+       | amount > terms.supply
+       ]
+
+-- | Checks the quotes of a bid:
+--
+-- * every quote amount passes validateLotAmount, so clearing cannot
+--   overflow;
+-- * every quote price is within the reserve price: at or above it in a
+--   forward auction, at or below it in a reverse auction;
+-- * the payment for one amount step at every quote price is positive, so
+--   that no award of the quote pays 0, which a registry's batch rejects.
+validQuotes : AuctionTerms -> [Quote] -> Unmet
+validQuotes terms quotes =
+  concatMap (\quote -> validateLotAmount terms quote.amount) quotes
+    <> [ "the payment for one amount step at the quote price " <> show quote.price <> " is not positive"
+       | quote <- quotes, quote.price * terms.amountStep <= 0.0
+       ]
+    <> case terms.direction of
+         Forward ->
+           [ "the quote price " <> show quote.price <> " is below the reserve price " <> show terms.reservePrice
+           | quote <- quotes, quote.price < terms.reservePrice ]
+         Reverse ->
+           [ "the quote price " <> show quote.price <> " is above the reserve price " <> show terms.reservePrice
+           | quote <- quotes, quote.price > terms.reservePrice ]
 
 
 -- Windows

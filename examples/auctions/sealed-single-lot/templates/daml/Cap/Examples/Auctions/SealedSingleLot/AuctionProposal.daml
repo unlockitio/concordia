@@ -59,9 +59,9 @@ template SingleLotAuctionProposal
               <> validateAccountsOwnedBy principal arg.principalAccounts
               <> validateIsOpen "the acceptance window" (phaseAt now (windowBefore schedule.biddingClosesAt)) )
         principalAllocations <- fetchAllocations arg.principalAllocationCids
-        requireMet (validPrincipalAllocations auctionInfo terms schedule arg.principalAccounts principalAllocations)
+        requireMet (validPrincipalSendAndReceiptAllocations auctionInfo terms schedule arg.principalAccounts principalAllocations)
         auctionCid <- create SingleLotAuction with
-          principal; auctionInfo; terms; schedule
+          auctionInfo; terms; schedule
           principalAccounts = arg.principalAccounts
           principalAllocationCids = arg.principalAllocationCids
         create SingleLotBidProposal with auctionInfo; terms; schedule; invited

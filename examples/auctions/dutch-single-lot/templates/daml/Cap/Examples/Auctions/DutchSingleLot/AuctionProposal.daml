@@ -2,8 +2,8 @@
 
 -- | DutchAuctionProposal: the authorities propose the auction and its price
 -- clock to the principal. The principal accepts before bidding opens, with
--- its accounts and its open allocations of the lot and of the payment it
--- receives, which creates the DutchAuction.
+-- its accounts and its open allocation of the lot, which creates the
+-- DutchAuction.
 module Cap.Examples.Auctions.DutchSingleLot.AuctionProposal
   ( DutchAuctionProposal (..)
   ) where
@@ -34,7 +34,7 @@ template DutchAuctionProposal
     signatory Set.toList auctionInfo.resolverId.authorities
     observer principal
 
-    -- A claim settles at once, so each pays its own price, and the principal
+    -- A bid settles at once, so each pays its own price, and the principal
     -- sells: validDutchAuctionProposal lists every condition.
     ensure null (validDutchAuctionProposal auctionInfo terms schedule clock)
 
@@ -46,7 +46,7 @@ template DutchAuctionProposal
           , (APR_Reject, [[principal]])
           , (APR_Withdraw, [Set.toList auctionInfo.resolverId.authorities])
           ]
-        meta = clockMeta clock
+        meta = mkClockMeta clock
 
       auctionProposal_acceptImpl _ arg = do
         now <- getTime
@@ -55,12 +55,12 @@ template DutchAuctionProposal
               <> validateAccountsOwnedBy principal arg.principalAccounts
               <> validateAcceptedBeforeBiddingOpens schedule now )
         principalAllocations <- fetchAllocations arg.principalAllocationCids
-        requireMet (validDutchPrincipalAllocations auctionInfo terms schedule arg.principalAccounts principalAllocations)
+        requireMet (validPrincipalSendAllocation auctionInfo terms schedule arg.principalAccounts principalAllocations)
         auctionCid <- create DutchAuction with
-          principal; auctionInfo; terms; schedule; clock
+          auctionInfo; terms; schedule; clock
           principalAccounts = arg.principalAccounts
           principalAllocationCids = arg.principalAllocationCids
-          remaining = terms.supply
+          remainingLotSupply = terms.supply
         pure AuctionProposal_AcceptResult with auctionCid = toInterfaceContractId auctionCid; meta = emptyMetadata
 
       auctionProposal_rejectImpl _ arg = do

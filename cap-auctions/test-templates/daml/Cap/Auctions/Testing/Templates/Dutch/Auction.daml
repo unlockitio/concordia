@@ -1,0 +1,156 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | Test template, not for production.
+-- TestDutchAuction: one lot, sold under a price clock. A bid takes an amount
+-- at the clock price and settles in the same transaction. No contract stores
+-- the current price: TestDutchAuction_Bid computes it from the ledger time.
+--
+-- The principal allocates the lot before the bids, with an open
+-- allocation, and each bidder makes an open receipt of the lot before it
+-- bids. A bid is an exchange between the principal and the bidder:
+-- the bid transfers the bidder's payment to the principal, and settles
+-- the lot with the principal's open allocation, which continues in a next
+-- iteration that reserves the rest of the lot for the next bid, and the
+-- bidder's receipt.
+module Cap.Auctions.Testing.Templates.Dutch.Auction
+  ( TestDutchAuction (..)
+  , TestDutchAuction_Bid (..)
+  , TestDutchAuction_BidResult (..)
+  , TestDutchAuction_Expire (..)
+  , TestDutchAuction_ExpireResult (..)
+  ) where
+
+import DA.Map (Map)
+import qualified DA.Map as Map
+import qualified DA.Set as Set
+
+import Splice.Api.Token.MetadataV1 (ExtraArgs (..))
+import qualified Splice.Api.Token.AllocationV2 as Alloc
+import Splice.Api.Token.HoldingV2 (Holding)
+
+import Cap.Core.Authorization (validActors)
+import Cap.Core.Checks (requireMet)
+import Cap.Core.Time (phaseAt, requireClosed, validateIsOpen)
+import Cap.Exchange.ExchangeV1 (Accounts, SettleBatchContext, TransferContext)
+import Cap.Exchange.Utils.Common.Accounts (expectSameOwner)
+import Cap.Auctions.TermsV1 (AuctionInfo (..), AuctionSchedule (..), AuctionTerms (..), PriceClock, Quote (..))
+import Cap.Auctions.AuctionV1 (Auction, AuctionView (..))
+import Cap.Auctions.Utils.Dutch
+
+
+template TestDutchAuction
+  with
+    auctionInfo : AuctionInfo
+    -- ^ The authorities of its resolverId execute the settlement.
+    terms : AuctionTerms
+    schedule : AuctionSchedule
+    clock : PriceClock
+    principalAccounts : Accounts
+    -- ^ The principal's sending and receiving accounts. Their owner is the
+    -- principal, which signs the auction.
+    principalAllocationCids : [ContractId Alloc.Allocation]
+    -- ^ The principal's open allocation of the lot. Each bid replaces it
+    -- with its next iteration.
+    remainingLotSupply : Decimal
+    -- ^ How much of the lot is not sold yet.
+  where
+    signatory Set.toList auctionInfo.resolverId.authorities, expectSameOwner principalAccounts
+    ensure remainingLotSupply > 0.0
+
+    interface instance Auction for TestDutchAuction where
+      view = AuctionView with
+        auctionInfo; terms; schedule; principalAccounts; principalAllocationCids
+        meta = mkClockMeta clock
+
+    -- | Buys an amount of the lot at the clock price of now. The bid
+    -- transfers the payment from the bidder's holdings to the principal,
+    -- and settles the lot with the principal's open allocation and the
+    -- bidder's open receipt, in the same transaction. The transfer must
+    -- complete: a bid settles or aborts. There is no price argument. The
+    -- price only falls, so the bidder pays at most the price of the
+    -- ledger time it submits with.
+    choice TestDutchAuction_Bid : TestDutchAuction_BidResult
+      with
+        bidderAccounts : Accounts
+        -- ^ The bidder's sending and receiving accounts. Their owner is
+        -- the bidder, which controls the bid.
+        amount : Decimal
+        bidderHoldingCids : [ContractId Holding]
+        -- ^ The bidder's holdings of the payment, at least the price
+        -- times the amount.
+        paymentTransferContext : TransferContext
+        -- ^ The context of the transfer of the bidder's payment, under the
+        -- payment's admin.
+        bidderReceiptAllocationCid : ContractId Alloc.Allocation
+        -- ^ The bidder's open receipt of the lot
+        -- (mkBidderReceiptAllocationSpecification). The bid does not check
+        -- it: the lot's batch settles in the same transaction, and the
+        -- registry aborts it unless the receipt authorizes the bidder's
+        -- receiver side.
+        lotSettleBatchContext : SettleBatchContext
+        -- ^ The settle batch context of the lot's admin.
+      controller expectSameOwner bidderAccounts
+      do
+        now <- getTime
+        requireMet (validateIsOpen "the bidding window" (phaseAt now (biddingWindow schedule)))
+        let auction = view (toInterface @Auction this)
+            price = dutchClockPrice terms.direction terms.reservePrice clock schedule.biddingOpensAt now
+            bid = Quote with price; amount
+            nextRemainingLotSupply = remainingLotSupply - amount
+            exchange = mkDutchAuctionExchange auction bidderAccounts bid
+        requireMet (validDutchBid auction remainingLotSupply bidderAccounts bid)
+        bidderReceiptAllocation <- fetchAllocations [bidderReceiptAllocationCid]
+        _ <- payBid auction paymentTransferContext bidderHoldingCids exchange
+        -- The lot settles in one batch of the lot's admin, with the
+        -- principal's open allocation, which reserves the remainder for a next
+        -- iteration unless the bid sells what remains, and the bidder's
+        -- receipt, which ends.
+        principalLotAllocations <- fetchAllocations principalAllocationCids
+        let lotTransferLegsBatch = mkMakerSendingTransferLegBatch "bid" exchange
+            lotSettleBatchContexts = Map.fromList [(exchange.terms.makerSends.instrument.admin, lotSettleBatchContext)]
+            principalAllocationBatches = selectBatchAllocations lotTransferLegsBatch principalLotAllocations
+            receiptAllocationBatches = selectBatchAllocations lotTransferLegsBatch bidderReceiptAllocation
+        auctionCid <- if nextRemainingLotSupply > 0.0
+          then do
+            lotSettled <- settleBatches auctionInfo.settlement lotSettleBatchContexts lotTransferLegsBatch $
+              Map.unionWith (<>)
+                (mkFinalizedAllocationBatchesReservingRemainder lotTransferLegsBatch principalAllocationBatches)
+                (mkFinalizedAllocationBatchesInLastIteration lotTransferLegsBatch receiptAllocationBatches)
+            nextLotAllocationCids <- expectNextIterationAllocationCids principalAllocationCids lotSettled
+            Some <$> create this with
+              principalAllocationCids = nextLotAllocationCids
+              remainingLotSupply = nextRemainingLotSupply
+          else do
+            _ <- settleTransferLegsInLastIteration auctionInfo.settlement lotSettleBatchContexts lotTransferLegsBatch
+              (Map.unionWith (<>) principalAllocationBatches receiptAllocationBatches)
+            pure None
+        pure TestDutchAuction_BidResult with price; auctionCid
+
+    -- | Once bidding has closed, cancels the principal's allocations, which
+    -- returns the unsold lot. The principal or the authorities expire it, so
+    -- the principal does not depend on the authorities to get the lot back.
+    -- The executors cancel with the authority of the authorities, which the
+    -- auction proposal requires to include them.
+    choice TestDutchAuction_Expire : TestDutchAuction_ExpireResult
+      with
+        actors : [Party]
+        -- ^ The principal, or every authority.
+        cancelContexts : Map (ContractId Alloc.Allocation) ExtraArgs
+      controller actors
+      do
+        requireMet (validActors "expire" [[expectSameOwner principalAccounts], Set.toList auctionInfo.resolverId.authorities] actors)
+        requireClosed "the bidding window" (biddingWindow schedule)
+        _ <- expectCancelAllocations auctionInfo.settlement cancelContexts principalAllocationCids
+        pure TestDutchAuction_ExpireResult with unsold = remainingLotSupply
+
+data TestDutchAuction_BidResult = TestDutchAuction_BidResult
+  with
+    price : Decimal
+    auctionCid : Optional (ContractId TestDutchAuction)
+    -- ^ The auction with what remains. None once the lot is sold.
+  deriving (Eq, Show)
+
+data TestDutchAuction_ExpireResult = TestDutchAuction_ExpireResult
+  with
+    unsold : Decimal
+  deriving (Eq, Show)

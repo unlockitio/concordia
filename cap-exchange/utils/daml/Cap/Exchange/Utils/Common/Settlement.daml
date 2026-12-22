@@ -4,73 +4,212 @@
 -- batches, one per instrument admin: a batch settles that admin's transfer
 -- legs with the allocations under it, all at once.
 --
--- settleBatch is the Token Standard's batch as it is: the caller finalizes
--- each allocation (FinalizedAllocation), with the transfer leg sides this
--- iteration adds and the funding to reserve for the next one, so it serves
--- iterated allocations too.
+-- settleExchanges builds the transfer legs of the exchanges and settles
+-- them, one exchange or many. settleTransferLegsInLastIteration takes
+-- transfer legs grouped by admin (Cap.Exchange.Utils.Common.TransferLegs,
+-- mkTransferLegBatches). Both settle exact and open allocations together: an
+-- exact allocation settles with the sides it states, and an open allocation
+-- gets its authorizer's sides.
 --
--- The NonIterated helpers settle each allocation once, with exactly the
--- sides it states (nonIteratedAllocation). That is how an exchange settles:
--- both transfer legs are known when it is agreed, so every allocation
--- carries exactly its sides. settleBatchNonIterated settles one admin's
--- batch, settleSingleTransferLegNonIterated one transfer leg in a batch of
--- its own, and settleExchangeNonIterated both transfer legs of an exchange.
+-- A workflow that settles an open allocation again later finalizes the
+-- allocations itself and calls settleBatches: those that continue in a next
+-- iteration that reserves the remainder with mkFinalizedAllocationBatchesReservingRemainder, and those that
+-- end with mkFinalizedAllocationBatchesInLastIteration.
 --
 -- Both transfer legs under one admin settle in one batch, not two: a party
 -- that uses one account under that admin allocates both its sides in one
 -- allocation, which settling consumes, and a batch of one transfer leg
 -- would not cover all that allocation authorizes.
---
--- settleTransferLegs settles the transfer legs of any number of exchanges,
--- each paired with its admin (Cap.Exchange.Utils.Common.TransferLegs,
--- transferLegsOf), with exact and open allocations together: an exact
--- allocation settles with the sides it states, and an open allocation gets
--- its authorizer's sides. settleTransferLegsAndCarryOver keeps each open
--- allocation for the next iteration, with what it did not send.
 module Cap.Exchange.Utils.Common.Settlement
-  ( expectSettleBatchContextForAdmin
+  ( -- * Allocation batches
+    selectBatchAllocations
+  , mkFinalizedAllocationBatchesInLastIteration
+  , mkFinalizedAllocationBatchesReservingRemainder
+
+    -- * Settling
+  , settleExchanges
+  , settleTransferLegsInLastIteration
+  , settleBatches
+
+    -- * The steps
   , settleBatch
-  , settleBatchNonIterated
-  , settleSingleTransferLegNonIterated
-  , settleExchangeNonIterated
-
-    -- * Transfer legs of several exchanges, with open allocations
-  , settleTransferLegs
-  , settleTransferLegsAndCarryOver
-  , nextIterationAllocationCids
-  , allocationsOnNoTransferLeg
-  , validateAccountsOnTransferLegsAllocated
-  , finalizeAllocation
-
-    -- * Checks on the context
-  , validateMakerSettleBatchContext
-  , validateTakerSettleBatchContext
   ) where
 
 import DA.List (dedup)
+import DA.Optional (fromOptional)
+import DA.Map (Map)
 import qualified DA.Map as Map
 import qualified DA.TextMap as TextMap
 
 import qualified Splice.Api.Token.AllocationV2 as Alloc
-import Splice.Api.Token.HoldingV2 (Account)
 import Splice.TokenStandard.Utils (nonIteratedAllocation, transferLegSidesWithAuthorizer)
 
-import Cap.Core.Checks (Unmet, requireMet)
-import Cap.Exchange.ExchangeV1 (Admin, Exchange (..), SettleBatchContext (..))
-import Cap.Exchange.Utils.Common.TransferLegs (makerSendingTransferLegOf, takerSendingTransferLegOf)
+import Cap.Exchange.ExchangeV1
+  ( Admin, AllocationBatches, Exchange, ExchangeId, FinalizedAllocationBatches, SettleBatchContext (..)
+  , TransferLegBatches )
+import Cap.Exchange.Utils.Common.TransferLegs (mkTransferLegBatches)
 
 
--- | The settle batch context of the admin, from the contexts an acceptance
--- carries, one per admin. Aborts if there is none or several: the submitter
--- supplies the contexts.
-expectSettleBatchContextForAdmin : [SettleBatchContext] -> Admin -> Update SettleBatchContext
-expectSettleBatchContextForAdmin contexts admin =
-  case [c | c <- contexts, c.admin == admin] of
-    [c] -> pure c
-    [] -> abort ("no settle batch context for admin " <> show admin)
-    _ -> abort ("several settle batch contexts for admin " <> show admin)
+-- Allocation batches
+---------------------
 
--- | Settles the transfer legs, all under the context's admin, in one batch,
+-- | The allocations in each admin's batch: those under the admin whose
+-- authorizer is an account on its transfer legs, in the order given. An
+-- allocation under no admin of the transfer legs, or of another account, is
+-- in no batch.
+selectBatchAllocations
+  : TransferLegBatches -> [(ContractId Alloc.Allocation, Alloc.AllocationView)]
+  -> AllocationBatches
+selectBatchAllocations transferLegBatches allAllocations =
+  Map.fromList
+    [ (admin, [(cid, v) | (cid, v) <- allAllocations, v.allocation.admin == admin, v.allocation.authorizer `elem` accounts])
+    | (admin, transferLegs) <- Map.toList transferLegBatches
+    , let accounts = dedup [account | transferLeg <- transferLegs, account <- [transferLeg.sender, transferLeg.receiver]]
+    ]
+
+-- | The allocations of each admin's batch (selectBatchAllocations),
+-- finalized for their last iteration. An exact allocation
+-- (nextIterationFunding = None) settles with exactly the sides it states. An
+-- open allocation also gets the sides of its account
+-- that no allocation of that account in the batch states
+-- (mkExtraTransferLegSides), and ends: the registry releases what it
+-- reserved and did not send.
+mkFinalizedAllocationBatchesInLastIteration
+  : TransferLegBatches -> AllocationBatches
+  -> FinalizedAllocationBatches
+mkFinalizedAllocationBatchesInLastIteration transferLegBatches allocationBatches =
+  Map.fromList
+    [ (admin, map finalize adminAllocations)
+    | (admin, adminAllocations) <- Map.toList allocationBatches
+    , let transferLegs = fromOptional [] (Map.lookup admin transferLegBatches)
+          finalize (allocationCid, allocationView) =
+            case allocationView.allocation.nextIterationFunding of
+              None -> nonIteratedAllocation allocationCid
+              Some _ -> Alloc.FinalizedAllocation with
+                allocationCid
+                extraTransferLegSides = mkExtraTransferLegSides transferLegs adminAllocations allocationView
+                nextIterationFunding = None
+    ]
+
+-- | The allocations of each admin's batch, finalized so that each open
+-- allocation continues in a next iteration that reserves the remainder. The
+-- result of the settlement names the contract id of that iteration. They
+-- get the same sides as in mkFinalizedAllocationBatchesInLastIteration. An
+-- exact allocation ends. The next iteration of an open allocation reserves,
+-- per instrument, what it reserved minus what its sides send; the amount is
+-- negative if it reserved less than it sends, and the registry rejects it.
+mkFinalizedAllocationBatchesReservingRemainder
+  : TransferLegBatches -> AllocationBatches
+  -> FinalizedAllocationBatches
+mkFinalizedAllocationBatchesReservingRemainder transferLegBatches allocationBatches =
+  Map.fromList
+    [ (admin, map finalize adminAllocations)
+    | (admin, adminAllocations) <- Map.toList allocationBatches
+    , let transferLegs = fromOptional [] (Map.lookup admin transferLegBatches)
+          finalize (allocationCid, allocationView) =
+            case allocationView.allocation.nextIterationFunding of
+              None -> nonIteratedAllocation allocationCid
+              Some funding ->
+                let extraTransferLegSides = mkExtraTransferLegSides transferLegs adminAllocations allocationView
+                    sentOf instrumentId = sum
+                      [ side.amount
+                      | side <- allocationView.allocation.transferLegSides <> extraTransferLegSides
+                      , side.side == Alloc.SenderSide
+                      , side.instrumentId == instrumentId
+                      ]
+                in Alloc.FinalizedAllocation with
+                     allocationCid
+                     extraTransferLegSides
+                     nextIterationFunding =
+                       Some (TextMap.fromList [(i, amount - sentOf i) | (i, amount) <- TextMap.toList funding])
+    ]
+
+
+-- Settling
+-----------
+
+-- | Settles the exchanges with the allocations made before, in one batch
+-- per admin, each allocation in its last iteration
+-- (settleTransferLegsInLastIteration). The registry aborts unless the
+-- allocations cover the transfer legs exactly. Each exchange is keyed by its
+-- ExchangeId, which names its transfer legs "<exchangeId>/maker" and
+-- "<exchangeId>/taker" (mkTransferLegBatches); a map key cannot repeat, so
+-- the transfer leg ids are distinct. Returns each settled allocation with its
+-- result. The allocations it does not settle stay;
+-- expectCancelNotSettledAllocations (Cap.Exchange.Utils.Common.Allocations)
+-- cancels them.
+settleExchanges
+  : Alloc.SettlementInfo
+  -> Map Admin SettleBatchContext
+  -- ^ The settle batch context of each admin.
+  -> Map ExchangeId Exchange
+  -> [(ContractId Alloc.Allocation, Alloc.AllocationView)]
+  -- ^ The allocations of every party, fetched with fetchAllocations.
+  -> Update [(ContractId Alloc.Allocation, Alloc.AllocationResult)]
+settleExchanges settlementInfo settleBatchContexts exchanges allAllocations = do
+  let transferLegBatches = mkTransferLegBatches exchanges
+      allocationBatches = selectBatchAllocations transferLegBatches allAllocations
+  settleTransferLegsInLastIteration settlementInfo settleBatchContexts transferLegBatches allocationBatches
+
+-- | Settles the transfer legs, one batch per admin, as the settlement's
+-- executors, with the allocations of the accounts on them. An exact
+-- allocation settles with the sides it states. An open allocation gets
+-- every side of its authorizer that no allocation of the batch states, and
+-- settles in its last iteration
+-- (mkFinalizedAllocationBatchesInLastIteration): the registry releases what
+-- it reserved and did not send. Takes the allocations of each admin's batch
+-- (selectBatchAllocations), each once: the registry aborts on an allocation
+-- it is given twice. Returns each settled allocation with its result;
+-- expectCancelNotSettledAllocations (Cap.Exchange.Utils.Common.Allocations)
+-- cancels the others. The registry aborts if an account has several open
+-- allocations under one admin, as both get the same sides.
+settleTransferLegsInLastIteration
+  : Alloc.SettlementInfo -> Map Admin SettleBatchContext -> TransferLegBatches
+  -> AllocationBatches
+  -> Update [(ContractId Alloc.Allocation, Alloc.AllocationResult)]
+settleTransferLegsInLastIteration settlementInfo settleBatchContexts transferLegBatches allocationBatches = do
+  settleBatches settlementInfo settleBatchContexts transferLegBatches
+    (mkFinalizedAllocationBatchesInLastIteration transferLegBatches allocationBatches)
+
+-- | Settles each admin's transfer legs in one batch (settleBatch), as the
+-- settlement's executors, with that admin's context and finalized
+-- allocations (mkFinalizedAllocationBatchesInLastIteration,
+-- mkFinalizedAllocationBatchesReservingRemainder). Returns each allocation
+-- with its result. Finalized allocations of an admin with no transfer legs
+-- are not settled.
+--
+-- Uses, for each batch, the context under the batch's admin, and aborts if
+-- there is none. The submitter supplies the contexts, so a factory can be of
+-- another registry than its key says. That registry rejects the batch, whose
+-- allocations are of another admin. This holds only if the keys of the
+-- transfer leg batches are the admins of the instruments in the exchange.
+-- Build them with mkTransferLegBatches or mkMakerSendingTransferLegBatch
+-- (Cap.Exchange.Utils.Common.TransferLegs), and never from the keys of the
+-- contexts.
+settleBatches
+  : Alloc.SettlementInfo -> Map Admin SettleBatchContext
+  -> TransferLegBatches -> FinalizedAllocationBatches
+  -> Update [(ContractId Alloc.Allocation, Alloc.AllocationResult)]
+settleBatches settlementInfo settleBatchContexts transferLegBatches finalizedAllocationBatches = do
+  settled <- forA (Map.toList transferLegBatches) $ \(admin, transferLegs) -> do
+    context <- expectSettleBatchContextForAdmin admin
+    let finalizedAllocations = fromOptional [] (Map.lookup admin finalizedAllocationBatches)
+    result <- settleBatch settlementInfo context transferLegs finalizedAllocations
+    -- The batch returns one result per allocation, in the order of the
+    -- allocations it is given.
+    pure (zip (map (.allocationCid) finalizedAllocations) result.allocationSettleResults)
+  pure (concat settled)
+  where
+    -- The settle batch context of the admin. Aborts if there is none: the
+    -- submitter supplies the contexts.
+    expectSettleBatchContextForAdmin admin =
+      optional (abort ("no settle batch context for admin " <> show admin)) pure (Map.lookup admin settleBatchContexts)
+
+
+-- The steps
+------------
+
+-- | Settles the transfer legs, all under the admin of the context's factory, in one batch,
 -- as the settlement's executors, with the finalized allocations: each with
 -- the transfer leg sides this iteration adds and the funding to reserve for
 -- the next iteration (None ends it). The registry aborts unless the
@@ -78,237 +217,37 @@ expectSettleBatchContextForAdmin contexts admin =
 settleBatch
   : Alloc.SettlementInfo -> SettleBatchContext -> [Alloc.TransferLeg] -> [Alloc.FinalizedAllocation]
   -> Update Alloc.SettlementFactory_SettleBatchResult
-settleBatch settlement context transferLegs allocations =
+settleBatch settlementInfo context transferLegs allocations =
   exercise context.factoryCid Alloc.SettlementFactory_SettleBatch with
-    settlement
+    settlement = settlementInfo
     transferLegs
     allocations
-    actors = settlement.executors
+    actors = settlementInfo.executors
     extraArgs = context.extraArgs
 
--- | Settles the transfer legs in one batch under the context's admin
--- (settleBatch), with every allocation whose view states that admin, each
--- settled with exactly the sides it states (nonIteratedAllocation). Pass
--- every party's allocations with their views, each once (fetchAllocations):
--- the registry aborts on an allocation it is given twice.
-settleBatchNonIterated
-  : Alloc.SettlementInfo -> SettleBatchContext -> [Alloc.TransferLeg]
-  -> [(ContractId Alloc.Allocation, Alloc.AllocationView)]
-  -> Update Alloc.SettlementFactory_SettleBatchResult
-settleBatchNonIterated settlement context transferLegs allocations =
-  settleBatch settlement context transferLegs
-    (map nonIteratedAllocation [cid | (cid, v) <- allocations, v.allocation.admin == context.admin])
 
--- | Settles one transfer leg by allocation, in a batch of its own under the
--- context's admin (settleBatchNonIterated). Its sender's and its receiver's
--- allocations must authorize this transfer leg and nothing else.
-settleSingleTransferLegNonIterated
-  : Alloc.SettlementInfo -> SettleBatchContext -> Alloc.TransferLeg
-  -> [(ContractId Alloc.Allocation, Alloc.AllocationView)]
-  -> Update Alloc.SettlementFactory_SettleBatchResult
-settleSingleTransferLegNonIterated settlement context transferLeg allocations =
-  settleBatchNonIterated settlement context [transferLeg] allocations
+-- Smart constructors
+---------------------
 
--- | Settles both transfer legs of the exchange by allocation, each
--- allocation once with exactly its sides (settleBatchNonIterated). The
--- Token Standard settles a batch per instrument admin, so the admins of the
--- two instruments in the terms decide: one batch with both transfer legs
--- when they are one admin, and one batch each otherwise, each with the
--- context of its admin (expectSettleBatchContextForAdmin).
-settleExchangeNonIterated
-  : Alloc.SettlementInfo -> [SettleBatchContext] -> Exchange
-  -> [(ContractId Alloc.Allocation, Alloc.AllocationView)]
-  -> Update [Alloc.SettlementFactory_SettleBatchResult]
-settleExchangeNonIterated settlement contexts exchange allocations = do
-  let makerAdmin = exchange.terms.makerSends.instrument.admin
-      takerAdmin = exchange.terms.takerSends.instrument.admin
-      makerSendingTransferLeg = makerSendingTransferLegOf exchange
-      takerSendingTransferLeg = takerSendingTransferLegOf exchange
-  if makerAdmin == takerAdmin
-    then do
-      settleBatchContext <- expectSettleBatchContextForAdmin contexts makerAdmin
-      settled <- settleBatchNonIterated settlement settleBatchContext [makerSendingTransferLeg, takerSendingTransferLeg] allocations
-      pure [settled]
-    else do
-      makerSettleBatchContext <- expectSettleBatchContextForAdmin contexts makerAdmin
-      takerSettleBatchContext <- expectSettleBatchContextForAdmin contexts takerAdmin
-      makerSettled <- settleBatchNonIterated settlement makerSettleBatchContext [makerSendingTransferLeg] allocations
-      takerSettled <- settleBatchNonIterated settlement takerSettleBatchContext [takerSendingTransferLeg] allocations
-      pure [makerSettled, takerSettled]
-
-
--- Transfer legs of several exchanges, with open allocations
-------------------------------------------------------------
-
--- | Settles the transfer legs, one batch per admin, as the settlement's
--- executors, with the allocations of the accounts on them. An exact
--- allocation settles with the sides it states. An open allocation gets
--- every side of its authorizer that no allocation of the batch states, and
--- settles in its last iteration: the registry releases what it reserved and
--- did not send. Returns each settled allocation with its result. Pass every
--- party's allocations, each once (fetchAllocations). An allocation of an
--- account on no transfer leg of its admin is in no batch
--- (allocationsOnNoTransferLeg). Aborts if an account has several open
--- allocations under one admin.
-settleTransferLegs
-  : Alloc.SettlementInfo -> [SettleBatchContext] -> [(Admin, Alloc.TransferLeg)]
-  -> [(ContractId Alloc.Allocation, Alloc.AllocationView)]
-  -> Update [(ContractId Alloc.Allocation, Alloc.AllocationResult)]
-settleTransferLegs = settleTransferLegsWith False
-
--- | settleTransferLegs, but each open allocation continues: its next
--- iteration reserves what it reserved minus what it sends in this one.
--- Aborts if an open allocation reserves less than it sends.
--- nextIterationAllocationCids returns the allocations of the next
--- iteration.
-settleTransferLegsAndCarryOver
-  : Alloc.SettlementInfo -> [SettleBatchContext] -> [(Admin, Alloc.TransferLeg)]
-  -> [(ContractId Alloc.Allocation, Alloc.AllocationView)]
-  -> Update [(ContractId Alloc.Allocation, Alloc.AllocationResult)]
-settleTransferLegsAndCarryOver = settleTransferLegsWith True
-
--- | Each settled allocation that continues, with its allocation for the
--- next iteration.
-nextIterationAllocationCids
-  : [(ContractId Alloc.Allocation, Alloc.AllocationResult)]
-  -> [(ContractId Alloc.Allocation, ContractId Alloc.Allocation)]
-nextIterationAllocationCids settled =
-  [ (allocationCid, nextCid)
-  | (allocationCid, result) <- settled
-  , Alloc.AllocationResult_Settled (Some nextCid) <- [result.output]
+-- The sides that an allocation with iterated settlement enabled adds in
+-- this batch (FinalizedAllocation.extraTransferLegSides): every side of its
+-- account on the transfer legs, less those that an allocation of that
+-- account in the batch already states. Each side is then covered once.
+mkExtraTransferLegSides
+  : [Alloc.TransferLeg] -> [(ContractId Alloc.Allocation, Alloc.AllocationView)] -> Alloc.AllocationView
+  -> [Alloc.TransferLegSide]
+mkExtraTransferLegSides transferLegs adminAllocations allocationView =
+  [ side
+  | transferLeg <- transferLegs
+  , (sideAuthorizer, side) <- transferLegSidesWithAuthorizer transferLeg
+  , sideAuthorizer == authorizer
+  , side `notElem` stated
   ]
-
--- | The allocations that no batch of the transfer legs settles: those of an
--- account on no transfer leg under their admin. A workflow that settles
--- some of the allocations it holds, such as an auction's close, cancels
--- the others.
-allocationsOnNoTransferLeg
-  : [(Admin, Alloc.TransferLeg)] -> [(ContractId Alloc.Allocation, Alloc.AllocationView)]
-  -> [ContractId Alloc.Allocation]
-allocationsOnNoTransferLeg transferLegs allocations =
-  [ allocationCid
-  | (allocationCid, allocationView) <- allocations
-  , allocationView.allocation.authorizer `notElem` accountsOnTransferLegsOf allocationView.allocation.admin transferLegs
-  ]
-
--- | Requires every account on the transfer legs to have an allocation under
--- the transfer leg's admin. Without one, the registry rejects the batch,
--- with a message that does not name the account.
-validateAccountsOnTransferLegsAllocated
-  : [(Admin, Alloc.TransferLeg)] -> [(ContractId Alloc.Allocation, Alloc.AllocationView)] -> Unmet
-validateAccountsOnTransferLegsAllocated transferLegs allocations =
-  [ "the account " <> show account <> " has no allocation under admin " <> show admin
-      <> " for transfer leg " <> transferLeg.transferLegId
-  | (admin, transferLeg) <- transferLegs
-  , account <- dedup [transferLeg.sender, transferLeg.receiver]
-  , null [() | (_, v) <- allocations, v.allocation.admin == admin, v.allocation.authorizer == account]
-  ]
-
--- | The FinalizedAllocation of an allocation in the batch of the transfer
--- legs. An exact allocation (nextIterationFunding = None) settles with
--- exactly the sides it states. An open allocation gets every side of its
--- authorizer on the transfer legs that no allocation of its authorizer in
--- the batch states. With carryOver, its next iteration reserves what it
--- reserved minus what its sides send; without, it ends.
-finalizeAllocation
-  : Bool -> [Alloc.TransferLeg] -> [(ContractId Alloc.Allocation, Alloc.AllocationView)]
-  -> (ContractId Alloc.Allocation, Alloc.AllocationView) -> Alloc.FinalizedAllocation
-finalizeAllocation carryOver transferLegs batchAllocations (allocationCid, allocationView) =
-  case allocationView.allocation.nextIterationFunding of
-    None -> nonIteratedAllocation allocationCid
-    Some funding ->
-      let authorizer = allocationView.allocation.authorizer
-          stated =
-            [ side
-            | (_, v) <- batchAllocations
-            , v.allocation.authorizer == authorizer
-            , side <- v.allocation.transferLegSides
-            ]
-          extraTransferLegSides =
-            [ side
-            | transferLeg <- transferLegs
-            , (sideAuthorizer, side) <- transferLegSidesWithAuthorizer transferLeg
-            , sideAuthorizer == authorizer
-            , side `notElem` stated
-            ]
-          sentOf instrumentId = sum
-            [ side.amount
-            | side <- allocationView.allocation.transferLegSides <> extraTransferLegSides
-            , side.side == Alloc.SenderSide
-            , side.instrumentId == instrumentId
-            ]
-      in Alloc.FinalizedAllocation with
-           allocationCid
-           extraTransferLegSides
-           nextIterationFunding =
-             if carryOver
-               then Some (TextMap.fromList [(i, amount - sentOf i) | (i, amount) <- TextMap.toList funding])
-               else None
-
-settleTransferLegsWith
-  : Bool -> Alloc.SettlementInfo -> [SettleBatchContext] -> [(Admin, Alloc.TransferLeg)]
-  -> [(ContractId Alloc.Allocation, Alloc.AllocationView)]
-  -> Update [(ContractId Alloc.Allocation, Alloc.AllocationResult)]
-settleTransferLegsWith carryOver settlement contexts transferLegs allocations = do
-  let transferLegsByAdmin = Map.toList (Map.fromListWithR (<>) [(admin, [transferLeg]) | (admin, transferLeg) <- transferLegs])
-  settled <- forA transferLegsByAdmin $ \(admin, batchTransferLegs) -> do
-    context <- expectSettleBatchContextForAdmin contexts admin
-    let accounts = accountsOnTransferLegsOf admin transferLegs
-        batchAllocations =
-          [ (cid, v) | (cid, v) <- allocations, v.allocation.admin == admin, v.allocation.authorizer `elem` accounts ]
-        openAuthorizers = [v.allocation.authorizer | (_, v) <- batchAllocations, isOpen v]
-        finalized = map (finalizeAllocation carryOver batchTransferLegs batchAllocations) batchAllocations
-    requireMet
-      ( [ "the account " <> show account <> " has several open allocations under admin " <> show admin
-        | account <- dedup openAuthorizers
-        , length (filter (== account) openAuthorizers) > 1
-        ]
-        <> [ "the open allocation " <> show f.allocationCid <> " reserves less " <> i <> " than it sends"
-           | f <- finalized
-           , Some next <- [f.nextIterationFunding]
-           , (i, amount) <- TextMap.toList next
-           , amount < 0.0
-           ]
-      )
-    result <- settleBatch settlement context batchTransferLegs finalized
-    -- The batch returns one result per allocation, in the order of the
-    -- allocations it is given.
-    pure (zip (map (.allocationCid) finalized) result.allocationSettleResults)
-  pure (concat settled)
   where
-    isOpen v = case v.allocation.nextIterationFunding of
-      Some _ -> True
-      None -> False
-
-accountsOnTransferLegsOf : Admin -> [(Admin, Alloc.TransferLeg)] -> [Account]
-accountsOnTransferLegsOf admin transferLegs =
-  dedup [account | (legAdmin, transferLeg) <- transferLegs, legAdmin == admin, account <- [transferLeg.sender, transferLeg.receiver]]
-
-
--- Checks on the context
-------------------------
--- The submitter supplies the context, so its admin is only a label until it
--- is checked. The settlement factory rejects an allocation of another
--- admin, but no registry can check the label against the exchange. Under
--- another admin, the batch would settle the submitter's allocations of an
--- instrument with the same id, with the other party's receipt allocated
--- under that admin. So an acceptance checks the context of the batch of
--- each transfer leg that its submitter sends. The batch of a transfer leg
--- that the other party sends needs no check: that party's allocation made
--- in advance fixes its admin.
-
--- | Requires the context of the batch that settles the maker's transfer leg
--- to be of the admin of what the maker sends. For an acceptance that the
--- maker submits.
-validateMakerSettleBatchContext : Exchange -> SettleBatchContext -> Unmet
-validateMakerSettleBatchContext exchange context =
-  let admin = exchange.terms.makerSends.instrument.admin
-  in [ "the maker's settle batch context is of admin " <> show context.admin <> ", not " <> show admin | context.admin /= admin ]
-
--- | Requires the context of the batch that settles the taker's transfer leg
--- to be of the admin of what the taker sends. For an acceptance that the
--- taker submits.
-validateTakerSettleBatchContext : Exchange -> SettleBatchContext -> Unmet
-validateTakerSettleBatchContext exchange context =
-  let admin = exchange.terms.takerSends.instrument.admin
-  in [ "the taker's settle batch context is of admin " <> show context.admin <> ", not " <> show admin | context.admin /= admin ]
+    authorizer = allocationView.allocation.authorizer
+    stated =
+      [ side
+      | (_, v) <- adminAllocations
+      , v.allocation.authorizer == authorizer
+      , side <- v.allocation.transferLegSides
+      ]

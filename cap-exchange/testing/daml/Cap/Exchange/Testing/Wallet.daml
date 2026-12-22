@@ -1,0 +1,52 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | What a party's wallet does off the ledger, next to Splice's
+-- WalletClientV2: it allocates from allocation specifications, and
+-- discloses allocations to the party that submits. The helpers take the
+-- registries and the settlement, not a test environment, so the tests of an
+-- exchange and of an auction use the same ones.
+module Cap.Exchange.Testing.Wallet
+  ( allocateSpecifications
+  , discloseTokenAllocations
+  ) where
+
+import Daml.Script
+
+import qualified Splice.Api.Token.AllocationV2 as Alloc
+import qualified Splice.Api.Token.AllocationInstructionV2 as AI
+
+import Splice.Testing.Tokens.TestTokenV2.Allocation (TokenAllocationV2)
+import Splice.Testing.TokenStandard.MultiRegistry (MultiRegistry)
+import Splice.Testing.TokenStandard.WalletClientV2 (allocateV2)
+import Splice.Testing.Utils (Disclosures', queryDisclosure')
+
+
+-- | The party's wallet creates one allocation for the settlement from each
+-- specification, from the party's holdings. Fails unless each allocation
+-- completes.
+allocateSpecifications
+  : MultiRegistry -> Party -> Alloc.SettlementInfo -> [Alloc.AllocationSpecification]
+  -> Script [ContractId Alloc.Allocation]
+allocateSpecifications registries partyP settlement allocationSpecifications =
+  forA allocationSpecifications $ \allocationSpecification -> do
+    allocationInstructionResult <- allocateV2 registries partyP settlement allocationSpecification
+    case allocationInstructionResult.output of
+      AI.AllocationInstructionResult_Completed allocationCid -> pure allocationCid
+      output -> fail
+        ( "the allocation of " <> show allocationSpecification.authorizer
+            <> " under admin " <> show allocationSpecification.admin
+            <> " did not complete: " <> show output )
+
+-- | A party that sees the TestTokenV2 allocations, their owner or an
+-- executor, discloses them to a party that does not, such as a bidder that
+-- settles with the principal's allocation. It does not disclose the
+-- holdings that they lock. The registry does, with the context to settle or
+-- to cancel an allocation.
+--
+-- Daml Script discloses a contract by its template, so this helper names
+-- TestTokenV2's, and fails on an allocation of another token. A wallet reads
+-- the allocations by interface, and the Ledger API returns each one's
+-- template id and blob.
+discloseTokenAllocations : Party -> [ContractId Alloc.Allocation] -> Script Disclosures'
+discloseTokenAllocations viewerP allocationCids =
+  mconcat <$> forA allocationCids (queryDisclosure' @TokenAllocationV2 viewerP . coerceContractId)

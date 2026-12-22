@@ -15,22 +15,22 @@ executors, and how that trust can be reduced.
 
 ## 1. Auctions
 
-An auction is a trade where several bidders compete to trade a lot with one
-party. A mechanism decides which bids win and at what price, and the assets
+An auction is an exchange where several bidders compete to buy or sell a lot
+with one party. A mechanism decides which bids win and at what price, and the assets
 then move between that party and the winners.
 
 ### 1.1. Terms
 
-- *Principal*: The party the bidders trade with. It sells the lot in a forward
+- *Principal*: The party the bidders exchange with. It sells the lot in a forward
   auction and buys it in a reverse auction.
 - *Bidder*: A party that submits a bid.
-- *Lot*: The asset being traded, with the supply on offer and a reserve price.
+- *Lot*: The asset being sold or bought, with the supply on offer and a reserve price.
 - *Bid*: A bidder's participation in the auction. It holds the bidder's
   quotes and allocations.
-- *Quote*: A price per unit of the lot at which the bidder is willing to trade
-  a certain amount of the lot.
+- *Quote*: A price per unit of the lot at which the bidder is willing to buy or
+  sell a certain amount of the lot.
 - *Mechanism*: The rule that decides which quotes win, how much of the lot
-  each winning quote trades and at what price.
+  each winning quote buys or sells and at what price.
 - *Allocation*: A Token Standard V2 allocation that reserves a party's assets
   or authorizes the receipt of assets for the auction, so that they can move
   at settlement.
@@ -59,13 +59,13 @@ Auctions differ along several dimensions:
   falls until the quotes claim the whole supply. In an English auction the
   price rises until the quoted amounts no longer exceed the supply.
 - Pricing rule. In a pay-as-bid (first-price) auction each winning quote
-  trades at its own price. In a uniform-price auction every winning quote
-  trades at the same clearing price, the price of the worst winning quote. In
+  pays or receives its own price. In a uniform-price auction every winning quote
+  pays or receives the same clearing price, the price of the worst winning quote. In
   a Vickrey auction each winner's price is set by the value its winning quotes
   take from the other bidders.
-- Lots and quantities. An auction can trade one item, a divisible quantity of
+- Lots and quantities. An auction can sell or buy one item, a divisible quantity of
   one asset, or several lots at once. A quote can ask for part of the supply.
-  `auction-v1` trades one lot (`AuctionTerms.lot`), which can be an item or a
+  `auction-v1` sells or buys one lot (`AuctionTerms.lot`), which can be an item or a
   divisible quantity. Several lots need their own terms and quotes.
 - Reserve price. Quotes below the reserve price (above it, in a reverse
   auction) do not win.
@@ -109,12 +109,12 @@ format combines the helpers that its timing and its registries allow. The
 library supports three cases:
 
 - **Settlement at the close.** Every sender allocates before bidding ends.
-  Each receiver allocates in advance or at the close. All trades settle in
-  the closing transaction, and the allocations that no trade uses are
+  Each receiver allocates in advance or at the close. All exchanges settle in
+  the closing transaction, and the allocations that no exchange uses are
   released.
 - **Settlement at each claim.** The principal allocates the lot in advance.
   The claiming bidder approves everything it sends and receives in its
-  claim. Each claim settles one trade, and the rest of the lot remains for
+  claim. Each claim settles one exchange, and the rest of the lot remains for
   the next claim.
 - **A registry that needs a second step.** At the close, a receiver at such
   a registry allocates in advance, so the second step happens before the
@@ -132,14 +132,15 @@ The [sealed single-lot example](../../examples/auctions/sealed-single-lot/)
 settles at the close:
 
 1. The authorities propose the auction to the principal.
-2. The principal accepts and allocates the lot.
-3. Each bidder submits its quotes, an allocation of its payment, and the
-   account that receives the lot if it wins.
+2. The principal allocates the lot and its receipt of the payment, and
+   accepts.
+3. Each bidder allocates its payment and its receipt of the lot, and
+   submits its quotes with the allocations.
 4. After bidding ends, the authorities close the auction. The mechanism
    picks the winner and the price.
-5. In the same transaction, the close approves the winner's receipt of the
-   lot and the principal's receipt of the payment, settles both transfers,
-   and releases the allocations of the bidders that lost.
+5. In the same transaction, the close settles both transfers with the
+   allocations made before it, and releases the allocations of the bidders
+   that lost.
 
 The authorities run the auction. The executors settle it: every allocation
 of the auction names them, and only they can settle or release it. The same
@@ -147,6 +148,6 @@ parties can hold both roles.
 
 ![A sealed-bid auction: setup, bidding and the close](diagrams/sealed-bid.svg)
 
-If any approval or settlement fails, the close aborts and no trade settles.
+If any approval or settlement fails, the close aborts and no exchange settles.
 For a format that settles at each claim, see the
 [Dutch single-lot example](../../examples/auctions/dutch-single-lot/).

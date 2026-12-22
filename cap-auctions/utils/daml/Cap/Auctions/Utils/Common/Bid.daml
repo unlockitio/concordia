@@ -24,24 +24,23 @@ module Cap.Auctions.Utils.Common.Bid
 
     -- * Clearing and closing
   , clearBids
-  , closeBidAndExpectReceipt
+  , closeBid
   ) where
 
 import DA.List (dedup, unique)
-import qualified DA.Traversable as Traversable
 
 import DA.Map (Map)
 
 import Splice.Api.Token.MetadataV1 (ExtraArgs (..), emptyChoiceContext, emptyMetadata)
 import qualified Splice.Api.Token.AllocationV2 as Alloc
-import Splice.Api.Token.HoldingV2 (Account)
 
 import Cap.Core.AuthenticIdV1 (AuthenticId)
 import Cap.Core.Checks (Check, ContractFilter, Contracts, Unmet, ignoreFailing, require, requireMet)
 import Cap.Core.Fetch (HasCheckedFetch (..), fetchChecked, validateContractHasId)
-import Cap.Exchange.ExchangeV1 (Accounts (..), AllocateContext, Exchange)
-import Cap.Exchange.Utils.Common.Allocations (expectCancelAllocations, expectReceiptCompleted)
-import Cap.Auctions.TermsV1 (AuctionInfo (..), AuctionTerms, Quote)
+import Cap.Exchange.ExchangeV1 (Accounts (..), Exchange, ExchangeId)
+import Cap.Exchange.Utils.Common.Allocations (expectCancelAllocations)
+import Cap.Auctions.TermsV1 (AuctionInfo (..), Quote)
+import Cap.Auctions.AuctionV1 (AuctionView (..))
 import Cap.Auctions.BidV1
 import Cap.Auctions.Utils.Common.Clearing (PricingRule, clearQuotes)
 
@@ -81,33 +80,43 @@ cancelReplacedAllocations settlement cancelContexts formerAllocationCids newAllo
 -- Fetching bids
 ----------------
 
--- | Requires that the auction names this resolver and is bound to no other
--- resolver contract (validateAuctionInfoNamesThisResolver). Then fetches the
--- presented bids, and aborts if a bid is presented twice or is for another
--- auction: the resolver chose the bids, so either is its error.
+-- | Requires the auction's settlement to be bound to no contract but this
+-- resolver. Then fetches the presented bids, and aborts if a bid is
+-- presented twice or is for another auction: the resolver chose the bids,
+-- so either is its error. Pass the resolver's own contract id and the
+-- auction's info.
+--
+-- An auction that is its own resolver passes nothing else: it is signed by
+-- the authorities of its resolverId. A resolver that is a separate
+-- contract runs validateAuctionInfoNamesThisResolver on itself first,
+-- because only its contract shows who signs it.
 fetchBids
-  : (HasCheckedFetch res AuthenticId, HasFetch t, HasCheckedFetch t AuctionInfo)
-  => res -> ContractId res -> AuctionInfo -> [ContractId t]
+  : (HasFetch t, HasCheckedFetch t AuctionInfo)
+  => ContractId res -> AuctionInfo -> [ContractId t]
   -> Update (Contracts t)
-fetchBids resolver self auctionInfo cids = do
-  requireMet (validateAuctionInfoNamesThisResolver self auctionInfo resolver)
+fetchBids self auctionInfo cids = do
+  requireMet (validateSettlementBoundToThisResolver self auctionInfo)
   require "the presented bids are distinct" (unique cids)
   forA cids $ \cid -> do
     bid <- fetchChecked auctionInfo cid
     pure (cid, bid)
 
 -- | Validates that the auction names this resolver: its resolverId is the
--- resolver's own id, and its settlement's cid, if given, is this contract. A
--- resolver runs it on itself, with its own contract id, before it fetches
--- the bids.
+-- resolver's own id, and its settlement's cid, if given, is this contract.
+-- A resolver that is a separate contract runs it on itself, with its own
+-- contract id, before it fetches the bids.
 validateAuctionInfoNamesThisResolver
   : HasCheckedFetch res AuthenticId => ContractId res -> AuctionInfo -> Check res
 validateAuctionInfoNamesThisResolver self auctionInfo resolver =
   validateContractHasId "the auction's resolver" auctionInfo.resolverId resolver
-    <> [ "the auction's resolver is bound to another contract, " <> show cid
-       | Some cid <- [auctionInfo.settlement.cid]
-       , cid /= coerceContractId self
-       ]
+    <> validateSettlementBoundToThisResolver self auctionInfo
+
+validateSettlementBoundToThisResolver : ContractId res -> AuctionInfo -> Unmet
+validateSettlementBoundToThisResolver self auctionInfo =
+  [ "the auction's resolver is bound to another contract, " <> show cid
+  | Some cid <- [auctionInfo.settlement.cid]
+  , cid /= coerceContractId self
+  ]
 
 
 -- Checks among bids
@@ -121,8 +130,9 @@ validateAuctionInfoNamesThisResolver self auctionInfo resolver =
 validBidAccounts : HasToInterface t Bid => Accounts -> t -> Unmet
 validBidAccounts principalAccounts bid =
   [ "the account " <> show account <> " is the principal's"
-  | account <- accountsIn (bidAccounts bid)
-  , account `elem` accountsIn principalAccounts
+  | let accounts = bidAccounts bid
+  , account <- dedup [accounts.sendingAccount, accounts.receivingAccount]
+  , account `elem` [principalAccounts.sendingAccount, principalAccounts.receivingAccount]
   ]
 
 -- | Requires no other bid to use one of the bid's accounts. Pass the bids
@@ -130,9 +140,12 @@ validBidAccounts principalAccounts bid =
 distinctAccountsAmongBids : HasToInterface t Bid => [t] -> t -> Unmet
 distinctAccountsAmongBids bids bid =
   [ "the account " <> show account <> " is used by another bid"
-  | account <- accountsIn (bidAccounts bid)
-  , length (filter (== account) (concatMap (accountsIn . bidAccounts) bids)) > 1
+  | let accounts = bidAccounts bid
+  , account <- dedup [accounts.sendingAccount, accounts.receivingAccount]
+  , length (filter (usesAccount account . bidAccounts) bids) > 1
   ]
+  where
+    usesAccount account accounts = account `elem` [accounts.sendingAccount, accounts.receivingAccount]
 
 -- | Ignores the bids that use one of the principal's accounts or share an
 -- account with another bid. It fetches nothing.
@@ -140,36 +153,28 @@ ignoreConflictingBids : HasToInterface t Bid => Accounts -> ContractFilter t
 ignoreConflictingBids principalAccounts =
   ignoreFailing [validBidAccounts principalAccounts] [distinctAccountsAmongBids]
 
-accountsIn : Accounts -> [Account]
-accountsIn accounts = dedup [accounts.sendingAccount, accounts.receivingAccount]
-
 
 -- Clearing and closing
 -----------------------
 
--- | Clears the lot among the bids (clearQuotes), in the order that breaks
--- ties, and returns the trade of each bid awarded an amount, with the bid's
--- contract id.
+-- | Clears the auction's lot among the bids (clearQuotes), in the order
+-- that breaks ties, and returns the exchange of each bid awarded an amount,
+-- keyed by its ExchangeId. The auction's view gives the terms and the
+-- principal's accounts.
 clearBids
   : HasToInterface t Bid
-  => PricingRule -> AuctionTerms -> Accounts -> Contracts t -> [(ContractId t, (Text, Exchange))]
-clearBids pricingRule terms principalAccounts bids =
-  clearQuotes pricingRule terms principalAccounts
-    [(cid, bidAccounts bid, bidQuotes bid) | (cid, bid) <- bids]
+  => PricingRule -> AuctionView -> Contracts t -> Map ExchangeId Exchange
+clearBids pricingRule auction bids =
+  clearQuotes pricingRule auction.terms auction.principalAccounts
+    [(bidAccounts bid, bidQuotes bid) | (_, bid) <- bids]
 
--- | Exercises Bid_Close as the actors, which archives the bid. With a
--- receipt context, Bid_Close creates the bid's open receipt, and this
--- returns it, or aborts unless it completed.
-closeBidAndExpectReceipt
-  : HasToInterface t Bid
-  => [Party] -> Optional AllocateContext -> (ContractId t, t)
-  -> Update (Optional (ContractId Alloc.Allocation))
-closeBidAndExpectReceipt actors receiptContext (bidCid, bid) = do
-  result <- exercise (toInterfaceContractId @Bid bidCid) Bid_Close with
+-- | Exercises Bid_Close as the actors, which archives the bid.
+closeBid : HasToInterface t Bid => [Party] -> ContractId t -> Update ()
+closeBid actors bidCid = do
+  _ <- exercise (toInterfaceContractId @Bid bidCid) Bid_Close with
     actors
-    receiptContext
     extraArgs = ExtraArgs with context = emptyChoiceContext; meta = emptyMetadata
-  Traversable.forA result.receipt (expectReceiptCompleted (bidAccounts bid).receivingAccount)
+  pure ()
 
 
 -- | A bid belongs to the auction its view names, so that fetchBids aborts on

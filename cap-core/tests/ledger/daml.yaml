@@ -14,3 +14,4 @@ data-dependencies:
 - ../../../cap-core/utils/.daml/dist/cap-core-utils-0.1.0.dar
 build-options:
   - --target=2.3
+  - -Wno-template-interface-depends-on-daml-script

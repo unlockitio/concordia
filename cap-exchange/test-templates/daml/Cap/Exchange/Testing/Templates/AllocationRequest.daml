@@ -1,0 +1,45 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | Test template, not for production. It implements the Token Standard
+-- AllocationRequest interface, so a test can ask a wallet for the
+-- allocations that the library specifies. A wallet can only accept it.
+module Cap.Exchange.Testing.Templates.AllocationRequest
+  ( TestAllocationRequest (..)
+  ) where
+
+import qualified DA.Map as Map
+
+import Splice.Api.Token.MetadataV1 (emptyMetadata)
+import qualified Splice.Api.Token.AllocationV2 as Alloc
+import Splice.Api.Token.AllocationRequestV2
+import Splice.TokenStandard.Utils (allocationRequestV2_acceptDefaultImpl, regularAccountParties)
+
+
+-- | A request for allocations. The executors sign it, and the parties of
+-- the authorizer accounts observe it. Each of them can accept it alone.
+template TestAllocationRequest
+  with
+    settlement : Alloc.SettlementInfo
+    allocations : [Alloc.AllocationSpecification]
+    requestedAt : Time
+    settleAt : Time
+  where
+    signatory settlement.executors
+    observer concatMap (regularAccountParties . (.authorizer)) allocations
+
+    interface instance AllocationRequest for TestAllocationRequest where
+      view = AllocationRequestView with
+        originalRequestCid = None
+        settlement; allocations; requestedAt
+        settleAt = Some settleAt
+        availableActions = Map.fromList [(ARA_Accept, map pure (concatMap (regularAccountParties . (.authorizer)) allocations))]
+        meta = emptyMetadata
+
+      allocationRequest_acceptImpl = allocationRequestV2_acceptDefaultImpl
+        (map pure (concatMap (regularAccountParties . (.authorizer)) allocations))
+      allocationRequest_rejectImpl _ _ = abort "TestAllocationRequest does not support reject"
+      allocationRequest_withdrawImpl _ _ = abort "TestAllocationRequest does not support withdraw"
+
+      allocationRequest_acceptExtraObservers _ = []
+      allocationRequest_rejectExtraObservers _ = []
+      allocationRequest_withdrawExtraObservers _ = []

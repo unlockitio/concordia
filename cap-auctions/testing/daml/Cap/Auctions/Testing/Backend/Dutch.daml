@@ -1,0 +1,73 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | The backend of a Dutch auction, before a bidder submits a bid. The
+-- operator, an executor of the settlement, sees the auction and every
+-- allocation of the settlement, and discloses the principal's allocations
+-- to the bidder. No party but the principal sees the holdings that they
+-- lock. The lot's registry discloses them, with the settle batch context.
+module Cap.Auctions.Testing.Backend.Dutch
+  ( DutchBidContexts (..)
+  , requestDutchBidContexts
+  ) where
+
+import qualified DA.Map as Map
+import DA.Optional (fromOptional)
+import Daml.Script
+
+import Splice.Api.Token.HoldingV2 (Holding)
+import qualified Splice.Api.Token.AllocationV2 as Alloc
+import Splice.Testing.TokenStandard.MultiRegistry (MultiRegistry)
+import Splice.Testing.Utils (Disclosures')
+
+import Cap.Exchange.ExchangeV1
+import Cap.Exchange.Utils.Common.Settlement (mkFinalizedAllocationBatchesInLastIteration, mkFinalizedAllocationBatchesReservingRemainder, selectBatchAllocations)
+import Cap.Exchange.Utils.Common.TransferLegs (mkMakerSendingTransferLeg, mkMakerSendingTransferLegBatch, mkTakerSendingTransferLeg)
+import Cap.Exchange.Testing.Registry (requestSettleBatchContext, requestTransferContext)
+import Cap.Exchange.Testing.Backend.Allocations (findAllocationsByInterface)
+import Cap.Exchange.Testing.Wallet (discloseTokenAllocations)
+import Cap.Auctions.TermsV1 (Quote (..))
+import Cap.Auctions.AuctionV1 (AuctionView (..))
+import Cap.Auctions.Utils.Dutch (mkDutchAuctionExchange)
+
+
+-- | What a bid on a Dutch auction takes from the registries and the
+-- operator.
+data DutchBidContexts = DutchBidContexts
+  with
+    paymentTransferContext : TransferContext
+    lotSettleBatchContext : SettleBatchContext
+    disclosures : Disclosures'
+    -- ^ Includes the principal's allocations. The auction is disclosed
+    -- apart, as its template is the format's.
+
+-- | Requests the context of the payment's transfer and of the lot's batch
+-- for a bid at the clock price, finalizing the allocations as the bid does:
+-- the principal's reserve the remainder for a next iteration unless the bid
+-- buys what remains, and the bidder's receipt ends.
+requestDutchBidContexts
+  : MultiRegistry -> Party -> AuctionView -> Decimal -> Accounts -> Quote
+  -> [ContractId Holding] -> ContractId Alloc.Allocation
+  -> Script DutchBidContexts
+requestDutchBidContexts registries operatorP auction remainingLotSupply bidderAccounts bid bidderHoldingCids bidderReceiptAllocationCid = do
+  principalAllocations <- findAllocationsByInterface operatorP auction.principalAllocationCids
+  bidderReceiptAllocation <- findAllocationsByInterface operatorP [bidderReceiptAllocationCid]
+  let exchange = mkDutchAuctionExchange auction bidderAccounts bid
+      lotAdmin = exchange.terms.makerSends.instrument.admin
+      lotTransferLegs = [mkMakerSendingTransferLeg "bid" exchange]
+      lotTransferLegBatch = mkMakerSendingTransferLegBatch "bid" exchange
+      finalizePrincipal = if remainingLotSupply > bid.amount then mkFinalizedAllocationBatchesReservingRemainder else mkFinalizedAllocationBatchesInLastIteration
+      finalizedAllocationBatches = Map.unionWith (<>)
+        (finalizePrincipal lotTransferLegBatch (selectBatchAllocations lotTransferLegBatch principalAllocations))
+        (mkFinalizedAllocationBatchesInLastIteration lotTransferLegBatch (selectBatchAllocations lotTransferLegBatch bidderReceiptAllocation))
+  (paymentTransferContext, paymentTransferContextDisclosures) <- requestTransferContext registries
+    auction.schedule.settleBefore exchange.terms.takerSends.instrument.admin
+    bidderHoldingCids (mkTakerSendingTransferLeg "bid" exchange)
+  (lotSettleBatchContext, lotSettleBatchContextDisclosures) <- requestSettleBatchContext registries
+    settlement lotAdmin lotTransferLegs (fromOptional [] (Map.lookup lotAdmin finalizedAllocationBatches))
+  principalAllocationDisclosures <- discloseTokenAllocations operatorP auction.principalAllocationCids
+  pure DutchBidContexts with
+    paymentTransferContext
+    lotSettleBatchContext
+    disclosures = paymentTransferContextDisclosures <> lotSettleBatchContextDisclosures <> principalAllocationDisclosures
+  where
+    settlement = auction.auctionInfo.settlement

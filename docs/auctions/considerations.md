@@ -28,10 +28,12 @@ What the request must contain depends on the registry:
 - **TestTokenV2.** The context holds the `AccountConfig` of each account with a
   provider: of the accounts on the legs for a settlement, and of the authorizer
   for an allocation. The token aborts when such an account is missing from
-  the context. The settle request must therefore put every account of the
-  auction on a placeholder leg, as `getSettleBatchContextsUnder`
-  (`cap-auctions/tests/ledger`) does. Extra accounts are harmless: the token
-  fetches every config in the context and only requires those it needs.
+  the context. The settle request must therefore contain transfer legs with
+  every such account. The operator sees the bids, so it can clear them with
+  the functions that the close uses and send the resulting transfer legs, as
+  `requestSealedCloseContexts` (`cap-auctions/testing`) does. Extra accounts
+  are harmless: the token fetches every config in the context and only
+  requires those it needs.
   Because the allocate context depends on the authorizer, the choices that
   allocate at settlement take one context per account under each admin,
   `Map (Admin, Account) AllocateContext`, which `getAllocateContexts`
@@ -42,4 +44,4 @@ One gap remains:
 - **No `Settlement` template.** Resolving into a `Settlement` contract first
   would let the executor request each context with the real legs of its
   batches. The `SettlementV1` interface exists, but no template implements it
-  yet ([0049](../decisions/auctions.md#0049-bids-and-the-principal-hold-allocations-not-fundings)).
+  yet.

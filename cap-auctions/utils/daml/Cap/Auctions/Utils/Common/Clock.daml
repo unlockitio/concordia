@@ -21,7 +21,7 @@ module Cap.Auctions.Utils.Common.Clock
   , validQuoteAppend
 
     -- * Metadata
-  , clockMeta
+  , mkClockMeta
   ) where
 
 import qualified DA.TextMap as TextMap
@@ -128,8 +128,8 @@ validEnglishClock direction reservePrice clock =
       Reverse -> clock.startPrice <= reservePrice
 
 
--- Quotes
----------
+-- Quotes at the clock price
+-----------------------------
 
 validQuotesAtClockPrice : Decimal -> [Quote] -> Unmet
 validQuotesAtClockPrice price quotes =
@@ -146,8 +146,8 @@ validQuoteAppend oldQuotes newQuotes =
 -- Metadata
 -----------
 
-clockMeta : PriceClock -> Metadata
-clockMeta clock = Metadata with
+mkClockMeta : PriceClock -> Metadata
+mkClockMeta clock = Metadata with
   values = TextMap.fromList
     [ ("cap-auctions/clock/start-price", show clock.startPrice)
     , ("cap-auctions/clock/price-step", show clock.priceStep)

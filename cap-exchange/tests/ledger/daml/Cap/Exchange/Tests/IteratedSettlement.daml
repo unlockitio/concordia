@@ -1,0 +1,138 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | Two exchanges settled against one open allocation of the maker, as the
+-- bids of a Dutch auction do. The first settlement gives the maker's
+-- allocations a next iteration that reserves the remainder, and ends the
+-- taker's. The second settles the last iteration, and the registry releases
+-- what is left.
+module Cap.Exchange.Tests.IteratedSettlement where
+
+import DA.Assert ((===))
+import qualified DA.Map as Map
+import qualified DA.TextMap as TextMap
+import Daml.Script
+
+import qualified Splice.Api.Token.AllocationV2 as Alloc
+import Splice.Testing.TokenStandard.WalletClientV2 (checkBalance, checkUnlockedBalance)
+import Splice.Testing.Utils (submitWithDisclosures')
+
+import Cap.Exchange.Utils.Common.Allocations
+  ( mkExactAllocationSpecifications, mkOpenAllocationSpecification, mkOpenReceiptAllocationSpecification, mkTakerExactAllocationSpecifications )
+import Cap.Exchange.Utils.Common.Settlement
+  ( mkFinalizedAllocationBatchesInLastIteration, mkFinalizedAllocationBatchesReservingRemainder, selectBatchAllocations )
+import Cap.Exchange.Utils.Common.TransferLegs (mkTakerSendingTransferLeg, mkTransferLegBatches)
+import Cap.Exchange.Testing.Env
+import Cap.Exchange.Testing.Registry (requestSettleBatchContexts)
+import Cap.Exchange.Testing.Templates.SettleByAllocation
+import Cap.Exchange.Testing.Backend.Allocations (findAllocationsByInterface, listSettlementAllocations)
+import Cap.Exchange.Testing.Wallet (allocateSpecifications)
+import qualified Cap.Exchange.Testing.Backend.Taker as TakerBackend
+
+
+-- The taker's receipt of the first exchange is open, like the maker's
+-- allocations, and only the maker's get a next iteration. The taker's backend requests
+-- the settle batch contexts again for the second exchange: a settle batch
+-- context discloses the holdings that the allocations lock, and a
+-- settlement that gives an allocation a next iteration archives them.
+test_iteratedSettlement_nextIterationReservesRemainder : Script ()
+test_iteratedSettlement_nextIterationReservesRemainder = do
+  env <- setupExchangeEnv "iterated-settlement"
+
+  -- The maker's open allocation of 30 EUR and its open receipt of Amulet.
+  makerAllocationCids@[makerOpenEurAllocationCid, makerOpenAmuletReceiptCid] <-
+    allocateSpecifications env.registries env.makerP env.settlement
+      [ mkOpenAllocationSpecification env.settleBefore env.eurInstrumentId.admin
+          env.exchange.makerAccounts.sendingAccount (TextMap.fromList [("EUR", 30.0)])
+      , mkOpenReceiptAllocationSpecification env.settleBefore env.amuletInstrumentId.admin
+          env.exchange.makerAccounts.receivingAccount
+      ]
+  checkUnlockedBalance env.makerP env.eurInstrumentId 10.0
+
+  -- Exchange 1: 10 EUR for 60 Amulet.
+  let firstEnv = env with
+        exchange.terms.makerSends.amount = 10.0
+        exchange.terms.takerSends.amount = 60.0
+  _ <- submit env.makerP $ createCmd TestSettleByAllocation with
+    exchange = firstEnv.exchange
+    exchangeId = firstEnv.exchangeId
+    settlement = env.settlement
+    makerAllocations = makerAllocationCids
+    settleBefore = env.settleBefore
+  -- Taker's app: finds the maker's contract. The taker's wallet allocates
+  -- the Amulet that the taker sends, and an open receipt of the EUR.
+  [(firstSettleCid, firstSettle)] <- query @TestSettleByAllocation env.takerP
+  let transferLegBatches = mkTransferLegBatches (Map.fromList [(firstSettle.exchangeId, firstSettle.exchange)])
+  [takerSendCid] <- allocateSpecifications env.registries env.takerP firstSettle.settlement
+    (mkExactAllocationSpecifications firstSettle.settleBefore
+      (Map.fromList
+        [ ( firstSettle.exchange.terms.takerSends.instrument.admin
+          , [mkTakerSendingTransferLeg firstSettle.exchangeId firstSettle.exchange] ) ])
+      [firstSettle.exchange.takerAccounts.sendingAccount])
+  [takerOpenReceiptCid] <- allocateSpecifications env.registries env.takerP firstSettle.settlement
+    [ mkOpenReceiptAllocationSpecification firstSettle.settleBefore
+        firstSettle.exchange.terms.makerSends.instrument.admin firstSettle.exchange.takerAccounts.receivingAccount ]
+  -- Taker's backend: finds the allocations and requests the settle batch
+  -- contexts.
+  let takerAllocations = [takerSendCid, takerOpenReceiptCid]
+  makerAllocations <- findAllocationsByInterface env.takerP firstSettle.makerAllocations
+  foundTakerAllocations <- findAllocationsByInterface env.takerP takerAllocations
+  (settleBatchContexts, settleBatchContextDisclosures) <- requestSettleBatchContexts env.registries
+    firstSettle.settlement transferLegBatches $ Map.unionWith (<>)
+      (mkFinalizedAllocationBatchesReservingRemainder transferLegBatches (selectBatchAllocations transferLegBatches makerAllocations))
+      (mkFinalizedAllocationBatchesInLastIteration transferLegBatches (selectBatchAllocations transferLegBatches foundTakerAllocations))
+  firstSettlementResults <- submitWithDisclosures' env.takerP settleBatchContextDisclosures $
+    exerciseCmd firstSettleCid TestSettleByAllocation_SettleWithNextIteration with
+      takerAllocations
+      settleBatchContexts
+  length firstSettlementResults === 4
+  let nextIterations = nextIterationsOf firstSettlementResults
+  length nextIterations === 2
+  Some makerNextEurAllocationCid <- pure (lookup makerOpenEurAllocationCid nextIterations)
+  Some makerNextAmuletReceiptCid <- pure (lookup makerOpenAmuletReceiptCid nextIterations)
+  Some makerNextEurAllocationView <- queryInterfaceContractId @Alloc.Allocation env.makerP makerNextEurAllocationCid
+  makerNextEurAllocationView.allocation.nextIterationFunding === Some (TextMap.fromList [("EUR", 20.0)])
+  makerNextEurAllocationView.numIterations === 1
+  checkBalance env.makerP env.eurInstrumentId 30.0
+  checkUnlockedBalance env.makerP env.eurInstrumentId 10.0
+  checkBalance env.makerP env.amuletInstrumentId 60.0
+  checkBalance env.takerP env.eurInstrumentId 10.0
+
+  -- Exchange 2: 15 EUR for 90 Amulet, the last iteration. The registry releases
+  -- the 5 EUR left.
+  let secondEnv = env with
+        exchange.terms.makerSends.amount = 15.0
+        exchange.terms.takerSends.amount = 90.0
+  _ <- submit env.makerP $ createCmd TestSettleByAllocation with
+    exchange = secondEnv.exchange
+    exchangeId = secondEnv.exchangeId
+    settlement = env.settlement
+    makerAllocations = [makerNextEurAllocationCid, makerNextAmuletReceiptCid]
+    settleBefore = env.settleBefore
+  -- Taker's app: finds the maker's contract. The taker's wallet allocates
+  -- the taker's sides of the exchange that the contract states.
+  [(secondSettleCid, secondSettle)] <- query @TestSettleByAllocation env.takerP
+  _ <- allocateSpecifications env.registries env.takerP secondSettle.settlement
+    (mkTakerExactAllocationSpecifications secondSettle.settleBefore secondSettle.exchangeId secondSettle.exchange)
+  -- Taker's backend: prepares the choice.
+  (settleArgument, settleDisclosures) <- TakerBackend.prepareSettleByAllocation
+    env.registries env.takerP secondSettleCid
+  secondSettlementResults <- submitWithDisclosures' env.takerP settleDisclosures $
+    exerciseCmd secondSettleCid settleArgument
+  nextIterationsOf secondSettlementResults === []
+  checkBalance env.makerP env.eurInstrumentId 15.0
+  checkUnlockedBalance env.makerP env.eurInstrumentId 15.0
+  checkBalance env.makerP env.amuletInstrumentId 150.0
+  checkBalance env.takerP env.eurInstrumentId 25.0
+  checkBalance env.takerP env.amuletInstrumentId 90.0
+  remainingSettlementAllocations <- listSettlementAllocations env.makerP env.settlement
+  remainingSettlementAllocations === []
+
+-- Each settled allocation that has a next iteration, with that iteration.
+nextIterationsOf
+  : [(ContractId Alloc.Allocation, Alloc.AllocationResult)]
+  -> [(ContractId Alloc.Allocation, ContractId Alloc.Allocation)]
+nextIterationsOf settlementResults =
+  [ (allocationCid, nextIterationCid)
+  | (allocationCid, allocationResult) <- settlementResults
+  , Alloc.AllocationResult_Settled (Some nextIterationCid) <- [allocationResult.output]
+  ]

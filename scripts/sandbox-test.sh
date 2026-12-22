@@ -19,6 +19,7 @@ DARS=(
   "$ROOT/examples/governance/private-majority-vote/demo/.daml/dist/cap-example-private-majority-vote-demo-0.1.0.dar"
   "$ROOT/examples/auctions/sealed-single-lot/demo/.daml/dist/cap-example-auctions-sealed-single-lot-demo-0.1.0.dar"
   "$ROOT/examples/auctions/dutch-single-lot/demo/.daml/dist/cap-example-auctions-dutch-single-lot-demo-0.1.0.dar"
+  "$ROOT/examples/exchange/otc-offer/demo/.daml/dist/cap-example-exchange-otc-offer-demo-0.1.0.dar"
 )
 
 # "dpm sandbox" forks a java child, so killing the wrapper pid alone leaves the

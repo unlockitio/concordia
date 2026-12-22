@@ -9,9 +9,12 @@ Naming conventions for the Daml packages in this repository.
 - End a package name with its kind: `-v1` for a frozen package of interfaces
   or their types, `-utils` for a utility package without templates,
   `-templates` for an upgradable package with templates and their helpers,
-  `-automation` for Daml Script models of off-ledger automation, and
+  `-automation` for Daml Script models of off-ledger automation,
   `-testing` for a Daml Script package with the test environment that other
-  test packages depend on.
+  test packages depend on, and `-test-templates` for a package of templates
+  that only tests use, which does not depend on `daml-script`.
+- Start the name of a template in a `-test-templates` package with `Test`,
+  and put its module under `Cap.<Area>.Testing.Templates`.
 - Name a package's directory after the part of its name between the topic
   and the suffix: `rules/` holds `dec-operator-rules-v1`.
 
@@ -21,6 +24,26 @@ Naming conventions for the Daml packages in this repository.
   proposals and requests.
 - Use only the term `amount`, never `quantity` or `number`.
 - Use `sender`/`receiver`, never `payer`/`payee`.
+- Name an allocation by what it authorizes with the nouns "send" and
+  "receipt", the Token Standard's words ("authorize both send and receipt",
+  `SettlementFactory_SettleBatch`): a receipt authorizes receiver sides
+  only. `mkOpenReceiptAllocationSpecification`,
+  `mkPrincipalSendAndReceiptAllocationSpecifications`,
+  `mkPrincipalSendAllocationSpecification`, `bidderReceiptAllocationCid`,
+  `makerReceiptCid`. Use "receive", "receiving" and "receiver" for what a
+  party gets, the account it gets it into and the Token Standard's side:
+  `principalReceives`, `receivingAccount`, `ReceiverSide`.
+- Name a transfer leg of an exchange after the party that sends it, with
+  "Sending": `mkMakerSendingTransferLeg`, `mkTakerSendingTransferLeg`,
+  `takerSendingTransferLeg`. Name the batch that settles only that transfer
+  leg the same way: `mkMakerSendingTransferLegBatch`. Do not write
+  `mkMakerTransferLeg`, which does not say whether the maker sends or
+  receives. In prose, "the maker's transfer leg" is the one the maker sends.
+- Name an allocation that states no transfer leg sides and has iterated
+  settlement enabled "open", and one that states its sides and settles
+  once "exact": `mkOpenAllocationSpecification`,
+  `mkExactAllocationSpecifications`. The Token Standard has no name for
+  either.
 - Name flags `enableXXX`, never `disableXXX`.
 - Name the library's own identifiers `XXXId`, never `XXXKey`. Use "key"
   only for Daml contract keys, map keys, Splice context and metadata keys,
@@ -40,12 +63,11 @@ Naming conventions for the Daml packages in this repository.
 - In code that is not Daml Script (templates, interfaces, choices and their
   fields, such as `bidder`, `invited` and `actors`), do not use the suffix.
 - Name the decentralized party `decOperator`, without the suffix.
-- In cap-auctions, write the type of a party that is an instrument admin as
-  `Admin` (`Cap.Auctions.AuctionV1`), not `Party`: the key of a map grouped
-  by admin `Map Admin AllocationForAccount`, `Map Admin [TransferLeg]`, see
-  0054) and `Batch.admin`. `Admin` is a type synonym,
-  so it documents the role and does not stop a principal or a bidder being
-  passed where an admin is expected.
+- In cap-exchange and cap-auctions, write the type of a party that is an
+  instrument admin as `Admin` (`Cap.Exchange.ExchangeV1`), not `Party`. For
+  example, `TransferLegBatches` is `Map Admin [TransferLeg]`. `Admin` is a
+  type synonym, so it documents the role and does not stop a principal or a
+  bidder being passed where an admin is expected.
 
 ## Interfaces and choices
 
@@ -90,7 +112,8 @@ Naming conventions for the Daml packages in this repository.
 - End a field holding a point in time in `At`.
 - Name a field holding one end of a window `<verb>After` or `<verb>Before`.
 - Use a plural name for collection fields.
-- Name a `Map` keyed by party for its values, not its keys.
+- Name a `Map` keyed by party for its values, not its keys:
+  `TransferLegBatches` and `transferLegBatches` hold one batch per admin.
 - In Protobuf messages, end fields that store contract ids in `contract_id`
   and fields that store party ids in `party_id`.
 
@@ -119,14 +142,14 @@ Naming conventions for the Daml packages in this repository.
   - a value of the interface types: the value (`validQuotes terms quotes`,
     `validateSentAllocation terms allocations`, `clearQuotes`);
   - a contract or view of an interface: the interface (`validBidQuotes terms
-    bid`, `validTradeProposalAccept view`, `clearBids`). Put these
+    bid`, `validAuctionProposalAccept view`, `clearBids`). Put these
     helpers in a module named after the interface (`Common.Bid`);
   - a format's input, composed from the helpers above: the format and the
-    thing (`validSealedBid`, `validDutchTradeProposal`, `validDutchClaim`).
+    thing (`validSealedBid`, `validDutchAuctionProposal`, `validDutchBid`).
     These helpers live in the format's leaf module.
 
   Name a helper that acts in `Update` after its action, with no such noun
-  (`fetchBids`, `allocateClaimantSides`, `settleAtClose`).
+  (`fetchBids`, `payBid`, `settleAtClose`).
 - Word each unmet condition as what is wrong, not as the condition that
   should hold: "the vote timeout 0s is not positive", not "the vote timeout
   0s is positive". Name the values involved, and every party or identity
@@ -146,16 +169,17 @@ Naming conventions for the Daml packages in this repository.
   (`expectTransferCompleted`, `expectAllocationCompleted`), and the
   function that makes the call and then expects the status
   `<action>AndExpect<Status>`
-  (`sendTransferLegAndExpectCompleted`). An app that handles
+  (`sendTakerSendingTransferLegAndExpectCompleted`). An app that handles
   the other statuses, for example by keeping a pending transfer in a
   contract, uses the call without the expectation. When a format may
   rather ignore the status than abort, write a check instead
   (`validateAllocationIsCancelled`), which the format requires or ignores.
-- Prefer a choice argument per context (`takerTransferContext`) to a list
-  of contexts. When a choice does receive a list, name the function that
-  picks one context out of it, and aborts if there is none or several,
-  `expect<Context>For<Key>` (`expectSettleBatchContextForAdmin`), and pass the helpers that use it
-  that one context.
+- Prefer a choice argument per context (`takerTransferContext`) to a
+  collection of contexts. When a choice does receive several, take a `Map` by
+  the key, such as `Map Admin SettleBatchContext`. Name the function that
+  looks one up, and aborts if there is none, `expect<Context>For<Key>`
+  (`expectSettleBatchContextForAdmin`), and pass the helpers that use it that
+  one context.
 
 ## Filters and fetches
 
@@ -196,6 +220,48 @@ Naming conventions for the Daml packages in this repository.
   `encode<Thing>` / `decode<Thing>`, for the value.
 - Name a function argument that takes a decoder `decode<Thing>`.
 
+## Module layout
+
+- Give the export list and the definitions one order and the same
+  sections: each `-- * Section` in the export list has a `-- Section`
+  divider above its definitions, so the export list is the module's table
+  of contents.
+- Order a format module (`Cap.Auctions.Utils.Sealed`,
+  `Cap.Auctions.Utils.Dutch`) by the steps of the workflow: the auction
+  proposal, the bid proposal, the bid, then the close or the expiry. Put
+  each helper, re-exports included, in the step where a template or a
+  wallet uses it.
+- Within a section, put first the builders that a wallet or an app calls
+  before it submits (`mk<Thing>`), then the pure checks (`valid<Thing>`,
+  `validate<Thing>`), then the `Update` helpers that the choice runs. A
+  section that lists the steps of one choice in the order the choice runs
+  them says so in its name ("The bid, in order").
+- Group a module that serves several formats by topic, with pure
+  functions before `Update` functions in each section.
+- Put the steps last: an exported function that other helpers call and
+  that apps need not call.
+- Put a module's private builders that its exported builders share last,
+  in a "Smart constructors" section
+  (`mkSendAndReceiptOpenAllocationSpecifications` in
+  `Cap.Auctions.Utils.Sealed`).
+- Define a function that only one function uses in that function's
+  `where` clause, not at the top level.
+
 ## Reading values
 
 - Name a function that reads a value out of a view or record `<field>Of`.
+
+## Building values
+
+- Name a function that builds a new value from its arguments
+  `mk<Thing>`, for the value it returns: `mkAccounts`,
+  `mkOpenAllocationSpecification`, `mkMakerSendingTransferLeg`,
+  `mkAuctionExchange`. Use it for test fixtures as well (`mkTestBid`), and
+  for a Daml Script helper that reads inputs from the ledger to build the
+  value (`mkTransferOtcOffer`).
+- Do not end a builder in `Of`: `<field>Of` reads a value that its argument
+  already holds. `transferLegsOf exchange` would read as the legs stored in
+  the exchange, but the function builds them.
+- Name a builder for the value, not for where it comes from:
+  `mkPrincipalSendAndReceiptAllocationSpecifications terms schedule accounts`, not
+  `principalAllocationSpecificationsFromTerms`.

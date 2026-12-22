@@ -1,0 +1,107 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | The taker's app backend for the two OTC offer templates. It runs as the
+-- taker: every query in this module uses the taker's party. Before the taker
+-- accepts an offer, the backend reads the offer, lists what the taker's
+-- wallet holds or has allocated, and asks the registries for the contexts
+-- that the acceptance carries. It returns the choice argument and the
+-- registries' disclosures. The demo submits them as the taker.
+--
+-- Both parties are executors of each settlement, so each sees every
+-- allocation of it and none is disclosed. The registries disclose the
+-- holdings that the allocations lock.
+module Cap.Examples.Exchange.OtcOffer.Backend
+  ( preparePrefundedOtcOfferAccept
+  , prepareMakerPrefundsTakerTransfersOtcOfferAccept
+  ) where
+
+import qualified DA.Map as Map
+import Daml.Script
+
+import qualified Splice.Api.Token.AllocationV2 as Alloc
+import Splice.TokenStandard.Utils (nonIteratedAllocation)
+import Splice.Testing.TokenStandard.WalletClientV2 (listUnlockedHoldingCidsFor)
+import Splice.Testing.Utils (Disclosures')
+
+import Cap.Exchange.ExchangeV1
+import Cap.Exchange.Utils.Common.Settlement (mkFinalizedAllocationBatchesInLastIteration, selectBatchAllocations)
+import Cap.Exchange.Utils.Common.TransferLegs (mkTransferLegBatches, mkMakerSendingTransferLeg, mkTakerSendingTransferLeg)
+
+import Cap.Exchange.Testing.Env (ExchangeEnv (..))
+import Cap.Exchange.Testing.Registry (requestSettleBatchContext, requestSettleBatchContexts, requestTransferContext)
+import Cap.Exchange.Testing.Backend.Allocations (listSettlementAllocations)
+
+import Cap.Examples.Exchange.OtcOffer.MakerPrefundsTakerTransfersOtcOffer
+import Cap.Examples.Exchange.OtcOffer.PrefundedOtcOffer
+
+
+-- | The acceptance of a PrefundedOtcOffer: the taker's allocations of the
+-- settlement, and one settle batch context per admin of the exchange's
+-- instruments.
+preparePrefundedOtcOfferAccept
+  : ExchangeEnv -> ContractId PrefundedOtcOffer -> Script (PrefundedOtcOffer_Accept, Disclosures')
+preparePrefundedOtcOfferAccept env prefundedOtcOfferCid = do
+  Some prefundedOtcOffer <- queryContractId env.takerP prefundedOtcOfferCid
+  let exchange = prefundedOtcOffer.exchange
+  settlementAllocations <- listSettlementAllocations env.takerP prefundedOtcOffer.settlement
+  let takerAllocationCids = allocationsOfAccounts exchange.takerAccounts settlementAllocations
+  let transferLegBatches = mkTransferLegBatches (Map.fromList [(env.exchangeId, exchange)])
+  (settleBatchContexts, settleBatchContextDisclosures) <- requestSettleBatchContexts env.registries
+    prefundedOtcOffer.settlement transferLegBatches
+    (mkFinalizedAllocationBatchesInLastIteration transferLegBatches (selectBatchAllocations transferLegBatches settlementAllocations))
+  let acceptChoiceArgument = PrefundedOtcOffer_Accept with
+        takerAllocations = takerAllocationCids
+        settleBatchContexts
+  pure (acceptChoiceArgument, settleBatchContextDisclosures)
+
+-- | The acceptance of a MakerPrefundsTakerTransfersOtcOffer: a transfer
+-- context for the taker's transfer leg, from all of the taker's unlocked
+-- holdings of what it sends, the taker's receipt of the maker's transfer
+-- leg, and the settle batch context of the maker's transfer leg. Fails
+-- unless the taker has exactly one allocation of the settlement.
+prepareMakerPrefundsTakerTransfersOtcOfferAccept
+  : ExchangeEnv -> ContractId MakerPrefundsTakerTransfersOtcOffer
+  -> Script (MakerPrefundsTakerTransfersOtcOffer_Accept, Disclosures')
+prepareMakerPrefundsTakerTransfersOtcOfferAccept env otcOfferCid = do
+  Some otcOffer <- queryContractId env.takerP otcOfferCid
+  let exchange = otcOffer.exchange
+  settlementAllocations <- listSettlementAllocations env.takerP otcOffer.settlement
+  takerReceiptCid <- case allocationsOfAccounts exchange.takerAccounts settlementAllocations of
+    [takerReceiptCid] -> pure takerReceiptCid
+    takerAllocationCids -> fail ("the taker has " <> show (length takerAllocationCids) <> " allocations of the settlement, not one receipt")
+  takerInputHoldingCids <- listUnlockedHoldingCidsFor
+    exchange.takerAccounts.sendingAccount env.takerP exchange.terms.takerSends.instrument
+  (takerTransferContext, takerTransferContextDisclosures) <- requestTransferContext env.registries
+    otcOffer.settleBefore exchange.terms.takerSends.instrument.admin
+    takerInputHoldingCids (mkTakerSendingTransferLeg env.exchangeId exchange)
+  (makerSettleBatchContext, makerSettleBatchContextDisclosures) <- requestSettleBatchContext env.registries
+    otcOffer.settlement exchange.terms.makerSends.instrument.admin
+    [mkMakerSendingTransferLeg env.exchangeId exchange]
+    (mkExactFinalizedAllocations exchange.terms.makerSends.instrument.admin settlementAllocations)
+  let acceptChoiceArgument = MakerPrefundsTakerTransfersOtcOffer_Accept with
+        takerInputHoldingCids
+        takerTransferContext
+        takerReceiptCid
+        makerSettleBatchContext
+  pure
+    ( acceptChoiceArgument
+    , takerTransferContextDisclosures <> makerSettleBatchContextDisclosures )
+
+-- The allocations authorized by one of the accounts.
+allocationsOfAccounts
+  : Accounts -> [(ContractId Alloc.Allocation, Alloc.AllocationView)] -> [ContractId Alloc.Allocation]
+allocationsOfAccounts accounts allocations =
+  [ allocationCid
+  | (allocationCid, allocationView) <- allocations
+  , allocationView.allocation.authorizer `elem` [accounts.sendingAccount, accounts.receivingAccount]
+  ]
+
+-- The exact allocations under the admin, finalized as the settlement
+-- finalizes them: each settles with the sides it states.
+mkExactFinalizedAllocations
+  : Admin -> [(ContractId Alloc.Allocation, Alloc.AllocationView)] -> [Alloc.FinalizedAllocation]
+mkExactFinalizedAllocations admin allocations =
+  [ nonIteratedAllocation allocationCid
+  | (allocationCid, allocationView) <- allocations
+  , allocationView.allocation.admin == admin
+  ]

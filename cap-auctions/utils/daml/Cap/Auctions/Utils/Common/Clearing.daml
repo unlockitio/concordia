@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- | Clearing one lot from its bids' quotes: the amount awarded to each quote,
--- what each winner pays under a pricing rule, and the trade of each winner.
+-- what each winner pays under a pricing rule, and the exchange of each winner.
 -- Every function is pure.
 --
 -- An award is a (bidId, Quote): the quote's price, and the amount of the lot
@@ -35,9 +35,9 @@ import DA.Map (Map)
 import qualified DA.Map as Map
 import DA.Optional (fromOptional)
 
-import Cap.Exchange.ExchangeV1 (Accounts, Exchange)
+import Cap.Exchange.ExchangeV1 (Accounts, Exchange, ExchangeId)
 import Cap.Auctions.TermsV1 (AuctionTerms (..), Direction (..), Quote (..))
-import Cap.Auctions.Utils.Common.Trades (exchangeOfTrade)
+import Cap.Auctions.Utils.Common.Exchanges (mkAuctionExchange)
 
 
 -- Awarding
@@ -177,28 +177,26 @@ capPricingRules =
 -----------
 
 -- | Clears the lot: awards amounts to the quotes, prices the awards with the
--- pricing rule, and returns the trade of each bid awarded an amount, with
--- the bid's key. Each bid is given as its key, its accounts and its quotes.
--- A trade is its id and the exchange between the principal and the bid
--- (exchangeOfTrade).
+-- pricing rule, and returns the exchange of each bid awarded an amount,
+-- between the principal and the bid (mkAuctionExchange), keyed by its
+-- ExchangeId. Each bid is given as its accounts and its quotes.
 --
--- A bid is identified by its position in bids, which is also its trade id,
--- so the transfer leg ids are unique among the trades of one clearing
--- (transferLegsOfTrades). When the remaining supply is shared among quotes
+-- A bid is identified by its position in bids, which is also the
+-- ExchangeId of its exchange. When the remaining supply is shared among quotes
 -- at the same price, a step left over after rounding goes to the bid that
 -- comes first. The party that passes the bids, usually the resolver,
 -- decides who gets it, and also which bids take part.
 clearQuotes
-  : PricingRule -> AuctionTerms -> Accounts -> [(k, Accounts, [Quote])] -> [(k, (Text, Exchange))]
-clearQuotes pricingRule terms principalAccounts bids =
-  [ (bidKey, (show position, exchangeOfTrade terms principalAccounts bidAccounts lotAmount paymentAmount))
-  | (position, (bidKey, bidAccounts, _)) <- positioned
-  , Some lotAmount <- [Map.lookup position amounts]
+  : PricingRule -> AuctionTerms -> Accounts -> [(Accounts, [Quote])] -> Map ExchangeId Exchange
+clearQuotes pricingRule terms principalAccounts bids = Map.fromList
+  [ (show position, mkAuctionExchange terms principalAccounts bidAccounts lotAmount paymentAmount)
+  | (position, (bidAccounts, _)) <- positioned
   , let paymentAmount = fromOptional 0.0 (Map.lookup position payments)
+  , Some lotAmount <- [Map.lookup position amounts]
   ]
   where
     positioned = zip [0 .. length bids - 1] bids
-    quotesPerBid = [(position, quotes) | (position, (_, _, quotes)) <- positioned]
+    quotesPerBid = [(position, quotes) | (position, (_, quotes)) <- positioned]
     awards = awardAmountPerQuote terms quotesPerBid
     amounts = Map.fromListWithR (+) [(position, award.amount) | (position, award) <- awards]
     payments = pricingRule terms quotesPerBid awards

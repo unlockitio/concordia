@@ -1,81 +1,65 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- | Sending a transfer leg by transfer: the sender's
--- TransferFactory_Transfer moves the transfer leg's amount to the receiver
--- and covers both sides of the transfer leg, so the transfer leg needs no
--- allocation and no batch.
+-- | Sending the taker's transfer leg by transfer: TransferFactory_Transfer
+-- moves the transfer leg's amount to the maker and covers both sides of the
+-- transfer leg, so the transfer leg needs no allocation and no batch.
 --
--- The steps return the registry's result, whatever it is, so that an app
--- decides what a pending or failed transfer means for it: accept it now
--- (acceptPendingTransfer), abort (expectTransferCompleted), or keep the
--- pending transfer in a contract of its own.
--- sendTransferLegAndExpectCompleted takes all three steps, for
--- an acceptance that settles or aborts.
+-- A V2 registry SHOULD complete a transfer in one step when its actors
+-- include every party that must authorize it. A choice that carries the
+-- maker's authority passes the maker as an actor too
+-- (sendTakerSendingTransferLegAndExpectCompleted), and the transfer
+-- completes in the same transaction without a preapproval. A choice that
+-- carries only the taker's authority calls sendTakerSendingTransferLeg, and
+-- decides what a pending or failed result means for it: abort
+-- (expectTransferCompleted), or keep the pending transfer in a contract of
+-- its own and let the maker accept it in a later transaction.
+--
+-- The submitter supplies the context, and its factory can be of any
+-- registry. So the instrument, with its admin, comes from the exchange. The
+-- Token Standard requires a factory to reject an instrument of another admin
+-- than its own.
+--
+-- There is no function for the maker's transfer leg. A choice settles by
+-- transfer only what its submitter sends: the submitter does not see the
+-- other party's holdings, and they are not reserved. The other party
+-- allocates.
 module Cap.Exchange.Utils.Common.Transfers
   ( -- * The steps
-    sendTransferLeg
-  , acceptPendingTransfer
+    sendTakerSendingTransferLeg
   , expectTransferCompleted
 
-    -- * All the steps, for an acceptance that settles or aborts
-  , sendTransferLegAndExpectCompleted
-
-    -- * Checks on the context
-  , validateMakerTransferContext
-  , validateTakerTransferContext
+    -- * With the maker's authority, for a choice that settles or aborts
+  , sendTakerSendingTransferLegAndExpectCompleted
   ) where
 
+import DA.List (dedup)
+
 import qualified Splice.Api.Token.AllocationV2 as Alloc
-import Splice.Api.Token.HoldingV2 (Holding, InstrumentId (..))
+import Splice.Api.Token.HoldingV2 (Holding, InstrumentId)
 import qualified Splice.Api.Token.TransferInstructionV2 as TI
 import Splice.TokenStandard.Utils (regularAccountOwner)
 
-import Cap.Core.Checks (Unmet)
-import Cap.Exchange.ExchangeV1 (Exchange (..), TransferContext (..))
+import Cap.Exchange.ExchangeV1 (Exchange (..), ExchangeId, TransferContext (..))
+import Cap.Exchange.Utils.Common.TransferLegs (mkTakerSendingTransferLeg)
 
 
 -- The steps
 ------------
 
--- | Transfers the transfer leg from its sender to its receiver under the
--- context's admin, as the owner of the sending account
--- (regularAccountOwner), funded from the holdings, executing before
--- executeBefore, with the transfer leg's meta. Returns the registry's
--- result: completed, pending for the receiver, or failed. A context of another admin fails at the registry.
--- Needs the sender's authority.
-sendTransferLeg
-  : Time -> TransferContext -> [ContractId Holding] -> Alloc.TransferLeg
+-- | Transfers the taker's transfer leg (mkTakerSendingTransferLeg) to the
+-- maker, of the instrument that the taker sends in the exchange, as the
+-- owner of the taker's sending account (regularAccountOwner), funded from
+-- the holdings, executing before executeBefore, with the transfer leg's
+-- meta. Returns the registry's result: completed, pending for the maker, or
+-- failed. A factory of another admin rejects the transfer. Needs the taker's
+-- authority.
+sendTakerSendingTransferLeg
+  : Time -> TransferContext -> [ContractId Holding] -> ExchangeId -> Exchange
   -> Update TI.TransferInstructionResult
-sendTransferLeg executeBefore context inputHoldingCids transferLeg = do
-  let sender = regularAccountOwner transferLeg.sender
-  now <- getTime
-  exercise context.factoryCid TI.TransferFactory_Transfer with
-    transfer = TI.Transfer with
-      sender = transferLeg.sender
-      receiver = transferLeg.receiver
-      amount = transferLeg.amount
-      instrumentId = InstrumentId with admin = context.admin; id = transferLeg.instrumentId
-      requestedAt = now
-      executeBefore
-      inputHoldingCids
-      meta = transferLeg.meta
-    actors = [sender]
-    extraArgs = context.extraArgs
-
--- | When the registry left the transfer pending for its receiver, accepts it
--- as the owner of the receiving account, with the context's
--- acceptExtraArgs, and returns the acceptance's result. Returns any other
--- result as it is. Needs the receiver's authority when the transfer is
--- pending.
-acceptPendingTransfer
-  : TransferContext -> Alloc.TransferLeg -> TI.TransferInstructionResult
-  -> Update TI.TransferInstructionResult
-acceptPendingTransfer context transferLeg result = case result.output of
-  TI.TransferInstructionResult_Pending instructionCid ->
-    exercise instructionCid TI.TransferInstruction_Accept with
-      actors = [regularAccountOwner transferLeg.receiver]
-      extraArgs = context.acceptExtraArgs
-  _ -> pure result
+sendTakerSendingTransferLeg executeBefore transferContext inputHoldingCids exchangeId exchange =
+  let transferLeg = mkTakerSendingTransferLeg exchangeId exchange
+  in transferAs [regularAccountOwner transferLeg.sender] executeBefore transferContext inputHoldingCids
+       exchange.terms.takerSends.instrument transferLeg
 
 -- | Returns the result if the transfer of the transfer leg completed, and
 -- aborts otherwise: a pending transfer can be withdrawn by its sender, so it
@@ -86,46 +70,44 @@ expectTransferCompleted transferLeg result = case result.output of
   output -> abort ("the transfer of transfer leg " <> transferLeg.transferLegId <> " did not complete: " <> show output)
 
 
--- All the steps
-----------------
+-- With the maker's authority
+-----------------------------
 
--- | Sends the transfer leg by transfer (sendTransferLeg),
--- accepts the transfer as the receiver if the registry left it pending
--- (acceptPendingTransfer), and aborts unless it then completed
--- (expectTransferCompleted). Needs the sender's authority, and the
--- receiver's when the registry waits for it; an offer's acceptance has
--- both.
-sendTransferLegAndExpectCompleted
-  : Time -> TransferContext -> [ContractId Holding] -> Alloc.TransferLeg
+-- | Transfers the taker's transfer leg as sendTakerSendingTransferLeg does,
+-- with the owners of the sending and the receiving accounts as actors, and
+-- aborts unless the transfer completed (expectTransferCompleted). With the
+-- receiver among the actors, a V2 registry completes the transfer in one
+-- step, without a preapproval. A registry that still leaves it pending, for
+-- example because the provider of an account must approve, aborts the
+-- choice. Needs the taker's and the maker's authority; an offer's acceptance
+-- has both. The context must be requested with the same actors.
+sendTakerSendingTransferLegAndExpectCompleted
+  : Time -> TransferContext -> [ContractId Holding] -> ExchangeId -> Exchange
   -> Update TI.TransferInstructionResult
-sendTransferLegAndExpectCompleted executeBefore context inputHoldingCids transferLeg = do
-  result <- sendTransferLeg executeBefore context inputHoldingCids transferLeg
-  accepted <- acceptPendingTransfer context transferLeg result
-  expectTransferCompleted transferLeg accepted
+sendTakerSendingTransferLegAndExpectCompleted executeBefore transferContext inputHoldingCids exchangeId exchange = do
+  let transferLeg = mkTakerSendingTransferLeg exchangeId exchange
+      actors = dedup [regularAccountOwner transferLeg.sender, regularAccountOwner transferLeg.receiver]
+  result <- transferAs actors executeBefore transferContext inputHoldingCids
+    exchange.terms.takerSends.instrument transferLeg
+  expectTransferCompleted transferLeg result
 
-
--- Checks on the context
-------------------------
--- The submitter supplies the context, so its admin is only a label until it
--- is checked. sendTransferLeg passes that admin to the registry as the
--- instrument's admin, and no registry can check it against the exchange,
--- because a transfer leg names its instrument by id only. Under another
--- admin, the receiver would get an instrument with the same id from a
--- registry of the submitter's choice. So an acceptance checks the context
--- of each transfer leg that its submitter sends. The context of a transfer
--- leg that the other party sends needs no check: only the registry of the
--- admin of that party's holdings can spend them.
-
--- | Requires the context of the maker's transfer to be of the admin of what
--- the maker sends. For an acceptance that the maker submits.
-validateMakerTransferContext : Exchange -> TransferContext -> Unmet
-validateMakerTransferContext exchange context =
-  let admin = exchange.terms.makerSends.instrument.admin
-  in [ "the maker's transfer context is of admin " <> show context.admin <> ", not " <> show admin | context.admin /= admin ]
-
--- | Requires the context of the taker's transfer to be of the admin of what
--- the taker sends. For an acceptance that the taker submits.
-validateTakerTransferContext : Exchange -> TransferContext -> Unmet
-validateTakerTransferContext exchange context =
-  let admin = exchange.terms.takerSends.instrument.admin
-  in [ "the taker's transfer context is of admin " <> show context.admin <> ", not " <> show admin | context.admin /= admin ]
+-- Exercises TransferFactory_Transfer for the transfer leg, of the
+-- instrument, with the actors. The transfer leg names its instrument by id
+-- only, so the caller passes the instrument from the exchange.
+transferAs
+  : [Party] -> Time -> TransferContext -> [ContractId Holding] -> InstrumentId -> Alloc.TransferLeg
+  -> Update TI.TransferInstructionResult
+transferAs actors executeBefore transferContext inputHoldingCids instrumentId transferLeg = do
+  now <- getTime
+  exercise transferContext.factoryCid TI.TransferFactory_Transfer with
+    transfer = TI.Transfer with
+      sender = transferLeg.sender
+      receiver = transferLeg.receiver
+      amount = transferLeg.amount
+      instrumentId
+      requestedAt = now
+      executeBefore
+      inputHoldingCids
+      meta = transferLeg.meta
+    actors
+    extraArgs = transferContext.extraArgs

@@ -1,27 +1,23 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- | Unit tests of the pure building blocks of cap-exchange-utils: the checks
--- of Common.Accounts, the context checks of Common.Transfers,
--- Common.Settlement and Common.Allocations, and the transfer legs of
--- Common.TransferLegs.
+-- of Common.Accounts and the transfer legs of Common.TransferLegs.
 module Cap.Exchange.Tests.Checks where
 
 import DA.Assert ((===))
 import DA.Exception (message)
 import DA.Foldable (forA_)
+import qualified DA.Map as Map
 import qualified DA.Text as T
 import Daml.Script
 
 import Splice.Api.Token.MetadataV1 (emptyMetadata)
-import Splice.Api.Token.HoldingV2 (Account (..), InstrumentId (..))
+import Splice.Api.Token.HoldingV2 (Account (..))
 import qualified Splice.Api.Token.AllocationV2 as Alloc
 import Splice.TokenStandard.Utils (basicAccount)
 
 import Cap.Exchange.ExchangeV1
 import Cap.Exchange.Utils.Common.Accounts
-import Cap.Exchange.Utils.Common.Allocations
-import Cap.Exchange.Utils.Common.Settlement
-import Cap.Exchange.Utils.Common.Transfers
 import Cap.Exchange.Utils.Common.TransferLegs
 
 import Cap.Exchange.Tests.Fixtures
@@ -70,40 +66,6 @@ test_validateDistinctAccounts_shared = do
     === ["the account " <> show makerReceivingAccount <> " appears more than once"]
 
 
--- Testing the context checks
------------------------------
-
--- Each context of the admin of its transfer leg's instrument reports
--- nothing.
-test_contextChecks_admin : Script ()
-test_contextChecks_admin = do
-  factoryCid <- createStandInFactory =<< allocateParty "factory-owner"
-  validateMakerTransferContext exchange (transferContextOf factoryCid lotAdminP) === []
-  validateTakerTransferContext exchange (transferContextOf factoryCid cashAdminP) === []
-  validateMakerSettleBatchContext exchange (settleBatchContextOf factoryCid lotAdminP) === []
-  validateTakerSettleBatchContext exchange (settleBatchContextOf factoryCid cashAdminP) === []
-  validateMakerReceiptContext exchange (allocateContextOf factoryCid cashAdminP) === []
-  validateTakerReceiptContext exchange (allocateContextOf factoryCid lotAdminP) === []
-
--- A context of the other transfer leg's admin, or of a registry that the
--- taker administers itself, is reported with both admins.
-test_contextChecks_otherAdmin : Script ()
-test_contextChecks_otherAdmin = do
-  factoryCid <- createStandInFactory =<< allocateParty "factory-owner"
-  validateMakerTransferContext exchange (transferContextOf factoryCid cashAdminP)
-    === ["the maker's transfer context is of admin " <> show cashAdminP <> ", not " <> show lotAdminP]
-  validateTakerTransferContext exchange (transferContextOf factoryCid takerP)
-    === ["the taker's transfer context is of admin " <> show takerP <> ", not " <> show cashAdminP]
-  validateMakerSettleBatchContext exchange (settleBatchContextOf factoryCid takerP)
-    === ["the maker's settle batch context is of admin " <> show takerP <> ", not " <> show lotAdminP]
-  validateTakerSettleBatchContext exchange (settleBatchContextOf factoryCid lotAdminP)
-    === ["the taker's settle batch context is of admin " <> show lotAdminP <> ", not " <> show cashAdminP]
-  validateMakerReceiptContext exchange (allocateContextOf factoryCid lotAdminP)
-    === ["the maker's receipt context is of admin " <> show lotAdminP <> ", not " <> show cashAdminP]
-  validateTakerReceiptContext exchange (allocateContextOf factoryCid takerP)
-    === ["the taker's receipt context is of admin " <> show takerP <> ", not " <> show lotAdminP]
-
-
 -- Testing the transfer legs
 ----------------------------
 
@@ -112,17 +74,24 @@ test_contextChecks_otherAdmin = do
 -- transfer leg the reverse. Neither names an admin.
 test_transferLegs : Script ()
 test_transferLegs = do
-  makerSendingTransferLegOf exchange === Alloc.TransferLeg with
-    transferLegId = "maker"
+  mkMakerSendingTransferLeg "otc" exchange === Alloc.TransferLeg with
+    transferLegId = "otc/maker"
     sender = basicAccount makerP
     receiver = takerReceivingAccount
     amount = 30.5
     instrumentId = "LOT"
     meta = emptyMetadata
-  takerSendingTransferLegOf exchange === Alloc.TransferLeg with
-    transferLegId = "taker"
+  mkTakerSendingTransferLeg "otc" exchange === Alloc.TransferLeg with
+    transferLegId = "otc/taker"
     sender = basicAccount takerP
     receiver = makerReceivingAccount
     amount = 200.25
     instrumentId = "USD"
     meta = emptyMetadata
+
+-- The batch holds only the transfer leg the maker sends, under the admin of
+-- what the maker sends.
+test_mkMakerSendingTransferLegBatch : Script ()
+test_mkMakerSendingTransferLegBatch =
+  mkMakerSendingTransferLegBatch "otc" exchange
+    === Map.fromList [(lotAdminP, [mkMakerSendingTransferLeg "otc" exchange])]

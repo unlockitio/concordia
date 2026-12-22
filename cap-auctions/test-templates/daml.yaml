@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+
+sdk-version: 3.5.11
+name: cap-auctions-test-templates
+version: 0.1.0
+source: daml
+dependencies:
+- daml-prim
+- daml-stdlib
+data-dependencies:
+- ../../lib/splice-api-token-metadata-v1-1.0.0.dar
+- ../../lib/splice-api-token-holding-v2-1.0.0.dar
+- ../../lib/splice-api-token-allocation-v2-1.0.0.dar
+- ../../lib/splice-api-token-allocation-instruction-v2-1.0.0.dar
+- ../../lib/splice-token-standard-utils-2.0.1.dar
+- ../../cap-core/authentic-id/types/.daml/dist/cap-core-authentic-id-v1-0.1.0.dar
+- ../../cap-core/utils/.daml/dist/cap-core-utils-0.1.0.dar
+- ../../lib/splice-api-token-transfer-instruction-v2-1.0.0.dar
+- ../../cap-exchange/exchange/.daml/dist/cap-exchange-v1-0.1.0.dar
+- ../../cap-exchange/utils/.daml/dist/cap-exchange-utils-0.1.0.dar
+- ../terms/.daml/dist/cap-auctions-terms-v1-0.1.0.dar
+- ../auction/.daml/dist/cap-auctions-auction-v1-0.1.0.dar
+- ../bid/.daml/dist/cap-auctions-bid-v1-0.1.0.dar
+- ../utils/.daml/dist/cap-auctions-utils-0.1.0.dar
+build-options:
+  - --target=2.3

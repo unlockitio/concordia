@@ -165,6 +165,8 @@ The library tests run the same way:
 dpm test --package-root cap-core/tests/unit
 dpm test --package-root cap-core/tests/ledger
 dpm test --package-root cap-governance/tests/unit
+dpm test --package-root cap-exchange/tests/unit
+dpm test --package-root cap-exchange/tests/ledger
 dpm test --package-root cap-auctions/tests/unit
 dpm test --package-root cap-auctions/tests/ledger
 dpm test --package-root dec-operator/tests/unit

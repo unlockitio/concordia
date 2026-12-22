@@ -20,7 +20,7 @@ packages:
 - ./dec-operator/automation
 - ./cap-exchange/exchange
 - ./cap-exchange/utils
-- ./cap-exchange/templates
+- ./cap-exchange/test-templates
 - ./cap-exchange/testing
 - ./cap-exchange/tests/unit
 - ./cap-exchange/tests/ledger
@@ -28,6 +28,7 @@ packages:
 - ./cap-auctions/auction
 - ./cap-auctions/bid
 - ./cap-auctions/utils
+- ./cap-auctions/test-templates
 - ./cap-auctions/testing
 - ./cap-auctions/tests/unit
 - ./cap-auctions/tests/ledger
@@ -41,5 +42,6 @@ packages:
 - ./examples/auctions/dutch-single-lot/templates
 - ./examples/auctions/dutch-single-lot/demo
 - ./examples/exchange/otc-offer/templates
+- ./examples/exchange/otc-offer/demo
 - ./examples/governance/private-majority-vote/templates
 - ./examples/governance/private-majority-vote/demo

@@ -12,13 +12,13 @@ import Daml.Script
 import Cap.Auctions.TermsV1
 import Cap.Auctions.Utils.Common.Clearing
 
-import Cap.Auctions.Tests.Fixtures (LotTerms (..), checkCase, clearingCases, termsOf)
+import Cap.Auctions.Tests.Fixtures (LotTerms (..), checkCase, clearingCases, mkTerms)
 
 
 charges
   : PricingRule -> Direction -> LotTerms -> [(Int, [Quote])] -> Map Int Decimal
 charges rule direction lotTerms bids = rule terms bids (awardAmountPerQuote terms bids)
-  where terms = termsOf direction lotTerms
+  where terms = mkTerms direction lotTerms
 
 
 -- Testing payAsBid
@@ -29,7 +29,7 @@ test_payAsBid_sumsTheBidsAwards : Script ()
 test_payAsBid_sumsTheBidsAwards = do
   let direction = Forward
       lotTerms = (LotTerms with supply = 10.0; amountStep = 1.0; reservePrice = 0.0)
-  payAsBid (termsOf direction lotTerms)
+  payAsBid (mkTerms direction lotTerms)
     [ (0, [ (Quote with price = 7.0; amount = 3.0)
           , (Quote with price = 6.0; amount = 2.0)
           ])
@@ -50,7 +50,7 @@ test_uniformPrice_forwardLowestAwardedPrice : Script ()
 test_uniformPrice_forwardLowestAwardedPrice = do
   let direction = Forward
       lotTerms = (LotTerms with supply = 10.0; amountStep = 1.0; reservePrice = 0.0)
-  uniformPrice (termsOf direction lotTerms)
+  uniformPrice (mkTerms direction lotTerms)
     [ (0, [(Quote with price = 9.0; amount = 4.0)])
     , (1, [(Quote with price = 8.0; amount = 4.0)])
     , (2, [(Quote with price = 7.0; amount = 4.0)])
@@ -66,7 +66,7 @@ test_uniformPrice_reverseHighestAwardedPrice : Script ()
 test_uniformPrice_reverseHighestAwardedPrice = do
   let direction = Reverse
       lotTerms = (LotTerms with supply = 10.0; amountStep = 1.0; reservePrice = 10.0)
-  uniformPrice (termsOf direction lotTerms)
+  uniformPrice (mkTerms direction lotTerms)
     [ (0, [(Quote with price = 3.0; amount = 4.0)])
     , (1, [(Quote with price = 4.0; amount = 4.0)])
     , (2, [(Quote with price = 5.0; amount = 4.0)])
@@ -177,7 +177,7 @@ test_pricing_reverseNeverBelowOwnAsks = do
 test_pricing_forwardAtLeastReserve : Script ()
 test_pricing_forwardAtLeastReserve = do
   forA_ [c | c <- clearingCases, c.direction == Forward] $ \c -> do
-    let awarded = Map.fromListWithR (+) [(bidId, award.amount) | (bidId, award) <- awardAmountPerQuote (termsOf c.direction c.lotTerms) c.bids]
+    let awarded = Map.fromListWithR (+) [(bidId, award.amount) | (bidId, award) <- awardAmountPerQuote (mkTerms c.direction c.lotTerms) c.bids]
     forA_ capPricingRules $ \(name, rule) ->
       forA_ (Map.toList awarded) $ \(bidId, amount) ->
         checkCase (c.name <> ", " <> name <> ": bid " <> show bidId <> " is charged below the reserve")

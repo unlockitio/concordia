@@ -1,0 +1,54 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | Test template, not for production. It settles the maker's transfer leg
+-- by allocation and the taker's by transfer, in one choice. The taker
+-- submits, and transfers its own holdings.
+module Cap.Exchange.Testing.Templates.SettleByTransferAndAllocation
+  ( TestSettleByTransferAndAllocation (..)
+  , TestSettleByTransferAndAllocation_Settle (..)
+  ) where
+
+import qualified DA.Map as Map
+
+import qualified Splice.Api.Token.AllocationV2 as Alloc
+import Splice.Api.Token.HoldingV2 (Holding)
+import Splice.Api.Token.TransferInstructionV2 (TransferInstructionResult)
+
+import Cap.Exchange.ExchangeV1 (Exchange (..), ExchangeId, SettleBatchContext, TransferContext)
+import Cap.Exchange.Utils.Common.Accounts (expectSameOwner)
+import Cap.Exchange.Utils.Common.Allocations (fetchAllocations)
+import Cap.Exchange.Utils.Common.Settlement (selectBatchAllocations, settleTransferLegsInLastIteration)
+import Cap.Exchange.Utils.Common.TransferLegs (mkMakerSendingTransferLegBatch)
+import Cap.Exchange.Utils.Common.Transfers (sendTakerSendingTransferLegAndExpectCompleted)
+
+
+template TestSettleByTransferAndAllocation
+  with
+    exchange : Exchange
+    exchangeId : ExchangeId
+    -- ^ Names the transfer legs of the exchange, "<exchangeId>/maker" and
+    -- "<exchangeId>/taker", which the allocations state.
+    settlement : Alloc.SettlementInfo
+    -- ^ Its executors are the maker and the taker.
+    makerAllocations : [ContractId Alloc.Allocation]
+    settleBefore : Time
+  where
+    signatory expectSameOwner exchange.makerAccounts
+    observer expectSameOwner exchange.takerAccounts
+
+    choice TestSettleByTransferAndAllocation_Settle : (TransferInstructionResult, [(ContractId Alloc.Allocation, Alloc.AllocationResult)])
+      with
+        takerInputHoldingCids : [ContractId Holding]
+        takerTransferContext : TransferContext
+        takerReceiptCid : ContractId Alloc.Allocation
+        makerSettleBatchContext : SettleBatchContext
+      controller expectSameOwner exchange.takerAccounts
+      do
+        allAllocations <- fetchAllocations (makerAllocations <> [takerReceiptCid])
+        takerTransferResult <- sendTakerSendingTransferLegAndExpectCompleted settleBefore takerTransferContext
+          takerInputHoldingCids exchangeId exchange
+        let transferLegBatches = mkMakerSendingTransferLegBatch exchangeId exchange
+        settledAllocations <- settleTransferLegsInLastIteration settlement
+          (Map.fromList [(exchange.terms.makerSends.instrument.admin, makerSettleBatchContext)])
+          transferLegBatches (selectBatchAllocations transferLegBatches allAllocations)
+        pure (takerTransferResult, settledAllocations)

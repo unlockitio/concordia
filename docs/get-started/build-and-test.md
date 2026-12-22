@@ -64,7 +64,7 @@ dpm test --package-root cap-auctions/tests/unit
 dpm test --package-root cap-auctions/tests/ledger
 ```
 
-CI does not run `dec-operator/tests/unit`. Run it yourself after you change `dec-operator`. [Testing](../contributing/testing.md) lists what each test package covers and what CI runs.
+CI runs every package that matches `.*/tests/[^/]*`, which is each of the above. [Testing](../contributing/testing.md) lists what each test package covers and what CI runs.
 
 **Demos and end-to-end flows.**
 
@@ -73,9 +73,10 @@ dpm test --package-root examples/dec-name-registry/e2e
 dpm test --package-root examples/dec-name-registry/demo
 dpm test --package-root examples/auctions/sealed-single-lot/demo
 dpm test --package-root examples/auctions/dutch-single-lot/demo
+dpm test --package-root examples/exchange/otc-offer/demo
 ```
 
-`examples/dec-name-registry/e2e` runs the governance flow and the auction flow through the members' services and the app backend. The `demo` packages run one script per step.
+`examples/dec-name-registry/e2e` runs the governance flow and the auction flow through the members' services and the app backend. The `demo` packages run one script per step, except `examples/exchange/otc-offer/demo`, which runs one script per template.
 
 ## Run the demos on a sandbox
 
@@ -94,7 +95,7 @@ For each DAR, the script starts `dpm sandbox --static-time` on `localhost:6865`,
 | `LEDGER_PORT` | `6865` | The Ledger API port. |
 | `FRESH_SANDBOX` | unset | When set, the script exits if the port is in use instead of reusing the process on it. |
 
-If a sandbox already listens on the port, the script runs every DAR on it and leaves it running. That sandbox must run with `--static-time`, and its state carries over: a later DAR can fail on the parties and time of an earlier one. If a process other than `java` holds the port, the script exits.
+If a sandbox already listens on the port, the script runs every DAR on it and leaves it running. That sandbox must run with `--static-time`, and it keeps its state between DARs: a later DAR can fail on the parties and time of an earlier one. If a process other than `java` holds the port, the script exits.
 
 The script uses `lsof` to find the process on the port. Without `lsof`, it always starts its own sandbox, which fails if the port is in use.
 

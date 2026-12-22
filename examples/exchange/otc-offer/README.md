@@ -7,42 +7,46 @@ A maker offers a taker an exchange of two assets: the maker sends 10 LOT and the
 | Template | The maker | The taker |
 |---|---|---|
 | `PrefundedOtcOffer` | Allocates its sides of both transfer legs before it offers | Allocates its sides from its wallet, then accepts with its allocations |
-| `TransferOtcOffer` | Names the LOT holdings it sends from, and locks nothing | Accepts with its USD holdings: the acceptance transfers both transfer legs |
-| `TakerTransferOtcOffer` | Allocates its side of the LOT transfer leg, so the LOT is locked | Accepts with its USD holdings: the acceptance transfers the USD, allocates the taker's LOT receipt and settles the LOT |
-| `MakerTransferOtcOffer` | Names the LOT holdings it sends from, and locks nothing | Allocates its side of the USD transfer leg, then accepts: the acceptance transfers the LOT, allocates the maker's USD receipt and settles the USD |
+| `MakerPrefundsTakerTransfersOtcOffer` | Allocates its side of the LOT transfer leg, so the LOT is locked | Allocates its receipt of the LOT, then accepts with the receipt and its USD holdings: the acceptance transfers the USD and settles the LOT |
 
-Each template has an accept (the taker), a reject (the taker) and a withdraw (the maker). In `PrefundedOtcOffer` and `TakerTransferOtcOffer`, the reject cancels the maker's allocations with the authority of both executors, and the withdraw withdraws them, which the registry allows for a committed allocation only after its settlement deadline. A template has no fields for the maker and the taker: it takes them from the owners of the accounts in the exchange (`expectSameOwner exchange.makerAccounts`). The acceptance has no deadline of its own. From `settleBefore` on, the registry rejects it, because every allocation and transfer of the exchange has that deadline. The acceptance of `PrefundedOtcOffer`:
+Each template has an accept (the taker), a reject (the taker) and a withdraw (the maker). The reject cancels the maker's allocations with the authority of both executors. The withdraw withdraws them, which the registry allows for a committed allocation only after its settlement deadline. A template has no fields for the maker and the taker: it takes them from the owners of the accounts in the exchange (`expectSameOwner exchange.makerAccounts`). The acceptance has no deadline of its own. From `settleBefore` on, the registry rejects it, because every allocation and transfer of the exchange has that deadline. The acceptance of `PrefundedOtcOffer`:
 
 ```daml
-    choice PrefundedOtcOffer_Accept : [Alloc.SettlementFactory_SettleBatchResult]
+    choice PrefundedOtcOffer_Accept : [(ContractId Alloc.Allocation, Alloc.AllocationResult)]
       with
         takerAllocations : [ContractId Alloc.Allocation]
-        settleBatchContexts : [SettleBatchContext]
+        settleBatchContexts : Map Admin SettleBatchContext
       controller expectSameOwner exchange.takerAccounts
       do
         allocationViews <- fetchAllocations (makerAllocations <> takerAllocations)
-        settleExchangeNonIterated settlement settleBatchContexts exchange allocationViews
+        settleExchanges settlement settleBatchContexts (Map.fromList [("otc", exchange)]) allocationViews
 ```
 
-The taker supplies every context, so each acceptance checks the context of the USD transfer leg against the admin of USD in the exchange before it calls a registry. The acceptances of `TransferOtcOffer` and `TakerTransferOtcOffer` check the taker's transfer context (`validateTakerTransferContext`). The acceptance of `MakerTransferOtcOffer` checks the context of the batch that settles the USD (`validateTakerSettleBatchContext`), and that of `PrefundedOtcOffer` takes the context of each batch by the admins in the exchange. The acceptances of `TakerTransferOtcOffer` and `MakerTransferOtcOffer` also check the context of the receipt they allocate (`validateTakerReceiptContext`, `validateMakerReceiptContext`). The other contexts of the LOT transfer leg need no check: the maker's holdings or allocation fix its admin.
+The taker supplies every context, and a context does not state its admin. The acceptance takes the admin of each transfer and batch from the instruments in the exchange, so the factory of another admin's registry rejects it. For example, the taker cannot pay with the USD of a registry it runs ([Trust and checks](../../../docs/exchange/trust.md#the-admin-comes-from-the-exchange)). If the taker's receipt is under another admin, it is not in the batch of the LOT transfer leg, and the registry aborts the batch.
 
 ## Allocations and transfers
 
-Both transfer legs are known when the maker offers, so every allocation carries exactly its party's sides and is not iterated. A party makes one allocation per admin and account of its sides. Allocations and contexts come as lists, and each states its own admin, as in the Token Standard.
+Both transfer legs are known when the maker offers, so every allocation carries exactly its party's sides and is not iterated. The exchange's `ExchangeId` is `"otc"`, so its transfer legs are `"otc/maker"` and `"otc/taker"`, and every allocation states these ids in its transfer leg sides. A party makes one allocation per admin and account of its sides. Allocations and contexts come as lists, and each states its own admin, as in the Token Standard.
 
-The maker is the only executor of the settlement. The offer carries the maker's authority, so the acceptance settles, transfers the maker's LOT in `TransferOtcOffer` and `MakerTransferOtcOffer`, allocates the maker's receipt in `MakerTransferOtcOffer`, and accepts a transfer pending for the maker, without the maker submitting. The taker is not a stakeholder of the maker's allocations or holdings, so it receives them as disclosures before it accepts.
+The maker and the taker are the executors of the settlement, so neither can settle the other's allocations alone. The offer carries the maker's authority and the taker controls the acceptance, so the acceptance settles with the authority of both, without the maker submitting. With the same authority, the acceptance of `MakerPrefundsTakerTransfersOtcOffer` makes the maker, who receives the USD, an actor of the transfer. No acceptance creates an allocation: the parties create every allocation, receipts included, from their wallets.
+
+The executors are observers of every allocation of the settlement, so the taker sees the maker's allocations. It does not see the holdings that they lock, which the registry discloses with the settle batch context. No template transfers holdings that the offer names, which is an [antipattern](../../../docs/exchange/settlement.md#antipattern-the-submitter-spends-the-other-partys-holdings).
 
 ## Packages
 
 ```
 examples/exchange/otc-offer/
 ├── README.md
-└── templates/        cap-example-exchange-otc-offer-templates
+├── templates/        cap-example-exchange-otc-offer-templates
+│   └── daml/Cap/Examples/Exchange/OtcOffer/
+│       ├── PrefundedOtcOffer.daml
+│       └── MakerPrefundsTakerTransfersOtcOffer.daml
+└── demo/             cap-example-exchange-otc-offer-demo
     └── daml/Cap/Examples/Exchange/OtcOffer/
-        ├── PrefundedOtcOffer.daml
-        ├── TransferOtcOffer.daml
-        ├── TakerTransferOtcOffer.daml
-        └── MakerTransferOtcOffer.daml
+        ├── Backend.daml   Prepares each acceptance: contexts and disclosures
+        └── Demo.daml      One script per template
 ```
 
-Build it with `dpm build --all`. The ledger tests of the templates are in `cap-exchange/tests/ledger`; run them with `dpm test --package-root cap-exchange/tests/ledger`. The demo is to be written again for the current templates.
+Build it with `dpm build --all`. Run the demo with `dpm test --package-root examples/exchange/otc-offer/demo`. It settles one exchange with each template, of 30.5 EUR for 200.25 Amulet.
+
+The templates have no other tests: the demo does not run a reject, a withdraw or a failure. The helpers that they call are tested in `cap-exchange/tests/ledger`, with test templates.

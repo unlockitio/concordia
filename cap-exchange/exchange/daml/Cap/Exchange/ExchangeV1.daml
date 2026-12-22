@@ -1,33 +1,39 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- | The types of an exchange of two assets on the Token Standard: the maker
--- sends an amount of one instrument and the taker sends an amount of
--- another back, atomically, delivery versus payment.
+-- | The types of an exchange on the Token Standard: two transfer legs
+-- between two parties, the maker and the taker, that settle in one
+-- transaction. On each transfer leg, one party sends an amount of an
+-- instrument to the other. Either both transfer legs settle or neither
+-- does. The maker proposes the terms of the exchange, and the taker
+-- accepts them.
 --
 -- The types follow the Token Standard's split. What belongs to a leg, its
--- instrument, amount and accounts, is stated per leg. What belongs to a
--- Token Standard container states its own admin, as the Token Standard's
--- allocations do: an allocation, a settlement batch and a transfer each
--- belong to an admin, and so does the context to create or settle it. A
--- context names no account: the account comes from the transfer leg, which
--- the exchange fixes. So a party's allocations and the contexts come in
--- lists, and the utils group the legs by admin, and by admin and account,
--- to match them. Two legs under one admin settle in one batch, and a
--- party's sides under one admin and one account go in one allocation.
+-- instrument, amount and accounts, is stated per leg. An allocation, a
+-- settlement batch and a transfer each belong to an admin. An allocation
+-- states its admin, so a party's allocations come in a list, and the utils
+-- group the legs by admin, and by admin and account, to match them. A
+-- context states no admin and no account: the submitter supplies it, and
+-- both come from the exchange. The contexts of several batches come in a map
+-- by admin. Two legs under one admin settle in one batch, and a party's
+-- sides under one admin and one account go in one allocation.
 module Cap.Exchange.ExchangeV1
   ( Admin
+  , ExchangeId
+  , TransferLegBatches
+  , AllocationBatches
+  , FinalizedAllocationBatches
   , Exchange (..)
   , ExchangeTerms (..)
   , Sending (..)
   , Accounts (..)
-  , AllocateContext (..)
   , SettleBatchContext (..)
   , TransferContext (..)
   ) where
 
+import DA.Map (Map)
+
 import Splice.Api.Token.MetadataV1 (ExtraArgs, Metadata)
-import Splice.Api.Token.AllocationV2 (SettlementFactory)
-import Splice.Api.Token.AllocationInstructionV2 (AllocationFactory)
+import Splice.Api.Token.AllocationV2 (Allocation, AllocationView, FinalizedAllocation, SettlementFactory, TransferLeg)
 import Splice.Api.Token.HoldingV2 (Account, InstrumentId)
 import Splice.Api.Token.TransferInstructionV2 (TransferFactory)
 
@@ -35,6 +41,20 @@ import Splice.Api.Token.TransferInstructionV2 (TransferFactory)
 -- | The admin of an instrument: the party whose registry holds it, as in
 -- InstrumentId.admin.
 type Admin = Party
+
+-- | Names one exchange among those that settle together. Its transfer legs
+-- are "<exchangeId>/maker" and "<exchangeId>/taker"
+type ExchangeId = Text
+
+-- | The transfer legs of each admin's batch: a settlement settles the
+-- transfer legs under one admin in one batch
+type TransferLegBatches = Map Admin [TransferLeg]
+
+-- | The allocations of each admin's batch, each with its view
+type AllocationBatches = Map Admin [(ContractId Allocation, AllocationView)]
+
+-- | The finalized allocations of each admin's batch
+type FinalizedAllocationBatches = Map Admin [FinalizedAllocation]
 
 -- | An exchange with every party's accounts known, ready to settle: what it
 -- moves and where each party sends from and receives into. Its two transfer
@@ -82,35 +102,21 @@ data Accounts = Accounts
     receivingAccount : Account
   deriving (Eq, Show)
 
--- | The allocation factory of an admin and the context to create an
--- allocation with it, as the admin's registry returns them for that
--- allocation.
-data AllocateContext = AllocateContext
-  with
-    admin : Admin
-    factoryCid : ContractId AllocationFactory
-    extraArgs : ExtraArgs
-  deriving (Eq, Show)
-
 -- | The settlement factory of an admin, and the context to settle the batch
--- of that admin's legs with it.
+-- of that admin's legs with it. It does not state the admin, which comes
+-- from the instruments of the exchange.
 data SettleBatchContext = SettleBatchContext
   with
-    admin : Admin
     factoryCid : ContractId SettlementFactory
     extraArgs : ExtraArgs
   deriving (Eq, Show)
 
 -- | The transfer factory of an admin and the context to transfer with it,
--- as the admin's registry returns them for that transfer, and the context
--- for the receiver to accept the transfer in the same transaction when the
--- registry leaves it pending.
+-- as the admin's registry returns them for that transfer and its actors. It
+-- does not state the admin, which comes from the instrument of the
+-- exchange.
 data TransferContext = TransferContext
   with
-    admin : Admin
     factoryCid : ContractId TransferFactory
     extraArgs : ExtraArgs
-    acceptExtraArgs : ExtraArgs
-    -- ^ The context of TransferInstruction_Accept, for a registry whose
-    -- transfers wait for the receiver.
   deriving (Eq, Show)

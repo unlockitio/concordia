@@ -15,15 +15,14 @@ import Splice.Api.Token.MetadataV1 (ExtraArgs (..), emptyChoiceContext, emptyMet
 import Splice.Api.Token.HoldingV2 (InstrumentId (..))
 import Splice.TokenStandard.Utils (basicAccount)
 
-import Cap.Exchange.ExchangeV1 (Accounts (..), AllocateContext (..))
+import Cap.Exchange.ExchangeV1 (Accounts (..))
 import Cap.Auctions.TermsV1
 import Cap.Auctions.BidV1
 import Cap.Auctions.AuctionV1
-import Cap.Auctions.Utils.Common.Allocations
+import Cap.Auctions.Utils.Sealed (mkBidSendAndReceiptAllocationSpecifications, mkPrincipalSendAndReceiptAllocationSpecifications, validBidSendAndReceiptAllocations)
 import Cap.Auctions.Utils.Common.Bid (distinctAccountsAmongBids, validBidAccounts)
 import Cap.Auctions.Utils.Common.Choices
-import Cap.Auctions.Utils.Common.Lot (validQuotes, validateLotAmount)
-import Cap.Auctions.Utils.Common.Terms (validAuctionInfo, validAuctionSchedule, validAuctionTerms)
+import Cap.Auctions.Utils.Common.Terms (validAuctionInfo, validAuctionSchedule, validAuctionTerms, validQuotes, validateLotAmount)
 
 import Cap.Auctions.Tests.Fixtures
 
@@ -107,9 +106,9 @@ test_validQuotes_paymentRoundsToZero =
 
 -- A bid sends the payment of its quotes from its sending account, and
 -- receives the lot into its receiving account.
-test_bidAllocationSpecificationsOf_forward : Script ()
-test_bidAllocationSpecificationsOf_forward = do
-  let [sent, receipt] = bidAllocationSpecificationsOf auctionTerms auctionSchedule (accountsOf aliceParty)
+test_mkBidSendAndReceiptAllocationSpecifications_forward : Script ()
+test_mkBidSendAndReceiptAllocationSpecifications_forward = do
+  let [sent, receipt] = mkBidSendAndReceiptAllocationSpecifications auctionTerms auctionSchedule (mkAccounts aliceParty)
         [(Quote with price = 6.0; amount = 4.0), (Quote with price = 5.0; amount = 2.0)]
   (sent.admin, sent.nextIterationFunding) === (paymentAdminParty, Some (TextMap.fromList [("USD", 34.0)]))
   (receipt.admin, receipt.nextIterationFunding) === (lotAdminParty, Some TextMap.empty)
@@ -117,53 +116,50 @@ test_bidAllocationSpecificationsOf_forward = do
 
 -- The principal of a reverse auction can pay at most the supply at the
 -- reserve price.
-test_principalAllocationSpecificationsOf_reverse : Script ()
-test_principalAllocationSpecificationsOf_reverse = do
-  let [sent, _] = principalAllocationSpecificationsOf (auctionTerms with direction = Reverse) auctionSchedule
-        (accountsOf principalParty)
+test_mkPrincipalSendAndReceiptAllocationSpecifications_reverse : Script ()
+test_mkPrincipalSendAndReceiptAllocationSpecifications_reverse = do
+  let [sent, _] = mkPrincipalSendAndReceiptAllocationSpecifications (auctionTerms with direction = Reverse) auctionSchedule
+        (mkAccounts principalParty)
   (sent.admin, sent.nextIterationFunding) === (paymentAdminParty, Some (TextMap.fromList [("USD", 50.0)]))
 
 -- Under one admin and one account, one allocation sends and receives.
-test_openAllocationSpecificationsOf_oneAllocationUnderOneAdmin : Script ()
-test_openAllocationSpecificationsOf_oneAllocationUnderOneAdmin = do
+test_mkBidSendAndReceiptAllocationSpecifications_oneAllocationUnderOneAdmin : Script ()
+test_mkBidSendAndReceiptAllocationSpecifications_oneAllocationUnderOneAdmin = do
   let sameAdmin = auctionTerms with lot = InstrumentId with admin = paymentAdminParty; id = "LOT"
-  length (bidAllocationSpecificationsOf sameAdmin auctionSchedule (accountsOf aliceParty) []) === 1
+  length (mkBidSendAndReceiptAllocationSpecifications sameAdmin auctionSchedule (mkAccounts aliceParty) []) === 1
 
--- The allocations of the specifications pass, and a receipt into an
--- account without a provider may be left to the close.
-test_validBidAllocations_valid : Script ()
-test_validBidAllocations_valid = do
+-- The allocations of the specifications pass.
+test_validBidSendAndReceiptAllocations_valid : Script ()
+test_validBidSendAndReceiptAllocations_valid = do
   sentCid <- allocationStandIn aliceParty
   receiptCid <- allocationStandIn aliceParty
   let quotes = [Quote with price = 6.0; amount = 4.0]
       sent = validAllocationView aliceParty paymentAdminParty [("USD", 24.0)]
       receipt = validAllocationView aliceParty lotAdminParty []
-  validBidAllocations auction auctionTerms auctionSchedule (accountsOf aliceParty) quotes
+  validBidSendAndReceiptAllocations auction auctionTerms auctionSchedule (mkAccounts aliceParty) quotes
     [(sentCid, sent), (receiptCid, receipt)] === []
-  validBidAllocations auction auctionTerms auctionSchedule (accountsOf aliceParty) quotes
-    [(sentCid, sent)] === []
   -- An allocation that reserves more than the quotes need passes.
-  validBidAllocations auction auctionTerms auctionSchedule (accountsOf aliceParty) quotes
-    [(sentCid, validAllocationView aliceParty paymentAdminParty [("USD", 100.0)])] === []
+  validBidSendAndReceiptAllocations auction auctionTerms auctionSchedule (mkAccounts aliceParty) quotes
+    [(sentCid, validAllocationView aliceParty paymentAdminParty [("USD", 100.0)]), (receiptCid, receipt)] === []
 
--- The receipt of an account with a provider cannot be left to the close,
--- which creates it with the owner's authority alone.
-test_validBidAllocations_receiptOfAccountWithProvider : Script ()
-test_validBidAllocations_receiptOfAccountWithProvider = do
+-- A bid without its receipt is refused: the close creates no allocation.
+test_validBidSendAndReceiptAllocations_missingReceipt : Script ()
+test_validBidSendAndReceiptAllocations_missingReceipt = do
   sentCid <- allocationStandIn aliceParty
-  let account = (basicAccount aliceParty) with provider = Some authorityParty
-      accounts = Accounts with sendingAccount = basicAccount aliceParty; receivingAccount = account
-  validBidAllocations auction auctionTerms auctionSchedule accounts [Quote with price = 6.0; amount = 4.0]
+  validBidSendAndReceiptAllocations auction auctionTerms auctionSchedule (mkAccounts aliceParty) [Quote with price = 6.0; amount = 4.0]
     [(sentCid, validAllocationView aliceParty paymentAdminParty [("USD", 24.0)])]
-    === ["no allocation of " <> show account <> " under admin " <> show lotAdminParty]
+    === ["no allocation of " <> show (basicAccount aliceParty) <> " under admin " <> show lotAdminParty]
 
 -- Each way an allocation differs from its specification is reported.
-test_validBidAllocations_eachProblem : Script ()
-test_validBidAllocations_eachProblem = do
+test_validBidSendAndReceiptAllocations_eachProblem : Script ()
+test_validBidSendAndReceiptAllocations_eachProblem = do
   cid <- allocationStandIn aliceParty
+  receiptCid <- allocationStandIn aliceParty
   let quotes = [Quote with price = 6.0; amount = 4.0]
       valid = validAllocationView aliceParty paymentAdminParty [("USD", 24.0)]
-      check v = validBidAllocations auction auctionTerms auctionSchedule (accountsOf aliceParty) quotes [(cid, v)]
+      receipt = validAllocationView aliceParty lotAdminParty []
+      check v = validBidSendAndReceiptAllocations auction auctionTerms auctionSchedule (mkAccounts aliceParty) quotes
+        [(cid, v), (receiptCid, receipt)]
   check (valid with allocation = valid.allocation with nextIterationFunding = Some (TextMap.fromList [("USD", 23.0)]))
     === ["the allocation " <> show cid <> " reserves less than its specification"]
   check (valid with allocation = valid.allocation with committed = False)
@@ -179,13 +175,16 @@ test_validBidAllocations_eachProblem = do
 
 -- An allocation that no specification asks for is reported, and so is a
 -- second allocation for one specification.
-test_validBidAllocations_unrequestedAndDuplicate : Script ()
-test_validBidAllocations_unrequestedAndDuplicate = do
+test_validBidSendAndReceiptAllocations_unrequestedAndDuplicate : Script ()
+test_validBidSendAndReceiptAllocations_unrequestedAndDuplicate = do
   cid1 <- allocationStandIn aliceParty
   cid2 <- allocationStandIn aliceParty
+  receiptCid <- allocationStandIn aliceParty
   let quotes = [Quote with price = 6.0; amount = 4.0]
       sent = validAllocationView aliceParty paymentAdminParty [("USD", 24.0)]
-      check allocations = validBidAllocations auction auctionTerms auctionSchedule (accountsOf aliceParty) quotes allocations
+      receipt = validAllocationView aliceParty lotAdminParty []
+      check allocations = validBidSendAndReceiptAllocations auction auctionTerms auctionSchedule (mkAccounts aliceParty) quotes
+        ((receiptCid, receipt) :: allocations)
   check [(cid1, sent), (cid2, validAllocationView bobParty paymentAdminParty [("USD", 24.0)])]
     === ["the allocation " <> show cid2 <> " was not requested"]
   check [(cid1, sent), (cid2, sent)]
@@ -204,20 +203,20 @@ bidProposalView = BidProposalView with
   rights = Map.fromList [(BPR_Withdraw, [[authorityParty]])]
   meta = emptyMetadata
 
-acceptOf : Party -> Accounts -> BidProposal_Accept
-acceptOf actor accounts = BidProposal_Accept with
+mkAccept : Party -> Accounts -> BidProposal_Accept
+mkAccept actor accounts = BidProposal_Accept with
   actor; accounts; allocationCids = []; quotes = []; extraArgs = noExtraArgs
 
 test_validBidProposalAccept : Script ()
 test_validBidProposalAccept = do
   let open = auctionSchedule.biddingOpensAt
-  validBidProposalAccept bidProposalView (acceptOf aliceParty (accountsOf aliceParty)) open === []
-  validBidProposalAccept bidProposalView (acceptOf bobParty (accountsOf bobParty)) open
+  validBidProposalAccept bidProposalView (mkAccept aliceParty (mkAccounts aliceParty)) open === []
+  validBidProposalAccept bidProposalView (mkAccept bobParty (mkAccounts bobParty)) open
     === ["the bidder " <> show bobParty <> " is not permitted to accept"]
-  validBidProposalAccept (bidProposalView with bidderAccess = Public) (acceptOf bobParty (accountsOf bobParty)) open === []
-  validBidProposalAccept bidProposalView (acceptOf aliceParty (accountsOf bobParty)) open
+  validBidProposalAccept (bidProposalView with bidderAccess = Public) (mkAccept bobParty (mkAccounts bobParty)) open === []
+  validBidProposalAccept bidProposalView (mkAccept aliceParty (mkAccounts bobParty)) open
     === ["the account " <> show (basicAccount bobParty) <> " is not owned by " <> show aliceParty]
-  validBidProposalAccept bidProposalView (acceptOf aliceParty (accountsOf aliceParty)) auctionSchedule.biddingClosesAt
+  validBidProposalAccept bidProposalView (mkAccept aliceParty (mkAccounts aliceParty)) auctionSchedule.biddingClosesAt
     === ["the bidding window closed at " <> show auctionSchedule.biddingClosesAt]
 
 test_validAuctionProposalAccept : Script ()
@@ -228,29 +227,22 @@ test_validAuctionProposalAccept = do
         meta = emptyMetadata
       acceptWith accounts = AuctionProposal_Accept with
         actors = [principalParty]; principalAccounts = accounts; principalAllocationCids = []; extraArgs = noExtraArgs
-  validAuctionProposalAccept proposal (acceptWith (accountsOf principalParty)) === []
-  validAuctionProposalAccept proposal (acceptWith (accountsOf aliceParty)) === ["no actor owns the principal's accounts"]
-  validAuctionProposalAccept (proposal with terms = auctionTerms with supply = 0.0) (acceptWith (accountsOf principalParty))
+  validAuctionProposalAccept proposal (acceptWith (mkAccounts principalParty)) === []
+  validAuctionProposalAccept proposal (acceptWith (mkAccounts aliceParty)) === ["no actor owns the principal's accounts"]
+  validAuctionProposalAccept (proposal with terms = auctionTerms with supply = 0.0) (acceptWith (mkAccounts principalParty))
     === ["the supply is not positive"]
 
--- The receipt context of Bid_Close is of the admin of what the bid
--- receives: the lot in a forward auction.
-test_validBidClose_receiptContextAdmin : Script ()
-test_validBidClose_receiptContextAdmin = do
-  standIn <- allocationStandIn authorityParty
-  let bidView = (view (toInterface @Bid (testBidOf aliceParty))) with rights = Map.fromList [(BR_Close, [[authorityParty]])]
-      closeWith admin = Bid_Close with
-        actors = [authorityParty]
-        receiptContext = Some AllocateContext with admin; factoryCid = coerceContractId standIn; extraArgs = noExtraArgs
-        extraArgs = noExtraArgs
-  validBidClose bidView (closeWith lotAdminParty) === []
-  validBidClose bidView (closeWith paymentAdminParty)
-    === ["the receipt context is of admin " <> show paymentAdminParty <> ", not " <> show lotAdminParty]
+-- Only the parties with BR_Close close a bid.
+test_validBidClose_actors : Script ()
+test_validBidClose_actors = do
+  let bidView = (view (toInterface @Bid (mkTestBid aliceParty))) with rights = Map.fromList [(BR_Close, [[authorityParty]])]
+  validBidClose bidView [authorityParty] === []
+  assertMsg "a bidder closed its own bid" (validBidClose bidView [aliceParty] /= [])
 
 -- A bid expires at the settlement deadline.
 test_validBidExpiry : Script ()
 test_validBidExpiry = do
-  let bidView = view (toInterface @Bid (testBidOf aliceParty))
+  let bidView = view (toInterface @Bid (mkTestBid aliceParty))
   validBidExpiry bidView auctionDeadline === []
   validBidExpiry bidView auctionSchedule.biddingClosesAt === ["the bid closes at " <> show auctionDeadline]
 
@@ -260,14 +252,14 @@ test_validBidExpiry = do
 
 test_validBidAccounts_principalAccount : Script ()
 test_validBidAccounts_principalAccount = do
-  validBidAccounts (accountsOf principalParty) (testBidOf aliceParty) === []
-  validBidAccounts (accountsOf aliceParty) (testBidOf aliceParty)
+  validBidAccounts (mkAccounts principalParty) (mkTestBid aliceParty) === []
+  validBidAccounts (mkAccounts aliceParty) (mkTestBid aliceParty)
     === ["the account " <> show (basicAccount aliceParty) <> " is the principal's"]
 
 test_distinctAccountsAmongBids : Script ()
 test_distinctAccountsAmongBids = do
-  let alice = testBidOf aliceParty
-      bob = testBidOf bobParty
+  let alice = mkTestBid aliceParty
+      bob = mkTestBid bobParty
       aliceAgain = alice with quotes = []
   distinctAccountsAmongBids [alice, bob] alice === []
   distinctAccountsAmongBids [alice, aliceAgain, bob] alice

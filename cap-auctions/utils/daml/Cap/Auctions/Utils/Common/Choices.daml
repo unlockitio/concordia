@@ -29,7 +29,6 @@ import Cap.Exchange.Utils.Common.Accounts (validateAccountsOwnedBy)
 import Cap.Auctions.AuctionV1
 import Cap.Auctions.BidV1
 import Cap.Auctions.Utils.Common.Terms (biddingWindow, validAuctionInfo, validAuctionSchedule, validAuctionTerms, windowBefore)
-import Cap.Auctions.Utils.Common.Trades (bidReceives)
 
 
 -- AuctionProposal choices
@@ -100,16 +99,9 @@ validBidWithdraw bid actors now =
   validateActorsForRights bid.rights BR_Withdraw actors
     <> validateIsOpen "the withdrawal window" (phaseAt now (windowBefore bid.schedule.biddingClosesAt))
 
--- | For Bid_Close: the actors are entitled to close, and the receipt
--- context, if any, is of the admin of the instrument the bid receives.
-validBidClose : BidView -> Bid_Close -> Unmet
-validBidClose bid arg =
-  validateActorsForRights bid.rights BR_Close arg.actors
-    <> [ "the receipt context is of admin " <> show context.admin <> ", not " <> show admin
-       | Some context <- [arg.receiptContext]
-       , let admin = (bidReceives bid.terms).admin
-       , context.admin /= admin
-       ]
+-- | For Bid_Close: the actors are entitled to close.
+validBidClose : BidView -> [Party] -> Unmet
+validBidClose bid actors = validateActorsForRights bid.rights BR_Close actors
 
 -- | For Bid_Expire: the settlement deadline has passed.
 validBidExpiry : BidView -> Time -> Unmet

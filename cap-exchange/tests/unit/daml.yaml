@@ -21,4 +21,5 @@ data-dependencies:
 - ../../utils/.daml/dist/cap-exchange-utils-0.1.0.dar
 build-options:
   - --target=2.3
+  - -Wno-deprecated-exceptions
   - -Wno-template-interface-depends-on-daml-script

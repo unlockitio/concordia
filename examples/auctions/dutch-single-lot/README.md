@@ -3,17 +3,22 @@
 # Dutch single-lot auction
 
 
-The principal sells one lot. The price starts at `startPrice` when bidding opens and falls by `priceStep` every `tickInterval` until it reaches the reserve price. A bidder claims an amount at the current price, and the claim settles in the same transaction: the bidder receives that amount of the lot and the principal receives the payment. Claims continue until the lot is sold or bidding closes.
+The principal sells one lot. The price starts at `startPrice` when bidding opens and falls by `priceStep` every `tickInterval` until it reaches the reserve price. A bidder bids an amount at the current price, and the bid settles in the same transaction: the bidder receives that amount of the lot and the principal receives the payment. Bids continue until the lot is sold or bidding closes.
 
-## Allocations
+## Allocations and transfers
 
-The principal allocates the lot before it accepts the trade proposal, when no buyer is known yet. It uses iterated settlement: each claim settles part of the lot, and the rest carries over to the next claim.
-A V2 batch requires an allocation from the sender and from the receiver of each leg, so the claim creates the bidder's receiving allocation of the lot. The claim choice `DutchAuction_Claim` creates the bidder's allocation of the payment, funded from the holdings that the bidder passes and creates the principal's receiving allocation of the payment
+The principal allocates the lot before it accepts the auction proposal, when no buyer is known yet. It uses iterated settlement: each bid settles part of the lot, and the principal's allocation continues in a next iteration that reserves the rest for the next bid.
+
+A Token Standard V2 batch requires an allocation from the sender and from the receiver of each transfer leg. So the bidder creates an open receipt of the lot with its wallet before it bids (`mkBidderReceiptAllocationSpecification`). The receipt is created outside the bid. So it also works with a registry that takes several steps to create an allocation, such as one where the account's provider approves it. The receipt reserves nothing, so it serves a bid of any amount.
+
+The bid choice `DutchAuction_Bid` transfers the payment from the holdings that the bidder passes to the principal's receiving account (`payBid`). The transfer has the bidder and the principal as actors, because the principal signs the auction, so the registry completes it in one step. The bid then settles the lot in one batch with the principal's open allocation and the bidder's receipt. A bid settles or aborts.
+
+The auction stores no party. The principal is the owner of `principalAccounts`, and the bidder is the owner of the `bidderAccounts` it passes.
 
 
 ## Sequence
 
-![dutchSingleLotPayAsBid: the principal allocates the lot and accepts the proposal, then Alice and Bob each claim and settle in one transaction](diagrams/demo.svg)
+![dutchSingleLotPayAsBid: the principal allocates the lot and accepts the proposal, then Alice and Bob each bid and settle in one transaction](diagrams/demo.svg)
 
 
 ## Packages
@@ -23,24 +28,25 @@ examples/auctions/dutch-single-lot/
 ├── README.md
 ├── templates/        cap-example-auctions-dutch-single-lot-templates
 │   └── daml/Cap/Examples/Auctions/DutchSingleLot/
-│       ├── TradeProposal.daml
+│       ├── AuctionProposal.daml
 │       └── Auction.daml
 └── demo/             cap-example-auctions-dutch-single-lot-demo
     └── daml/Cap/Examples/Auctions/DutchSingleLot/Demo.daml
 ```
 
-The demo uses the registries, parties and allocation helpers of `cap-auctions/tests/ledger` (`Cap.Auctions.Tests.Env`). LOT and USD are two test-token registries with different admins, and every party starts with 100 LOT and 1000 USD. Run it with:
+The demo uses the registries and parties of `Cap.Auctions.Testing.Env`, the wallet helpers of `Cap.Exchange.Testing.Wallet`, and `Cap.Auctions.Testing.Backend.Dutch`, which requests the contexts from the registries. LOT is of a test-token registry and the payment is Amulet, and every party starts with 100 LOT and 1000 Amulet. A bid transfers the payment with the bidder and the principal as actors. Amulet's registry completes such a transfer in one step, as the Token Standard asks. The test token accepts only the sender as actor, so it cannot settle the payment. Run it with:
 
 ```bash
 dpm build --all
 dpm test --package-root examples/auctions/dutch-single-lot/demo
 ```
 
-`dutchSingleLotPayAsBid` runs the sequence below: Alice claims 6 at 8 and Bob claims 4 at 7, which sells the lot. The ledger tests of `settleClaim` are in `cap-auctions/tests/ledger` (`Cap.Auctions.Tests.Claims`).
+`dutchSingleLotPayAsBid` runs the sequence below: Alice bids 6 at 8 and Bob bids 4 at 7, which sells the lot. The library's Dutch auction helpers are tested in `cap-auctions/tests/ledger`, with a test auction of its own.
 
 
 ## Limits
 
-- **Contention.** Every claim consumes the auction, so two claims on the same contract conflict.
-- **Visibility.** A bidder receives the auction as a disclosed contract and sees the principal, the clock and the remaining amount.
-- **Pay-as-bid only.** Each claim settles at its own price. A uniform price is known only after the last claim, so it needs bids and a closing.
+- **Contention.** Every bid consumes the auction, so two bids on the same contract conflict.
+- **Visibility.** A bidder receives the auction as a disclosed contract and sees the principal's accounts, the clock and the supply of the lot that remains (`remainingLotSupply`).
+- **Payment registry.** The payment must complete in the bid. A registry where the provider of the principal's receiving account must approve a transfer leaves it pending, and the bid aborts.
+- **Pay-as-bid only.** Each bid settles at its own price. A uniform price is known only after the last bid, so it needs sealed bids and a closing.

@@ -20,3 +20,4 @@ data-dependencies:
 - ../../templates/.daml/dist/dec-operator-templates-0.1.0.dar
 build-options:
   - --target=2.3
+  - -Wno-template-interface-depends-on-daml-script

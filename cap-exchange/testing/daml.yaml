@@ -30,6 +30,7 @@ data-dependencies:
 - ../../cap-core/utils/.daml/dist/cap-core-utils-0.1.0.dar
 - ../exchange/.daml/dist/cap-exchange-v1-0.1.0.dar
 - ../utils/.daml/dist/cap-exchange-utils-0.1.0.dar
+- ../test-templates/.daml/dist/cap-exchange-test-templates-0.1.0.dar
 build-options:
   - --target=2.3
   - --explicit-serializable=yes

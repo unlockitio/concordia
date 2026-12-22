@@ -1,0 +1,44 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | The queries of an app backend for allocations, before it prepares the
+-- choice that settles them. The backends of an exchange and of an auction
+-- use them. Splice's test trading app has the same query as
+-- listSettlementAllocations, for its own trades (queryTradesWithAllocations,
+-- Splice.Testing.Apps.TradingAppV2_Backend).
+module Cap.Exchange.Testing.Backend.Allocations
+  ( listSettlementAllocations
+  , findAllocationsByInterface
+  ) where
+
+import Daml.Script
+
+import qualified Splice.Api.Token.AllocationV2 as Alloc
+
+
+-- | Every allocation of the settlement that the viewer sees, with its view.
+-- An executor of the settlement sees every allocation of it. Compares the
+-- whole SettlementInfo, as Splice's settlement factory does when it settles
+-- an allocation.
+listSettlementAllocations
+  : Party -> Alloc.SettlementInfo -> Script [(ContractId Alloc.Allocation, Alloc.AllocationView)]
+listSettlementAllocations viewerP settlement = do
+  visibleAllocations <- queryInterface @Alloc.Allocation viewerP
+  pure
+    [ (allocationCid, allocationView)
+    | (allocationCid, Some allocationView) <- visibleAllocations
+    , allocationView.settlement == settlement
+    ]
+
+-- | The allocations that a contract names, with their views, in the order
+-- given: what fetchAllocations (Cap.Exchange.Utils.Common.Allocations)
+-- returns to the choice. Fails unless the viewer sees each of them. A
+-- backend that does not know the contract ids uses
+-- listSettlementAllocations.
+findAllocationsByInterface
+  : Party -> [ContractId Alloc.Allocation] -> Script [(ContractId Alloc.Allocation, Alloc.AllocationView)]
+findAllocationsByInterface viewerP allocationCids =
+  forA allocationCids $ \allocationCid -> do
+    optionalAllocationView <- queryInterfaceContractId @Alloc.Allocation viewerP allocationCid
+    case optionalAllocationView of
+      Some allocationView -> pure (allocationCid, allocationView)
+      None -> fail (show viewerP <> " does not see allocation " <> show allocationCid)

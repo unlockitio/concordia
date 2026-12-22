@@ -1,0 +1,107 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | The taker's app backend for the test templates that settle an exchange.
+-- It runs as the taker: every query in this module uses the taker's party.
+-- Before the taker settles, the backend reads the contract, lists what the
+-- taker holds or the allocations of the settlement, and asks the registries
+-- for the contexts that the choice takes. It returns the choice argument and
+-- the registries' disclosures. A test submits them as the taker, or changes
+-- one field of the argument first.
+--
+-- No production backend exists. This module shows the steps that one needs.
+--
+-- Both parties are executors of each settlement, so the taker sees every
+-- allocation of it and none is disclosed. The registries disclose the
+-- holdings that the allocations lock. A transfer spends the taker's own
+-- holdings, which the taker sees.
+module Cap.Exchange.Testing.Backend.Taker
+  ( prepareSettleByAllocation
+  , prepareSettleByTransferAndAllocation
+  ) where
+
+import qualified DA.Map as Map
+import DA.Optional (fromOptional)
+import Daml.Script
+
+import qualified Splice.Api.Token.AllocationV2 as Alloc
+import Splice.Testing.TokenStandard.MultiRegistry (MultiRegistry)
+import Splice.Testing.TokenStandard.WalletClientV2 (listUnlockedHoldingCidsFor)
+import Splice.Testing.Utils (Disclosures')
+
+import Cap.Exchange.ExchangeV1
+import Cap.Exchange.Utils.Common.Settlement (mkFinalizedAllocationBatchesInLastIteration, selectBatchAllocations)
+import Cap.Exchange.Utils.Common.TransferLegs
+  (mkMakerSendingTransferLeg, mkMakerSendingTransferLegBatch, mkTakerSendingTransferLeg, mkTransferLegBatches)
+
+import Cap.Exchange.Testing.Registry (requestSettleBatchContext, requestSettleBatchContexts, requestTransferContext)
+import Cap.Exchange.Testing.Templates.SettleByAllocation
+import Cap.Exchange.Testing.Templates.SettleByTransferAndAllocation
+import Cap.Exchange.Testing.Backend.Allocations (listSettlementAllocations)
+
+
+-- | The settle choice of a TestSettleByAllocation: the taker's allocations of the
+-- settlement, and one settle batch context per admin of the exchange's
+-- instruments.
+prepareSettleByAllocation
+  : MultiRegistry -> Party -> ContractId TestSettleByAllocation -> Script (TestSettleByAllocation_Settle, Disclosures')
+prepareSettleByAllocation registries takerP settleByAllocationCid = do
+  Some settleByAllocation <- queryContractId takerP settleByAllocationCid
+  let exchange = settleByAllocation.exchange
+  settlementAllocations <- listSettlementAllocations takerP settleByAllocation.settlement
+  let takerAllocationCids = allocationsOfAccounts exchange.takerAccounts settlementAllocations
+  let transferLegBatches = mkTransferLegBatches (Map.fromList [(settleByAllocation.exchangeId, exchange)])
+  (settleBatchContexts, settleBatchContextDisclosures) <- requestSettleBatchContexts registries
+    settleByAllocation.settlement transferLegBatches
+    (mkFinalizedAllocationBatchesInLastIteration transferLegBatches (selectBatchAllocations transferLegBatches settlementAllocations))
+  let settleArgument = TestSettleByAllocation_Settle with
+        takerAllocations = takerAllocationCids
+        settleBatchContexts
+  pure (settleArgument, settleBatchContextDisclosures)
+
+-- | The settle choice of a TestSettleByTransferAndAllocation: a transfer
+-- context for the taker's transfer leg, from all of the taker's unlocked
+-- holdings of what it sends, the taker's receipt of the maker's transfer
+-- leg, and the settle batch context of the maker's transfer leg, with the
+-- allocations that the choice settles in it. Fails unless the taker has
+-- exactly one allocation of the settlement.
+prepareSettleByTransferAndAllocation
+  : MultiRegistry -> Party -> ContractId TestSettleByTransferAndAllocation
+  -> Script (TestSettleByTransferAndAllocation_Settle, Disclosures')
+prepareSettleByTransferAndAllocation registries takerP settleByTransferAndAllocationCid = do
+  Some settleByTransferAndAllocation <- queryContractId takerP settleByTransferAndAllocationCid
+  let exchange = settleByTransferAndAllocation.exchange
+      exchangeId = settleByTransferAndAllocation.exchangeId
+      makerAdmin = exchange.terms.makerSends.instrument.admin
+      makerTransferLegs = [mkMakerSendingTransferLeg exchangeId exchange]
+      makerTransferLegBatches = mkMakerSendingTransferLegBatch exchangeId exchange
+  settlementAllocations <- listSettlementAllocations takerP settleByTransferAndAllocation.settlement
+  takerReceiptCid <- case allocationsOfAccounts exchange.takerAccounts settlementAllocations of
+    [takerReceiptCid] -> pure takerReceiptCid
+    takerAllocationCids -> fail ("the taker has " <> show (length takerAllocationCids) <> " allocations of the settlement, not one receipt")
+  let makerFinalizedAllocationBatches = mkFinalizedAllocationBatchesInLastIteration makerTransferLegBatches
+        (selectBatchAllocations makerTransferLegBatches settlementAllocations)
+  takerInputHoldingCids <- listUnlockedHoldingCidsFor
+    exchange.takerAccounts.sendingAccount takerP exchange.terms.takerSends.instrument
+  (takerTransferContext, takerTransferContextDisclosures) <- requestTransferContext registries
+    settleByTransferAndAllocation.settleBefore exchange.terms.takerSends.instrument.admin
+    takerInputHoldingCids (mkTakerSendingTransferLeg exchangeId exchange)
+  (makerSettleBatchContext, makerSettleBatchContextDisclosures) <- requestSettleBatchContext registries
+    settleByTransferAndAllocation.settlement makerAdmin makerTransferLegs
+    (fromOptional [] (Map.lookup makerAdmin makerFinalizedAllocationBatches))
+  let settleArgument = TestSettleByTransferAndAllocation_Settle with
+        takerInputHoldingCids
+        takerTransferContext
+        takerReceiptCid
+        makerSettleBatchContext
+  pure
+    ( settleArgument
+    , takerTransferContextDisclosures <> makerSettleBatchContextDisclosures )
+
+-- The allocations authorized by one of the accounts.
+allocationsOfAccounts
+  : Accounts -> [(ContractId Alloc.Allocation, Alloc.AllocationView)] -> [ContractId Alloc.Allocation]
+allocationsOfAccounts accounts allocations =
+  [ allocationCid
+  | (allocationCid, allocationView) <- allocations
+  , allocationView.allocation.authorizer `elem` [accounts.sendingAccount, accounts.receivingAccount]
+  ]

@@ -6,9 +6,8 @@
 module Cap.Exchange.Tests.Fixtures where
 
 import DA.Optional (fromSome)
-import Daml.Script
 
-import Splice.Api.Token.MetadataV1 (ExtraArgs (..), emptyChoiceContext, emptyMetadata)
+import Splice.Api.Token.MetadataV1 (emptyMetadata)
 import Splice.Api.Token.HoldingV2 (Account (..), InstrumentId (..))
 import qualified Splice.Api.Token.AllocationV2 as Alloc
 import Splice.TokenStandard.Utils (basicAccount)
@@ -58,41 +57,3 @@ exchange = Exchange with
 -- | The settlement of the exchange, which the maker and the taker execute.
 settlement : Alloc.SettlementInfo
 settlement = Alloc.SettlementInfo with executors = [makerP, takerP]; id = "exchange"; cid = None; meta = emptyMetadata
-
--- | Gives a context a factory contract id, which a test cannot build
--- without a ledger. The context checks read only the context's admin.
-template FactoryStandIn
-  with
-    owner : Party
-  where
-    signatory owner
-
--- | Creates the stand-in factory of the contexts of a test, owned by the
--- party.
-createStandInFactory : Party -> Script (ContractId FactoryStandIn)
-createStandInFactory ownerP = submit ownerP $ createCmd FactoryStandIn with owner = ownerP
-
--- | A transfer context of the admin, with the stand-in factory.
-transferContextOf : ContractId FactoryStandIn -> Admin -> TransferContext
-transferContextOf factoryCid admin = TransferContext with
-  admin
-  factoryCid = coerceContractId factoryCid
-  extraArgs = noExtraArgs
-  acceptExtraArgs = noExtraArgs
-
--- | A settle batch context of the admin, with the stand-in factory.
-settleBatchContextOf : ContractId FactoryStandIn -> Admin -> SettleBatchContext
-settleBatchContextOf factoryCid admin = SettleBatchContext with
-  admin
-  factoryCid = coerceContractId factoryCid
-  extraArgs = noExtraArgs
-
--- | An allocate context of the admin, with the stand-in factory.
-allocateContextOf : ContractId FactoryStandIn -> Admin -> AllocateContext
-allocateContextOf factoryCid admin = AllocateContext with
-  admin
-  factoryCid = coerceContractId factoryCid
-  extraArgs = noExtraArgs
-
-noExtraArgs : ExtraArgs
-noExtraArgs = ExtraArgs with context = emptyChoiceContext; meta = emptyMetadata

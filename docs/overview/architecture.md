@@ -21,7 +21,7 @@ Each arrow points from the code that uses to the code that it uses.
 | dec-operator | cap-governance | `DecOperatorRules` requires `Voting`, so members change the rules contract by vote. `MemberState` implements `Target`, and `ArchiveMemberState` implements `PendingEffect`. |
 | dec-operator | cap-core | `Fraction` thresholds, identities with acting parties, checks |
 | cap-auctions | cap-core | `AuthenticId` for the resolver, checks and bid filters, time windows, rights as sets of parties |
-| cap-auctions | Token Standard V2 | Holding V2 for accounts and instruments. Allocation V2 and AllocationInstruction V2 to reserve assets and settle trades. |
+| cap-auctions | Token Standard V2 | Holding V2 for accounts and instruments. Allocation V2 and AllocationInstruction V2 to reserve assets and settle exchanges. |
 | Name registry | dec-operator | `NamingRules` implements `DecOperatorRules`. `GovernanceAction` wraps `DecOperatorAction`, and the beneficiaries in `MemberState` are the payees of each auction. |
 | Name registry | cap-governance | `NamingRules` implements `Voting`, `NamingVoteRecord` implements `VoteRecord`, and `NameRegistry` implements `Target`. Decisions close with the Splice vote. |
 | Name registry | cap-auctions | `PriceClock` and the Dutch clock helpers. No template implements an auction interface: the claim is the sale, and the decentralized party issues the name itself. |
@@ -39,7 +39,9 @@ The suffix of a package name gives its kind ([`NAMING.md`](../../NAMING.md)).
 | Utility | `-utils` | Helpers, type classes, vote mechanisms and pricing rules. No templates. | Upgradable | `-v1` and `-utils` packages, Token Standard utilities |
 | Templates | `-templates`, and app packages | Templates and their helpers | Upgradable | Any library package except automation and tests |
 | Automation | `-automation` | Daml Script models of off-ledger services | Not uploaded to a ledger | `-v1` and `-utils` packages, never a template package, so that they work with any app's templates |
-| Tests | `-tests-unit`, `-tests-ledger` | Daml Script tests, in memory or with Token Standard test registries | Not released | Anything |
+| Script helpers | `-testing` | The Daml Script test environment, and the off-ledger steps of a wallet, a registry or an app backend | Not uploaded to a ledger | Library packages and the vendored Token Standard test code, never an example |
+| Test templates | `-test-templates` | Templates that only tests use, without Daml Script | Upgradable, not for production | `-v1` and `-utils` packages |
+| Tests | `-tests-unit`, `-tests-ledger` | Daml Script tests, in memory or with Token Standard test registries | Not released | Any library package, never an example |
 
 A Daml interface cannot be upgraded, so a package that defines one never changes after the first release, and neither do the types packages that it depends on: `cap-core-authentic-id-v1`, `cap-core-fraction-v1` and `cap-auctions-auction-v1`. No frozen package depends on a utility package. A fix to a helper therefore reaches every app through an upgrade of the utility package, and never needs a new interface package. [Functions in frozen packages](../governance/considerations.md#functions-in-frozen-packages) gives the rule for the few functions that sit in a `-v1` package.
 
@@ -55,7 +57,7 @@ CAP defines an interface only where code must work with a contract whose templat
 
 - **The interface** fixes what that code reads and exercises: a view and a set of choices. The body of each choice calls its `Impl` method, such as `timelock_executeImpl` for `Timelock_Execute`, which each template implements, and does nothing else. Two choices have fixed bodies instead: `VoteRecord_Consume` archives the record, and `VotingRights_PublicFetch` returns the view. `Target` and `ActionConfirmation` have a view and no choices.
 - **The doc comment** of each choice lists the rules that every implementation `MUST` follow, and names the helper that checks them.
-- **The helpers**, in the utility packages, run the checks and do the work: closing a decision, executing its action, awarding a lot, settling the trades.
+- **The helpers**, in the utility packages, run the checks and do the work: closing a decision, executing its action, awarding a lot, settling the exchanges.
 
 For example, `Timelock_Execute` in `cap-governance-execution-v1` states that an implementation MUST require that the execution window is open and that the actors are executors (`validExecution`). The timelock template of an app calls the helper in its `timelock_executeImpl`:
 
@@ -78,7 +80,7 @@ The helpers take type classes where they can, rather than the interfaces: `IsVot
 
 ## How an app composes CAP
 
-1. **Write the templates of your workflow.** For a decision by vote, these are the resolver (the rules contract), the vote record and the targets. For an auction, the trade proposal, the auction and the bids.
+1. **Write the templates of your workflow.** For a decision by vote, these are the resolver (the rules contract), the vote record and the targets. For an auction, the auction proposal, the auction and the bids.
 2. **Implement a CAP interface** on a template when code that does not know the template reads or exercises its contracts: automation, a wallet, another app or the DecOperator service.
 3. **Call the helpers in your choices.** Abort with `requireMet` on the errors of the party that submits. Ignore, with the filters of `Cap.Core.Checks`, the votes or bids that fail for a reason of their own. Then run the mechanism or the pricing rule, and close, execute or settle with the helpers.
 4. **Keep your actions in your own action type.** A vote record stores the app's actions, each with its `ActionId`, and the closing executes the accepted one with the app's code. A Daml interface cannot be generic over the type of the action, so the resolver, the vote record and the action type are always the app's. An app on dec-operator adds a variant that wraps `DecOperatorAction`, and executes it with `executeDecOperatorAction`.
@@ -110,7 +112,7 @@ CAP depends on the Token Standard API packages and not on any specific registry.
 | `splice-token-standard-utils` | `cap-auctions-utils`, name registry | Helpers such as `basicAccount` |
 | `splice-api-token-transfer-instruction-v2` | name registry | `TransferFactory`, to pay in Canton Coin |
 
-Token Standard V2 ([CIP-0112](https://github.com/canton-foundation/cips/blob/main/cip-0112/cip-0112.md)) enters cap-auctions in `cap-auctions-auction-v1`: every auction names its Token Standard settlement in `AuctionInfo.settlement`, and every allocation of the auction is made for it. [Settling trades](../auctions/settlement.md) describes the allocations, the settlement and the helpers. cap-governance, dec-operator and cap-core use only the metadata package.
+Token Standard V2 ([CIP-0112](https://github.com/canton-foundation/cips/blob/main/cip-0112/cip-0112.md)) enters cap-auctions in `cap-auctions-auction-v1`: every auction names its Token Standard settlement in `AuctionInfo.settlement`, and every allocation of the auction is made for it. [Settling auction exchanges](../auctions/settlement.md) describes the allocations, the settlement and the helpers. cap-governance, dec-operator and cap-core use only the metadata package.
 
 The ledger tests and the demos also use the V1 API packages and `splice-api-token-transfer-events-v2`, vendored in `lib/`, and run against Token Standard test registries and the Amulet registry of Canton Coin, vendored in `cap-exchange/testing/lib/`.
 
@@ -131,7 +133,7 @@ cap-core is the base of the other parts. It defines no interfaces.
 
 - [cap-governance](../governance/overview.md): decisions by vote, in a decision layer, an action layer and a target layer. [Decisions and votes](../governance/decisions-and-votes.md) follows a decision from its request to the execution of the accepted action.
 - [Decentralized operator](../dec-operator/overview.md): the members of a decentralized party, its rules contract, and the DecOperator service of each member. [On-ledger architecture](../dec-operator/ON-LEDGER.md) and [Off-ledger components](../dec-operator/OFF-LEDGER.md) describe each side.
-- [cap-auctions](../auctions/overview.md): auction formats that settle through Token Standard V2 allocations. [Settling trades](../auctions/settlement.md) describes the compositions and their helpers.
+- [cap-auctions](../auctions/overview.md): auction formats that settle through Token Standard V2 allocations. [Settling auction exchanges](../auctions/settlement.md) describes the compositions and their helpers.
 
 ## Next steps
 

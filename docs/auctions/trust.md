@@ -101,8 +101,8 @@ that no longer wants to pay. Which gives a veto to every winner.
 
 ## 4. Trust in the token registries' factories
 
-The submitter passes each factory with its context. No contract stores one. A
-choice cannot read a factory's signatories, so each call names the admin from
-the auction's terms, and the Token Standard requires the factory to reject
-another admin. A party whose authority a factory uses witnesses it, so its node
-runs only vetted factories, and it vets only factories that their admin signs.
+The submitter of a choice passes each factory with its context. A context
+does not state its admin. The choice takes the admin from the auction's
+terms, and the factory of another admin rejects the call.
+[Trust and checks](../exchange/trust.md#the-admin-comes-from-the-exchange)
+describes this and the package vetting it relies on.

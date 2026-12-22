@@ -16,9 +16,8 @@ import DA.Map (Map)
 
 import Splice.Api.Token.MetadataV1
 import Splice.Api.Token.AllocationV2 (Allocation)
-import Splice.Api.Token.AllocationInstructionV2 (AllocationInstructionResult)
 
-import Cap.Exchange.ExchangeV1 (Accounts, AllocateContext)
+import Cap.Exchange.ExchangeV1 (Accounts)
 import Cap.Auctions.TermsV1 (AuctionInfo, AuctionSchedule, AuctionTerms, Quote)
 
 
@@ -110,8 +109,7 @@ data BidRight
   deriving (Eq, Ord, Show)
 
 -- | A bid's accounts are fixed when it is created. Each allocation's view
--- states its admin and its authorizer. A receipt that the close creates is
--- not listed.
+-- states its admin and its authorizer.
 data BidView = BidView
   with
     auctionInfo : AuctionInfo
@@ -150,9 +148,6 @@ data Bid_WithdrawResult = Bid_WithdrawResult
 
 data Bid_CloseResult = Bid_CloseResult
   with
-    receipt : Optional AllocationInstructionResult
-    -- ^ The result of creating the bid's receipt, when the close asked for
-    -- one. The close aborts unless it completed.
     meta : Metadata
   deriving (Eq, Show)
 
@@ -215,16 +210,12 @@ interface Bid where
     controller actors
     do bid_withdrawImpl this self arg
 
-  -- | Archives the bid. With a receiptContext, first creates the bid's open
-  -- receipt of what it receives, with the bidder's authority.
-  -- Implementations MUST require that the actors are entitled to BR_Close,
-  -- and that the context is of the admin of the instrument the bid receives
-  -- (validBidClose).
+  -- | Archives the bid. The bid's allocations, its receipt included, exist
+  -- before the close. Implementations MUST require that the actors are
+  -- entitled to BR_Close (validBidClose).
   nonconsuming choice Bid_Close : Bid_CloseResult
     with
       actors : [Party]
-      receiptContext : Optional AllocateContext
-      -- ^ For a winning bid that has no receipt yet.
       extraArgs : ExtraArgs
     controller actors
     do bid_closeImpl this self arg

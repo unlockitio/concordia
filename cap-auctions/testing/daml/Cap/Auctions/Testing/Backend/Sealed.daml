@@ -1,0 +1,73 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | The operator's backend of a sealed auction, before it closes the
+-- auction. It uses only what the operator, an authority and an executor of
+-- the settlement, sees on the ledger: the auction, the bids and every
+-- allocation of the settlement. It does not see the holdings that the
+-- allocations lock. The registries disclose them, with the contexts to
+-- settle and to cancel.
+module Cap.Auctions.Testing.Backend.Sealed
+  ( SealedCloseContexts (..)
+  , requestSealedCloseContexts
+  ) where
+
+import DA.Map (Map)
+import qualified DA.Map as Map
+import DA.Optional (fromSomeNote)
+import Daml.Script
+
+import Splice.Api.Token.MetadataV1 (ExtraArgs)
+import qualified Splice.Api.Token.AllocationV2 as Alloc
+import Splice.Testing.TokenStandard.MultiRegistry (MultiRegistry)
+import Splice.Testing.Utils (Disclosures')
+
+import Cap.Exchange.ExchangeV1 (Admin, SettleBatchContext)
+import Cap.Exchange.Utils.Common.Settlement (mkFinalizedAllocationBatchesInLastIteration, selectBatchAllocations)
+import Cap.Exchange.Utils.Common.TransferLegs (mkTransferLegBatches)
+import Cap.Exchange.Testing.Registry (requestCancelContexts, requestSettleBatchContexts)
+import Cap.Exchange.Testing.Backend.Allocations (findAllocationsByInterface)
+import Cap.Auctions.AuctionV1 (AuctionView (..))
+import Cap.Auctions.BidV1 (Bid)
+import Cap.Auctions.Utils.Common.Clearing (capPricingRules, clearQuotes)
+
+
+-- | What the close of a sealed auction takes from the registries.
+data SealedCloseContexts = SealedCloseContexts
+  with
+    settleBatchContexts : Map Admin SettleBatchContext
+    -- ^ One per admin of the transfer legs that the close settles.
+    cancelContexts : Map (ContractId Alloc.Allocation) ExtraArgs
+    -- ^ One per allocation that the close does not settle.
+    disclosures : Disclosures'
+
+-- | Clears the bids as the close does (closeSealedAuction), and requests
+-- the context of each batch and of each allocation that no exchange uses.
+-- Pass the bids in the order that the close takes them.
+requestSealedCloseContexts
+  : MultiRegistry -> Party -> AuctionView -> [ContractId Bid] -> Script SealedCloseContexts
+requestSealedCloseContexts registries operatorP auction bidCids = do
+  bids <- forA bidCids $ \bidCid -> do
+    optionalBid <- queryInterfaceContractId @Bid operatorP bidCid
+    case optionalBid of
+      Some bid -> pure bid
+      None -> fail (show operatorP <> " does not see bid " <> show bidCid)
+  let closeAllocationCids = auction.principalAllocationCids <> concatMap (.allocationCids) bids
+  closeAllocations <- findAllocationsByInterface operatorP closeAllocationCids
+  let pricingRule = fromSomeNote ("the mechanism " <> auction.auctionInfo.mechanism <> " is not supported")
+        (lookup auction.auctionInfo.mechanism capPricingRules)
+      exchanges = clearQuotes pricingRule auction.terms auction.principalAccounts
+        [(bid.accounts, bid.quotes) | bid <- bids]
+      transferLegBatches = mkTransferLegBatches exchanges
+      finalizedAllocationBatches = mkFinalizedAllocationBatchesInLastIteration transferLegBatches
+        (selectBatchAllocations transferLegBatches closeAllocations)
+      settledAllocationCids = map (.allocationCid) (concat (Map.values finalizedAllocationBatches))
+  (settleBatchContexts, settleBatchContextDisclosures) <-
+    requestSettleBatchContexts registries settlement transferLegBatches finalizedAllocationBatches
+  (cancelContexts, cancelContextDisclosures) <- requestCancelContexts registries operatorP
+    [cid | cid <- closeAllocationCids, cid `notElem` settledAllocationCids]
+  pure SealedCloseContexts with
+    settleBatchContexts
+    cancelContexts
+    disclosures = settleBatchContextDisclosures <> cancelContextDisclosures
+  where
+    settlement = auction.auctionInfo.settlement

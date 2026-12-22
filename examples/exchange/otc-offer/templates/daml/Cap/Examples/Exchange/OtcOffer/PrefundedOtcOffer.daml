@@ -5,7 +5,8 @@
 -- offers, and the taker allocates its sides before it accepts, one
 -- allocation per admin and account. The acceptance creates nothing: it
 -- settles both transfer legs, one batch per admin, and the registry aborts
--- unless the allocations cover them exactly.
+-- unless the allocations cover them exactly. The exchange's transfer legs
+-- are "otc/maker" and "otc/taker".
 module Cap.Examples.Exchange.OtcOffer.PrefundedOtcOffer
   ( PrefundedOtcOffer (..)
   , PrefundedOtcOffer_Accept (..)
@@ -14,14 +15,15 @@ module Cap.Examples.Exchange.OtcOffer.PrefundedOtcOffer
   ) where
 
 import DA.Map (Map)
+import qualified DA.Map as Map
 
 import Splice.Api.Token.MetadataV1 (ExtraArgs)
 import qualified Splice.Api.Token.AllocationV2 as Alloc
 
-import Cap.Core.Checks (requireMet, validateAreDistinct)
-import Cap.Exchange.ExchangeV1 (Exchange (..), SettleBatchContext)
+import Cap.Core.Checks (validateAreDistinct)
+import Cap.Exchange.ExchangeV1 (Admin, Exchange (..), SettleBatchContext)
 import Cap.Exchange.Utils.Common.Allocations (expectCancelAllocations, expectWithdrawAllocations, fetchAllocations)
-import Cap.Exchange.Utils.Common.Settlement (settleExchangeNonIterated)
+import Cap.Exchange.Utils.Common.Settlement (settleExchanges)
 import Cap.Exchange.Utils.Common.Accounts (expectSameOwner, validateDistinctAccounts)
 
 
@@ -54,17 +56,18 @@ template PrefundedOtcOffer
 
     -- | The taker accepts with its allocations, made in advance. Settles
     -- both transfer legs, one batch per admin of the instruments, with that
-    -- admin's settle batch context.
-    choice PrefundedOtcOffer_Accept : [Alloc.SettlementFactory_SettleBatchResult]
+    -- admin's settle batch context. Returns each allocation with its
+    -- result.
+    choice PrefundedOtcOffer_Accept : [(ContractId Alloc.Allocation, Alloc.AllocationResult)]
       with
         takerAllocations : [ContractId Alloc.Allocation]
-        settleBatchContexts : [SettleBatchContext]
+        settleBatchContexts : Map Admin SettleBatchContext
         -- ^ The settlement factory and context of each admin of the
         -- instruments.
       controller expectSameOwner exchange.takerAccounts
       do
-        allocationViews <- fetchAllocations (makerAllocations <> takerAllocations)
-        settleExchangeNonIterated settlement settleBatchContexts exchange allocationViews
+        allAllocations <- fetchAllocations (makerAllocations <> takerAllocations)
+        settleExchanges settlement settleBatchContexts (Map.fromList [("otc", exchange)]) allAllocations
 
     -- | The taker rejects the offer, which cancels the maker's allocations
     -- with the authority of both executors: the taker's as the controller,

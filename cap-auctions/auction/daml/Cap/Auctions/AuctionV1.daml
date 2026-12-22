@@ -24,15 +24,26 @@ data AuctionView = AuctionView
     auctionInfo : AuctionInfo
     terms : AuctionTerms
     schedule : AuctionSchedule
+    principalAccounts : Accounts
+    -- ^ The principal's sending and receiving accounts. The principal is
+    -- their owner.
+    principalAllocationCids : [ContractId Allocation]
+    -- ^ The principal's open allocations for the auction's settlement, one
+    -- per admin and account: the allocation of what it sends, and the
+    -- receipt of what it receives unless the format creates it later or the
+    -- principal receives by transfer. One allocation covers both when they
+    -- are under one admin and one account. Each allocation's view states
+    -- its admin and its authorizer.
     meta : Metadata
   deriving (Eq, Show)
 
 -- | The auction, with a view and no choices. In a format whose outcome is
 -- fixed at the close, its template's choices close it. In one whose outcome
--- is fixed at a claim, bidders claim on it with a template choice, whose
--- arguments depend on how the claimant pays. The view lets the principal's
--- wallet list its auctions, and a bidder's wallet show an auction it can
--- claim on.
+-- is fixed at a bidding time (Dutch Auction), bidders bid on it with a template choice, whose
+-- arguments depend on how the bidder pays. The view lets the principal's
+-- wallet list its auctions and the allocations they hold, and a bidder's
+-- wallet show an auction it can claim on, with the principal's accounts and
+-- allocations that a claim settles with.
 interface Auction where
   viewtype AuctionView
 
@@ -92,7 +103,7 @@ interface AuctionProposal where
   -- require that the actors are entitled to APR_Accept and own the
   -- accounts, that the auction info, terms and schedule are valid, and that
   -- the principal's allocations are those the auction needs
-  -- (validAuctionProposalAccept, validPrincipalAllocations).
+  -- (validAuctionProposalAccept, validPrincipalSendAndReceiptAllocations).
   choice AuctionProposal_Accept : AuctionProposal_AcceptResult
     with
       actors : [Party]

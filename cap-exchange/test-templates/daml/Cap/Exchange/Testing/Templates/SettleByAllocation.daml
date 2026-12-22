@@ -1,0 +1,86 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | Test template, not for production. It settles both transfer legs of an
+-- exchange by allocation, and cancels or withdraws the maker's allocations.
+-- It checks nothing itself, so a test shows what the library and the
+-- registries check.
+module Cap.Exchange.Testing.Templates.SettleByAllocation
+  ( TestSettleByAllocation (..)
+  , TestSettleByAllocation_Settle (..)
+  , TestSettleByAllocation_SettleWithNextIteration (..)
+  , TestSettleByAllocation_Cancel (..)
+  , TestSettleByAllocation_Withdraw (..)
+  ) where
+
+import DA.Map (Map)
+import qualified DA.Map as Map
+
+import Splice.Api.Token.MetadataV1 (ExtraArgs)
+import qualified Splice.Api.Token.AllocationV2 as Alloc
+
+import Cap.Exchange.ExchangeV1 (Admin, Exchange (..), ExchangeId, SettleBatchContext)
+import Cap.Exchange.Utils.Common.Accounts (expectSameOwner)
+import Cap.Exchange.Utils.Common.Allocations (expectCancelAllocations, expectWithdrawAllocations, fetchAllocations)
+import Cap.Exchange.Utils.Common.Settlement
+  ( mkFinalizedAllocationBatchesInLastIteration, mkFinalizedAllocationBatchesReservingRemainder
+  , selectBatchAllocations, settleBatches, settleExchanges )
+import Cap.Exchange.Utils.Common.TransferLegs (mkTransferLegBatches)
+
+
+template TestSettleByAllocation
+  with
+    exchange : Exchange
+    exchangeId : ExchangeId
+    -- ^ Names the transfer legs of the exchange, "<exchangeId>/maker" and
+    -- "<exchangeId>/taker", which the allocations state.
+    settlement : Alloc.SettlementInfo
+    -- ^ Its executors are the maker and the taker.
+    makerAllocations : [ContractId Alloc.Allocation]
+    settleBefore : Time
+    -- ^ The settlement deadline of the maker's allocations. The taker's
+    -- allocations state it too.
+  where
+    signatory expectSameOwner exchange.makerAccounts
+    observer expectSameOwner exchange.takerAccounts
+
+    choice TestSettleByAllocation_Settle : [(ContractId Alloc.Allocation, Alloc.AllocationResult)]
+      with
+        takerAllocations : [ContractId Alloc.Allocation]
+        settleBatchContexts : Map Admin SettleBatchContext
+      controller expectSameOwner exchange.takerAccounts
+      do
+        allAllocations <- fetchAllocations (makerAllocations <> takerAllocations)
+        settleExchanges settlement settleBatchContexts (Map.fromList [(exchangeId, exchange)]) allAllocations
+
+    -- | Settles as TestSettleByAllocation_Settle, but each open allocation of
+    -- the maker continues in a next iteration that reserves the remainder.
+    -- The taker's end.
+    choice TestSettleByAllocation_SettleWithNextIteration : [(ContractId Alloc.Allocation, Alloc.AllocationResult)]
+      with
+        takerAllocations : [ContractId Alloc.Allocation]
+        settleBatchContexts : Map Admin SettleBatchContext
+      controller expectSameOwner exchange.takerAccounts
+      do
+        fetchedMakerAllocations <- fetchAllocations makerAllocations
+        fetchedTakerAllocations <- fetchAllocations takerAllocations
+        let transferLegBatches = mkTransferLegBatches (Map.fromList [(exchangeId, exchange)])
+        settleBatches settlement settleBatchContexts transferLegBatches $ Map.unionWith (<>)
+          (mkFinalizedAllocationBatchesReservingRemainder transferLegBatches
+            (selectBatchAllocations transferLegBatches fetchedMakerAllocations))
+          (mkFinalizedAllocationBatchesInLastIteration transferLegBatches
+            (selectBatchAllocations transferLegBatches fetchedTakerAllocations))
+
+    -- | Cancels the maker's allocations, with the authority of both
+    -- executors.
+    choice TestSettleByAllocation_Cancel : [ContractId Alloc.Allocation]
+      with
+        cancelContexts : Map (ContractId Alloc.Allocation) ExtraArgs
+      controller expectSameOwner exchange.takerAccounts
+      do expectCancelAllocations settlement cancelContexts makerAllocations
+
+    -- | Withdraws the maker's allocations, with the maker's authority only.
+    choice TestSettleByAllocation_Withdraw : [ContractId Alloc.Allocation]
+      with
+        withdrawContexts : Map (ContractId Alloc.Allocation) ExtraArgs
+      controller expectSameOwner exchange.makerAccounts
+      do expectWithdrawAllocations (expectSameOwner exchange.makerAccounts) withdrawContexts makerAllocations

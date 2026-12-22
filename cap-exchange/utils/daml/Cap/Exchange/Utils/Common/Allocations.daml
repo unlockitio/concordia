@@ -1,10 +1,13 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- | A party's allocations for an exchange: fetching those made in advance,
--- receipts made in the acceptance, withdrawing and cancelling. Each allocation states
+-- making allocation specifications, withdrawing and cancelling. Each allocation states
 -- its own admin and authorizing account, as the Token Standard defines it,
 -- so a party's allocations come as a list. Which allocations a party makes
--- in advance is its wallet's concern, not a template's.
+-- in advance is its wallet's concern, not a template's. No helper creates
+-- an allocation inside a choice: a registry that takes several steps to
+-- create one leaves it pending, and the choice would abort. Receipts are
+-- made in advance too.
 --
 -- The acceptance does not check the allocations against the exchange: the
 -- registry's SettlementFactory_SettleBatch MUST check that they are for the
@@ -12,40 +15,44 @@
 -- aborts otherwise. A format that would rather ignore some allocations than
 -- abort, such as an auction clearing many bids, checks them itself.
 --
--- An open allocation is the Token Standard's iterated allocation, made
--- before its transfer legs are known, such as for an offer to any taker or
--- an auction's bid: it states no transfer leg sides and reserves funding by
--- instrument id (nextIterationFunding = Some funding). When it settles, the
--- executors add its authorizer's sides (Cap.Exchange.Utils.Common.Settlement,
--- settleTransferLegs). An open receipt reserves nothing: its funding map is
--- empty.
+-- An allocation specification is of one of two kinds, both committed and
+-- due by settleBefore:
+--
+-- * An exact allocation states its authorizer's sides of transfer legs
+--   that are known when it is made, and has iterated settlement disabled
+--   (nextIterationFunding = None): it settles once, with exactly those
+--   sides. A receipt of a known transfer leg is an exact allocation with
+--   the receiver side only.
+-- * An open allocation is made before its transfer legs are known, such as
+--   for an offer to any taker or an auction's bid. It states no transfer
+--   leg sides and has iterated settlement enabled, reserving funding by
+--   instrument id (nextIterationFunding = Some funding). When it settles,
+--   the executors add its authorizer's sides
+--   (Cap.Exchange.Utils.Common.Settlement, settleTransferLegsInLastIteration).
+--   An open receipt reserves nothing: its funding map is empty.
+--
+-- A wallet creates the allocations from the specifications, for example
+-- from an app's allocation request (Token Standard AllocationRequest).
+--
+-- A receipt under another admin than its transfer leg's is not in that
+-- admin's batch, so the batch aborts ("missing authorizations").
 module Cap.Exchange.Utils.Common.Allocations
   ( -- * Allocations made in advance
     fetchAllocations
 
-    -- * Receipts made at settlement
-  , allocateReceipt
-  , expectAllocationCompleted
-  , allocateReceiptAndExpectCompleted
-  , validateMakerReceiptContext
-  , validateTakerReceiptContext
+    -- * Make allocation specifications
+  , mkExactAllocationSpecifications
+  , mkOpenAllocationSpecification
+  , mkOpenReceiptAllocationSpecification
 
-    -- * Allocations made in the settling transaction
-  , expectAllocateContextForAdmin
-  , allocateSpecification
-  , allocateSpecificationAndExpectCompleted
-
-    -- * Open allocations
-  , openAllocationSpecification
-  , allocateOpenReceipt
-  , expectReceiptCompleted
-  , allocateOpenReceiptAndExpectCompleted
+    -- * Make allocation specifications of a known exchange
+  , mkMakerExactAllocationSpecifications
+  , mkTakerExactAllocationSpecifications
 
     -- * Withdrawing and cancelling
-  , validateAllocationIsWithdrawn
   , expectWithdrawAllocations
-  , validateAllocationIsCancelled
   , expectCancelAllocations
+  , expectCancelNotSettledAllocations
   ) where
 
 import DA.List (dedup)
@@ -56,15 +63,15 @@ import qualified DA.TextMap as TextMap
 
 import Splice.Api.Token.MetadataV1 (ExtraArgs, emptyMetadata)
 import qualified Splice.Api.Token.AllocationV2 as Alloc
-import qualified Splice.Api.Token.AllocationInstructionV2 as AI
-import Splice.Api.Token.HoldingV2 (Account, Holding)
-import Splice.TokenStandard.Utils (regularAccountOwner, transferLegSidesWithAuthorizer)
+import Splice.Api.Token.HoldingV2 (Account)
+import Splice.TokenStandard.Utils (transferLegSidesWithAuthorizer)
 
 import Cap.Core.Checks (Unmet, requireMet)
-import Cap.Exchange.ExchangeV1 (Admin, AllocateContext (..), Exchange (..))
+import Cap.Exchange.ExchangeV1 (Admin, Exchange (..), ExchangeId, TransferLegBatches)
+import Cap.Exchange.Utils.Common.TransferLegs (mkTransferLegBatches)
 
 
--- Allocations made in advance
+-- Fetch Allocations
 ------------------------------
 
 -- | Fetches each allocation, once, with its view. Pass every allocation of
@@ -76,114 +83,41 @@ fetchAllocations allocationCids =
     allocation <- fetch allocationCid
     pure (allocationCid, view allocation)
 
--- Receipts made at settlement
--------------------------------
 
--- | Creates the receiving allocation of the transfer leg under the
--- context's admin, authorized by the transfer leg's receiving account, as
--- its owner (regularAccountOwner): committed, due by settleBefore, not
--- iterated, with the receiver side of the transfer leg only. A receipt
--- needs no holdings. Returns the registry's result: completed, pending or
--- failed. Needs the authority of the owner of the receiving account.
-allocateReceipt
-  : Alloc.SettlementInfo -> Time -> AllocateContext -> Alloc.TransferLeg
-  -> Update AI.AllocationInstructionResult
-allocateReceipt settlement settleBefore context transferLeg = do
-  now <- getTime
-  exercise context.factoryCid AI.AllocationFactory_Allocate with
-    settlement
-    allocation = Alloc.AllocationSpecification with
-      admin = context.admin
-      authorizer = transferLeg.receiver
-      transferLegSides =
-        [ transferLegSide
-        | (_, transferLegSide) <- transferLegSidesWithAuthorizer transferLeg
-        , transferLegSide.side == Alloc.ReceiverSide
-        ]
+-- Make allocation specifications
+---------------------------------
+
+-- | The exact allocations of the accounts on the transfer legs: one per
+-- admin and account with a side under that admin, stating exactly its
+-- sides there, in the order of the accounts and then of the admins. An
+-- account listed twice gets its allocations once, so pass both of a
+-- party's accounts even when they are one: [sendingAccount, receivingAccount].
+-- The same account under two admins gets one allocation under each.
+mkExactAllocationSpecifications : Time -> TransferLegBatches -> [Account] -> [Alloc.AllocationSpecification]
+mkExactAllocationSpecifications settleBefore transferLegBatches accounts =
+  [ Alloc.AllocationSpecification with
+      admin
+      authorizer = account
+      transferLegSides = sides
       settlementDeadline = Some settleBefore
       nextIterationFunding = None
       committed = True
       meta = emptyMetadata
-    requestedAt = now
-    inputHoldingCids = []
-    extraArgs = context.extraArgs
-    actors = [regularAccountOwner transferLeg.receiver]
+  | account <- dedup accounts
+  , (admin, adminTransferLegs) <- Map.toList transferLegBatches
+  , let sides =
+          [ side
+          | transferLeg <- adminTransferLegs
+          , (authorizer, side) <- transferLegSidesWithAuthorizer transferLeg, authorizer == account
+          ]
+  , not (null sides)
+  ]
 
--- | Returns the allocation if the allocation for the transfer leg
--- completed, and aborts otherwise: a pending allocation does not take part
--- in a settlement batch.
-expectAllocationCompleted : Alloc.TransferLeg -> AI.AllocationInstructionResult -> Update (ContractId Alloc.Allocation)
-expectAllocationCompleted transferLeg result = case result.output of
-  AI.AllocationInstructionResult_Completed allocationCid -> pure allocationCid
-  output -> abort ("the allocation for transfer leg " <> transferLeg.transferLegId <> " did not complete: " <> show output)
-
--- | Creates the receiving allocation of the transfer leg (allocateReceipt)
--- and aborts unless it completed (expectAllocationCompleted). Returns the
--- allocation.
-allocateReceiptAndExpectCompleted
-  : Alloc.SettlementInfo -> Time -> AllocateContext -> Alloc.TransferLeg
-  -> Update (ContractId Alloc.Allocation)
-allocateReceiptAndExpectCompleted settlement settleBefore context transferLeg = do
-  result <- allocateReceipt settlement settleBefore context transferLeg
-  expectAllocationCompleted transferLeg result
-
-
--- Allocations made in the settling transaction
------------------------------------------------
-
--- | The allocate context of the admin, from the contexts a choice carries,
--- one per admin. Aborts if there is none or several: the submitter supplies
--- the contexts.
-expectAllocateContextForAdmin : [AllocateContext] -> Admin -> Update AllocateContext
-expectAllocateContextForAdmin contexts admin =
-  case [c | c <- contexts, c.admin == admin] of
-    [c] -> pure c
-    [] -> abort ("no allocate context for admin " <> show admin)
-    _ -> abort ("several allocate contexts for admin " <> show admin)
-
--- | Creates the allocation of the specification with the context's factory,
--- for the settlement, as the owner of its authorizer account
--- (regularAccountOwner), funded from the holdings. Returns the registry's
--- result. Needs the owner's authority. Aborts if the context is of another
--- admin than the specification.
-allocateSpecification
-  : Alloc.SettlementInfo -> AllocateContext -> [ContractId Holding] -> Alloc.AllocationSpecification
-  -> Update AI.AllocationInstructionResult
-allocateSpecification settlement context inputHoldingCids allocation = do
-  requireMet
-    [ "the allocate context is of admin " <> show context.admin <> ", not " <> show allocation.admin
-    | context.admin /= allocation.admin
-    ]
-  now <- getTime
-  exercise context.factoryCid AI.AllocationFactory_Allocate with
-    settlement
-    allocation
-    requestedAt = now
-    inputHoldingCids
-    extraArgs = context.extraArgs
-    actors = [regularAccountOwner allocation.authorizer]
-
--- | allocateSpecification, and aborts unless the allocation completed.
--- Returns it.
-allocateSpecificationAndExpectCompleted
-  : Alloc.SettlementInfo -> AllocateContext -> [ContractId Holding] -> Alloc.AllocationSpecification
-  -> Update (ContractId Alloc.Allocation)
-allocateSpecificationAndExpectCompleted settlement context inputHoldingCids allocation = do
-  result <- allocateSpecification settlement context inputHoldingCids allocation
-  case result.output of
-    AI.AllocationInstructionResult_Completed allocationCid -> pure allocationCid
-    output -> abort ("the allocation of " <> show allocation.authorizer <> " under admin "
-      <> show allocation.admin <> " did not complete: " <> show output)
-
-
--- Open allocations
--------------------
-
--- | The open allocation of the account under the admin: committed, due by
--- settleBefore, without transfer leg sides, and reserving the funding, an
--- amount per instrument id. An empty funding makes an open receipt.
-openAllocationSpecification : Time -> Admin -> Account -> TextMap Decimal -> Alloc.AllocationSpecification
-openAllocationSpecification settleBefore admin authorizer funding = Alloc.AllocationSpecification with
+-- | The open allocation of the account under the admin, reserving the
+-- funding, an amount per instrument id. For an open allocation that
+-- reserves nothing, use mkOpenReceiptAllocationSpecification.
+mkOpenAllocationSpecification : Time -> Admin -> Account -> TextMap Decimal -> Alloc.AllocationSpecification
+mkOpenAllocationSpecification settleBefore admin authorizer funding = Alloc.AllocationSpecification with
   admin
   authorizer
   transferLegSides = []
@@ -192,41 +126,48 @@ openAllocationSpecification settleBefore admin authorizer funding = Alloc.Alloca
   committed = True
   meta = emptyMetadata
 
--- | Creates the open receipt of the account under the context's admin, as
--- the account's owner (regularAccountOwner). A receipt needs no holdings.
--- Returns the registry's result: completed, pending or failed. Needs the
--- authority of the account's owner.
-allocateOpenReceipt
-  : Alloc.SettlementInfo -> Time -> AllocateContext -> Account
-  -> Update AI.AllocationInstructionResult
-allocateOpenReceipt settlement settleBefore context account =
-  allocateSpecification settlement context []
-    (openAllocationSpecification settleBefore context.admin account TextMap.empty)
+-- | The open receipt of the account under the admin: an open allocation
+-- that reserves nothing (mkOpenAllocationSpecification with an empty
+-- funding), so it serves a receipt of any amount.
+mkOpenReceiptAllocationSpecification : Time -> Admin -> Account -> Alloc.AllocationSpecification
+mkOpenReceiptAllocationSpecification settleBefore admin authorizer =
+  mkOpenAllocationSpecification settleBefore admin authorizer TextMap.empty
 
--- | Returns the allocation if the receipt of the account completed, and
--- aborts otherwise.
-expectReceiptCompleted : Account -> AI.AllocationInstructionResult -> Update (ContractId Alloc.Allocation)
-expectReceiptCompleted account result = case result.output of
-  AI.AllocationInstructionResult_Completed allocationCid -> pure allocationCid
-  output -> abort ("the receipt of " <> show account <> " did not complete: " <> show output)
 
--- | Creates the open receipt of the account (allocateOpenReceipt) and
--- aborts unless it completed (expectReceiptCompleted). Returns the
--- allocation.
-allocateOpenReceiptAndExpectCompleted
-  : Alloc.SettlementInfo -> Time -> AllocateContext -> Account
-  -> Update (ContractId Alloc.Allocation)
-allocateOpenReceiptAndExpectCompleted settlement settleBefore context account =
-  allocateOpenReceipt settlement settleBefore context account >>= expectReceiptCompleted account
+-- Make allocation specifications of a known exchange
+-----------------------------------------------------
+
+-- For a workflow whose exchange is fixed before the parties allocate, such
+-- as an OTC offer, and where a party settles both transfer legs by
+-- allocation. A workflow that settles only some transfer legs by
+-- allocation passes those to mkExactAllocationSpecifications. An auction
+-- allocates before the clearing fixes the exchange, so it makes open
+-- allocations instead.
+
+-- | The maker's exact allocations of its sides of both transfer legs of
+-- the exchange, from its sending and receiving accounts
+-- (mkExactAllocationSpecifications).
+mkMakerExactAllocationSpecifications : Time -> ExchangeId -> Exchange -> [Alloc.AllocationSpecification]
+mkMakerExactAllocationSpecifications settleBefore exchangeId exchange =
+  mkExactAllocationSpecifications settleBefore
+    (mkTransferLegBatches (Map.fromList [(exchangeId, exchange)]))
+    [exchange.makerAccounts.sendingAccount, exchange.makerAccounts.receivingAccount]
+
+-- | The taker's exact allocations of its sides of both transfer legs of
+-- the exchange, from its sending and receiving accounts
+-- (mkExactAllocationSpecifications).
+mkTakerExactAllocationSpecifications : Time -> ExchangeId -> Exchange -> [Alloc.AllocationSpecification]
+mkTakerExactAllocationSpecifications settleBefore exchangeId exchange =
+  mkExactAllocationSpecifications settleBefore
+    (mkTransferLegBatches (Map.fromList [(exchangeId, exchange)]))
+    [exchange.takerAccounts.sendingAccount, exchange.takerAccounts.receivingAccount]
 
 
 -- Withdrawing
 --------------
 
--- | Requires the result of withdrawing the allocation to be that it is
--- withdrawn. The registry decides the result, so a format may require it
--- (requireMet) or ignore it, for example to archive an offer whatever
--- became of its allocations.
+-- Requires the result of withdrawing the allocation to be that it is
+-- withdrawn.
 validateAllocationIsWithdrawn : ContractId Alloc.Allocation -> Alloc.AllocationResult -> Unmet
 validateAllocationIsWithdrawn allocationCid result =
   [ "allocation " <> show allocationCid <> " is not withdrawn: " <> show result.output
@@ -253,7 +194,10 @@ expectWithdrawAllocations owner contexts allocationCids =
     requireMet (validateAllocationIsWithdrawn allocationCid result)
     pure allocationCid
 
--- | Requires the result to be a cancelled allocation.
+-- Cancelling
+--------------
+
+-- Requires the result to be a cancelled allocation.
 validateAllocationIsCancelled : ContractId Alloc.Allocation -> Alloc.AllocationResult -> Unmet
 validateAllocationIsCancelled allocationCid result =
   [ "allocation " <> show allocationCid <> " is not cancelled: " <> show result.output
@@ -279,27 +223,14 @@ expectCancelAllocations settlement contexts allocationCids =
     requireMet (validateAllocationIsCancelled allocationCid result)
     pure allocationCid
 
-
--- Checks on the receipt context
---------------------------------
--- A receipt is allocated under the admin of its context, which the
--- submitter supplies. A receipt under another admin is not in the batch of
--- the transfer leg's admin, so SettlementFactory_SettleBatch aborts
--- ("missing authorizations"). These checks reject it before the registry
--- is called, with a message that names the context, and let a workflow
--- that allocates receipts apart from the settlement, such as an auction,
--- check each receipt context against the instrument it receives.
-
--- | Requires the context of the maker's receipt of the taker's transfer leg
--- to be of the admin of what the taker sends.
-validateMakerReceiptContext : Exchange -> AllocateContext -> Unmet
-validateMakerReceiptContext exchange context =
-  let admin = exchange.terms.takerSends.instrument.admin
-  in [ "the maker's receipt context is of admin " <> show context.admin <> ", not " <> show admin | context.admin /= admin ]
-
--- | Requires the context of the taker's receipt of the maker's transfer leg
--- to be of the admin of what the maker sends.
-validateTakerReceiptContext : Exchange -> AllocateContext -> Unmet
-validateTakerReceiptContext exchange context =
-  let admin = exchange.terms.makerSends.instrument.admin
-  in [ "the taker's receipt context is of admin " <> show context.admin <> ", not " <> show admin | context.admin /= admin ]
+-- | Cancels each allocation that the settlement did not settle
+-- (expectCancelAllocations): those of allocationCids with no result in
+-- settled. A workflow that settles some of the allocations it holds, such
+-- as an auction's close, cancels the others in the same transaction.
+expectCancelNotSettledAllocations
+  : Alloc.SettlementInfo -> Map (ContractId Alloc.Allocation) ExtraArgs -> [ContractId Alloc.Allocation]
+  -> [(ContractId Alloc.Allocation, Alloc.AllocationResult)]
+  -> Update [ContractId Alloc.Allocation]
+expectCancelNotSettledAllocations settlement contexts allocationCids settled =
+  expectCancelAllocations settlement contexts
+    [allocationCid | allocationCid <- allocationCids, allocationCid `notElem` map fst settled]

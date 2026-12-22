@@ -1,11 +1,12 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- | SingleLotAuctionProposal: the authorities propose the auction to the
--- principal. The principal accepts with its accounts and its open
--- allocations, which creates the SingleLotAuction and the bid proposal that
--- invites the bidders.
-module Cap.Auctions.Tests.Harness.Sealed.AuctionProposal
-  ( SingleLotAuctionProposal (..)
+-- | Test template, not for production.
+-- TestDutchAuctionProposal: the authorities propose the auction and its price
+-- clock to the principal. The principal accepts before bidding opens, with
+-- its accounts and its open allocation of the lot, which creates the
+-- TestDutchAuction.
+module Cap.Auctions.Testing.Templates.Dutch.AuctionProposal
+  ( TestDutchAuctionProposal (..)
   ) where
 
 import qualified DA.Map as Map
@@ -14,33 +15,31 @@ import qualified DA.Set as Set
 import Splice.Api.Token.MetadataV1 (emptyMetadata)
 
 import Cap.Core.Checks (requireMet)
-import Cap.Core.Time (phaseAt, validateIsOpen)
 import Cap.Exchange.Utils.Common.Accounts (validateAccountsOwnedBy)
-import Cap.Auctions.TermsV1 (AuctionInfo (..), AuctionSchedule (..), AuctionTerms (..))
+import Cap.Auctions.TermsV1 (AuctionInfo (..), AuctionSchedule (..), AuctionTerms (..), PriceClock)
 import Cap.Auctions.AuctionV1
-import Cap.Auctions.Utils.Sealed
+import Cap.Auctions.Utils.Dutch
 
-import Cap.Auctions.Tests.Harness.Sealed.Auction (SingleLotAuction (..))
-import Cap.Auctions.Tests.Harness.Sealed.Bid (SingleLotBidProposal (..))
+import Cap.Auctions.Testing.Templates.Dutch.Auction (TestDutchAuction (..))
 
 
-template SingleLotAuctionProposal
+template TestDutchAuctionProposal
   with
     principal : Party
     auctionInfo : AuctionInfo
-    -- ^ Its resolverId names the auction that accepting creates, and its
-    -- authorities sign the proposal.
+    -- ^ The authorities of its resolverId sign the proposal.
     terms : AuctionTerms
     schedule : AuctionSchedule
-    invited : [Party]
-    -- ^ The bidders that the bid proposal invites.
+    clock : PriceClock
   where
     signatory Set.toList auctionInfo.resolverId.authorities
     observer principal
 
-    ensure null (validSealedAuctionProposal auctionInfo terms schedule)
+    -- A bid settles at once, so each pays its own price, and the principal
+    -- sells: validDutchAuctionProposal lists every condition.
+    ensure null (validDutchAuctionProposal auctionInfo terms schedule clock)
 
-    interface instance AuctionProposal for SingleLotAuctionProposal where
+    interface instance AuctionProposal for TestDutchAuctionProposal where
       view = AuctionProposalView with
         auctionInfo; terms; schedule
         rights = Map.fromList
@@ -48,23 +47,21 @@ template SingleLotAuctionProposal
           , (APR_Reject, [[principal]])
           , (APR_Withdraw, [Set.toList auctionInfo.resolverId.authorities])
           ]
-        meta = emptyMetadata
+        meta = mkClockMeta clock
 
-      -- The acceptance creates the bid proposal, which the principal does
-      -- not sign, so the principal is not an informee of the bids.
       auctionProposal_acceptImpl _ arg = do
         now <- getTime
         requireMet
           ( validAuctionProposalAccept (view (toInterface @AuctionProposal this)) arg
               <> validateAccountsOwnedBy principal arg.principalAccounts
-              <> validateIsOpen "the acceptance window" (phaseAt now (windowBefore schedule.biddingClosesAt)) )
+              <> validateAcceptedBeforeBiddingOpens schedule now )
         principalAllocations <- fetchAllocations arg.principalAllocationCids
-        requireMet (validPrincipalAllocations auctionInfo terms schedule arg.principalAccounts principalAllocations)
-        auctionCid <- create SingleLotAuction with
-          principal; auctionInfo; terms; schedule
+        requireMet (validPrincipalSendAllocation auctionInfo terms schedule arg.principalAccounts principalAllocations)
+        auctionCid <- create TestDutchAuction with
+          auctionInfo; terms; schedule; clock
           principalAccounts = arg.principalAccounts
           principalAllocationCids = arg.principalAllocationCids
-        create SingleLotBidProposal with auctionInfo; terms; schedule; invited
+          remainingLotSupply = terms.supply
         pure AuctionProposal_AcceptResult with auctionCid = toInterfaceContractId auctionCid; meta = emptyMetadata
 
       auctionProposal_rejectImpl _ arg = do

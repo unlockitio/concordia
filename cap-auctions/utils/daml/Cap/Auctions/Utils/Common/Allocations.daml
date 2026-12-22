@@ -1,111 +1,62 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- | The allocations a party makes before the outcome is known. Every one is
--- open (Cap.Exchange.Utils.Common.Allocations, openAllocationSpecification):
--- committed, due by the auction's settleBefore, without transfer leg sides.
--- A party makes one of what it sends, reserving the most it can send, and
--- a receipt of what it receives, which reserves nothing. Under one admin and
--- one account, one allocation does both. A wallet creates them, or an
--- allocation request asks for them (Cap.Exchange.Templates.AllocationRequest).
---
--- A receipt can be left to the close, which creates it with the owner's
--- authority and aborts unless it completes. An account whose provider must
--- approve the receipt leaves it pending, so only a receiving account
--- without a provider can leave its receipt to the close.
+-- | The check that a party's allocations are the ones a format asks for:
+-- the format builds the specifications that the party's wallet creates,
+-- and passes the same specifications to validateAllocationsMatchSpecifications
+-- when a choice takes the allocations, so the two cannot differ. An auction
+-- checks them itself, when the party submits them: a registry checks an
+-- allocation only when its batch settles, and an allocation that reserves
+-- too little would then abort the settlement: in a sealed format, every
+-- exchange of the close.
 module Cap.Auctions.Utils.Common.Allocations
-  ( -- * Specifications
-    openAllocationSpecificationsOf
-  , principalAllocationSpecificationsOf
-  , bidAllocationSpecificationsOf
-
-    -- * Checks
-  , validateOpenAllocations
-  , validPrincipalAllocations
-  , validBidAllocations
-  , isReceiptLeftToClose
+  ( validateAllocationsMatchSpecifications
   ) where
 
-import DA.Optional (isNone)
+import DA.TextMap (TextMap)
 import qualified DA.TextMap as TextMap
 
 import qualified Splice.Api.Token.AllocationV2 as Alloc
-import Splice.Api.Token.HoldingV2 (InstrumentId (..))
+import Splice.Api.Token.HoldingV2 (Account)
 
 import Cap.Core.Checks (Unmet)
-import Cap.Exchange.ExchangeV1 (Accounts (..))
-import Cap.Exchange.Utils.Common.Allocations (openAllocationSpecification)
-import Cap.Exchange.Utils.Common.Specifications (validateAllocationsMatchSpecifications)
-import Cap.Auctions.TermsV1 (AuctionInfo (..), AuctionSchedule (..), AuctionTerms, Quote)
-import Cap.Auctions.Utils.Common.Trades (bidReceives, bidSends, principalReceives, principalSends)
+import Cap.Exchange.ExchangeV1 (Admin)
 
 
--- Specifications
------------------
-
--- | The open allocations of a party with these accounts: one of what it
--- sends, from its sending account, reserving the most it can send, and a
--- receipt into its receiving account, unless both are one account under one
--- admin. The receipt comes last.
-openAllocationSpecificationsOf
-  : Time -> Accounts -> (InstrumentId, Decimal) -> InstrumentId -> [Alloc.AllocationSpecification]
-openAllocationSpecificationsOf settleBefore accounts (sent, mostSent) received =
-  [ openAllocationSpecification settleBefore sent.admin accounts.sendingAccount (TextMap.fromList [(sent.id, mostSent)]) ]
-    <> [ openAllocationSpecification settleBefore received.admin accounts.receivingAccount TextMap.empty
-       | (received.admin, accounts.receivingAccount) /= (sent.admin, accounts.sendingAccount)
-       ]
-
--- | The principal's open allocations (principalSends, principalReceives).
-principalAllocationSpecificationsOf : AuctionTerms -> AuctionSchedule -> Accounts -> [Alloc.AllocationSpecification]
-principalAllocationSpecificationsOf terms schedule accounts =
-  openAllocationSpecificationsOf schedule.settleBefore accounts (principalSends terms) (principalReceives terms)
-
--- | A bid's open allocations for its quotes (bidSends, bidReceives).
-bidAllocationSpecificationsOf
-  : AuctionTerms -> AuctionSchedule -> Accounts -> [Quote] -> [Alloc.AllocationSpecification]
-bidAllocationSpecificationsOf terms schedule accounts quotes =
-  openAllocationSpecificationsOf schedule.settleBefore accounts (bidSends terms quotes) (bidReceives terms)
-
-
--- Checks
----------
-
--- | Requires the allocations to match the specifications
--- (validateAllocationsMatchSpecifications), each once. With
--- receiptLeftToClose, the receipt may be missing: the close creates it.
-validateOpenAllocations
-  : Alloc.SettlementInfo -> [Alloc.AllocationSpecification] -> Bool
+-- | Requires the allocations to be the specified ones, one for each
+-- specification, keyed by its admin and authorizer, and no other: each is
+-- for the settlement, has every field of its specification, and cannot
+-- expire before its settlement deadline. An open allocation may reserve
+-- more than its specification.
+validateAllocationsMatchSpecifications
+  : Alloc.SettlementInfo -> [Alloc.AllocationSpecification]
   -> [(ContractId Alloc.Allocation, Alloc.AllocationView)] -> Unmet
-validateOpenAllocations settlement specifications receiptLeftToClose allocations =
-  validateAllocationsMatchSpecifications settlement (filter required specifications) allocations
+validateAllocationsMatchSpecifications settlement specifications allocations =
+  [ "the allocation " <> show cid <> " was not requested"
+  | (cid, v) <- allocations
+  , null [() | s <- specifications, keyOf s == keyOf v.allocation]
+  ]
+    <> concatMap validateSpecification specifications
   where
-    required s = not (receiptLeftToClose && isReceipt s && isNone (find (isFor s) allocations))
-    isReceipt s = s.nextIterationFunding == Some TextMap.empty
-    isFor s (_, v) = (v.allocation.admin, v.allocation.authorizer) == (s.admin, s.authorizer)
-
--- | Whether a party with these accounts can leave its receipt to the close:
--- only when its receiving account has no provider.
-isReceiptLeftToClose : Accounts -> Bool
-isReceiptLeftToClose accounts = isNone accounts.receivingAccount.provider
-
--- | Requires the principal's allocations to be its open allocations
--- (principalAllocationSpecificationsOf). Its receipt may be missing if its
--- receiving account has no provider (isReceiptLeftToClose). Pass its
--- allocations fetched with fetchAllocations.
-validPrincipalAllocations
-  : AuctionInfo -> AuctionTerms -> AuctionSchedule -> Accounts
-  -> [(ContractId Alloc.Allocation, Alloc.AllocationView)] -> Unmet
-validPrincipalAllocations auctionInfo terms schedule accounts =
-  validateOpenAllocations auctionInfo.settlement
-    (principalAllocationSpecificationsOf terms schedule accounts) (isReceiptLeftToClose accounts)
-
--- | Requires a bid's allocations to be its open allocations for its quotes
--- (bidAllocationSpecificationsOf): the allocation of what it sends reserves
--- what every quote can need. Its receipt may be missing if its receiving
--- account has no provider (isReceiptLeftToClose). Pass its allocations
--- fetched with fetchAllocations.
-validBidAllocations
-  : AuctionInfo -> AuctionTerms -> AuctionSchedule -> Accounts -> [Quote]
-  -> [(ContractId Alloc.Allocation, Alloc.AllocationView)] -> Unmet
-validBidAllocations auctionInfo terms schedule accounts quotes =
-  validateOpenAllocations auctionInfo.settlement
-    (bidAllocationSpecificationsOf terms schedule accounts quotes) (isReceiptLeftToClose accounts)
+    keyOf : Alloc.AllocationSpecification -> (Admin, Account)
+    keyOf s = (s.admin, s.authorizer)
+    validateSpecification s =
+      case [(cid, v) | (cid, v) <- allocations, keyOf v.allocation == keyOf s] of
+        [] -> ["no allocation of " <> show s.authorizer <> " under admin " <> show s.admin]
+        [(cid, v)] ->
+          [ "the allocation " <> show cid <> " " <> problem
+          | (False, problem) <-
+              [ (v.settlement == settlement, "is for another settlement")
+              , ((v.allocation with nextIterationFunding = s.nextIterationFunding) == s, "differs from its specification")
+              , (reservesEnough s.nextIterationFunding v.allocation.nextIterationFunding, "reserves less than its specification")
+              , (expiresNoEarlier s.settlementDeadline v.expiresAt, "can expire before its settlement deadline")
+              ]
+          ]
+        _ -> ["several allocations of " <> show s.authorizer <> " under admin " <> show s.admin]
+    reservesEnough : Optional (TextMap Decimal) -> Optional (TextMap Decimal) -> Bool
+    reservesEnough None None = True
+    reservesEnough (Some needed) (Some reserved) =
+      and [ optional 0.0 identity (TextMap.lookup i reserved) >= amount | (i, amount) <- TextMap.toList needed ]
+    reservesEnough _ _ = False
+    expiresNoEarlier : Optional Time -> Optional Time -> Bool
+    expiresNoEarlier (Some deadline) (Some expiresAt) = expiresAt >= deadline
+    expiresNoEarlier _ _ = True

@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 2328" width="1200" height="2328" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" role="img" aria-label="dutchSingleLotPayAsBid. The principal allocates 10 LOT and accepts the operator&#x27;s trade proposal, which creates the DutchAuction. Alice claims 6 LOT at 8 and Bob claims 4 at 7. Each claim is one transaction: it allocates the bidder&#x27;s sides and the principal&#x27;s USD receipt, settles one batch under each admin, and creates the auction again with what remains. An allocation that does not complete aborts the whole claim.">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 2328" width="1200" height="2328" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" role="img" aria-label="dutchSingleLotPayAsBid. The principal allocates 10 LOT and accepts the operator&#x27;s auction proposal, which creates the DutchAuction. Alice claims 6 LOT at 8 and Bob claims 4 at 7. Each claim is one transaction: it allocates the bidder&#x27;s sides and the principal&#x27;s USD receipt, settles one batch under each admin, and creates the auction again with what remains. An allocation that does not complete aborts the whole claim.">
 <defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#17202c"/></marker></defs>
 <rect width="1200" height="2328" fill="#ffffff"/>
 <rect x="22" y="102" width="1156" height="258" rx="14" fill="#f4f5f7" stroke="#8a93a0" stroke-width="1.6" stroke-dasharray="7 6"/><text x="40" y="128" font-size="15" font-weight="700" fill="#8a93a0">Principal&#x27;s wallet</text><text x="1160" y="128" font-size="12.5" fill="#5b6573" text-anchor="end">before bidding opens</text>
@@ -82,7 +82,7 @@
 <line x1="1090.0" y1="2100" x2="1090.0" y2="2194" stroke="#aab2be" stroke-width="1.4" stroke-dasharray="3 5"/>
 <rect x="36.3" y="18" width="147.3" height="58" rx="10" fill="#ffffff" stroke="#17202c" stroke-width="1.3"/><text x="110.0" y="43" font-size="14" font-weight="700" fill="#17202c" text-anchor="middle">Principal</text><text x="110.0" y="62" font-size="12" fill="#5b6573" text-anchor="middle">sells 10 LOT</text>
 <rect x="199.7" y="18" width="147.3" height="58" rx="10" fill="#ffffff" stroke="#17202c" stroke-width="1.3"/><text x="273.3" y="43" font-size="14" font-weight="700" fill="#17202c" text-anchor="middle">Operator</text><text x="273.3" y="62" font-size="12" fill="#5b6573" text-anchor="middle">authority, executor</text>
-<rect x="363.0" y="18" width="147.3" height="58" rx="10" fill="#c9e8c5" stroke="#17202c" stroke-width="1.3"/><text x="436.7" y="43" font-size="14" font-weight="700" fill="#17202c" text-anchor="middle">TradeProposal</text><text x="436.7" y="62" font-size="12" fill="#5b6573" text-anchor="middle">DutchTradeProposal</text>
+<rect x="363.0" y="18" width="147.3" height="58" rx="10" fill="#c9e8c5" stroke="#17202c" stroke-width="1.3"/><text x="436.7" y="43" font-size="14" font-weight="700" fill="#17202c" text-anchor="middle">AuctionProposal</text><text x="436.7" y="62" font-size="12" fill="#5b6573" text-anchor="middle">DutchAuctionProposal</text>
 <rect x="526.3" y="18" width="147.3" height="58" rx="10" fill="#c9e8c5" stroke="#17202c" stroke-width="1.3"/><text x="600.0" y="43" font-size="14" font-weight="700" fill="#17202c" text-anchor="middle">DutchAuction</text><text x="600.0" y="62" font-size="12" fill="#5b6573" text-anchor="middle">authorities, principal</text>
 <rect x="689.7" y="18" width="147.3" height="58" rx="10" fill="#ffffff" stroke="#17202c" stroke-width="1.3"/><text x="763.3" y="43" font-size="14" font-weight="700" fill="#17202c" text-anchor="middle">Bidders</text><text x="763.3" y="62" font-size="12" fill="#5b6573" text-anchor="middle">Alice, then Bob</text>
 <rect x="853.0" y="18" width="147.3" height="58" rx="10" fill="#cfe0fb" stroke="#17202c" stroke-width="1.3"/><text x="926.7" y="43" font-size="14" font-weight="700" fill="#17202c" text-anchor="middle">LOT registry</text><text x="926.7" y="62" font-size="12" fill="#5b6573" text-anchor="middle">the lot admin</text>
@@ -104,7 +104,7 @@
 <text x="518.3" y="328.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">the principal&#x27;s LOT allocation</text>
 <line x1="279.3" y1="440" x2="428.7" y2="440" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
 <rect x="251.5" y="420.0" width="207.0" height="18" fill="#eaf1ff"/>
-<text x="355.0" y="432.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">create DutchTradeProposal</text>
+<text x="355.0" y="432.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">create DutchAuctionProposal</text>
 <rect x="164.2" y="447.0" width="381.6" height="17" fill="#eaf1ff"/>
 <text x="355.0" y="458.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">pay-as-bid, reserve 5, clock from 10 falling 1 per hour</text>
 <path d="M442.7,478 h30 v24 h-22" fill="none" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
@@ -112,7 +112,7 @@
 <text x="482.7" y="488.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">observer: the principal</text>
 <line x1="116.0" y1="600" x2="428.7" y2="600" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
 <rect x="189.3" y="580.0" width="168.0" height="18" fill="#eaf1ff"/>
-<text x="273.3" y="592.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">TradeProposal_Accept</text>
+<text x="273.3" y="592.0" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">AuctionProposal_Accept</text>
 <rect x="112.8" y="607.0" width="321.1" height="17" fill="#eaf1ff"/>
 <text x="273.3" y="618.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">the LOT allocation and a USD receiving account</text>
 <path d="M429.7,593 L443.7,607 M443.7,593 L429.7,607" stroke="#c4302b" stroke-width="2.4"/>

@@ -2,7 +2,7 @@
 
 ## Must cover
 
-- One table per interface: `BidProposal`, `Bid`, `TradeProposal` and `Settlement`, with the `MUST` rules of each choice and the helper that checks each.
+- One table per interface: `BidProposal`, `Bid`, `AuctionProposal` and `Settlement`, with the `MUST` rules of each choice and the helper that checks each.
 - The shared types in `AuctionV1` and their invariants: `AuctionInfo`, `AllocationForAccount`, `AllocateContext` and `PriceClock`.
 - The rights maps and `BidderAccess`.
 - Which interfaces have an implementation in the library tests or a current example.

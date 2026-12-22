@@ -1,0 +1,69 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | One happy path per OTC offer template that README.md lists. The maker
+-- sends 30.5 EUR and the taker 200.25 Amulet. The registries,
+-- parties and helpers come from cap-exchange/testing. Each script checks
+-- both parties' balances at the end.
+module Cap.Examples.Exchange.OtcOffer.Demo where
+
+import qualified DA.Map as Map
+import Daml.Script
+
+import Splice.Api.Token.HoldingV2 (Account)
+import qualified Splice.Api.Token.AllocationV2 as Alloc
+import Splice.Testing.Utils (submitWithDisclosures')
+
+import Cap.Exchange.ExchangeV1
+import Cap.Exchange.Utils.Common.Allocations
+  ( mkExactAllocationSpecifications, mkMakerExactAllocationSpecifications, mkTakerExactAllocationSpecifications )
+import Cap.Exchange.Utils.Common.TransferLegs (mkMakerSendingTransferLeg)
+import Cap.Exchange.Testing.Env
+import Cap.Exchange.Testing.Wallet (allocateSpecifications)
+
+import Cap.Examples.Exchange.OtcOffer.Backend
+import Cap.Examples.Exchange.OtcOffer.MakerPrefundsTakerTransfersOtcOffer
+import Cap.Examples.Exchange.OtcOffer.PrefundedOtcOffer
+
+
+-- | Both parties allocate, and the acceptance settles the allocations.
+prefundedOtcOffer : Script ()
+prefundedOtcOffer = do
+  env <- setupExchangeEnv "otc-prefunded"
+  makerAllocations <- allocateSpecifications env.registries env.makerP env.settlement
+    (mkMakerExactAllocationSpecifications env.settleBefore env.exchangeId env.exchange)
+  otcOfferCid <- submit env.makerP $ createCmd PrefundedOtcOffer with
+    exchange = env.exchange
+    settlement = env.settlement
+    makerAllocations
+    settleBefore = env.settleBefore
+  _ <- allocateSpecifications env.registries env.takerP env.settlement
+    (mkTakerExactAllocationSpecifications env.settleBefore env.exchangeId env.exchange)
+  (acceptArgument, acceptDisclosures) <- preparePrefundedOtcOfferAccept env otcOfferCid
+  submitWithDisclosures' env.takerP acceptDisclosures $ exerciseCmd otcOfferCid acceptArgument
+  expectExchangeSettled env
+
+-- | The maker allocates what it sends and the taker its receipt. The
+-- acceptance transfers the taker's payment.
+makerPrefundsTakerTransfersOtcOffer : Script ()
+makerPrefundsTakerTransfersOtcOffer = do
+  env <- setupExchangeEnv "otc-maker-prefunds"
+  let makerSendsAdminP = env.exchange.terms.makerSends.instrument.admin
+      makerSendsTransferLeg = mkMakerSendingTransferLeg env.exchangeId env.exchange
+  makerAllocations <- allocateTransferLeg env env.makerP env.exchange.makerAccounts.sendingAccount makerSendsAdminP makerSendsTransferLeg
+  otcOfferCid <- submit env.makerP $ createCmd MakerPrefundsTakerTransfersOtcOffer with
+    exchange = env.exchange
+    settlement = env.settlement
+    makerAllocations
+    settleBefore = env.settleBefore
+  _ <- allocateTransferLeg env env.takerP env.exchange.takerAccounts.receivingAccount makerSendsAdminP makerSendsTransferLeg
+  (acceptArgument, acceptDisclosures) <- prepareMakerPrefundsTakerTransfersOtcOfferAccept env otcOfferCid
+  submitWithDisclosures' env.takerP acceptDisclosures $ exerciseCmd otcOfferCid acceptArgument
+  expectExchangeSettled env
+
+
+-- The party's wallet allocates the account's side of one transfer leg.
+allocateTransferLeg
+  : ExchangeEnv -> Party -> Account -> Admin -> Alloc.TransferLeg -> Script [ContractId Alloc.Allocation]
+allocateTransferLeg env partyP account adminP transferLeg =
+  allocateSpecifications env.registries partyP env.settlement
+    (mkExactAllocationSpecifications env.settleBefore (Map.fromList [(adminP, [transferLeg])]) [account])

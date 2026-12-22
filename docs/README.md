@@ -81,7 +81,7 @@ have no content yet.
 | Page | Type | What it covers |
 | --- | --- | --- |
 | [cap-auctions](auctions/overview.md) | Explanation | Auctions that settle with the Canton Token Standard V2, and the terms the pages use |
-| [Settling trades](auctions/settlement.md) | Explanation | How allocations and transfers settle trades, and the helpers for each auction format |
+| [Settling auction exchanges](auctions/settlement.md) | Explanation | How an auction settles its exchanges at the close or at a claim, and the helpers for each auction format |
 | [Trust in the executors](auctions/trust.md) | Explanation | What an allocation lets the executors do, and how to reduce that trust |
 | [Pricing rules](auctions/pricing-rules.md) | Reference, *outline* | Pay-as-bid, uniform and Vickrey pricing, and how to add a rule |
 | [Build an auction format](auctions/build-a-format.md) | How-to, *outline* | A sealed format and a clock format, with their checks |
@@ -91,7 +91,10 @@ have no content yet.
 
 | Page | Type | What it covers |
 | --- | --- | --- |
-| [cap-exchange](exchange/overview.md) | Explanation | Exchanges of two assets on the Token Standard V2: the types, and the building blocks a template calls to settle one |
+| [cap-exchange](exchange/overview.md) | Explanation | What cap-exchange is for, its packages and terms, and what it leaves to the app |
+| [Settle an exchange](exchange/settlement.md) | Explanation | The ways to authorize each transfer leg side, batches and allocations, and the two OTC offer templates, and the antipattern to avoid |
+| [Trust and checks](exchange/trust.md) | Explanation | What the registries check, what cap-exchange checks, and why a context states no admin |
+| [Modules](exchange/modules.md) | Reference | What each module of cap-exchange is for, and the tests |
 
 ### Decentralized operator
 

@@ -13,7 +13,6 @@ module Cap.Examples.Auctions.SealedSingleLot.Bid
 
 import qualified DA.Map as Map
 import qualified DA.Set as Set
-import qualified DA.Traversable as Traversable
 
 import Splice.Api.Token.MetadataV1 (emptyMetadata)
 import qualified Splice.Api.Token.AllocationV2 as Alloc
@@ -121,11 +120,9 @@ template SingleLotBid
         pure Bid_WithdrawResult with cancelledAllocationCids; meta = emptyMetadata
 
       bid_closeImpl self arg = do
-        requireMet (validBidClose (view (toInterface @Bid this)) arg)
-        receipt <- Traversable.forA arg.receiptContext $ \context ->
-          allocateOpenReceipt auctionInfo.settlement schedule.settleBefore context accounts.receivingAccount
+        requireMet (validBidClose (view (toInterface @Bid this)) arg.actors)
         archive (fromInterfaceContractId @SingleLotBid self)
-        pure Bid_CloseResult with receipt; meta = emptyMetadata
+        pure Bid_CloseResult with meta = emptyMetadata
 
       bid_expireImpl self _ = do
         now <- getTime
