@@ -38,6 +38,33 @@ class JavaSourceIngestionTest {
             return missingProof || proven==null?Optional.empty():Optional.of(new JavaSourceIngestion.Proof(proven));
         }
     }
+    static SourceObservation milestone(Long parent) {
+        Instant updated=Instant.parse("2026-01-01T00:00:00Z"), receipt=updated.plusSeconds(86400);
+        return new SourceObservation(540,SourceObservation.Kind.MILESTONE,
+                "https://github.com/canton-foundation/canton-dev-fund/issues/540","Milestone delivery",
+                SourceObservation.hash("body"),"open",updated,receipt,parent,parent==null?"":"title convention",
+                false,SourceObservation.hash("body"),false);
+    }
+    @Test void resolvedParentCannotBeRemovedOrChanged() throws Exception {
+        for(Long parent:Arrays.asList(null,54L)) {
+            var ledger=new Ledger(); var logs=new ArrayList<String>();
+            var stored=new JavaSourceIngestion.Stored(milestone(53L),7);
+            ledger.items.put(540L,stored);
+            new JavaSourceIngestion(ledger,c->new JavaSourceIngestion.Page(List.of(milestone(parent)),"",true),logs::add).cycle();
+            assertEquals(stored,ledger.items.get(540L));
+            assertTrue(ledger.submitted.page().items().isEmpty());
+            assertEquals(List.of("[Intake] catalogue milestone candidates rejected=1 milestone_parent_changed=1[#540]"),logs);
+        }
+    }
+    @Test void unresolvedParentCanBeResolved() throws Exception {
+        var ledger=new Ledger(); var logs=new ArrayList<String>();
+        ledger.items.put(540L,new JavaSourceIngestion.Stored(milestone(null),7));
+        var resolved=milestone(53L);
+        new JavaSourceIngestion(ledger,c->new JavaSourceIngestion.Page(List.of(resolved),"",true),logs::add).cycle();
+        assertEquals(resolved,ledger.items.get(540L).observation());
+        assertEquals(8,ledger.items.get(540L).version());
+        assertEquals(List.of(resolved),ledger.submitted.page().items());
+    }
     @Test void confirmedOnlyAndRestartUnchangedQuiet() throws Exception {
         var ledger=new Ledger(); var logs=new ArrayList<String>(); var o=observation();
         JavaSourceIngestion.Discovery source=c->new JavaSourceIngestion.Page(List.of(o),"",true);

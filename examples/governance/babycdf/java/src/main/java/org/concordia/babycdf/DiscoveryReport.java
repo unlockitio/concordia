@@ -14,12 +14,12 @@ public record DiscoveryReport(Instant observedAt, Inventory pulls, Inventory iss
         INVALID_RESPONSE, FORBIDDEN, RATE_LIMITED, HTTP_ERROR, TRANSPORT_ERROR, INTERRUPTED
     }
     public record Inventory(Set<Item> items, Set<Long> milestoneIssueNumbers,
-                            Map<Long, String> milestoneRejections,
+                            Map<Long, String> milestoneUnresolved,
                             int requests, StopReason stopReason) {
         public Inventory {
             items = Set.copyOf(items);
             milestoneIssueNumbers = Set.copyOf(milestoneIssueNumbers);
-            milestoneRejections = Collections.unmodifiableSortedMap(new TreeMap<>(milestoneRejections));
+            milestoneUnresolved = Collections.unmodifiableSortedMap(new TreeMap<>(milestoneUnresolved));
         }
         public int observedUniqueCount() { return items.size(); }
         public boolean complete() { return stopReason == StopReason.COMPLETE; }

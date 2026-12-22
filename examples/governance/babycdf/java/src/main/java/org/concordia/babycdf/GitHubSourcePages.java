@@ -94,25 +94,23 @@ public final class GitHubSourcePages implements JavaSourceIngestion.Discovery {
                 SourceObservation o=SourceObservation.parse(row,c.endpoint().equals("pulls"),receipt);
                 if(o!=null && !seen.add(o.number()))throw new IOException("duplicate source number in page");
                 all.add(o);
-                reasons.add(o==null && c.endpoint().equals("issues")?SourceObservation.milestoneRejection(row):null);
+                reasons.add(o!=null && o.kind()==SourceObservation.Kind.MILESTONE && o.parentPR()==null?SourceObservation.milestoneRejection(row):null);
             }
             List<SourceObservation> accepted=new ArrayList<>();
-            Map<Long,String> rejected=new TreeMap<>();
+            Map<Long,String> unresolved=new TreeMap<>();
             int size=0,index=c.index();
             for(;index<all.size();index++) {
                 SourceObservation o=all.get(index);
-                if(o==null) {
-                    if(reasons.get(index)!=null)rejected.put(rows.get(index).get("number").longValue(),reasons.get(index));
-                    continue;
-                }
+                if(o==null) continue;
                 // Measure the actual certified protobuf observation; reserve 300KB for
                 // the bounded command/checkpoint envelope. Adapter rechecks exact request bytes.
                 int cost=SourceCatalogueCodec.observation(o).getSerializedSize()+1024;
                 if(cost>OBSERVATION_BUDGET)throw new IOException("single source exceeds batch budget");
                 if(size+cost>OBSERVATION_BUDGET)break;
                 accepted.add(o);size+=cost;
+                if(reasons.get(index)!=null)unresolved.put(o.number(),reasons.get(index));
             }
-            if(!rejected.isEmpty())log.accept(SourceObservation.rejectionSummary("[Intake] source page "+c.endpoint()+":"+c.page(),rejected));
+            if(!unresolved.isEmpty())log.accept(SourceObservation.unresolvedSummary("[Intake] source page "+c.endpoint()+":"+c.page(),unresolved));
             if(index<all.size())return new JavaSourceIngestion.Page(accepted,new Cursor(c.endpoint(),c.page(),index,digest,c.after()).token(),false);
             Cursor next=nextCursor(response.links(),uri,c);
             if(next!=null)return new JavaSourceIngestion.Page(accepted,next.token(),false);

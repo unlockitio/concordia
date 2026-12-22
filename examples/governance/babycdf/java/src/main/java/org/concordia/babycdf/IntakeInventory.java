@@ -22,12 +22,12 @@ public final class IntakeInventory {
         String source=mode.equals("live") ? "LIVE_AUTHENTICATED_GITHUB" : "SYNTHETIC_OFFLINE_FIXTURE_NOT_GITHUB";
         return "[DISCOVERY] source="+source+" observedAt="+report.observedAt()+" complete="+report.complete()
             +" observedUniquePRs="+report.pulls().observedUniqueCount()+" pullPagesAttempted="+report.pulls().requests()+" pullStop="+report.pulls().stopReason()
-            +" observedUniqueIssuesExcludingPRs="+report.issues().observedUniqueCount()+" milestoneTitleMatches="+report.issues().milestoneIssueNumbers().size()
-            +" milestoneCandidatesRejected="+report.issues().milestoneRejections().size()
+            +" observedUniqueIssuesExcludingPRs="+report.issues().observedUniqueCount()+" resolvedMilestones="+report.issues().milestoneIssueNumbers().size()
+            +" milestoneCandidatesUnresolved="+report.issues().milestoneUnresolved().size()
             +" issuePagesAttempted="+report.issues().requests()+" issueStop="+report.issues().stopReason()
             +"; partial counts are not repository totals; not an atomic snapshot.\n"
-            +(report.issues().milestoneRejections().isEmpty()?"":SourceObservation.rejectionSummary("[DISCOVERY]",report.issues().milestoneRejections())+"\n")
-            +"[DISCOVERY] Milestone convention: title '<project> #<proposal> - Milestone <number>: <text>', or legacy '<project> [#]<proposal> Milestone <number>[: <text>]' whose proposal matches the single body trailer '_Originally posted by @<user> in https://github.com/canton-foundation/canton-dev-fund/issues/<proposal>#issuecomment-<id>_'; ordinary issues are not milestones.\n"
+            +(report.issues().milestoneUnresolved().isEmpty()?"":SourceObservation.unresolvedSummary("[DISCOVERY]",report.issues().milestoneUnresolved())+"\n")
+            +"[DISCOVERY] Milestone convention: issue titles containing the word 'milestone' (case insensitive) are retained as candidates even without a resolved parent; no ordinal is required for retention. Parent resolution uses title '<project> #<proposal> - Milestone <number>: <text>', or legacy '<project> [#]<proposal> Milestone <number>[: <text>]' whose proposal matches the single body trailer '_Originally posted by @<user> in https://github.com/canton-foundation/canton-dev-fund/issues/<proposal>#issuecomment-<id>_'; ordinary issues and PR mirrors are excluded.\n"
             +"[DISCOVERY] Exactly 2 curated demonstration subjects selected: proposal-184 (pinned bytes are verified by Intake when the request is processed) and milestone-540 (illustrative, unverified). Inventory does not expand catalogue or create topics; one request per step.\n";
     }
     static GitHubDiscovery.Limits startupLimits() {

@@ -57,16 +57,24 @@ public record SourceObservation(long number, Kind kind, String url, String title
         }
         return link.parent()!=null && link.parent()==number?new MilestoneLink(null,"",PARENT_SELF):link;
     }
-    /** Stable reason for a milestone-titled issue that is not catalogued, or null. */
+    /** Stable parent-resolution reason for a milestone-titled issue, or null. */
     public static String milestoneRejection(JsonNode row) {
         if(!row.isObject() || row.has("pull_request") || !row.path("title").isTextual() || !row.path("number").canConvertToLong()) return null;
         var link=milestoneLink(row.get("number").longValue(),row.get("title").textValue(),row.path("body").isTextual()?row.get("body").textValue():"");
         return link==null?null:link.rejection();
     }
+    static String unresolvedSummary(String prefix,Map<Long,String> unresolved) {
+        return milestoneSummary(prefix,"observed unresolved",unresolved);
+    }
+
     static String rejectionSummary(String prefix,Map<Long,String> rejected) {
+        return milestoneSummary(prefix,"rejected",rejected);
+    }
+
+    private static String milestoneSummary(String prefix,String outcome,Map<Long,String> candidates) {
         Map<String,List<Long>> byReason=new TreeMap<>();
-        rejected.forEach((number,reason)->byReason.computeIfAbsent(reason,r->new ArrayList<>()).add(number));
-        StringBuilder line=new StringBuilder(prefix).append(" milestone candidates rejected=").append(rejected.size());
+        candidates.forEach((number,reason)->byReason.computeIfAbsent(reason,r->new ArrayList<>()).add(number));
+        StringBuilder line=new StringBuilder(prefix).append(" milestone candidates ").append(outcome).append('=').append(candidates.size());
         byReason.forEach((reason,numbers)->line.append(' ').append(reason).append('=').append(numbers.size())
                 .append(numbers.stream().map(n->"#"+n).collect(Collectors.joining(",","[","]"))));
         return line.toString();
@@ -93,7 +101,7 @@ public record SourceObservation(long number, Kind kind, String url, String title
             Long parent=null; String evidence="";
             if(!pulls) {
                 var link=milestoneLink(n.longValue(),title,body);
-                if(link==null || link.parent()==null) return null;
+                if(link==null) return null;
                 parent=link.parent();
                 evidence=link.evidence();
             }

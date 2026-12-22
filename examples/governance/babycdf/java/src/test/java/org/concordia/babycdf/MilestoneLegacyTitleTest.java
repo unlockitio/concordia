@@ -54,15 +54,15 @@ class MilestoneLegacyTitleTest {
         }
     }
     @Test void titleNumberNeverLinksAlone()throws Exception {
-        assertNull(parse(199,title(199),withoutTrailer(body(199))));
+        assertNull(parse(199,title(199),withoutTrailer(body(199))).parentPR());
         assertEquals(SourceObservation.TRAILER_MISSING,reason(199,title(199),withoutTrailer(body(199))));
         String other=body(221).replace("/issues/159#","/issues/158#");
-        assertNull(parse(221,title(221),other));
+        assertNull(parse(221,title(221),other).parentPR());
         assertEquals(SourceObservation.PARENT_MISMATCH,reason(221,title(221),other));
     }
-    @Test void currentTitleTrailerMismatchIsRejected()throws Exception {
+    @Test void currentTitleTrailerMismatchRemainsUnresolved()throws Exception {
         String body=body(434).replace("/issues/97#","/issues/96#");
-        assertNull(parse(434,title(434),body));
+        assertNull(parse(434,title(434),body).parentPR());
         assertEquals(SourceObservation.PARENT_MISMATCH,reason(434,title(434),body));
     }
     @Test void currentTitleWithMultipleOrMalformedTrailerIsAcceptedByTitle()throws Exception {
@@ -73,7 +73,7 @@ class MilestoneLegacyTitleTest {
             assertEquals(97L,o.parentPR(),body);assertEquals("title convention: "+title(434),o.linkEvidence());
         }
     }
-    @Test void multipleForeignMalformedOrNonFinalTrailersAreRejected()throws Exception {
+    @Test void multipleForeignMalformedOrNonFinalTrailersRemainUnresolved()throws Exception {
         List<String> bodies=List.of(
                 body(210)+"\r\n"+trailer("hythloda","53","1"),
                 body(210).replace("canton-foundation/canton-dev-fund","evil/canton-dev-fund"),
@@ -83,27 +83,27 @@ class MilestoneLegacyTitleTest {
                 body(210).replace("#issuecomment-4254774313","#discussion_r1"),
                 body(210)+"\r\nEdited after the trailer.");
         for(String body:bodies) {
-            assertNull(parse(210,title(210),body),body);
+            assertNull(parse(210,title(210),body).parentPR(),body);
             assertEquals(SourceObservation.TRAILER_MISSING,reason(210,title(210),body),body);
         }
     }
-    @Test void unrecognizedMilestoneTitleIsRejectedAndOrdinaryIssuesIgnored()throws Exception {
-        assertNull(parse(300,"Milestone planning question",body(210)));
+    @Test void unrecognizedMilestoneTitleIsRetainedAndOrdinaryIssuesIgnored()throws Exception {
+        assertNull(parse(300,"Milestone planning question",body(210)).parentPR());
         assertEquals(SourceObservation.TITLE_UNRECOGNIZED,reason(300,"Milestone planning question",body(210)));
         assertNull(parse(301,"Ordinary issue",body(210)));
         assertNull(reason(301,"Ordinary issue",body(210)));
         assertNull(SourceObservation.milestoneRejection(new ObjectMapper().readTree("{\"number\":5,\"title\":\"A #1 Milestone 2\",\"pull_request\":{}}")));
     }
-    @Test void overflowAndSelfReferenceAreOrdinaryRejections()throws Exception {
+    @Test void overflowAndSelfReferenceRemainUnresolved()throws Exception {
         String huge="12345678901234567890";
         assertEquals(SourceObservation.TRAILER_MISSING,reason(210,title(210),withoutTrailer(body(210))+trailer("hythloda",huge,"4254774313")));
         assertEquals(SourceObservation.TITLE_UNRECOGNIZED,reason(434,"Token Standard V2 #"+huge+" - Milestone 4: x",body(434)));
         assertEquals(SourceObservation.TITLE_UNRECOGNIZED,reason(210,"ISS-Based BFT #"+huge+" Milestone 3",body(210)));
         assertEquals(SourceObservation.PARENT_SELF,reason(53,title(210),body(210)));
         assertEquals(SourceObservation.PARENT_SELF,reason(97,title(434),body(434)));
-        assertNull(parse(53,title(210),body(210)));
+        assertNull(parse(53,title(210),body(210)).parentPR());
     }
-    @Test void sourcePagesCountAndLogRejectionsWithoutFailingPage()throws Exception {
+    @Test void sourcePagesRetainAndLogUnresolvedWithoutFailingPage()throws Exception {
         String huge="12345678901234567890";
         List<String> logs=new ArrayList<>();
         String issues="["+String.join(",",row(199,title(199),body(199)),
@@ -118,9 +118,9 @@ class MilestoneLegacyTitleTest {
         var pages=new GitHubSourcePages((uri,t)->new GitHubDiscovery.Response(200,List.of(),issues),GitHubSourcePagesTest.CLOCK,logs::add);
         var page=pages.next(GitHubSourcePagesTest.cp("full-v1:issues:1:0:"));
         assertTrue(page.complete());
-        assertEquals(List.of(199L,434L),page.items().stream().map(SourceObservation::number).toList());
+        assertEquals(List.of(199L,210L,221L,300L,302L,303L,97L,434L),page.items().stream().map(SourceObservation::number).toList());
         assertEquals(32L,page.items().getFirst().parentPR());
-        assertEquals(List.of("[Intake] source page issues:1 milestone candidates rejected=6"
+        assertEquals(List.of("[Intake] source page issues:1 milestone candidates observed unresolved=6"
                 +" milestone_parent_mismatch=1[#221] milestone_parent_self=1[#97] milestone_parent_trailer_missing=2[#210,#302]"
                 +" milestone_title_unrecognized=2[#300,#303]"),logs);
         logs.clear();
@@ -128,7 +128,7 @@ class MilestoneLegacyTitleTest {
                 GitHubSourcePagesTest.CLOCK,logs::add).next(GitHubSourcePagesTest.cp("full-v1:issues:1:0:"));
         assertTrue(logs.isEmpty());
     }
-    @Test void discoveryInventoryCountsAndRendersRejections()throws Exception {
+    @Test void discoveryInventoryCountsAndRendersUnresolved()throws Exception {
         String issues="["+String.join(",",row(199,title(199),body(199)),
                 row(210,title(210),body(210).replace("/issues/53#","/issues/54#")),
                 row(301,"Ordinary issue",""),
@@ -139,12 +139,13 @@ class MilestoneLegacyTitleTest {
         var report=discovery.discover();
         assertTrue(report.complete());
         assertEquals(Set.of(199L,450L),report.issues().milestoneIssueNumbers());
-        assertEquals(Map.of(210L,SourceObservation.PARENT_MISMATCH),report.issues().milestoneRejections());
+        assertEquals(Map.of(210L,SourceObservation.PARENT_MISMATCH),report.issues().milestoneUnresolved());
         String text=IntakeInventory.render("fixture",report);
-        assertTrue(text.contains("milestoneTitleMatches=2 milestoneCandidatesRejected=1 "));
-        assertTrue(text.contains("[DISCOVERY] milestone candidates rejected=1 milestone_parent_mismatch=1[#210]\n"));
+        assertTrue(text.contains("resolvedMilestones=2 milestoneCandidatesUnresolved=1 "));
+        assertTrue(text.contains("retained as candidates even without a resolved parent; no ordinal is required for retention"));
+        assertTrue(text.contains("[DISCOVERY] milestone candidates observed unresolved=1 milestone_parent_mismatch=1[#210]\n"));
         var sources=discovery.discoverSources();
-        assertEquals(List.of(199L,450L),sources.observations().stream().map(SourceObservation::number).toList());
+        assertEquals(List.of(199L,210L,450L),sources.observations().stream().map(SourceObservation::number).toList());
     }
     static SourceObservation revised(SourceObservation o,Long parent,String body) {
         return new SourceObservation(o.number(),o.kind(),o.url(),o.title(),SourceObservation.hash(body),o.state(),

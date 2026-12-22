@@ -13,6 +13,21 @@ consumers retain independent journals. Capture and round opening remain explicit
 startup never opens rounds or casts ordinary votes. `up` is fresh bootstrap, not
 resume, and refuses existing networks, volumes or containers from a previous run. Partial startup is not rolled
 back: inspect it and explicitly stop consumers before `down` (see [WORKERS.md](WORKERS.md)).
+Issue titles containing the word `milestone` (case insensitive) are retained as
+unverified milestone candidates even when parent resolution fails. Unrecognized
+title formats, missing legacy trailers, mismatched parents and self references
+remain catalogued with no parent and empty link evidence. No ordinal is required
+for retention, and a bot's `PR:` reference is not inferred to be the parent.
+Existing successful title/trailer parent derivation is unchanged. Pull requests
+remain proposals, and their issue mirrors are excluded. Source-page logs report
+retained unresolved candidates with issue numbers and resolution reasons, not as
+rejections; page logs use the neutral wording `observed unresolved`. A re-observed
+milestone with an established parent arriving unresolved is then refused at
+ingestion as `milestone_parent_changed`. A missing parent may later resolve,
+but an established parent cannot be removed or changed.
+Unresolved milestones remain in the catalogue but cannot open rounds: milestone
+batch eligibility requires a recorded parent approved on the ledger.
+
 INCREMENTAL reports `collected=N unchanged_skipped=M`. Durable per-source
 catalogue `updated_at` watermarks skip unchanged settled rounds (`proven_open`,
 `completed`), blocked rounds and skipped sources. Rounds waiting to open are
@@ -1304,8 +1319,8 @@ Only explicit `INTAKE_DISCOVERY_MODE=fixture` runs the synthetic startup invento
 with a fixed 2026-01-01 timestamp; it starts no source worker and does not create
 SourceItems. This is offline test data, NOT a fresh GitHub observation. Neither
 mode supplies governance authority. Observations are not atomic snapshots, and
-only issues matching the milestone-title convention are milestone candidates;
-PR mirrors and ordinary issues are excluded. The convention is either
+issues whose title contains the word `milestone` (case insensitive) are milestone
+candidates; PR mirrors and ordinary issues are excluded. Parent resolution uses either
 `<project> #<proposal> - Milestone <k>: <text>` or the legacy
 `<project> [#]<proposal> Milestone <k>[: <text>]`. A legacy title links to its
 parent only through exactly one body trailer
@@ -1315,14 +1330,14 @@ title's number; a title number never links alone. Proposal numbers longer than
 18 digits are not recognized. When a single valid final trailer is present on a
 current title it must agree too; a current title with two trailers or a malformed
 or foreign trailer is still accepted by its title. A current title whose trailer
-disagrees is no longer observed, so its catalogue entry stops being updated and
-the earlier credential stays. A milestone whose parent would be itself is
-rejected. Issues that mention Milestone in the title but are not catalogued are
-counted per page and logged by number with a stable reason
+disagrees, or a milestone whose parent would be itself, is retained unresolved
+with no parent and empty link evidence. The same applies to unrecognized title
+formats and missing legacy trailers. Retained unresolved candidates are counted
+per source page and logged by number with a stable resolution reason
 (`milestone_title_unrecognized`, `milestone_parent_mismatch`,
 `milestone_parent_trailer_missing`, `milestone_parent_self`); the page still
-commits. A catalogued parent is immutable: an observation of the same milestone
-with a different `parentPR` writes no revision, keeps the earlier credential and
+commits. An established non-null parent is immutable: an observation of the same
+milestone with a different or missing `parentPR` writes no revision, keeps the earlier credential and
 is logged as `milestone_parent_changed` by number, without failing the sweep.
 Body edits that keep the parent still produce a normal revision. See `../java/SOURCE-RUNTIME.md` for
 exact batch bounds and unresolved live-acceptance limits.
