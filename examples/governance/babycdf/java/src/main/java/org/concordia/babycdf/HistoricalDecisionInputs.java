@@ -3,6 +3,7 @@ package org.concordia.babycdf;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.io.IOException;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -120,7 +121,7 @@ public final class HistoricalDecisionInputs {
             }
             // The merge event actor must agree with both the configured decider and the proposal's
             // own merged_by; a contradiction is ambiguous evidence, never an accepted decision.
-            var merged = uniqueEvent(events, "merged", decidedAt, mergedById);
+            var merged = uniqueMerge(events, decidedAt, mergedById, mergeCommitSha);
             if (merged.isEmpty() || mergedById != DECIDER_GITHUB_ID)
                 return Result.skip(number, "ambiguous_merge_event");
             eventId = merged.get();
@@ -198,14 +199,21 @@ public final class HistoricalDecisionInputs {
         return value > 0 ? value : 0L;
     }
 
-    private static Optional<Long> uniqueEvent(JsonNode events, String type, Instant at, long actorId) {
+    /** Small allowance for observed one-second timeline skew, with one second of headroom. */
+    private static final Duration MERGE_EVENT_TOLERANCE = Duration.ofSeconds(2);
+
+    private static Optional<Long> uniqueMerge(JsonNode events, Instant mergedAt, long actorId, String mergeCommitSha) {
         Long found = null;
         for (var event : events) {
-            if (!type.equals(event.path("event").asText(""))) continue;
+            if (!"merged".equals(event.path("event").asText(""))) continue;
             long id = integral(event.path("id"));
             long actor = integral(event.path("actor").path("id"));
             Instant eventAt = instant(event.path("created_at"));
-            if (id == 0 || actor == 0 || actor != actorId || eventAt == null || !eventAt.equals(at)
+            var commit = event.path("commit_id");
+            boolean commitAgrees = commit.isMissingNode() || commit.isNull()
+                    || (commit.isTextual() && commit.textValue().equals(mergeCommitSha));
+            if (id == 0 || actor == 0 || actor != actorId || eventAt == null || !commitAgrees
+                    || Duration.between(mergedAt, eventAt).abs().compareTo(MERGE_EVENT_TOLERANCE) > 0
                     || found != null)
                 return Optional.empty();
             found = id;
