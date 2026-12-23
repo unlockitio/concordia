@@ -41,8 +41,8 @@ The executors of the settlement settle allocations with `SettlementFactory_Settl
 
 These facts have four consequences:
 
-- **A settling choice settles or aborts.** A choice that carries the receiver's authority passes the receiver as an actor of `TransferFactory_Transfer`, together with the sender. A V2 registry SHOULD then complete the transfer in one step. Canton Coin does, without a preapproval. The test token V2 rejects the receiver as an actor. A choice that settles by transfer does not run on it. `sendTakerSendingTransferLegAndExpectCompleted` does this, and aborts unless the transfer completed. A registry that still leaves the transfer pending, for example because the provider of an account must approve, aborts the choice. The choice does not accept a pending transfer in the same transaction: the registry serves the context of `TransferInstruction_Accept` for an existing instruction only, and the instruction does not exist before the transaction.
-- **A pending transfer does not count as paid.** The sender can withdraw it. A workflow that keeps a pending transfer, instead of aborting, stores it in a contract of its own and calls `sendTakerSendingTransferLeg` without the expectation.
+- **A settling choice settles or aborts.** A choice that carries the receiver's authority passes the receiver as an actor of `TransferFactory_Transfer`, together with the sender. A V2 registry SHOULD then complete the transfer in one step. Canton Coin does, without a preapproval. The test token V2 rejects the receiver as an actor. A choice that settles by transfer does not run on it. `sendTakerLegNowAndExpectCompleted` does this, and aborts unless the transfer completed. A registry that still leaves the transfer pending, for example because the provider of an account must approve, aborts the choice. The choice does not accept a pending transfer in the same transaction: the registry serves the context of `TransferInstruction_Accept` for an existing instruction only, and the instruction does not exist before the transaction.
+- **A pending transfer does not count as paid.** The sender can withdraw it. A workflow that keeps a pending transfer, instead of aborting, calls `transferNowAs` without `expectTransferCompleted`, and stores the pending transfer in a contract of its own.
 - **An allocation made in advance lasts until the registry's `expiresAt`.** Canton Coin sets it to the earlier of the settlement deadline and the creation time plus `tokenStandardMaxTTL`, which is 90 days by default. A workflow that settles later than that cannot use Canton Coin allocations made in advance.
 - **A V1 registry cannot lock an amount for a receiver who is not known yet**, because the receiver of a V1 allocation is fixed when it is created.
 
@@ -73,7 +73,7 @@ An open allocation settles in its last iteration (`settleTransferLegsInLastItera
 | Template | The maker sends by | The taker sends by | The acceptance calls |
 |---|---|---|---|
 | `PrefundedOtcOffer` | Allocation in advance | Allocation in advance | `fetchAllocations`, `settleExchanges` |
-| `MakerPrefundsTakerTransfersOtcOffer` | Allocation in advance, with the taker's receipt made in advance | Transfer from its holdings | `sendTakerSendingTransferLegAndExpectCompleted`, `selectBatchAllocations`, `settleTransferLegsInLastIteration` |
+| `MakerPrefundsTakerTransfersOtcOffer` | Allocation in advance, with the taker's receipt made in advance | Transfer from its holdings | `sendTakerLegNowAndExpectCompleted`, `selectBatchAllocations`, `settleTransferLegsInLastIteration` |
 
 `MakerPrefundsTakerTransfersOtcOffer` has the shape of a claim in a Dutch auction: what the maker sends is locked, and the taker pays as it claims.
 

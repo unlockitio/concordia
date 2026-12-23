@@ -17,7 +17,7 @@ Each party sends its transfer leg by allocation or by transfer. Only the party t
 
 - **Types.** `Exchange`, `ExchangeTerms`, `Sending`, `Accounts` and the registry contexts, in `cap-exchange-v1`.
 - **Helpers.** Functions to build the transfer legs, fetch and cancel allocations, transfer, and settle batches, in `cap-exchange-utils`.
-- **No interfaces.** Each way to settle needs different choice arguments, and the app decides who accepts, when, and what else the choice does. You write the templates, such as an offer, and call the helpers in their choices. To ask a party's wallet for allocations, your template creates a contract of its own that implements the Token Standard `AllocationRequest` interface.
+- **No interfaces.** Each way to settle needs different choice arguments, and the app decides who accepts, when, and what else the choice does. The app defines the templates, such as an offer, and their choices call the helpers. To ask a party's wallet for allocations, a template of the app creates a contract of its own that implements the Token Standard `AllocationRequest` interface.
 
 | Package | Directory | Contents |
 |---|---|---|

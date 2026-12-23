@@ -20,6 +20,7 @@ import Splice.Testing.TokenStandard.MultiRegistry (MultiRegistry)
 import Splice.Testing.Utils (Disclosures')
 
 import Cap.Exchange.ExchangeV1
+import Cap.Exchange.Utils.Common.Accounts (expectSameOwner)
 import Cap.Exchange.Utils.Common.Settlement (mkFinalizedAllocationBatchesInLastIteration, mkFinalizedAllocationBatchesReservingRemainder, selectBatchAllocations)
 import Cap.Exchange.Utils.Common.TransferLegs (mkMakerSendingTransferLeg, mkMakerSendingTransferLegBatch, mkTakerSendingTransferLeg)
 import Cap.Exchange.Testing.Registry (requestSettleBatchContext, requestTransferContext)
@@ -60,6 +61,7 @@ requestDutchBidContexts registries operatorP auction remainingLotSupply bidderAc
         (finalizePrincipal lotTransferLegBatch (selectBatchAllocations lotTransferLegBatch principalAllocations))
         (mkFinalizedAllocationBatchesInLastIteration lotTransferLegBatch (selectBatchAllocations lotTransferLegBatch bidderReceiptAllocation))
   (paymentTransferContext, paymentTransferContextDisclosures) <- requestTransferContext registries
+    [expectSameOwner exchange.takerAccounts, expectSameOwner exchange.makerAccounts]
     auction.schedule.settleBefore exchange.terms.takerSends.instrument.admin
     bidderHoldingCids (mkTakerSendingTransferLeg "bid" exchange)
   (lotSettleBatchContext, lotSettleBatchContextDisclosures) <- requestSettleBatchContext registries

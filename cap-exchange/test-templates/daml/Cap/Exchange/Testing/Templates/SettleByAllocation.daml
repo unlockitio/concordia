@@ -31,8 +31,7 @@ template TestSettleByAllocation
   with
     exchange : Exchange
     exchangeId : ExchangeId
-    -- ^ Names the transfer legs of the exchange, "<exchangeId>/maker" and
-    -- "<exchangeId>/taker", which the allocations state.
+    -- ^ Names the transfer legs of the exchange
     settlement : Alloc.SettlementInfo
     -- ^ Its executors are the maker and the taker.
     makerAllocations : [ContractId Alloc.Allocation]

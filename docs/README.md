@@ -2,11 +2,11 @@
 
 # Concordia documentation
 
-Concordia is the reference implementation of the Canton Allocation Primitives
-(CAP), a Daml library for decisions by vote, auctions and other multi-party
-workflows on Canton. In each workflow, several parties submit inputs, a rule
-turns the inputs into an outcome, and the outcome changes contracts on the
-ledger.
+Concordia (CAP in these pages and in the package names) is a Daml library for
+workflows in which several parties reach an outcome together on Canton, such as
+decisions by vote, exchanges and auctions. In each workflow, several parties
+submit inputs, a rule turns the inputs into an outcome, and the outcome changes
+contracts on the ledger.
 
 > **Pre-release.** No CAP package is released. Until the first release, any
 > package, interface, type or choice can change, be renamed or be removed.
@@ -42,7 +42,7 @@ have no content yet.
 | Page | Type | What it covers |
 | --- | --- | --- |
 | [Introduction](overview/introduction.md) | Explanation | What CAP covers, what it gives an app and what it leaves out |
-| [Architecture](overview/architecture.md) | Explanation | How the CAP packages depend on each other, and how an app composes them |
+| [Architecture](overview/architecture.md) | Explanation | How the Concordia packages depend on each other, and how an app composes them |
 | [Packages](overview/packages.md) | Reference, *outline* | Every package with its version, status and tests |
 | [Versioning and upgrades](overview/versioning-and-upgrades.md) | Explanation, *outline* | What the first release freezes, and what can change after it |
 

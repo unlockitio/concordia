@@ -30,6 +30,7 @@ import Splice.Testing.TokenStandard.RegistryApiV2 (RegistryApi (..))
 import Splice.Testing.TokenStandard.WalletClientV2 (checkBalance, listHoldings)
 
 import Cap.Core.AuthenticIdV1 (AuthenticId (..))
+import Cap.Exchange.ExchangeV1 (TransferContext (..))
 import Cap.Auctions.TermsV1 (PriceClock (..))
 
 import Cap.DecOperator.MemberState (MemberState (..), MemberState_SetBeneficiaries (..))
@@ -150,15 +151,15 @@ claimArg r auctionCid bidderP = do
   holdings <- map fst <$> listHoldings bidderP r.amulet.instrumentId
   payeeTransfers <- forA (Map.keys auction.payees) $ \receiverP -> do
     enriched <- getTransferFactory r.amulet (transferArg r.amulet bidderP receiverP 1.0 holdings now)
-    pure ((receiverP, (enriched.factoryCid, enriched.arg.extraArgs)), enriched.disclosures)
+    let transferContext = TransferContext with factoryCid = enriched.factoryCid; extraArgs = enriched.arg.extraArgs
+    pure ((receiverP, transferContext), enriched.disclosures)
   auctionD <- queryDisclosure' r.env.dro auctionCid
   recordD <- queryDisclosure' r.env.dro auction.recordCid
   pure
     ( NameAuction_Claim with
         bidder = bidderP
         inputHoldingCids = holdings
-        transfers = Map.fromList (map fst payeeTransfers)
-        requestedAt = now
+        transferContexts = Map.fromList (map fst payeeTransfers)
     , auctionD <> recordD <> mconcat (map snd payeeTransfers) )
 
 claim : ReleaseEnv -> ContractId NameAuction -> Party -> Script NameAuction_ClaimResult
@@ -174,6 +175,15 @@ droRecord : ReleaseEnv -> Script (ContractId NameRecord, NameRecord)
 droRecord r = do
   [record] <- filter (\(_, record) -> record.holder == r.env.dro) <$> query @NameRecord r.env.dro
   pure record
+
+-- | Fails unless the submission failed with a message that contains the
+-- expected text. In memory the failure is a FailureStatusError. A ledger
+-- returns it as a TruncatedError of that type.
+expectFailure : Show a => Text -> Either SubmitError a -> Script ()
+expectFailure expected result = case result of
+  Left (FailureStatusError status) | expected `T.isInfixOf` status.message -> pure ()
+  Left (TruncatedError "FailureStatusError" message) | expected `T.isInfixOf` message -> pure ()
+  other -> abort ("expected a failure with " <> show expected <> ", got " <> show other)
 
 
 ------------------  TESTS  ------------------
@@ -290,7 +300,8 @@ claimNeedsPreapprovals = do
   Some auction <- queryContractId r.env.dro auctionCid
   setTime (addRelTime auction.biddingOpensAt (hours 2))
   (arg, d) <- claimArg r auctionCid r.bobP
-  submitMustFail (actAs r.bobP <> discloseMany' d) $ exerciseCmd auctionCid arg
+  result <- trySubmit (actAs r.bobP <> discloseMany' d) $ exerciseCmd auctionCid arg
+  expectFailure "did not complete" result
   checkBalance r.bobP r.amulet.instrumentId 100.0
 
 -- | The bidder presents the factory of the transfer to registrar a. Two
@@ -307,13 +318,7 @@ claimChecksFactoryAdmin = do
   setTime (addRelTime auction.biddingOpensAt (hours 2))
   (arg, d) <- claimArg r auctionCid r.bobP
   let withFactoryForA factoryCid = arg with
-        transfers = Map.alter (fmap (\(_, extraArgs) -> (factoryCid, extraArgs))) r.env.rA arg.transfers
-      -- In memory the failure is a FailureStatusError. A ledger returns it
-      -- as a TruncatedError of that type.
-      expectFailure expected result = case result of
-        Left (FailureStatusError status) | expected `T.isInfixOf` status.message -> pure ()
-        Left (TruncatedError "FailureStatusError" message) | expected `T.isInfixOf` message -> pure ()
-        other -> abort ("expected a failure with " <> show expected <> ", got " <> show other)
+        transferContexts = Map.alter (fmap (\transferContext -> transferContext with factoryCid)) r.env.rA arg.transferContexts
 
   now <- getTime
   other <- getTransferFactory r.testToken (transferArg r.amulet r.bobP r.env.rA 1.0 [] now)

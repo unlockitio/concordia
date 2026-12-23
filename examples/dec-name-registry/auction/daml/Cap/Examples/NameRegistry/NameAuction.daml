@@ -29,13 +29,15 @@ import qualified DA.Map as Map
 import DA.Optional (fromSomeNote)
 import DA.Time (RelTime, addRelTime, subTime)
 
-import Splice.Api.Token.MetadataV1 (ExtraArgs, emptyMetadata)
+import Splice.Api.Token.MetadataV1 (emptyMetadata)
+import qualified Splice.Api.Token.AllocationV2 as Alloc
 import qualified Splice.Api.Token.HoldingV2 as V2
-import qualified Splice.Api.Token.TransferInstructionV2 as TI
 import Splice.TokenStandard.Utils (basicAccount)
 
 import Cap.Core.Checks (require, requireMet)
 import Cap.Core.Time (Window (..), isClosed, phaseAt, validateIsOpen)
+import Cap.Exchange.ExchangeV1 (TransferContext)
+import Cap.Exchange.Utils.Common.Transfers (sendTransferLegNowAsSenderAndExpectCompleted)
 import Cap.Auctions.TermsV1 (Direction (..), PriceClock (..))
 import Cap.Auctions.Utils.Common.Clock (dutchClockPrice, validDutchClock, validDutchClockDeadline)
 
@@ -49,7 +51,6 @@ data Payout = Payout
   with
     receiver : Party
     amount : Decimal
-    receiverHoldingCids : [ContractId V2.Holding]
   deriving (Eq, Show)
 
 data NameAuction_ClaimResult = NameAuction_ClaimResult
@@ -99,7 +100,10 @@ template NameAuction
 
     -- | Buys the name at the clock price. Each transfer to a payee must
     -- complete: the sender can withdraw a pending transfer, so a pending one
-    -- would let the bidder keep the name without paying.
+    -- would let the bidder keep the name without paying. The payees do not
+    -- sign the auction, so the bidder is the only actor of each transfer, and
+    -- each payee needs a TransferPreapproval
+    -- (sendTransferLegNowAsSenderAndExpectCompleted).
     --
     -- The bidder presents each TransferFactory, and the claim gives the name
     -- when the factory returns a completed transfer. The claim cannot read who
@@ -113,36 +117,32 @@ template NameAuction
         bidder : Party
         inputHoldingCids : [ContractId V2.Holding]
         -- ^ The bidder's Canton Coin, at least the clock price.
-        transfers : Map Party (ContractId TI.TransferFactory, ExtraArgs)
+        transferContexts : Map Party TransferContext
         -- ^ For each payee, the TransferFactory and the context of the
-        -- transfer, as the payment's registry returns them.
-        requestedAt : Time
+        -- transfer to it, as the payment's registry returns them for a
+        -- transfer whose only actor is the bidder.
       controller bidder
       do
         now <- getTime
         requireMet (validateIsOpen "the bidding window" (phaseAt now (biddingWindow this)))
         let price = dutchClockPrice Forward reservePrice clock biddingOpensAt now
 
+        -- Each transfer spends the bidder's change from the transfer before it.
         (senderChangeCids, payouts) <- foldlA
-          (\(inputs, done) (receiver, amount) -> do
-              let (factoryCid, extraArgs) = fromSomeNote ("no transfer for " <> show receiver)
-                    (Map.lookup receiver transfers)
-              result <- exercise factoryCid TI.TransferFactory_Transfer with
-                transfer = TI.Transfer with
-                  sender = basicAccount bidder
-                  receiver = basicAccount receiver
-                  amount
-                  instrumentId = payment
-                  requestedAt
-                  executeBefore = biddingClosesAt
-                  inputHoldingCids = inputs
-                  meta = emptyMetadata
-                actors = [bidder]
-                extraArgs
-              case result.output of
-                TI.TransferInstructionResult_Completed receiverHoldingCids ->
-                  pure (result.senderChangeCids, done <> [Payout with receiver; amount; receiverHoldingCids])
-                output -> abort ("the transfer to " <> show receiver <> " did not complete: " <> show output))
+          (\(remainingHoldingCids, completedPayouts) (receiver, payoutAmount) -> do
+              let transferContext = fromSomeNote ("no transfer context for " <> show receiver)
+                    (Map.lookup receiver transferContexts)
+                  transferLeg = Alloc.TransferLeg with
+                    transferLegId = "claim/" <> partyToText receiver
+                    sender = basicAccount bidder
+                    receiver = basicAccount receiver
+                    amount = payoutAmount
+                    instrumentId = payment.id
+                    meta = emptyMetadata
+              transferResult <- sendTransferLegNowAsSenderAndExpectCompleted
+                biddingClosesAt transferContext remainingHoldingCids payment transferLeg
+              let payout = Payout with receiver; amount = payoutAmount
+              pure (transferResult.senderChangeCids, completedPayouts <> [payout]))
           (inputHoldingCids, [])
           (splitByWeight payees price)
 

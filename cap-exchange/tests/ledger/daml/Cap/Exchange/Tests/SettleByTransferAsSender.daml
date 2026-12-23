@@ -1,0 +1,63 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | Settling one transfer leg by transfer with the authority of the sender
+-- only: sendTransferLegNowAsSenderAndExpectCompleted, through
+-- TestSettleByTransferAsSender. The taker sends Amulet to the maker, which
+-- does not sign the contract. Amulet completes the transfer in one step only
+-- if the maker has a TransferPreapproval.
+module Cap.Exchange.Tests.SettleByTransferAsSender where
+
+import Daml.Script
+
+import Splice.Testing.Registries.AmuletRegistryV2 (createTransferPreapproval)
+import Splice.Testing.TokenStandard.WalletClientV2 (checkBalance, listUnlockedHoldingCidsFor)
+import Splice.Testing.Utils
+  (expectMessageContains, submitWithDisclosures', submitWithDisclosuresMustFail'')
+
+import Cap.Exchange.Utils.Common.TransferLegs (mkTakerSendingTransferLeg)
+import Cap.Exchange.Testing.Env
+import Cap.Exchange.Testing.Registry (requestTransferContext)
+import Cap.Exchange.Testing.Templates.SettleByTransferAsSender
+
+
+-- The registry returns the maker's preapproval in the transfer context, and
+-- its authority completes the transfer.
+test_settleByTransferAsSender_completesWithPreapproval : Script ()
+test_settleByTransferAsSender_completesWithPreapproval = do
+  env <- setupExchangeEnv "transfer-as-sender"
+  let transferLeg = mkTakerSendingTransferLeg env.exchangeId env.exchange
+  -- Maker's wallet: sets up the preapproval, with the maker as its provider.
+  _ <- createTransferPreapproval env.amuletRegistry env.makerP env.makerP env.settleBefore
+  settleCid <- submit env.takerP $ createCmd TestSettleByTransferAsSender with
+    transferLeg
+    instrumentId = env.amuletInstrumentId
+    settleBefore = env.settleBefore
+  -- Taker's backend: prepares the choice, whose transfer has the taker as
+  -- its only actor.
+  senderInputHoldingCids <- listUnlockedHoldingCidsFor transferLeg.sender env.takerP env.amuletInstrumentId
+  (senderTransferContext, disclosures) <- requestTransferContext env.registries [env.takerP]
+    env.settleBefore env.amuletInstrumentId.admin senderInputHoldingCids transferLeg
+  _ <- submitWithDisclosures' env.takerP disclosures $
+    exerciseCmd settleCid TestSettleByTransferAsSender_Settle with senderInputHoldingCids; senderTransferContext
+  checkBalance env.takerP env.amuletInstrumentId (240.0 - transferLeg.amount)
+  checkBalance env.makerP env.amuletInstrumentId transferLeg.amount
+
+-- Without a preapproval, Amulet leaves the transfer pending for the maker,
+-- and the taker could withdraw it, so the choice aborts.
+test_settleByTransferAsSender_abortsWithoutPreapproval : Script ()
+test_settleByTransferAsSender_abortsWithoutPreapproval = do
+  env <- setupExchangeEnv "transfer-as-sender-pending"
+  let transferLeg = mkTakerSendingTransferLeg env.exchangeId env.exchange
+  settleCid <- submit env.takerP $ createCmd TestSettleByTransferAsSender with
+    transferLeg
+    instrumentId = env.amuletInstrumentId
+    settleBefore = env.settleBefore
+  -- Taker's backend: prepares the choice, whose transfer has the taker as
+  -- its only actor.
+  senderInputHoldingCids <- listUnlockedHoldingCidsFor transferLeg.sender env.takerP env.amuletInstrumentId
+  (senderTransferContext, disclosures) <- requestTransferContext env.registries [env.takerP]
+    env.settleBefore env.amuletInstrumentId.admin senderInputHoldingCids transferLeg
+  submitWithDisclosuresMustFail'' (expectMessageContains "did not complete") env.takerP disclosures $
+    exerciseCmd settleCid TestSettleByTransferAsSender_Settle with senderInputHoldingCids; senderTransferContext
+  checkBalance env.takerP env.amuletInstrumentId 240.0
+  checkBalance env.makerP env.amuletInstrumentId 0.0

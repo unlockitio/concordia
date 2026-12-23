@@ -26,6 +26,7 @@ import qualified Splice.Testing.Registries.TestRegistries as TestRegistries
 import Splice.Testing.TokenStandard.RegistryApiV2 (RegistryApi (..))
 import Splice.Testing.TokenStandard.WalletClientV2 (checkBalance, listHoldings)
 
+import Cap.Exchange.ExchangeV1 (TransferContext (..))
 import Cap.Auctions.TermsV1 (PriceClock (..))
 import Cap.Governance.ExecutionV1 (PendingEffect)
 import Cap.Governance.Automation (ClosingsRun (..), SubmissionFailure (..), defaultContext, runClosings)
@@ -339,13 +340,13 @@ releaseAndClaim = do
         meta = emptyMetadata
       actors = [bidderP]
       extraArgs = emptyExtraArgs
-    pure ((receiverP, (enriched.factoryCid, enriched.arg.extraArgs)), enriched.disclosures)
+    let transferContext = TransferContext with factoryCid = enriched.factoryCid; extraArgs = enriched.arg.extraArgs
+    pure ((receiverP, transferContext), enriched.disclosures)
   result <- submit (actAs bidderP <> discloseMany' (auctionD <> recordD <> mconcat (map snd payeeTransfers))) $
     exerciseCmd auctionCid NameAuction_Claim with
       bidder = bidderP
       inputHoldingCids = holdings
-      transfers = Map.fromList (map fst payeeTransfers)
-      requestedAt = claimedAt
+      transferContexts = Map.fromList (map fst payeeTransfers)
 
   result.price === 80.0
   map (.receiver) result.payouts === [network.aP, network.bP, network.cP]

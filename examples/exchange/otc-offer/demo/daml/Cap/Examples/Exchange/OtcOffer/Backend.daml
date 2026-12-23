@@ -24,6 +24,7 @@ import Splice.Testing.TokenStandard.WalletClientV2 (listUnlockedHoldingCidsFor)
 import Splice.Testing.Utils (Disclosures')
 
 import Cap.Exchange.ExchangeV1
+import Cap.Exchange.Utils.Common.Accounts (expectSameOwner)
 import Cap.Exchange.Utils.Common.Settlement (mkFinalizedAllocationBatchesInLastIteration, selectBatchAllocations)
 import Cap.Exchange.Utils.Common.TransferLegs (mkTransferLegBatches, mkMakerSendingTransferLeg, mkTakerSendingTransferLeg)
 
@@ -72,6 +73,7 @@ prepareMakerPrefundsTakerTransfersOtcOfferAccept env otcOfferCid = do
   takerInputHoldingCids <- listUnlockedHoldingCidsFor
     exchange.takerAccounts.sendingAccount env.takerP exchange.terms.takerSends.instrument
   (takerTransferContext, takerTransferContextDisclosures) <- requestTransferContext env.registries
+    [expectSameOwner exchange.takerAccounts, expectSameOwner exchange.makerAccounts]
     otcOffer.settleBefore exchange.terms.takerSends.instrument.admin
     takerInputHoldingCids (mkTakerSendingTransferLeg env.exchangeId exchange)
   (makerSettleBatchContext, makerSettleBatchContextDisclosures) <- requestSettleBatchContext env.registries

@@ -1,0 +1,38 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | Test template, not for production. It settles one transfer leg by
+-- transfer, with the authority of the sender only. The receiver does not
+-- sign the contract, so the transfer completes only if the registry holds
+-- the receiver's consent already, such as a TransferPreapproval.
+module Cap.Exchange.Testing.Templates.SettleByTransferAsSender
+  ( TestSettleByTransferAsSender (..)
+  , TestSettleByTransferAsSender_Settle (..)
+  ) where
+
+import qualified Splice.Api.Token.AllocationV2 as Alloc
+import Splice.Api.Token.HoldingV2 (Holding, InstrumentId)
+import Splice.Api.Token.TransferInstructionV2 (TransferInstructionResult)
+import Splice.TokenStandard.Utils (regularAccountOwner)
+
+import Cap.Exchange.ExchangeV1 (TransferContext)
+import Cap.Exchange.Utils.Common.Transfers (sendTransferLegNowAsSenderAndExpectCompleted)
+
+
+template TestSettleByTransferAsSender
+  with
+    transferLeg : Alloc.TransferLeg
+    instrumentId : InstrumentId
+    -- ^ The instrument of the transfer leg, with its admin.
+    settleBefore : Time
+  where
+    signatory regularAccountOwner transferLeg.sender
+
+    choice TestSettleByTransferAsSender_Settle : TransferInstructionResult
+      with
+        senderInputHoldingCids : [ContractId Holding]
+        senderTransferContext : TransferContext
+        -- ^ Requested for a transfer whose only actor is the sender.
+      controller regularAccountOwner transferLeg.sender
+      do
+        sendTransferLegNowAsSenderAndExpectCompleted settleBefore senderTransferContext
+          senderInputHoldingCids instrumentId transferLeg

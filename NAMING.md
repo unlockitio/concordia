@@ -169,11 +169,17 @@ Naming conventions for the Daml packages in this repository.
   (`expectTransferCompleted`, `expectAllocationCompleted`), and the
   function that makes the call and then expects the status
   `<action>AndExpect<Status>`
-  (`sendTakerSendingTransferLegAndExpectCompleted`). An app that handles
+  (`sendTransferLegNowAsSenderAndExpectCompleted`). An app that handles
   the other statuses, for example by keeping a pending transfer in a
-  contract, uses the call without the expectation. When a format may
+  contract, uses the call without the expectation (`transferNowAs`). When a
+  format may
   rather ignore the status than abort, write a check instead
   (`validateAllocationIsCancelled`), which the format requires or ignores.
+- When a helper calls `getTime`, which limits the time between preparing and
+  submitting the transaction, and its caller would not expect it, put `Now`
+  in its name. When helpers differ in the actors of a call, name the actors
+  with `As<Actors>`: `sendTransferLegNowAsSenderAndExpectCompleted` and
+  `sendTransferLegNowAsSenderAndReceiverAndExpectCompleted`.
 - Prefer a choice argument per context (`takerTransferContext`) to a
   collection of contexts. When a choice does receive several, take a `Map` by
   the key, such as `Map Admin SettleBatchContext`. Name the function that
@@ -260,8 +266,7 @@ Naming conventions for the Daml packages in this repository.
   for a Daml Script helper that reads inputs from the ledger to build the
   value (`mkTransferOtcOffer`).
 - Do not end a builder in `Of`: `<field>Of` reads a value that its argument
-  already holds. `transferLegsOf exchange` would read as the legs stored in
-  the exchange, but the function builds them.
+  already holds. 
 - Name a builder for the value, not for where it comes from:
   `mkPrincipalSendAndReceiptAllocationSpecifications terms schedule accounts`, not
   `principalAllocationSpecificationsFromTerms`.

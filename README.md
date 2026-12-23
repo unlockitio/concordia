@@ -1,224 +1,68 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-# Concordia — Canton Allocation Primitives (CAP)
+# Concordia
 
-> **Status — active development (pre-release).** Interfaces and design docs are
-> in place and evolving; APIs and package layout may change without notice
-> until the first tagged release.
+A Daml library for workflows in which several parties are needed to reach an outcome on Canton
 
-Concordia is the reference implementation of **Canton Allocation Primitives
-(CAP)** — an open-source [Daml](https://docs.daml.com) interface library for
-privacy-preserving, multi-party allocation and decision workflows on the
-[Canton Network](https://www.canton.network).
+Many workflows on the [Canton Network](https://www.canton.network) depend on several parties that cannot act for each other, for example compete for an asset, agree on a trade or operate a service together. These workflows have the same steps:
 
-CAP targets the class of coordination problems where multiple parties submit
-private inputs, a rule resolves those inputs into an outcome, and the outcome
-triggers a downstream executable action — atomically, with on-ledger authority.
-Auctions and governance are the two worked instances.
+1. **Inputs.** Each party submits its input, such as a vote, a bid or an acceptance.
+2. **Rule.** A rule that the parties know in advance turns the inputs into an outcome.
+3. **Effect.** The outcome changes contracts on the ledger, with the authority of the parties it binds. It can change a configuration, move assets or start another workflow.
 
-## Milestone 5: reference flows and integration hardening
+Concordia provides [Daml](https://docs.canton.network) packages for these steps. An app defines its own templates, and their choices call Concordia's helpers to check the inputs, apply the rule and execute the outcome. Concordia also defines interfaces, so that wallets, automation and other apps can work with the contracts of any app that implements them. For example, a wallet that supports the `Bid` interface can show the bids of every auction app that implements it.
 
-M5 runs one governance flow and one auction flow in the same app,
-[`examples/dec-name-registry`](examples/dec-name-registry), a registry of
-names that a decentralized party operates for its registrars. Both
-flows run end to end, in memory and on a Canton sandbox, and both use the same
-`cap-core` packages.
+The library has packages for governance, exchanges, auctions and decentralized operators. They share a core that depends on none of them, so packages for other workflows can use it too.
 
-| M5 deliverable | Where to look |
-| --- | --- |
-| One governance reference flow with downstream proposal execution | A registrar requests a decision on a `GovernanceAction`, the registrars vote, and `Voting_Close` runs the accepted action with the authority of the decentralized party: new fees, unpausing the registry, adding or removing a member, new auction terms. [README](examples/dec-name-registry/README.md#what-this-poc-builds) · [`Rules.daml`](examples/dec-name-registry/governance/daml/Cap/Examples/NameRegistry/Rules.daml) · end to end through the members' services and the app backend in [`E2E/Flows.daml`](examples/dec-name-registry/e2e/daml/Cap/Examples/NameRegistry/E2E/Flows.daml) (`updateFees`, `admitAndActivate`, `removeMember`) |
-| One auction reference flow with downstream settlement | A registrar releases an expired name into a Dutch auction. The first bidder to claim at the clock price pays the registrars in Canton Coin through the Token Standard `TransferFactory` and receives the name, in one transaction. [README](examples/dec-name-registry/README.md#auctioning-expired-names) · [`NameAuction.daml`](examples/dec-name-registry/auction/daml/Cap/Examples/NameRegistry/NameAuction.daml) · end to end in `releaseAndClaim`. The settlement of `cap-auctions` through Token Standard V2 allocations runs in [`examples/auctions/sealed-single-lot`](examples/auctions/sealed-single-lot). |
-| Reference flows and integration material packaged for external evaluation | [Evaluate milestone 5](#evaluate-milestone-5) · [`scripts/sandbox-test.sh`](scripts/sandbox-test.sh) runs every demo and the e2e package on a Canton sandbox |
-| End-to-end demonstration that both flows reuse the same `cap-core` | One DAR, `cap-example-name-registry-e2e`, runs both flows. It holds one package of each of `cap-core-authentic-id-v1`, `cap-core-fraction-v1` and `cap-core-utils`, which `cap-governance`, `cap-auctions`, dec-operator and both flows depend on. |
+> **Pre-release.** No package is released, and the library is not in production. Until the first release, any package, interface, type or choice can change, be renamed or be removed.
 
-M5 tracks as [issue #542](https://github.com/canton-foundation/canton-dev-fund/issues/542).
+## Packages
 
-### Evaluate milestone 5
+| Part | What it is for | Documentation |
+| --- | --- | --- |
+| [`cap-core`](cap-core) | The types and helpers that the other parts share: contract identities, checks, checked fetches and time windows | [cap-core](docs/overview/architecture.md#cap-core) |
+| [`cap-governance`](cap-governance) | Decisions by vote, and the execution of the accepted action | [cap-governance](docs/governance/overview.md) |
+| [`cap-exchange`](cap-exchange) | Exchanges of two assets between two parties, settled in one transaction with the Token Standard V2 | [cap-exchange](docs/exchange/overview.md) |
+| [`cap-auctions`](cap-auctions) | Sealed-bid and Dutch auctions of one lot, settled with the Token Standard V2 | [cap-auctions](docs/auctions/overview.md) |
+| [`dec-operator`](dec-operator) | A decentralized party that its members operate together, and whose rules they change by vote | [Decentralized operator](docs/dec-operator/ON-LEDGER.md) |
 
-Daml SDK 3.5.11 through `dpm`, from the repository root:
+The other folders are `examples/`, `docs/`, `scripts/`, `lib/` (the Token Standard DARs that the packages depend on) and `api/` (a Java reader of the interface views).
+
+## Quick start
+
+The build requires JDK 17, `dpm` and Daml SDK 3.5.11. [Build and test Concordia](docs/get-started/build-and-test.md) describes how to install them.
+
+From the repository root, build every package, then run the OTC offer example on the in-memory ledger of Daml Script:
 
 ```bash
 dpm build --all
-dpm test --package-root examples/dec-name-registry/e2e    # both flows end to end: 8 scripts ok
-dpm test --package-root examples/dec-name-registry/demo   # each step and check: 21 scripts ok
-./scripts/sandbox-test.sh                                 # the same scripts on a Canton sandbox
+DPM_SDK_VERSION=3.5.11 dpm test --package-root examples/exchange/otc-offer/demo
 ```
 
-[Running the demos](#running-the-demos) lists the library tests.
+`DPM_SDK_VERSION` matters if a newer SDK is also installed: `dpm test --package-root` can use that one, and then fails with `cannot satisfy --package`.
 
+[Build and test Concordia](docs/get-started/build-and-test.md) also covers the library tests, running the examples on a Canton sandbox, and [depending on the library from another package](docs/get-started/build-and-test.md#depend-on-cap-from-your-package).
 
-## Milestone 4: auctions module expansion
+## Examples
 
-M4 rebuilt `cap-auctions` on the Token Standard V2, with sealed-bid and Dutch
-clock auctions over a divisible lot and three pricing rules: first price,
-uniform price and Vickrey. The links point to the code as delivered.
-
-| M4 deliverable | Where to look |
+| Example | What it shows |
 | --- | --- |
-| Sealed-bid first-price and second-price auction support | [`SingleLot.daml`](https://github.com/unlockitio/concordia/blob/827660a29a27a11969d0bb3eff6e2ad254727fab/cap-auctions/utils/daml/Cap/Auctions/SingleLot.daml), [`Clearing.daml`](https://github.com/unlockitio/concordia/blob/827660a29a27a11969d0bb3eff6e2ad254727fab/cap-auctions/utils/daml/Cap/Auctions/Clearing.daml), [`Funding.daml`](https://github.com/unlockitio/concordia/blob/827660a29a27a11969d0bb3eff6e2ad254727fab/cap-auctions/utils/daml/Cap/Auctions/Funding.daml), [`Terms.daml`](https://github.com/unlockitio/concordia/blob/827660a29a27a11969d0bb3eff6e2ad254727fab/cap-auctions/utils/daml/Cap/Auctions/Terms.daml) · [`sealed-single-lot/impl`](https://github.com/unlockitio/concordia/tree/827660a29a27a11969d0bb3eff6e2ad254727fab/examples/auctions/sealed-single-lot/impl) |
-| Dutch auction implementation | The same helpers and [`Clock.daml`](https://github.com/unlockitio/concordia/blob/827660a29a27a11969d0bb3eff6e2ad254727fab/cap-auctions/utils/daml/Cap/Auctions/Clock.daml) · [`dutch-single-lot/impl`](https://github.com/unlockitio/concordia/tree/827660a29a27a11969d0bb3eff6e2ad254727fab/examples/auctions/dutch-single-lot/impl) |
-| Multi-unit auction implementation | [`examples/auctions/demo`](https://github.com/unlockitio/concordia/tree/827660a29a27a11969d0bb3eff6e2ad254727fab/examples/auctions/demo) |
-| Daml Script and sandbox integration tests for supported auction formats | [`examples/auctions/demo`](https://github.com/unlockitio/concordia/tree/827660a29a27a11969d0bb3eff6e2ad254727fab/examples/auctions/demo) · library tests in [`cap-auctions/tests`](https://github.com/unlockitio/concordia/tree/827660a29a27a11969d0bb3eff6e2ad254727fab/cap-auctions/tests) |
+| [OTC offer](examples/exchange/otc-offer/README.md) | A maker offers a taker an exchange of two assets, and the taker's acceptance settles it. |
+| [Sealed single-lot auction](examples/auctions/sealed-single-lot/README.md) | Bidders place bids while bidding is open, and the close awards the lot and settles every exchange. Pay-as-bid, uniform-price and Vickrey pricing. |
+| [Dutch single-lot auction](examples/auctions/dutch-single-lot/README.md) | The price of a lot falls over time, and each bid settles in its own transaction. |
+| [Name registry](examples/dec-name-registry/README.md) | A decentralized party operates a registry of names. Its registrars govern the registry by vote, and expired names are sold in a Dutch auction. |
 
-M4 tracks as [issue #541](https://github.com/canton-foundation/canton-dev-fund/issues/541).
+## Documentation
 
-## Milestone 3 — Governance Module Expansion
-
-M3 adds weighted voting to `cap-governance`: helpers for weighing vote records
-and counting them, helpers for checking targets at execution, and a weighted
-voting flow built on them.
-
-| M3 deliverable | Where to look |
-| --- | --- |
-| Weighted-vote implementation | [`examples/governance/babydso/impl`](https://github.com/unlockitio/concordia/blob/b48cf882cd66ff3610d2cec216e88537b2668fbd/examples/governance/babydso/impl) (as delivered; removed from the branch) — weights read by [`VotingRights.daml`](cap-governance/utils/daml/Cap/Governance/Utils/VotingRights.daml) (`HasWeights`) and given to the mechanism by `finalVotes` in [`Close.daml`](cap-governance/utils/daml/Cap/Governance/Utils/Close.daml) · [sequence diagrams](https://github.com/unlockitio/concordia/blob/b48cf882cd66ff3610d2cec216e88537b2668fbd/examples/governance/DEMOS-happy.md#babydso) |
-| Quorum, threshold, and approval logic for supported governance formats | [`Mechanism.daml`](cap-governance/utils/daml/Cap/Governance/Utils/Mechanism.daml) (`VoteMechanism`, `Verdict`, `byzantineQuorum`) and the Splice vote in [`Mechanisms/Splice.daml`](cap-governance/utils/daml/Cap/Governance/Mechanisms/Splice.daml) |
-| Downstream execution hooks for approved proposals | `ExternalAction` and `Timelock` in [`ExecutionV1`](cap-governance/execution/daml/Cap/Governance/ExecutionV1.daml) · target checks in [`Execute.daml`](cap-governance/utils/daml/Cap/Governance/Utils/Execute.daml) · drift checks in the BabyDso flow: [`BabyDso/ExecutionDemo.daml`](https://github.com/unlockitio/concordia/blob/b48cf882cd66ff3610d2cec216e88537b2668fbd/examples/governance/babydso/demo/daml/Cap/Examples/BabyDso/ExecutionDemo.daml) (as delivered; removed from the branch) |
-| Daml Script and sandbox integration tests for supported governance formats | [`babydso/demo`](https://github.com/unlockitio/concordia/blob/b48cf882cd66ff3610d2cec216e88537b2668fbd/examples/governance/babydso/demo) (as delivered; removed from the branch) and [`private-majority-vote/demo`](examples/governance/private-majority-vote/demo) — [how to run](#running-the-demos) · [`scripts/sandbox-test.sh`](scripts/sandbox-test.sh) — [how to run](#on-a-canton-sandbox) · library tests in [`cap-governance/tests`](cap-governance/tests) |
-
-M3 tracks as [issue #540](https://github.com/canton-foundation/canton-dev-fund/issues/540).
-
-## Milestone 2 — first executable slices in both proving domains
-
-M2 adds one reference format per domain,
-built on the same `cap-core`, each running as Daml Script and against
-a Canton sandbox.
-
-| M2 deliverable | Where to look |
-| --- | --- |
-| Majority-vote reference slice on `cap-core` | [`examples/governance/private-majority-vote`](examples/governance/private-majority-vote) — [sequence diagram](https://github.com/unlockitio/concordia/blob/3191c82d9d23f9d747c852be9550e0701e7e735d/examples/governance/private-majority-vote/README.md#happy-path) (as delivered) |
-| Sealed-bid auction reference slice on `cap-core` | [`examples/auctions/sealed-bid-first-price`](https://github.com/unlockitio/concordia/blob/3191c82d9d23f9d747c852be9550e0701e7e735d/examples/auctions/sealed-bid-first-price) (as delivered; removed from the branch) — [demos](https://github.com/unlockitio/concordia/blob/3191c82d9d23f9d747c852be9550e0701e7e735d/examples/auctions/sealed-bid-first-price/DEMOS.md) |
-| Private ballot handling demonstrated | `privateMajorityVote` in [`PrivateMajorityVote/Demo.daml`](examples/governance/private-majority-vote/demo/daml/Cap/Examples/PrivateMajorityVote/Demo.daml) (rewritten for the current cap-governance) |
-| Private bid handling demonstrated | `whoSeesWhat` — [auction demos](https://github.com/unlockitio/concordia/blob/3191c82d9d23f9d747c852be9550e0701e7e735d/examples/auctions/sealed-bid-first-price/DEMOS.md) |
-| Daml Script demos for both slices | `.../private-majority-vote/demo`, [`.../sealed-bid-first-price/demo`](https://github.com/unlockitio/concordia/blob/3191c82d9d23f9d747c852be9550e0701e7e735d/examples/auctions/sealed-bid-first-price/demo) — [how to run](#running-the-demos) |
-| Sandbox integration tests for both slices | [`scripts/sandbox-test.sh`](scripts/sandbox-test.sh) — [how to run](#on-a-canton-sandbox) |
-
-M2 tracks as [issue #539](https://github.com/canton-foundation/canton-dev-fund/issues/539).
-
-## Milestone 1
-
-| M1 deliverable | Where to look |
-| --- | --- |
-| Design document for `cap-core` | [`DESIGN.md`](https://github.com/unlockitio/concordia/blob/2e3c6842fd711ed666d19e50233aaff1578ac1f4/DESIGN.md) (as delivered; removed from the branch) |
-| First-release scope and out-of-scope items | [`SCOPE.md`](https://github.com/unlockitio/concordia/blob/827660a29a27a11969d0bb3eff6e2ad254727fab/SCOPE.md) (as delivered; removed from the branch) |
-| Extension points for downstream modules | [`POST-RELEASE.md`](https://github.com/unlockitio/concordia/blob/827660a29a27a11969d0bb3eff6e2ad254727fab/POST-RELEASE.md) (as delivered; removed from the branch) |
-| Prototype of a typical workflow on Canton sandbox | [`examples/governance/babydso`](https://github.com/unlockitio/concordia/blob/b48cf882cd66ff3610d2cec216e88537b2668fbd/examples/governance/babydso) (as delivered; removed from the branch) |
-
-M1 tracks as [issue #538](https://github.com/canton-foundation/canton-dev-fund/issues/538).
-
-## Architecture at a glance
-
-Concordia has a shared core, `cap-core`, two modules built on it,
-`cap-governance` and `cap-auctions`, and dec-operator, which runs a
-decentralized party with `cap-governance`. CAP defines an interface only where
-code works with a contract whose template it does not know at compile time.
-An app writes its own templates and uses the helpers it needs.
-[Architecture](docs/overview/architecture.md) describes how the parts depend on
-each other and how an app composes them, and [Packages](docs/overview/packages.md)
-lists every package.
-
-## Repository layout
-
-```
-concordia/
-├── cap-core/              # shared types and helpers
-├── cap-governance/        # decisions, votes and their execution
-├── cap-auctions/          # auctions, settled with the Token Standard V2
-├── cap-exchange/          # exchanges of two assets, settled with the Token Standard V2
-├── dec-operator/          # the rules of a decentralized operator and its automation
-├── examples/              # reference apps and demos (docs/examples.md)
-├── docs/                  # documentation (docs/README.md is the page map)
-├── api/                   # Java reader of the CAP interface views through PQS
-├── lib/                   # vendored Token Standard DARs (prebuilt)
-└── scripts/               # sandbox-test.sh runs every demo DAR on a Canton sandbox
-```
-
-## Building
-
-Concordia builds with `dpm` (the Daml Project Manager), **SDK 3.5.11**. From
-the repository root:
-
-```bash
-dpm build --all      # every package in dependency order, per multi-package.yaml
-```
-
-## Running the demos
-
-**In memory.** The Daml Script runner, without a ledger. Run each package from
-the repository root with `--package-root`:
-
-```bash
-# M5 reference flows
-dpm test --package-root examples/dec-name-registry/e2e
-dpm test --package-root examples/dec-name-registry/demo
-
-# Auctions
-dpm test --package-root examples/auctions/sealed-single-lot/demo
-dpm test --package-root examples/auctions/dutch-single-lot/demo
-
-# Majority vote (M2)
-dpm test --package-root examples/governance/private-majority-vote/demo
-```
-
-The library tests run the same way:
-
-```bash
-dpm test --package-root cap-core/tests/unit
-dpm test --package-root cap-core/tests/ledger
-dpm test --package-root cap-governance/tests/unit
-dpm test --package-root cap-exchange/tests/unit
-dpm test --package-root cap-exchange/tests/ledger
-dpm test --package-root cap-auctions/tests/unit
-dpm test --package-root cap-auctions/tests/ledger
-dpm test --package-root dec-operator/tests/unit
-```
-
-### On a Canton sandbox
-
-The same scripts run on a ledger. `scripts/sandbox-test.sh` starts a
-static-time sandbox for each demo DAR, uploads the DAR and runs every script in
-it:
-
-```bash
-dpm build --all
-./scripts/sandbox-test.sh
-```
-
-Each DAR gets a fresh sandbox because the scripts of different DARs allocate
-parties with the same hints and set the time. With a sandbox already running on
-port 6865, or with `LEDGER_HOST` set, the script runs every DAR on that ledger
-instead.
-
-To run one DAR yourself, start the sandbox and point `dpm script` at it. The
-scripts set the time, so both sides need `--static-time`:
-
-```bash
-# terminal 1
-dpm sandbox --static-time
-
-# terminal 2
-dpm script --all --ledger-host localhost --ledger-port 6865 \
-  --static-time --upload-dar true \
-  --dar examples/dec-name-registry/e2e/.daml/dist/cap-example-name-registry-e2e-0.1.0.dar
-```
-
-The other demo DARs:
-
-```
-examples/dec-name-registry/demo/.daml/dist/cap-example-name-registry-demo-0.1.0.dar
-examples/auctions/sealed-single-lot/demo/.daml/dist/cap-example-auctions-sealed-single-lot-demo-0.1.0.dar
-examples/auctions/dutch-single-lot/demo/.daml/dist/cap-example-auctions-dutch-single-lot-demo-0.1.0.dar
-examples/governance/private-majority-vote/demo/.daml/dist/cap-example-private-majority-vote-demo-0.1.0.dar
-```
-
-Every script reports `SUCCESS`, in the same counts that `dpm test` reports as
-`ok`.
+- [Introduction](docs/overview/introduction.md): what the library covers, what an app gets and what is left out.
+- [Architecture](docs/overview/architecture.md): how the packages depend on each other and how an app composes them.
+- [Documentation index](docs/README.md): every page, by part and by reader. It marks the pages that are still outlines.
+- [Glossary](GLOSSARY.md): the terms that the documentation uses.
 
 ## Contributing
 
-External adopters and contributors can read the design, open issues and
-comment. The library is pre-release and its interfaces still change, so open
-an issue before you start a substantial change.
+Open an issue before starting a substantial change, because the interfaces still change. Pull requests go to the `dev` branch. [`NAMING.md`](NAMING.md) gives the naming conventions.
 
 ## License
 
-Apache License 2.0. See [`LICENSE`](./LICENSE).
+Apache License 2.0. See [`LICENSE`](LICENSE).

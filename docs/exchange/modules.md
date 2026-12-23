@@ -10,7 +10,7 @@ Each module's `-- |` comments document its functions and their arguments. This p
 
 ### Cap.Exchange.ExchangeV1
 
-The types of an exchange. You store them in your templates and pass them to the helpers.
+The types of an exchange. Templates store them, and choices pass them to the helpers.
 
 - **`Exchange`** holds the terms and both parties' accounts. Its two transfer legs follow from it.
 - **`ExchangeTerms`** holds what the maker sends and what the taker sends, each a `Sending`: an instrument, an amount and the `meta` of the transfer leg. The registry's batch compares each allocation's transfer leg sides with the transfer legs, `meta` included, so the parties agree on `meta` with the terms.
@@ -34,7 +34,7 @@ Takes the parties of an exchange from its accounts. A template uses it in its `s
 
 ### Cap.Exchange.Utils.Common.TransferLegs
 
-Builds the two transfer legs of an exchange from its `ExchangeId` (`mkMakerSendingTransferLeg`, `mkTakerSendingTransferLeg`). Groups the transfer legs of one or more exchanges by the admin of their instrument (`mkTransferLegBatches`). `mkMakerSendingTransferLegBatch` builds the batch of the transfer leg that the maker sends, for a choice where the taker sends its own by transfer. Every function is pure. A template uses it when it settles transfer legs one by one. `settleExchanges` calls it for you.
+Builds the two transfer legs of an exchange from its `ExchangeId` (`mkMakerSendingTransferLeg`, `mkTakerSendingTransferLeg`). Groups the transfer legs of one or more exchanges by the admin of their instrument (`mkTransferLegBatches`). `mkMakerSendingTransferLegBatch` builds the batch of the transfer leg that the maker sends, for a choice where the taker sends its own by transfer. Every function is pure. A template uses it when it settles transfer legs one by one. `settleExchanges` calls it internally.
 
 ### Cap.Exchange.Utils.Common.Allocations
 
@@ -48,11 +48,21 @@ No function creates an allocation inside a choice. A registry that needs several
 
 ### Cap.Exchange.Utils.Common.Transfers
 
-Sends the taker's transfer leg by transfer, outside any batch. The functions take the exchange, and the instrument and its admin come from it. The transfer covers both sides of the transfer leg.
+Sends a transfer leg by transfer, outside any batch. The transfer covers both sides of the transfer leg. The functions take the transfer leg and its instrument. The submitter requests the `TransferContext` with the same actors.
 
-- `sendTakerSendingTransferLeg` transfers with the sender as the only actor and returns the registry's result as it is. A choice that carries only the sender's authority calls it, and stores a pending transfer in a contract or aborts.
+Two functions abort unless the transfer completed, and differ in the actors of the transfer:
+
+- `sendTransferLegNowAsSenderAndExpectCompleted` transfers with the sender as the only actor, for a choice that carries only the sender's authority. The registry must hold the receiver's consent already: in Canton Coin, a `TransferPreapproval`.
+- `sendTransferLegNowAsSenderAndReceiverAndExpectCompleted` transfers with the sender and the receiver as actors, so that the registry completes the transfer in one step. For a choice that carries both parties' authority.
+
+`sendTakerLegNowAndExpectCompleted` transfers the taker's transfer leg of an exchange with the taker and the maker as actors. It takes the transfer leg and its instrument from the exchange, and calls the second function.
+
+The functions run two steps, which are also exported:
+
+- `transferNowAs` transfers with the actors that the caller passes, and returns the registry's result as it is. A choice that keeps a pending transfer in a contract of its own calls it alone.
 - `expectTransferCompleted` aborts unless the transfer completed.
-- `sendTakerSendingTransferLegAndExpectCompleted` transfers with the sender and the receiver as actors, so that the registry completes the transfer in one step, and aborts unless it completed. For a choice that carries both parties' authority and settles or aborts. The submitter requests the `TransferContext` with the same actors.
+
+`Now` in a name means that the function sets `requestedAt` with `getTime`. The synchronizer must then sequence the transaction within its `ledgerTimeRecordTimeTolerance` of that time, 1 minute by default. An external party must sign within that time.
 
 ### Cap.Exchange.Utils.Common.Settlement
 
@@ -79,7 +89,7 @@ The two transfer legs of the exchange settle under two admins. The taker's Amule
 
 The requests that a backend sends to the registries before it submits. Each function takes the `MultiRegistry`, not a test environment, so the tests of cap-exchange and cap-auctions use the same ones. Each returns the contexts and the disclosures that the submission needs.
 
-- `requestTransferContext` requests the `TransferContext` of one transfer leg, with the sender and the receiver as actors.
+- `requestTransferContext` requests the `TransferContext` of one transfer leg, with the actors that the choice's transfer has.
 - `requestSettleBatchContext` and `requestSettleBatchContexts` request the `SettleBatchContext` of one batch, or of each batch of a settlement as a `Map Admin SettleBatchContext`. Pass the transfer legs and the finalized allocations that the choice settles. The registry discloses the holdings that these allocations lock, which the executors do not see.
 - `requestWithdrawContexts` and `requestCancelContexts` request the context to withdraw or cancel each allocation.
 
@@ -112,7 +122,8 @@ The unit tests (`cap-exchange/tests/unit`) test the checks and the transfer legs
 | Test module | Test template | Covers |
 |---|---|---|
 | `SettleByAllocation` | `TestSettleByAllocation` | `settleExchanges`, `expectCancelAllocations`, `expectWithdrawAllocations` |
-| `SettleByTransferAndAllocation` | `TestSettleByTransferAndAllocation` | A batch and a transfer in one choice: `settleTransferLegsInLastIteration`, `sendTakerSendingTransferLegAndExpectCompleted` |
+| `SettleByTransferAndAllocation` | `TestSettleByTransferAndAllocation` | A batch and a transfer in one choice: `settleTransferLegsInLastIteration`, `sendTakerLegNowAndExpectCompleted` |
+| `SettleByTransferAsSender` | `TestSettleByTransferAsSender` | A transfer with the sender as the only actor, with and without the receiver's `TransferPreapproval`: `sendTransferLegNowAsSenderAndExpectCompleted` |
 | `IteratedSettlement` | `TestSettleByAllocation` | Two exchanges settled against one open allocation of the maker, as the bids of a Dutch auction do: `mkFinalizedAllocationBatchesReservingRemainder`, `settleBatches` |
 | `AllocationRequests` | `TestAllocationRequest`, `TestSettleByAllocation` | A Token Standard wallet creates the allocations of `mkTakerExactAllocationSpecifications` from an `AllocationRequest`, and the exchange settles with them |
 

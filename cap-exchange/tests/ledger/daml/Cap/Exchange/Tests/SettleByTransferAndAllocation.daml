@@ -3,7 +3,7 @@
 -- | Settling the maker's transfer leg by allocation and the taker's by
 -- transfer, in one choice: settleTransferLegsInLastIteration,
 -- mkMakerSendingTransferLegBatch and
--- sendTakerSendingTransferLegAndExpectCompleted, through
+-- sendTakerLegNowAndExpectCompleted, through
 -- TestSettleByTransferAndAllocation. The maker sends EUR and the
 -- taker Amulet. The taker transfers its own holdings, and
 -- the registry discloses the holdings that the maker's allocation locks.
@@ -142,6 +142,7 @@ test_settleByTransferAndAllocation_takerPaysWithCounterfeit = do
   counterfeitHoldingCids <- listUnlockedHoldingCidsFor
     settleByTransferAndAllocation.exchange.takerAccounts.sendingAccount env.takerP env.counterfeitInstrumentId
   (counterfeitTransferContext, counterfeitDisclosures) <- requestTransferContext env.registries
+    [env.takerP, env.makerP]
     settleByTransferAndAllocation.settleBefore env.counterfeitInstrumentId.admin counterfeitHoldingCids
     (mkTakerSendingTransferLeg settleByTransferAndAllocation.exchangeId settleByTransferAndAllocation.exchange)
   submitWithDisclosuresMustFail'' (expectMessageContains "matches actual admin") env.takerP

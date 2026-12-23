@@ -10,6 +10,6 @@
 
 ## Flagged
 
-- `cap-governance/utils/daml/Cap/Governance/Mechanisms/Splice.daml:87`: `evaluateSplice` counts voters and ignores the weights that `finalVotes` passes. It is the only mechanism in the library. `README.md:67-73` presents weighted voting, and the example that implemented it is no longer in the branch.
+- `cap-governance/utils/daml/Cap/Governance/Mechanisms/Splice.daml:87`: `evaluateSplice` counts voters and ignores the weights that `finalVotes` passes. It is the only mechanism in the library. The example that implemented weighted voting is no longer in the branch.
 - `cap-governance/voting-rights/daml/Cap/Governance/VotingRightsV1.daml:3-5`: the module comment tells a resolver to check the signatories and `idName` of each contract. 0019 leaves the group id to the app, and its To-do replaces this comment.
 - `cap-governance/utils/daml/Cap/Governance/Utils/Close.daml:154-155`: the comment on `finalVotes` is an unfinished sentence and does not describe its second result, the identities that voted without a weight.

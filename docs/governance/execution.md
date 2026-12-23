@@ -10,8 +10,8 @@ describes the flow and the design options an app has.
 
 ## Actions and timings
 
-- **Native action.** A typed value of your app that the vote record stores.
-  Your app's code executes it.
+- **Native action.** A typed value of the app that the vote record stores.
+  The app's code executes it.
 - **External action.** An `ExternalAction` contract that the vote record
   stores by its contract ID. `ExternalAction_Execute` executes it. (explain decision)
 - **Atomic (`ET_Atomic`).** The transaction that closes the decision executes
@@ -36,7 +36,7 @@ later     Timelock_Execute executes the action, or
           Timelock_Cancel and Timelock_Expire archive it
 ```
 
-1. **Request.** Your resolver's own choice creates the vote records. It
+1. **Request.** The resolver's own choice creates the vote records. It
    stores each action with its `ActionId`, the schedule and the timing.
    (explain decision)
 2. **Cast.** The vote record shows the timing, so the voters see it before
@@ -50,7 +50,7 @@ later     Timelock_Execute executes the action, or
    a canceller can exercise `Timelock_Cancel` instead.
 
 
-Your resolver app implements `Timelock` with its own cancellation policy.
+The resolver app implements `Timelock` with its own cancellation policy.
 
 
 ## Option: atomic or scheduled
@@ -59,7 +59,7 @@ An atomic action with `effectiveAt` executes at a set time: the decision
 cannot be accepted before it, and the voters can change their votes until
 then. Splice uses only this (`targetEffectiveAt` in `DsoRules`).
 
-| You need | Timing |
+| Requirement | Timing |
 |---|---|
 | The action executes at a set time | atomic, with `effectiveAt` |
 | The decision is final before the action executes | scheduled |
@@ -73,27 +73,27 @@ or expires.
 
 ## Option: who chooses the timing
 
-Your request choice sets the timing, and the execution terms of a scheduled
-action, when it creates the vote records. (explain decision) Your app chooses
+The request choice sets the timing, and the execution terms of a scheduled
+action, when it creates the vote records. (explain decision) The app chooses
 how the request choice sets it:
 
 - **The requester chooses.** The request choice takes the timing as an
   argument. It can still limit it, for example to executors and cancellers
-  that your app names.
-- **Your app fixes it.** The request choice sets the timing by your app's
-  rules: per type of action, or from a setting in your rules contract. The
+  that the app names.
+- **The app fixes it.** The request choice sets the timing by the app's
+  rules: per type of action, or from a setting in the rules contract. The
   requester does not pass it. Set per type of native action, the action
   effectively fixes its own timing.
-- **Both.** Your app fixes part of the terms, such as the executors, and the
+- **Both.** The app fixes part of the terms, such as the executors, and the
   requester chooses the rest, such as `opensAt`.
 
 Whichever way it is set, the request choice refuses a timing that an action
 does not support:
 
-- **Native action.** Your code knows each type of action and the timings it
+- **Native action.** The app's code knows each type of action and the timings it
   supports.
 - **External action.** The action's author states the timings in a `meta`
-  key of `ExternalActionView`, which your request choice reads. Or your
+  key of `ExternalActionView`, which the request choice reads. Or the
   resolver keeps its own list for the templates it trusts in
   `fetchActionIds`.
 
@@ -127,7 +127,7 @@ it with a query, finds the current contract of each target through the
 If a holder re-creates a target in between, the execution fails and the
 service retries in its next run.
 
-Your pending effect and its targets must follow two rules:
+The pending effect and its targets must follow two rules:
 
 - **Only the pending effect archives its targets.** Every other consuming
   choice of a target re-creates it with the same id. Daml cannot prove that a

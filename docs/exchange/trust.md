@@ -34,7 +34,7 @@ Every factory and context in a choice comes from the submitter, and no contract 
 
 | Step | Where the admin comes from | What a factory of another admin does |
 |---|---|---|
-| `sendTakerSendingTransferLegAndExpectCompleted` | `exchange.terms.takerSends.instrument` | Rejects the transfer. The Token Standard requires the admin of the instrument to match the admin of the factory |
+| `sendTakerLegNowAndExpectCompleted` | `exchange.terms.takerSends.instrument` | Rejects the transfer. The Token Standard requires the admin of the instrument to match the admin of the factory |
 | `settleExchanges`, `settleTransferLegsInLastIteration`, `settleBatches` | The keys of the transfer leg batches | Rejects the allocations, which are of the exchange's admin ("allocation.admin" in Splice's default implementation) |
 
 The contexts of several batches come as a `Map Admin SettleBatchContext`. The submitter writes the keys, and the helpers use them only to find the context of each batch.

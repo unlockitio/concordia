@@ -8,4 +8,4 @@
 
 ## Flagged
 
-- `multi-package.yaml:38-39` builds `examples/governance/private-majority-vote`, an out-of-date example. CI runs its demo (`.github/workflows/ci.yml:110`), and `README.md:191`, `:246` and `:295` list it with the current examples.
+- `multi-package.yaml:38-39` builds `examples/governance/private-majority-vote`, an out-of-date example. CI runs its demo (`.github/workflows/ci.yml:110`).

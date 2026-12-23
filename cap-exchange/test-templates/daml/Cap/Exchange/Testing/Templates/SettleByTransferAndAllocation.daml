@@ -19,7 +19,7 @@ import Cap.Exchange.Utils.Common.Accounts (expectSameOwner)
 import Cap.Exchange.Utils.Common.Allocations (fetchAllocations)
 import Cap.Exchange.Utils.Common.Settlement (selectBatchAllocations, settleTransferLegsInLastIteration)
 import Cap.Exchange.Utils.Common.TransferLegs (mkMakerSendingTransferLegBatch)
-import Cap.Exchange.Utils.Common.Transfers (sendTakerSendingTransferLegAndExpectCompleted)
+import Cap.Exchange.Utils.Common.Transfers (sendTakerLegNowAndExpectCompleted)
 
 
 template TestSettleByTransferAndAllocation
@@ -45,7 +45,7 @@ template TestSettleByTransferAndAllocation
       controller expectSameOwner exchange.takerAccounts
       do
         allAllocations <- fetchAllocations (makerAllocations <> [takerReceiptCid])
-        takerTransferResult <- sendTakerSendingTransferLegAndExpectCompleted settleBefore takerTransferContext
+        takerTransferResult <- sendTakerLegNowAndExpectCompleted settleBefore takerTransferContext
           takerInputHoldingCids exchangeId exchange
         let transferLegBatches = mkMakerSendingTransferLegBatch exchangeId exchange
         settledAllocations <- settleTransferLegsInLastIteration settlement

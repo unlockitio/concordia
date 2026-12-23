@@ -16,7 +16,6 @@ module Cap.Exchange.Testing.Registry
   , requestCancelContexts
   ) where
 
-import DA.List (dedup)
 import DA.Map (Map)
 import qualified DA.Map as Map
 import DA.Optional (fromOptional)
@@ -26,7 +25,6 @@ import Splice.Api.Token.MetadataV1 (ExtraArgs (..), Metadata, emptyMetadata)
 import Splice.Api.Token.HoldingV2 (Holding, InstrumentId (..))
 import qualified Splice.Api.Token.AllocationV2 as Alloc
 import qualified Splice.Api.Token.TransferInstructionV2 as TI
-import Splice.TokenStandard.Utils (regularAccountOwner)
 
 import Splice.Testing.TokenStandard.MultiRegistry (MultiRegistry, getRegistryApiV2)
 import qualified Splice.Testing.TokenStandard.RegistryApiV2 as RegistryApiV2
@@ -36,14 +34,19 @@ import Cap.Exchange.ExchangeV1 (Admin, FinalizedAllocationBatches, SettleBatchCo
 
 
 -- | The admin's transfer factory and its context for the transfer of the
--- transfer leg from the input holdings, executing before executeBefore.
--- The request states the transfer that
--- sendTakerSendingTransferLegAndExpectCompleted exercises: the sender and the receiver as actors, and the meta of the
--- transfer leg.
+-- transfer leg from the input holdings, executing before executeBefore, with
+-- the meta of the transfer leg. One party makes the request, off the ledger.
+-- The actors are not that party: they are the actors of the
+-- TransferFactory_Transfer that the choice exercises, which the request
+-- describes to the registry. Pass the sender for
+-- sendTransferLegNowAsSenderAndExpectCompleted, and the sender and the
+-- receiver for sendTransferLegNowAsSenderAndReceiverAndExpectCompleted. In
+-- Canton Coin the context does not depend on the actors, and it holds the
+-- receiver's TransferPreapproval if there is one.
 requestTransferContext
-  : MultiRegistry -> Time -> Admin -> [ContractId Holding] -> Alloc.TransferLeg
+  : MultiRegistry -> [Party] -> Time -> Admin -> [ContractId Holding] -> Alloc.TransferLeg
   -> Script (TransferContext, Disclosures')
-requestTransferContext registries executeBefore admin inputHoldingCids transferLeg = do
+requestTransferContext registries actorsP executeBefore admin inputHoldingCids transferLeg = do
   registry <- getRegistryApiV2 registries admin
   now <- getTime
   factoryWithContext <- RegistryApiV2.getTransferFactory registry TI.TransferFactory_Transfer with
@@ -56,7 +59,7 @@ requestTransferContext registries executeBefore admin inputHoldingCids transferL
       executeBefore
       inputHoldingCids
       meta = transferLeg.meta
-    actors = dedup [regularAccountOwner transferLeg.sender, regularAccountOwner transferLeg.receiver]
+    actors = actorsP
     extraArgs = emptyExtraArgs
   let transferContext = TransferContext with
         factoryCid = factoryWithContext.factoryCid

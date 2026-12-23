@@ -6,4 +6,4 @@ pre-release, so interfaces may change without notice until the first tag.
 
 ## [Unreleased]
 
-Initial open-source release of CAP (Canton Allocation Primitives).
+Initial open-source release of Concordia.

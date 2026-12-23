@@ -161,6 +161,7 @@ test_bidChecksAllocationReceiptAndPaymentContext = do
 
   aliceLotHoldingCids <- listUnlockedHoldingCidsFor (basicAccount env.aliceP) env.aliceP env.lotInstrumentId
   (lotTransferContext, lotTransferDisclosures) <- requestTransferContext env.registries
+    [env.aliceP, env.principalP]
     auction.schedule.settleBefore env.lotInstrumentId.admin aliceLotHoldingCids Alloc.TransferLeg with
       transferLegId = "bid/taker"
       sender = basicAccount env.aliceP
