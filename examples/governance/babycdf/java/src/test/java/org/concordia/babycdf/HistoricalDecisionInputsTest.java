@@ -233,9 +233,9 @@ class HistoricalDecisionInputsTest {
     events("["+closedEvent(900900,"2026-03-01T00:00:00Z",51727488L)
       +","+closedEvent(900901,"2026-03-02T00:00:00Z",51727488L)+"]"));
   assertEquals("ambiguous_close_event",ambiguous.skipped().orElseThrow().reason());
-  var mismatched=classify(proposal(210,"closed","2026-03-01T00:00:00Z","a".repeat(40),51727488L),
+  var timeIndependentMerge=classify(proposal(210,"closed","2026-03-01T00:00:00Z","a".repeat(40),51727488L),
     events("["+mergedEvent(901000,"2026-03-05T00:00:00Z",51727488L)+"]"));
-  assertEquals("ambiguous_merge_event",mismatched.skipped().orElseThrow().reason());
+  assertEquals(Instant.parse("2026-03-01T00:00:00Z"),timeIndependentMerge.evidence().orElseThrow().decidedAt());
   var good=capture(proposal(211,"closed","2026-04-01T00:00:00Z","a".repeat(40),51727488L),
     events("["+mergedEvent(901100,"2026-04-01T00:00:00Z",51727488L)+"]"),JSON.createArrayNode());
   var brokenEvents=capture(proposal(212,"closed",null,null,0),JSON.readTree("{}"),JSON.createArrayNode());
