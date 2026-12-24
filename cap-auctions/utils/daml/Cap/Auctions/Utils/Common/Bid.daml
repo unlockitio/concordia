@@ -36,7 +36,7 @@ import qualified Splice.Api.Token.AllocationV2 as Alloc
 
 import Cap.Core.AuthenticIdV1 (AuthenticId)
 import Cap.Core.Checks (Check, ContractFilter, Contracts, Unmet, ignoreFailing, require, requireMet)
-import Cap.Core.Fetch (HasCheckedFetch (..), fetchChecked, validateContractHasId)
+import Cap.Core.Fetch (HasCheckedFetch (..), fetchChecked, validateInGroup)
 import Cap.Exchange.ExchangeV1 (Accounts (..), Exchange, ExchangeId)
 import Cap.Exchange.Utils.Common.Allocations (expectCancelAllocations)
 import Cap.Auctions.TermsV1 (AuctionInfo (..), Quote)
@@ -108,7 +108,7 @@ fetchBids self auctionInfo cids = do
 validateAuctionInfoNamesThisResolver
   : HasCheckedFetch res AuthenticId => ContractId res -> AuctionInfo -> Check res
 validateAuctionInfoNamesThisResolver self auctionInfo resolver =
-  validateContractHasId "the auction's resolver" auctionInfo.resolverId resolver
+  validateInGroup auctionInfo.resolverId resolver
     <> validateSettlementBoundToThisResolver self auctionInfo
 
 validateSettlementBoundToThisResolver : ContractId res -> AuctionInfo -> Unmet

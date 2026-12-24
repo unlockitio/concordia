@@ -56,8 +56,8 @@ import Cap.Governance.Utils
   , fetchVoteRecords
   , readState
   , showActionId
-  , snapshotStates
-  , snapshotStatesWith
+  , takeStateSnapshots
+  , takeStateSnapshotsWith
   , unchanged
   , validCancellation
   , validCast
@@ -112,12 +112,12 @@ template TestVoting
         requireMet (validPartyActingFor (actingPartiesOf voters) requester actor)
         (actionId, snapshots) <- case action of
           TGA_Native nativeAction -> do
-            snapshots <- snapshotStatesWith (readState @TestTarget)
+            snapshots <- takeStateSnapshotsWith (readState @TestTarget)
               (Map.fromList [(nativeAction.targetId, Snapshot with state = None; cid = None)]) targetCids
             pure (actionIdOf nativeAction, snapshots)
           TGA_External actionCid -> do
-            (_, externalAction) <- fetchExternalAction (validateSignedByIdAuthorities resolverId) actionCid
-            snapshots <- snapshotStates externalAction targetCids
+            externalAction <- fetchExternalAction (validateSignedByIdAuthorities resolverId) actionCid
+            snapshots <- takeStateSnapshots externalAction targetCids
             pure (actionIdOf externalAction, snapshots)
         let record = TestVoteRecord with
               decision = DecisionInfo with

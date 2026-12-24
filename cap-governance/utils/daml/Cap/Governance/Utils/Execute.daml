@@ -243,11 +243,12 @@ fetchTargetMatchingSnapshot
   => DriftPolicy a -> AuthenticId -> Map AuthenticId Snapshot -> Map AuthenticId AnyContractId
   -> Update (ContractId t, t)
 fetchTargetMatchingSnapshot driftPolicy targetId snapshots targetCids = do
-  let (snapshot, cid) = expectPresentedSnapshot targetId snapshots targetCids
+  let snapshot = expectSnapshot targetId snapshots
+      cid = expectPresentedCid targetId targetCids
   requireMet (validCidForSnapshot targetId snapshot cid)
-  (typed, contract) <- fetchCheckedAny @t targetId cid
+  (typedCid, contract) <- fetchCheckedAny @t targetId cid
   requireMet (validStateForSnapshot driftPolicy targetId snapshot (stateOf contract))
-  pure (typed, contract)
+  pure (typedCid, contract)
 
 -- | Checks one presented target snapshotted by identity alone: the
 -- snapshotted cid if any, and the target id. Returns the checked contract to act on.
@@ -256,16 +257,17 @@ fetchTargetMatchingIdentity
   => AuthenticId -> Map AuthenticId Snapshot -> Map AuthenticId AnyContractId
   -> Update (ContractId t, t)
 fetchTargetMatchingIdentity targetId snapshots targetCids = do
-  let (snapshot, cid) = expectPresentedSnapshot targetId snapshots targetCids
+  let snapshot = expectSnapshot targetId snapshots
+      cid = expectPresentedCid targetId targetCids
   requireMet (validCidForSnapshot targetId snapshot cid <> validSnapshotWithoutState targetId snapshot)
   fetchCheckedAny @t targetId cid
 
--- | The snapshot of a target and the contract presented for it. Fails if the
--- target has no snapshot or was not presented.
-expectPresentedSnapshot
-  : AuthenticId -> Map AuthenticId Snapshot -> Map AuthenticId AnyContractId
-  -> (Snapshot, AnyContractId)
-expectPresentedSnapshot targetId snapshots targetCids =
-  ( fromSomeNote ("the target " <> show targetId <> " has no snapshot") (Map.lookup targetId snapshots)
-  , fromSomeNote ("the snapshotted target " <> show targetId <> " was not presented") (Map.lookup targetId targetCids)
-  )
+-- | The snapshot of a target. Fails if the target has no snapshot.
+expectSnapshot : AuthenticId -> Map AuthenticId Snapshot -> Snapshot
+expectSnapshot targetId snapshots =
+  fromSomeNote ("the target " <> show targetId <> " has no snapshot") (Map.lookup targetId snapshots)
+
+-- | The contract presented for a target. Fails if the target was not presented.
+expectPresentedCid : AuthenticId -> Map AuthenticId AnyContractId -> AnyContractId
+expectPresentedCid targetId targetCids =
+  fromSomeNote ("the snapshotted target " <> show targetId <> " was not presented") (Map.lookup targetId targetCids)

@@ -39,7 +39,7 @@ import DA.Optional (fromOptional, fromSomeNote)
 
 import Cap.Core.AuthenticIdV1 (AuthenticId)
 import Cap.Core.Checks (Check, Unmet, duplicates, require, requireMet)
-import Cap.Core.Fetch (HasCheckedFetch (..), fetchChecked, validateContractHasId, validateSignedByIdAuthorities)
+import Cap.Core.Fetch (HasCheckedFetch (..), fetchChecked, validateInGroup, validateSignedByIdAuthorities)
 import Cap.Core.Optional (sameOptional)
 import Cap.Governance.ExecutionV1 (ActionId, ExecutionTiming, Snapshot)
 import Cap.Governance.VoteV1 (DecisionInfo (..), DecisionOutcome (..), DecisionSchedule (..), Vote (..))
@@ -64,7 +64,7 @@ fetchVoteRecords resolver cids@(firstCid :: otherCids) = do
   require "the presented vote records are distinct" (unique cids)
   first <- fetch firstCid
   let decision = contractGroupId first
-  requireMet (validateContractHasId "the decision's resolver" decision.resolverId resolver)
+  requireMet (validateInGroup decision.resolverId resolver)
   others <- forA otherCids (fetchChecked decision)
   let presented = zip cids (first :: others)
   forA_ presented \(_, record) -> requireMet (validateSignedByIdAuthorities decision.resolverId record)

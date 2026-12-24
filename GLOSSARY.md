@@ -80,8 +80,8 @@ it: a recorded state, a recorded contract id, or neither. `Snapshot` in
 `Cap.Governance.ExecutionV1`.
 
 **Taking a snapshot** — filling an open part of an action's target with the
-target's current state or contract id. `snapshotStates` and `snapshotCids` take
-snapshots for an action (`snapshotStatesWith` and `snapshotCidsWith` with a
+target's current state or contract id. `takeStateSnapshots` and `takeCidSnapshots` take
+snapshots for an action (`takeStateSnapshotsWith` and `takeCidSnapshotsWith` with a
 reader you supply); `mergeSnapshots` merges them into the action's targets.
 `Cap.Governance.Utils`.
 

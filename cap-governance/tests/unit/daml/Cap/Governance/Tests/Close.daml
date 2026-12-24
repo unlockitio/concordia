@@ -119,7 +119,7 @@ fetchVoteRecordsRefusesADecisionOfAnotherResolver = do
   (authorityP, resolver) <- setupRecordResolver "records-resolver"
   let decision = (decisionOf authorityP "d") with resolverId = authenticIdIn authorityP "other"
   a <- submit authorityP (createCmd ((boolVotesRecord authorityP [("alice", Voted True)]) with decision))
-  submitMustFailContaining "the decision's resolver is" authorityP $
+  submitMustFailContaining "Contract group identifier mismatch" authorityP $
     exerciseCmd resolver FetchRecords with cids = [a]
 
 

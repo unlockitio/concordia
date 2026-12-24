@@ -14,7 +14,7 @@ import Splice.Api.Token.MetadataV1 (AnyValue)
 
 import Cap.Core.AuthenticIdV1 (AuthenticId)
 import Cap.Core.Checks (Unmet, requireMet)
-import Cap.Core.Fetch (HasCheckedFetch (..), validateContractHasId, validateSignedByIdAuthorities)
+import Cap.Core.Fetch (HasCheckedFetch (..), validateInGroup, validateSignedByIdAuthorities)
 import Cap.Core.Time (requireOpen)
 import Cap.Governance.VoteV1 (DecisionInfo (..), Vote)
 import Cap.Governance.Utils.Mechanism (VoteMechanism (..))
@@ -35,7 +35,7 @@ fetchVoteRecordForCast
 fetchVoteRecordForCast resolver cid = do
   record <- fetch cid
   let decision : DecisionInfo = contractGroupId record
-  requireMet (validateContractHasId "the decision's resolver" decision.resolverId resolver)
+  requireMet (validateInGroup decision.resolverId resolver)
   requireMet (validateSignedByIdAuthorities decision.resolverId record)
   requireOpen "the voting window" (votingWindow (scheduleOf record))
   pure record

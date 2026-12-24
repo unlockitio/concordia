@@ -22,10 +22,10 @@ module Cap.Governance.Utils.VoteRecord
   , validateReasonWithinLength
 
     -- * Taking snapshots
-  , snapshotStates
-  , snapshotCids
-  , snapshotStatesWith
-  , snapshotCidsWith
+  , takeStateSnapshots
+  , takeCidSnapshots
+  , takeStateSnapshotsWith
+  , takeCidSnapshotsWith
 
     -- * Steps
   , validTargetsForAction
@@ -41,7 +41,7 @@ import Splice.Api.Token.MetadataV1 (AnyContractId, AnyValue)
 
 import Cap.Core.AuthenticIdV1 (AuthenticId)
 import Cap.Core.Checks (Check, Unmet, requireMet, validateAreDistinct)
-import Cap.Core.Fetch (HasCheckedFetch (..))
+import Cap.Core.Fetch (HasCheckedFetch (..), fetchRequiring)
 import Cap.Governance.ExecutionV1 (ActionId, ExecutionTiming, ExternalAction, Snapshot (..), TargetReader, externalAction_readStateImpl)
 import Cap.Governance.VoteV1 (DecisionInfo, DecisionSchedule, Reason (..), Vote, VoteRecord, VoteRecord_Consume (..))
 
@@ -146,18 +146,15 @@ withActionIds actions = [(actionIdOf action, action) | action <- actions]
 -- | For the choice that creates a contract storing external actions: fetches
 -- the ExternalAction contract and requires that it passes the trust check.
 -- The choice then takes its id with actionIdOf, and its targets with
--- snapshotStates or snapshotCids.
+-- takeStateSnapshots or takeCidSnapshots.
 --
 -- The actionId of the view is what the action contract claims about itself:
 -- any party can create an action whose view repeats the id of another action
 -- and whose execution does something else. The trust check is what makes the
 -- id mean anything. It MUST accept only actions whose signers the resolver
 -- trusts to give ids that describe what the actions execute.
-fetchExternalAction : Check ExternalAction -> ContractId ExternalAction -> Update (ContractId ExternalAction, ExternalAction)
-fetchExternalAction trusted cid = do
-  action <- fetch cid
-  requireMet (trusted action)
-  pure (cid, action)
+fetchExternalAction : Check ExternalAction -> ContractId ExternalAction -> Update ExternalAction
+fetchExternalAction = fetchRequiring
 
 
 
@@ -175,10 +172,10 @@ validTargetsForAction actionSnapshots targetCids =
 
 -- | Snapshots the state of every target the action left open; targets the
 -- reader returns no state for stay open.
-snapshotStatesWith
+takeStateSnapshotsWith
   : TargetReader -> Map AuthenticId Snapshot -> Map AuthenticId AnyContractId
   -> Update (Map AuthenticId Snapshot)
-snapshotStatesWith targetReader actionSnapshots targetCids = do
+takeStateSnapshotsWith targetReader actionSnapshots targetCids = do
   requireMet (validTargetsForAction actionSnapshots targetCids)
   Map.fromList . catOptionals <$> forA (Map.keys (Map.filter open actionSnapshots)) (\targetId -> do
     let cid = fromSomeNote ("a target the action names was not presented: " <> show targetId)
@@ -190,10 +187,10 @@ snapshotStatesWith targetReader actionSnapshots targetCids = do
 
 -- | Snapshots the presented cid of every target whose contract the action
 -- left open.
-snapshotCidsWith
+takeCidSnapshotsWith
   : TargetReader -> Map AuthenticId Snapshot -> Map AuthenticId AnyContractId
   -> Update (Map AuthenticId Snapshot)
-snapshotCidsWith targetReader actionSnapshots targetCids = do
+takeCidSnapshotsWith targetReader actionSnapshots targetCids = do
   requireMet (validTargetsForAction actionSnapshots targetCids)
   Map.fromList <$> forA (Map.keys (Map.filter (isNone . (.cid)) actionSnapshots)) (\targetId -> do
     let cid = fromSomeNote ("a target the action names was not presented: " <> show targetId)
@@ -201,10 +198,10 @@ snapshotCidsWith targetReader actionSnapshots targetCids = do
     _ <- targetReader targetId cid
     pure (targetId, Snapshot with state = None; cid = Some cid))
 
-snapshotStates : ExternalAction -> Map AuthenticId AnyContractId -> Update (Map AuthenticId Snapshot)
-snapshotStates action targetCids =
-  snapshotStatesWith (externalAction_readStateImpl action) (view action).snapshots targetCids
+takeStateSnapshots : ExternalAction -> Map AuthenticId AnyContractId -> Update (Map AuthenticId Snapshot)
+takeStateSnapshots action targetCids =
+  takeStateSnapshotsWith (externalAction_readStateImpl action) (view action).snapshots targetCids
 
-snapshotCids : ExternalAction -> Map AuthenticId AnyContractId -> Update (Map AuthenticId Snapshot)
-snapshotCids action targetCids =
-  snapshotCidsWith (externalAction_readStateImpl action) (view action).snapshots targetCids
+takeCidSnapshots : ExternalAction -> Map AuthenticId AnyContractId -> Update (Map AuthenticId Snapshot)
+takeCidSnapshots action targetCids =
+  takeCidSnapshotsWith (externalAction_readStateImpl action) (view action).snapshots targetCids

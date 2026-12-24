@@ -51,11 +51,11 @@ template Probe
       controller owner
       do fst <$> fetchCheckedAny @SignedTarget id cid
 
-    nonconsuming choice Probe_ValidateContractHasId : ()
+    nonconsuming choice Probe_ValidateInGroup : ()
       with
         id : AuthenticId
       controller owner
-      do requireMet (validateContractHasId "the group's resolver" id this)
+      do requireMet (validateInGroup id this)
 
     nonconsuming choice Probe_RequireOpen : ()
       with
@@ -120,17 +120,17 @@ fetchCheckedAnyRefusesAnotherSigner = do
     exerciseCmd probe Probe_FetchCheckedAny with
       id = signatoriesIdOf owner "signed"; cid = coerceContractId signed
 
-validateContractHasIdAcceptsTheContractsId : Script ()
-validateContractHasIdAcceptsTheContractsId = do
+validateInGroupAcceptsTheContractsId : Script ()
+validateInGroupAcceptsTheContractsId = do
   (owner, probe) <- setupProbe "has-id"
-  submit owner $ exerciseCmd probe Probe_ValidateContractHasId with id = resolverId owner
+  submit owner $ exerciseCmd probe Probe_ValidateInGroup with id = resolverId owner
 
-validateContractHasIdRefusesAnotherId : Script ()
-validateContractHasIdRefusesAnotherId = do
+validateInGroupRefusesAnotherId : Script ()
+validateInGroupRefusesAnotherId = do
   (owner, probe) <- setupProbe "has-id-other"
   other <- allocateParty "has-id-other-party"
-  submitMustFailContaining ("the group's resolver is AuthenticId {authorities = Set [" <> show other <> "]") owner $
-    exerciseCmd probe Probe_ValidateContractHasId with id = resolverId other
+  submitMustFailContaining ("Contract group identifier mismatch: expected AuthenticId {authorities = Set [" <> show other <> "]") owner $
+    exerciseCmd probe Probe_ValidateInGroup with id = resolverId other
 
 -- requireOpen reads the ledger time: opensAt is in the window, closesAt is
 -- not, and a None bound does not limit it.
