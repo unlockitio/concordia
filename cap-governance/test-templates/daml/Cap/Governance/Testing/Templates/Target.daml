@@ -1,0 +1,51 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | Test template, not for production. A target that is paused or not. The
+-- test actions and pending effects pause and unpause it.
+module Cap.Governance.Testing.Templates.Target
+  ( TestTarget (..)
+  , TestTarget_Pause (..)
+  , TestTarget_Unpause (..)
+  ) where
+
+import Splice.Api.Token.MetadataV1 (emptyMetadata)
+
+import Cap.Core.AuthenticIdV1 (AuthenticId)
+import Cap.Core.Checks (require)
+import Cap.Core.Fetch (HasCheckedFetch (..))
+import Cap.Governance.ExecutionV1 (Target, TargetView (..))
+import Cap.Governance.Utils (HasState (..))
+
+
+-- | The authorities of its id sign it, so only they create a contract that
+-- claims the id. Both choices re-create it with the same id.
+template TestTarget
+  with
+    targetId : AuthenticId
+    paused : Bool
+    -- ^ Its state, which a snapshot records.
+  where
+    signatory targetId.authorities
+
+    choice TestTarget_Pause : ContractId TestTarget
+      controller targetId.authorities
+      do
+        require "the target is not paused" (not paused)
+        create this with paused = True
+
+    choice TestTarget_Unpause : ContractId TestTarget
+      controller targetId.authorities
+      do
+        require "the target is paused" paused
+        create this with paused = False
+
+    interface instance Target for TestTarget where
+      view = TargetView with
+        id = targetId
+        meta = emptyMetadata
+
+instance HasCheckedFetch TestTarget AuthenticId where
+  contractGroupId target = target.targetId
+
+instance HasState TestTarget Bool where
+  stateOf target = target.paused

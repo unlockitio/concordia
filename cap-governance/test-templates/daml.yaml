@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+
+sdk-version: 3.7.7
+name: cap-governance-test-templates
+version: 0.1.0
+source: daml
+description: >-
+  Test templates, not for production. A resolver that implements Voting, its
+  vote record, a Timelock, a PendingEffect, an ExternalAction and a Target.
+  An app depends on this DAR in its tests.
+dependencies:
+- daml-prim
+- daml-stdlib
+data-dependencies:
+- ../../lib/splice-api-token-metadata-v1-1.0.0.dar
+- ../../cap-core/authentic-id/types/.daml/dist/cap-core-authentic-id-v1-0.1.0.dar
+- ../../cap-core/fraction/types/.daml/dist/cap-core-fraction-v1-0.1.0.dar
+- ../../cap-core/utils/.daml/dist/cap-core-utils-0.1.0.dar
+- ../execution/.daml/dist/cap-governance-execution-v1-0.1.0.dar
+- ../vote/.daml/dist/cap-governance-vote-v1-0.1.0.dar
+- ../voting/.daml/dist/cap-governance-voting-v1-0.1.0.dar
+- ../utils/.daml/dist/cap-governance-utils-0.1.0.dar
+build-options:
+  - --target=2.3

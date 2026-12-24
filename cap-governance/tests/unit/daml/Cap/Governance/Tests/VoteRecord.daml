@@ -54,12 +54,14 @@ template VoteRecordProbe
   where
     signatory authorityP
 
-    nonconsuming choice VoteRecordProbe_FetchActionIds : [(ActionId, ContractId ExternalAction)]
+    nonconsuming choice VoteRecordProbe_FetchExternalActions : [(ActionId, ContractId ExternalAction)]
       with
         trustedAuthorityP : Party
         cids : [ContractId ExternalAction]
       controller authorityP
-      do fetchActionIds (validateSignedByIdAuthorities (authenticIdIn trustedAuthorityP "governance")) cids
+      do forA cids \cid -> do
+          (_, action) <- fetchExternalAction (validateSignedByIdAuthorities (authenticIdIn trustedAuthorityP "governance")) cid
+          pure (actionIdOf action, cid)
 
     nonconsuming choice VoteRecordProbe_SnapshotStatesWith : Map AuthenticId Snapshot
       with
@@ -114,22 +116,22 @@ actionIdsOfKeepsTheStoredOrder = do
 
 ------------------  EXTERNAL ACTIONS  ------------------
 
-fetchActionIdsPairsEachViewIdWithItsContractId : Script ()
-fetchActionIdsPairsEachViewIdWithItsContractId = do
+fetchExternalActionGivesTheIdOfTheView : Script ()
+fetchExternalActionGivesTheIdOfTheView = do
   authorityP <- allocateParty "governance"
   first <- toInterfaceContractId @ExternalAction <$> submit authorityP (createCmd TestAction with signerP = authorityP; actionId = "remove alice")
   second <- toInterfaceContractId @ExternalAction <$> submit authorityP (createCmd TestAction with signerP = authorityP; actionId = "remove bob")
   fetcher <- submit authorityP (createCmd VoteRecordProbe with authorityP)
-  pairs <- submit authorityP (exerciseCmd fetcher VoteRecordProbe_FetchActionIds with trustedAuthorityP = authorityP; cids = [first, second])
+  pairs <- submit authorityP (exerciseCmd fetcher VoteRecordProbe_FetchExternalActions with trustedAuthorityP = authorityP; cids = [first, second])
   pairs === [("remove alice", first), ("remove bob", second)]
 
-fetchActionIdsRequiresTheTrustCheck : Script ()
-fetchActionIdsRequiresTheTrustCheck = do
+fetchExternalActionRequiresTheTrustCheck : Script ()
+fetchExternalActionRequiresTheTrustCheck = do
   signerP <- allocateParty "signer"
   authorityP <- allocateParty "authority"
   cid <- toInterfaceContractId @ExternalAction <$> submit signerP (createCmd TestAction with signerP; actionId = "remove alice")
   fetcher <- submit signerP (createCmd VoteRecordProbe with authorityP = signerP)
-  submitMustFail signerP (exerciseCmd fetcher VoteRecordProbe_FetchActionIds with trustedAuthorityP = authorityP; cids = [cid])
+  submitMustFail signerP (exerciseCmd fetcher VoteRecordProbe_FetchExternalActions with trustedAuthorityP = authorityP; cids = [cid])
 
 
 ------------------  SNAPSHOTS  ------------------

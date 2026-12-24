@@ -118,8 +118,9 @@ data VoteRecordView = VoteRecordView
     actionIds : [ActionId]
     -- ^ The id of each action the record stores, in the order a client shows
     -- them, without duplicates. The view MUST return the ids the app's code
-    -- stored when it created the record (withActionIds, fetchActionIds),
-    -- never text the requester supplied, and never ids it computes again.
+    -- stored when it created the record (withActionIds, or actionIdOf after
+    -- fetchExternalAction), never text the requester supplied, and never ids
+    -- it computes again.
     schedule : DecisionSchedule
     timing : ExecutionTiming
     -- ^ Which transaction executes the accepted action: the closing, or a

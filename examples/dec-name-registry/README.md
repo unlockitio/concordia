@@ -33,7 +33,7 @@ The POC builds the governance flow, a one-time bootstrap and then decisions from
 - **Visibility:** a registrar submits as its acting party and reads as the decentralized party, which its participant node hosts. `NamingVoteRecord` and `NameRegistry` have no observers.
 - **Five actions:** `DOA_AddMember`, `DOA_RemoveMember`, `DOA_SetConfig`, `GA_UpdateFees` and `GA_Unpause`.
 - **Left out:** name registration, transfers of names, action confirmations and the credential interfaces.
-- **No external actions.** Records store `GovernanceAction` values. `ExternalAction` and `fetchActionIds` are not used.
+- **No external actions.** Records store `GovernanceAction` values. `ExternalAction` and `fetchExternalAction` are not used.
 - **Only `ET_Atomic`.** `ET_Timelocked` would need the app to have its own `Timelock` template, so no record uses it.
 - **No action input.** Each decision is a yes/no vote on one action, so `actionInput` is `None`.
 

@@ -27,14 +27,15 @@ import Cap.Core.Fetch (HasCheckedFetch (..))
 import Cap.Core.Identity (HasActingParties (..), Identity, validPartyActingFor)
 import Cap.Governance.ExecutionV1
 import Cap.Governance.Utils
-  ( HasWeights (..)
+  ( HasActionId (..)
+  , HasWeights (..)
   , consumeVoteRecords
   , expectFinalOutcome
   , expectSameExecutionTiming
   , expectSameSchedule
   , expectSameSnapshots
   , expectSingleAction
-  , fetchActionIds
+  , fetchExternalAction
   , fetchVoteRecordForCast
   , fetchVoteRecords
   , snapshotStates
@@ -111,8 +112,8 @@ template MajorityRules
         requireMet
           (validPartyActingFor this requester actor
             <> validateReasonWithinLength maxTextLength reason)
-        actions <- fetchActionIds (validateIsExecutableBy resolverId) [actionCid]
-        action <- fetch actionCid
+        (_, action) <- fetchExternalAction (validateIsExecutableBy resolverId) actionCid
+        let actions = [(actionIdOf action, actionCid)]
         targets <- snapshotStates action targetCids
         let schedule = DecisionSchedule with
               voteBefore = addRelTime now votingPeriod

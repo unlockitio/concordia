@@ -1,0 +1,113 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | Test templates, not for production. An external action that pauses or
+-- unpauses one TestTarget, and the pending effect it can leave, which makes
+-- the same change on a second target.
+--
+-- This module stands for a package other than the resolver's: Voting does
+-- not import it, and reaches TestAction only through the ExternalAction
+-- interface. It imports only the target.
+module Cap.Governance.Testing.Templates.ExternalAction
+  ( PauseChange (..)
+  , TestAction (..)
+  , TestPendingEffect (..)
+  ) where
+
+import qualified DA.Map as Map
+import DA.Optional (fromSomeNote)
+import qualified DA.Set as Set
+
+import Splice.Api.Token.MetadataV1 (emptyMetadata)
+
+import Cap.Core.AuthenticIdV1 (AuthenticId (..))
+import Cap.Core.Checks (requireMet)
+import Cap.Core.Fetch (fetchCheckedAny)
+import Cap.Governance.ExecutionV1
+import Cap.Governance.Utils (fetchTargetMatchingSnapshot, mergeSnapshotsWithoutConflicts, readState, unchanged, validAuthorizers)
+
+import Cap.Governance.Testing.Templates.Target (TestTarget, TestTarget_Pause (..), TestTarget_Unpause (..))
+
+
+data PauseChange
+  = PC_Pause
+  | PC_Unpause
+  deriving (Eq, Show)
+
+-- | The authorities of the resolver sign it and authorize its execution. It
+-- leaves the state of its target open, so the snapshot taken when the
+-- decision is requested fixes it. The execution aborts if the target was
+-- paused or unpaused since.
+template TestAction
+  with
+    resolverId : AuthenticId
+    -- ^ The resolver whose decisions execute it.
+    targetId : AuthenticId
+    change : PauseChange
+    pendingTargetId : Optional AuthenticId
+    -- ^ Some: the execution also leaves a TestPendingEffect that makes the
+    -- same change on this target.
+  where
+    signatory resolverId.authorities
+
+    interface instance ExternalAction for TestAction where
+      view = ExternalActionView with
+        actionId = show change <> " " <> show targetId <> ", then " <> show pendingTargetId
+        authorizers = [Set.toList resolverId.authorities]
+        snapshots = Map.fromList [(targetId, Snapshot with state = None; cid = None)]
+        meta = emptyMetadata
+
+      externalAction_executeImpl _ arg = do
+        requireMet (validAuthorizers [Set.toList resolverId.authorities] arg.actors)
+        snapshots <- mergeSnapshotsWithoutConflicts (view (toInterface @ExternalAction this)).snapshots arg.snapshots
+        (targetCid, _) <- fetchTargetMatchingSnapshot @TestTarget unchanged targetId snapshots arg.targetCids
+        newTargetCid <- case change of
+          PC_Pause -> exercise targetCid TestTarget_Pause
+          PC_Unpause -> exercise targetCid TestTarget_Unpause
+        pendingEffectCids <- case pendingTargetId of
+          None -> pure []
+          Some pendingEffectTargetId -> do
+            pendingEffectCid <- create TestPendingEffect with
+              resolverId
+              targetId = pendingEffectTargetId
+              change
+            pure [coerceContractId pendingEffectCid]
+        pure ExternalAction_ExecuteResult with
+          created = coerceContractId newTargetCid :: pendingEffectCids
+          meta = emptyMetadata
+
+      externalAction_readStateImpl = readState @TestTarget
+
+
+------------------  PENDING EFFECT  ------------------
+
+-- | Any party executes it: the actor chooses only when. The authorities of
+-- the resolver sign it, so its execution changes a target that they sign. It
+-- does not expire.
+template TestPendingEffect
+  with
+    resolverId : AuthenticId
+    -- ^ The resolver whose execution left it.
+    targetId : AuthenticId
+    change : PauseChange
+  where
+    signatory resolverId.authorities
+
+    interface instance PendingEffect for TestPendingEffect where
+      view = PendingEffectView with
+        resolverId
+        targets = [targetId]
+        expiresAt = None
+        meta = emptyMetadata
+
+      pendingEffect_executeImpl arg = do
+        let cid = fromSomeNote ("the target " <> show targetId <> " was not presented")
+              (Map.lookup targetId arg.targetCids)
+        (targetCid, _) <- fetchCheckedAny @TestTarget targetId cid
+        newTargetCid <- case change of
+          PC_Pause -> exercise targetCid TestTarget_Pause
+          PC_Unpause -> exercise targetCid TestTarget_Unpause
+        pure PendingEffect_ExecuteResult with
+          created = [coerceContractId newTargetCid]
+          meta = emptyMetadata
+
+      pendingEffect_expireImpl _ = abort "TestPendingEffect does not expire"

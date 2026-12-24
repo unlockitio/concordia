@@ -10,7 +10,7 @@ module Cap.Governance.Utils.VoteRecord
     HasActionId (..)
   , showActionId
   , withActionIds
-  , fetchActionIds
+  , fetchExternalAction
 
     -- * Vote records
   , IsVoteRecord (..)
@@ -83,8 +83,9 @@ instance IsVoteRecord VoteRecord where
 -- | The actions a vote record stores, each with the ActionId the app's code
 -- computed when it created the record. act is the record's action type: a
 -- native action (an app-specific enum), or an external action (ContractId ExternalAction)
--- The choice that creates the record builds the pairs with withActionIds or
--- fetchActionIds. A choice that re-creates the record MUST copy them unchanged.
+-- The choice that creates the record builds the pairs with withActionIds, or
+-- with actionIdOf of each action that fetchExternalAction returns. A choice
+-- that re-creates the record MUST copy them unchanged.
 class (Eq act, IsVoteRecord r) => HasVoteActions r act | r -> act where
   actionsOf : r -> [(ActionId, act)]
 
@@ -117,12 +118,19 @@ validateReasonWithinLength maxTextLength reason =
 ------------------  ACTION IDS  ------------------
 -- How a contract computes the ActionId of each action it stores. A native
 -- action SHOULD get its id from the app's HasActionId instance, and an
--- external action has the id in its view.
+-- external action has the id in its view, which the instance for
+-- ExternalAction reads after fetchExternalAction.
 
--- | How an app identifies its native actions. To decide which action
--- executes, implementations MUST compare the stored actions, not the ids.
-class Eq act => HasActionId act where
+-- | How an app identifies its actions. To decide which action executes,
+-- implementations MUST compare the stored actions, not the ids
+-- (HasVoteActions).
+class HasActionId act where
   actionIdOf : act -> ActionId
+
+-- | The id that an external action states in its view. It describes the
+-- action only if the action passed the check of fetchExternalAction.
+instance HasActionId ExternalAction where
+  actionIdOf action = (view action).actionId
 
 -- | A default for actionIdOf that includes every field of the action. It
 -- cannot tell apart actions that differ only in a contract id: on the ledger,
@@ -136,13 +144,20 @@ withActionIds : HasActionId act => [act] -> [(ActionId, act)]
 withActionIds actions = [(actionIdOf action, action) | action <- actions]
 
 -- | For the choice that creates a contract storing external actions: fetches
--- each ExternalAction contract, requires that it passes the trust check, and
--- pairs its id from its view with its contract id.
-fetchActionIds : Check ExternalAction -> [ContractId ExternalAction] -> Update [(ActionId, ContractId ExternalAction)]
-fetchActionIds trusted cids = forA cids $ \cid -> do
+-- the ExternalAction contract and requires that it passes the trust check.
+-- The choice then takes its id with actionIdOf, and its targets with
+-- snapshotStates or snapshotCids.
+--
+-- The actionId of the view is what the action contract claims about itself:
+-- any party can create an action whose view repeats the id of another action
+-- and whose execution does something else. The trust check is what makes the
+-- id mean anything. It MUST accept only actions whose signers the resolver
+-- trusts to give ids that describe what the actions execute.
+fetchExternalAction : Check ExternalAction -> ContractId ExternalAction -> Update (ContractId ExternalAction, ExternalAction)
+fetchExternalAction trusted cid = do
   action <- fetch cid
   requireMet (trusted action)
-  pure ((view action).actionId, cid)
+  pure (cid, action)
 
 
 

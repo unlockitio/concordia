@@ -94,8 +94,8 @@ does not support:
   supports.
 - **External action.** The action's author states the timings in a `meta`
   key of `ExternalActionView`, which the request choice reads. Or the
-  resolver keeps its own list for the templates it trusts in
-  `fetchActionIds`.
+  resolver keeps its own list for the templates it trusts, in the check it
+  passes to `fetchExternalAction`.
 
 After the request, three checks enforce when the action executes:
 

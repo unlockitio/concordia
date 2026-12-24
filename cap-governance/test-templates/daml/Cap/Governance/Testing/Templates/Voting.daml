@@ -1,0 +1,359 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | Test templates, not for production. A resolver that implements Voting for
+-- yes/no decisions on one action, with the Splice mechanism, its vote
+-- record, its timelock and its actions: its own native actions, and the
+-- external actions of other packages. A voter requests a decision on a
+-- native action, or on an external action that the authorities of the
+-- resolver signed. Any party closes a decision. An accepted action executes in the closing with ET_Atomic, or
+-- through a TestTimelock with ET_Timelocked.
+--
+-- The resolver checks what the Voting interface requires, with the helpers
+-- of cap-governance-utils, and nothing else. It does not import
+-- ExternalAction.
+module Cap.Governance.Testing.Templates.Voting
+  ( -- * Resolver
+    TestVoting (..)
+  , TestVoting_RequestDecision (..)
+  , Voter (..)
+  , TestVoteRecord (..)
+  , TestTimelock (..)
+
+    -- * Actions
+  , TestGovernanceAction (..)
+  , TestNativeGovernanceAction (..)
+  , executeTestGovernanceAction
+  , executeTestNativeGovernanceAction
+  ) where
+
+import DA.Map (Map)
+import qualified DA.Map as Map
+import DA.Set (Set)
+import qualified DA.Set as Set
+
+import Splice.Api.Token.MetadataV1 (AnyContractId, ExtraArgs, emptyMetadata)
+
+import Cap.Core.AuthenticIdV1 (AuthenticId (..))
+import Cap.Core.Checks (require, requireMet)
+import Cap.Core.Fetch (HasCheckedFetch (..), validateSignedByIdAuthorities)
+import Cap.Core.FractionV1 (Fraction)
+import Cap.Core.Identity (Identity, validPartyActingFor)
+import Cap.Governance.ExecutionV1
+import Cap.Governance.Mechanisms.Splice (spliceMechanism, spliceMechanismName)
+import Cap.Governance.Utils
+  ( HasActionId (..)
+  , HasVoteActions (..)
+  , IsVoteRecord (..)
+  , consumeVoteRecords
+  , expectFinalOutcome
+  , expectSameExecutionTiming
+  , expectSameSchedule
+  , expectSameSnapshots
+  , expectSingleAction
+  , fetchExternalAction
+  , fetchTargetMatchingSnapshot
+  , fetchVoteRecordForCast
+  , fetchVoteRecords
+  , readState
+  , showActionId
+  , snapshotStates
+  , snapshotStatesWith
+  , unchanged
+  , validCancellation
+  , validCast
+  , validExecution
+  , validExpiry
+  , validateAreDistinctActionIds
+  )
+import Cap.Governance.VoteV1
+import Cap.Governance.VotingV1
+
+import Cap.Governance.Testing.Templates.Target (TestTarget, TestTarget_Pause (..), TestTarget_Unpause (..))
+
+
+data Voter = Voter
+  with
+    weight : Decimal
+    actingParties : Set Party
+  deriving (Eq, Show)
+
+-- | The authorities of resolverId sign it, and the acting parties of the
+-- voters observe it.
+template TestVoting
+  with
+    resolverId : AuthenticId
+    voters : Map Identity Voter
+    share : Fraction
+    -- ^ The share of the voters that accepts or rejects a decision
+    -- (spliceMechanism).
+  where
+    signatory resolverId.authorities
+    observer votersObservers voters
+
+    -- | A voter requests a decision on one action. The request snapshots the
+    -- state of every target that the action leaves open. The id of a native
+    -- action is its value, and the id of an external action is in its view,
+    -- so the request computes it per constructor. The record is named
+    -- by its first contract id: the choice creates it, archives it, and
+    -- creates it again with trackingCid set.
+    nonconsuming choice TestVoting_RequestDecision : ContractId TestVoteRecord
+      with
+        actor : Party
+        -- ^ An acting party of the requester.
+        requester : Identity
+        action : TestGovernanceAction
+        targetCids : Map AuthenticId AnyContractId
+        -- ^ The current contract id of every target of the action.
+        reason : Reason
+        schedule : DecisionSchedule
+        timing : ExecutionTiming
+      controller actor
+      do
+        requireMet (validPartyActingFor (actingPartiesOf voters) requester actor)
+        (actionId, snapshots) <- case action of
+          TGA_Native nativeAction -> do
+            snapshots <- snapshotStatesWith (readState @TestTarget)
+              (Map.fromList [(nativeAction.targetId, Snapshot with state = None; cid = None)]) targetCids
+            pure (actionIdOf nativeAction, snapshots)
+          TGA_External actionCid -> do
+            (_, externalAction) <- fetchExternalAction (validateSignedByIdAuthorities resolverId) actionCid
+            snapshots <- snapshotStates externalAction targetCids
+            pure (actionIdOf externalAction, snapshots)
+        let record = TestVoteRecord with
+              decision = DecisionInfo with
+                resolverId
+                mechanism = spliceMechanismName
+                id = ""
+                trackingCid = None
+              requester
+              reason
+              actions = [(actionId, action)]
+              schedule
+              timing
+              snapshots
+              votes = Map.empty
+              observers = votersObservers voters
+        firstCid <- create record
+        archive firstCid
+        create record with
+          decision = record.decision with trackingCid = Some (coerceContractId firstCid)
+
+    interface instance Voting for TestVoting where
+      view = VotingView with
+        resolverId
+        mechanisms = [spliceMechanismName]
+        meta = emptyMetadata
+      voting_castVoteImpl _ arg = castVote this arg
+      voting_closeImpl _ arg = closeDecision this arg
+
+instance HasCheckedFetch TestVoting AuthenticId where
+  contractGroupId voting = voting.resolverId
+
+actingPartiesOf : Map Identity Voter -> Map Identity (Set Party)
+actingPartiesOf = fmap (.actingParties)
+
+votersObservers : Map Identity Voter -> [Party]
+votersObservers voters = Set.toList (mconcat (Map.values (actingPartiesOf voters)))
+
+
+castVote : TestVoting -> Voting_CastVote -> Update Voting_CastVoteResult
+castVote voting arg = do
+  now <- getTime
+  let recordCid = fromInterfaceContractId @TestVoteRecord arg.voteRecordCid
+  record <- fetchVoteRecordForCast voting recordCid
+  requireMet
+    (validPartyActingFor (actingPartiesOf voting.voters) arg.identity arg.actor
+      <> validCast (spliceMechanism voting.share) arg.vote)
+  let votes = case arg.vote of
+        Absent -> Map.delete arg.identity record.votes
+        vote -> Map.insert arg.identity
+          (CastVote with actingParty = arg.actor; vote; reason = arg.reason; castAt = now)
+          record.votes
+  archive recordCid
+  newCid <- create record with votes
+  pure Voting_CastVoteResult with
+    voteRecordCid = toInterfaceContractId newCid
+    meta = emptyMetadata
+
+
+closeDecision : TestVoting -> Voting_Close -> Update Voting_CloseResult
+closeDecision voting arg = do
+  now <- getTime
+  let recordCids = map (fromInterfaceContractId @TestVoteRecord) arg.voteRecordCids
+  (decision, presented) <- fetchVoteRecords voting recordCids
+  require "the decision names the mechanism of the resolver" (decision.mechanism == spliceMechanismName)
+  let records = map snd presented
+      (actionId, action) = expectSingleAction records
+      snapshots = expectSameSnapshots records
+      weights = fmap (.weight) voting.voters
+      (outcome, uncounted) =
+        expectFinalOutcome (spliceMechanism voting.share) now (expectSameSchedule records) weights records
+  consumeVoteRecords recordCids
+  output <- case outcome of
+    DO_Accepted () -> Some <$> case expectSameExecutionTiming records of
+      ET_Atomic -> do
+        created <- executeTestGovernanceAction voting.resolverId snapshots arg.targetCids arg.extraArgs action
+        pure CO_Executed with created
+      ET_Timelocked executionTerms -> do
+        timelockCid <- create TestTimelock with
+          resolverId = voting.resolverId
+          actionId
+          action
+          executionTerms
+          snapshots
+        pure CO_Timelocked with timelockCid = toInterfaceContractId timelockCid
+    _ -> pure None
+  pure Voting_CloseResult with
+    result = DecisionResult with
+      decision
+      closedAt = now
+      outcome = fmap (const AcceptedAction with actionId; actionInput = None) outcome
+      output
+      uncounted
+    meta = emptyMetadata
+
+
+-- | The vote record of one decision. The authorities of the resolver sign
+-- it, so the cast, which runs on TestVoting with their authority, re-creates
+-- it. The voters observe it.
+template TestVoteRecord
+  with
+    decision : DecisionInfo
+    -- ^ Named by trackingCid, with an empty id.
+    requester : Identity
+    reason : Reason
+    actions : [(ActionId, TestGovernanceAction)]
+    -- ^ The one action of the decision, with the id that the request
+    -- computed.
+    schedule : DecisionSchedule
+    timing : ExecutionTiming
+    snapshots : Map AuthenticId Snapshot
+    -- ^ Taken when the decision was requested.
+    votes : Map Identity CastVote
+    observers : [Party]
+  where
+    signatory decision.resolverId.authorities
+    observer observers
+    ensure null (validateAreDistinctActionIds (map fst actions))
+
+    interface instance VoteRecord for TestVoteRecord where
+      view = VoteRecordView with
+        decision
+        requester
+        reason
+        actionIds = map fst actions
+        schedule
+        timing
+        votes
+        targets = snapshots
+        consumers = Set.toList decision.resolverId.authorities
+        meta = emptyMetadata
+
+instance HasCheckedFetch TestVoteRecord DecisionInfo where
+  contractGroupId record = record.decision
+
+instance IsVoteRecord TestVoteRecord where
+  votesOf record = fmap (.vote) record.votes
+  scheduleOf record = record.schedule
+  timingOf record = record.timing
+  snapshotsOf record = record.snapshots
+  consume = archive
+
+instance HasVoteActions TestVoteRecord TestGovernanceAction where
+  actionsOf record = record.actions
+
+
+------------------  TIMELOCK  ------------------
+
+-- | The authorities of the resolver sign it. It executes the action with
+-- executeTestGovernanceAction, as the closing does with ET_Atomic. The
+-- mechanism decides no input, so its view has no actionInput.
+template TestTimelock
+  with
+    resolverId : AuthenticId
+    actionId : ActionId
+    action : TestGovernanceAction
+    executionTerms : ExecutionTerms
+    snapshots : Map AuthenticId Snapshot
+    -- ^ The snapshots that the vote record stores.
+  where
+    signatory resolverId.authorities
+    observer concat executionTerms.executors <> concat executionTerms.cancellers
+
+    interface instance Timelock for TestTimelock where
+      view = TimelockView with
+        resolverId
+        actionId
+        executionTerms
+        snapshots
+        actionInput = None
+
+      timelock_executeImpl arg = do
+        now <- getTime
+        requireMet (validExecution executionTerms arg.actors now)
+        created <- executeTestGovernanceAction resolverId snapshots arg.targetCids arg.extraArgs action
+        pure Timelock_ExecuteResult with
+          created
+          meta = emptyMetadata
+
+      timelock_cancelImpl arg = do
+        now <- getTime
+        requireMet (validCancellation executionTerms arg.actors now)
+        pure Timelock_CancelResult with meta = emptyMetadata
+
+      timelock_expireImpl _ = do
+        now <- getTime
+        requireMet (validExpiry executionTerms now)
+        pure Timelock_ExpireResult with meta = emptyMetadata
+
+
+------------------  ACTIONS  ------------------
+
+-- | The action that a TestVoteRecord stores: one of the resolver's own
+-- actions, or an external action. An external action of any package fits
+-- TGA_External, so a new one needs no change to TestVoting. A new native
+-- action is a new constructor of TestNativeGovernanceAction.
+data TestGovernanceAction
+  = TGA_Native with action : TestNativeGovernanceAction
+  | TGA_External with actionCid : ContractId ExternalAction
+  -- ^ Signed by the resolver's authorities.
+  deriving (Eq, Show)
+
+-- | The resolver's own actions. Its code executes them.
+data TestNativeGovernanceAction
+  = TNGA_Pause with targetId : AuthenticId
+  | TNGA_Unpause with targetId : AuthenticId
+  deriving (Eq, Show)
+
+instance HasActionId TestNativeGovernanceAction where
+  actionIdOf = showActionId
+
+-- | Executes the action and returns the contracts it created. The closing
+-- calls it with ET_Atomic, and TestTimelock with ET_Timelocked, so that both
+-- execute the action with the same code. An external action executes with
+-- the resolver's authorities as the actors.
+executeTestGovernanceAction
+  : AuthenticId -> Map AuthenticId Snapshot -> Map AuthenticId AnyContractId -> ExtraArgs
+  -> TestGovernanceAction -> Update [AnyContractId]
+executeTestGovernanceAction resolverId snapshots targetCids extraArgs governanceAction = case governanceAction of
+  TGA_Native action -> executeTestNativeGovernanceAction snapshots targetCids action
+  TGA_External actionCid -> do
+    result <- exercise actionCid ExternalAction_Execute with
+      actors = Set.toList resolverId.authorities
+      targetCids
+      actionInput = None
+      snapshots
+      extraArgs
+    pure result.created
+
+-- | Checks the target against the snapshot of the vote record, then pauses or
+-- unpauses it.
+executeTestNativeGovernanceAction
+  : Map AuthenticId Snapshot -> Map AuthenticId AnyContractId
+  -> TestNativeGovernanceAction -> Update [AnyContractId]
+executeTestNativeGovernanceAction snapshots targetCids action = do
+  (targetCid, _) <- fetchTargetMatchingSnapshot @TestTarget unchanged action.targetId snapshots targetCids
+  newTargetCid <- case action of
+    TNGA_Pause _ -> exercise targetCid TestTarget_Pause
+    TNGA_Unpause _ -> exercise targetCid TestTarget_Unpause
+  pure [coerceContractId newTargetCid]

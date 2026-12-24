@@ -13,6 +13,7 @@ packages:
 - ./cap-governance/voting-rights
 - ./cap-governance/utils
 - ./cap-governance/automation
+- ./cap-governance/test-templates
 - ./cap-governance/tests/unit
 - ./dec-operator/rules
 - ./dec-operator/templates
