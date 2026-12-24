@@ -4,15 +4,103 @@
 -- to the principal (AuctionProposal), and the principal's acceptance
 -- creates the auction contract (Auction), and, in a format with bids, the
 -- bid proposal.
+--
+-- The module also holds the types that the auction and the bid interfaces
+-- share: the auction a contract belongs to, what it sells or buys and its
+-- schedule. A new version of the auction interfaces that leaves these types
+-- unchanged imports them from this module, so that auctions and bids keep the
+-- same types.
+--
+-- An auction settles one exchange (Cap.Exchange.ExchangeV1) per winner
+-- between the principal, as the maker, and one winner, as the taker. A
+-- party states its accounts as Accounts, and its allocations as contract
+-- ids: each allocation's view states its admin and its authorizer.
 module Cap.Auctions.AuctionV1 where
 
 import DA.Map (Map)
+import DA.Time (RelTime)
 
 import Splice.Api.Token.MetadataV1
-import Splice.Api.Token.AllocationV2 (Allocation)
+import Splice.Api.Token.AllocationV2 (Allocation, SettlementInfo)
+import Splice.Api.Token.HoldingV2 (InstrumentId)
 
+import Cap.Core.AuthenticIdV1 (AuthenticId)
 import Cap.Exchange.ExchangeV1 (Accounts)
-import Cap.Auctions.TermsV1 (AuctionInfo, AuctionSchedule, AuctionTerms)
+
+
+-- Shared types
+---------------
+
+-- | The auction that a proposal, a bid or an auction contract belongs to:
+-- the resolver that runs it, the pricing rule, and the Token Standard
+-- settlement that every allocation of the auction is made for.
+data AuctionInfo = AuctionInfo
+  with
+    resolverId : AuthenticId
+    mechanism : Text
+    -- ^ The name of the pricing rule.
+    settlement : SettlementInfo
+    -- ^ The settlement of every exchange of the auction. Its executors settle
+    -- and cancel the auction's allocations. The resolver keeps its id unique
+    -- among the auctions whose settlements can share executors.
+  deriving (Eq, Show)
+
+data Direction
+  = Forward
+    -- ^ The principal sells the lot.
+  | Reverse
+    -- ^ The principal buys the lot.
+  deriving (Eq, Show)
+
+-- | What the auction sells or buys. In a forward auction the principal sends an
+-- amount of the lot and each winner sends the payment; in a reverse auction
+-- the other way round.
+data AuctionTerms = AuctionTerms
+  with
+    direction : Direction
+    lot : InstrumentId
+    -- ^ The instrument the auction sells or buys. It is not the payment instrument.
+    payment : InstrumentId
+    supply : Decimal
+    -- ^ The amount of the lot on offer, a multiple of amountStep.
+    amountStep : Decimal
+    -- ^ The smallest amount of the lot that an exchange can have. Every quote
+    -- amount is a multiple of it.
+    reservePrice : Decimal
+    -- ^ Units of the payment per unit of the lot: the lowest price in a
+    -- forward auction, the highest in a reverse auction.
+  deriving (Eq, Show)
+
+-- | When the auction takes bids, and when its exchanges must settle.
+data AuctionSchedule = AuctionSchedule
+  with
+    biddingOpensAt : Time
+    biddingClosesAt : Time
+    settleBefore : Time
+    -- ^ The settlement deadline of every allocation of the auction. After
+    -- biddingClosesAt. A bid expires at it.
+  deriving (Eq, Show)
+
+-- | The price clock of a clock auction (Cap.Auctions.Utils.Common.Clock).
+-- The clock formats store it in their templates and show it in the views of
+-- the proposal and the auction.
+data PriceClock = PriceClock
+  with
+    startPrice : Decimal
+    priceStep : Decimal
+    -- ^ How much the price moves at each tick, in units of the payment per
+    -- unit of the lot. It is positive in every format and direction; the
+    -- clock functions decide whether it is added or subtracted.
+    tickInterval : RelTime
+    -- ^ The price is computed from the ledger time of the submission, which
+    -- the submitter chooses within the synchronizer's allowed skew.
+    -- tickInterval should be much longer than that skew, so a submitter
+    -- cannot pick a better price by shifting the ledger time, and much longer
+    -- than the time a bidder needs to submit, so network latency does not
+    -- move a quote into the next tick. The price moves by one priceStep each
+    -- tickInterval, so a longer tickInterval or a smaller priceStep makes the
+    -- clock take longer to reach the reserve price (validDutchClockDeadline).
+  deriving (Eq, Show)
 
 
 -- The auction
@@ -24,6 +112,9 @@ data AuctionView = AuctionView
     auctionInfo : AuctionInfo
     terms : AuctionTerms
     schedule : AuctionSchedule
+    clock : Optional PriceClock
+    -- ^ The price clock of a clock auction, None in the other formats. 
+    -- Implementations MUST require that the clock amtches the format in mechanism
     principalAccounts : Accounts
     -- ^ The principal's sending and receiving accounts. The principal is
     -- their owner.
@@ -66,6 +157,10 @@ data AuctionProposalView = AuctionProposalView
     auctionInfo : AuctionInfo
     terms : AuctionTerms
     schedule : AuctionSchedule
+    clock : Optional PriceClock
+    -- ^ The price clock of a clock auction, None in the other formats. The
+    -- proposal of a clock auction MUST show the clock that the auction will
+    -- have.
     rights : Map AuctionProposalRight [[Party]]
     meta : Metadata
   deriving (Eq, Show)
@@ -99,11 +194,12 @@ interface AuctionProposal where
     : ContractId AuctionProposal -> AuctionProposal_Withdraw -> Update AuctionProposal_WithdrawResult
 
   -- | Creates the auction, and in a format with bids its bid proposal, from
-  -- the proposal's auction info, terms and schedule. Implementations MUST
-  -- require that the actors are entitled to APR_Accept and own the
-  -- accounts, that the auction info, terms and schedule are valid, and that
-  -- the principal's allocations are those the auction needs
-  -- (validAuctionProposalAccept, validPrincipalSendAndReceiptAllocations).
+  -- the proposal's auction info, terms, schedule and clock. The auction MUST
+  -- have the clock that the proposal shows. Implementations MUST require
+  -- that the actors are entitled to APR_Accept and own the accounts, that the
+  -- auction info, terms and schedule are valid, and that the principal's
+  -- allocations are those the auction needs (validAuctionProposalAccept,
+  -- validPrincipalSendAndReceiptAllocations).
   choice AuctionProposal_Accept : AuctionProposal_AcceptResult
     with
       actors : [Party]

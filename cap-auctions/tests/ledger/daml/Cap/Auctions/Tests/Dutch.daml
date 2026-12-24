@@ -19,8 +19,8 @@ import Splice.Testing.Utils
 import Splice.Testing.TokenStandard.MultiRegistry (MultiRegistry)
 import Splice.Testing.TokenStandard.WalletClientV2 (checkBalance, checkUnlockedBalance, listAllocationsV2, listUnlockedHoldingCidsFor)
 
-import Cap.Auctions.TermsV1 (PriceClock (..), Quote (..))
 import Cap.Auctions.AuctionV1
+import Cap.Auctions.BidV1 (Quote (..))
 import Cap.Auctions.Utils.Dutch (mkBidderReceiptAllocationSpecification, dutchClockPrice, mkPrincipalSendAllocationSpecification)
 import Cap.Exchange.Utils.Common.Allocations (mkOpenReceiptAllocationSpecification)
 
@@ -32,30 +32,49 @@ import Cap.Auctions.Testing.Templates.Dutch.Auction
 import Cap.Auctions.Testing.Templates.Dutch.AuctionProposal (TestDutchAuctionProposal (..))
 
 
--- | SETUP: a Dutch auction of 10 LOT for Amulet, which the principal
--- accepted, with its open allocation of the lot. The clock starts at 10 and
--- falls by 1 every hour, to the reserve price of 5. A bidder pays by
--- transfer, with itself and the principal as actors, so the payment is of
--- Amulet, whose registry completes such a transfer in one step.
-setupOpenDutchAuction : Text -> Script AuctionEnv
-setupOpenDutchAuction name = do
+-- | The clock starts at 10 and falls by 1 every hour, to the reserve price
+-- of 5.
+dutchClock : PriceClock
+dutchClock = PriceClock with startPrice = 10.0; priceStep = 1.0; tickInterval = hours 1
+
+-- | SETUP: the proposal of a Dutch auction of 10 LOT for Amulet, priced by
+-- dutchClock. A bidder pays by transfer, with itself and the principal as
+-- actors, so the payment is of Amulet, whose registry completes such a
+-- transfer in one step.
+setupDutchAuctionProposal : Text -> Script AuctionEnv
+setupDutchAuctionProposal name = do
   base <- setupAuctionEnv name
   let env = base with terms.payment = base.amuletInstrumentId
-  let principalAccounts = mkAccounts env.principalP
-  proposalCid <- submit env.authorityP $ createCmd TestDutchAuctionProposal with
+  _ <- submit env.authorityP $ createCmd TestDutchAuctionProposal with
     principal = env.principalP
     auctionInfo = env.auctionInfo
     terms = env.terms
     schedule = env.schedule
-    clock = PriceClock with startPrice = 10.0; priceStep = 1.0; tickInterval = hours 1
+    clock = dutchClock
+  pure env
+
+-- | The principal's wallet allocates the lot openly and accepts the
+-- proposal.
+acceptDutchAuctionProposal : AuctionEnv -> ContractId AuctionProposal -> Script ()
+acceptDutchAuctionProposal env proposalCid = do
+  let principalAccounts = mkAccounts env.principalP
   principalAllocationCids <- allocateSpecifications env.registries env.principalP env.auctionInfo.settlement
     [mkPrincipalSendAllocationSpecification env.terms env.schedule principalAccounts]
   _ <- submit env.principalP $
-    exerciseCmd (toInterfaceContractId @AuctionProposal proposalCid) AuctionProposal_Accept with
+    exerciseCmd proposalCid AuctionProposal_Accept with
       actors = [env.principalP]
       principalAccounts
       principalAllocationCids
       extraArgs = emptyExtraArgs
+  pure ()
+
+-- | SETUP: the Dutch auction of setupDutchAuctionProposal, which the
+-- principal accepted.
+setupOpenDutchAuction : Text -> Script AuctionEnv
+setupOpenDutchAuction name = do
+  env <- setupDutchAuctionProposal name
+  [(proposalCid, _)] <- queryInterface @AuctionProposal env.principalP
+  acceptDutchAuctionProposal env proposalCid
   pure env
 
 -- | The bidder's app prepares a bid at the clock price of now, with the
@@ -85,6 +104,19 @@ prepareBid registries operatorP bidderP auctionCid amount bidderReceiptAllocatio
         bidderReceiptAllocationCid
         lotSettleBatchContext = bidContexts.lotSettleBatchContext
   pure (bidArgument, auctionDisclosure <> bidContexts.disclosures)
+
+
+-- | The principal's wallet reads the clock from the proposal's view before
+-- it accepts, and the auction that the acceptance creates shows the same
+-- clock.
+test_viewsShowTheClock : Script ()
+test_viewsShowTheClock = do
+  env <- setupDutchAuctionProposal "dutch-views"
+  [(proposalCid, Some proposal)] <- queryInterface @AuctionProposal env.principalP
+  proposal.clock === Some dutchClock
+  acceptDutchAuctionProposal env proposalCid
+  [(_, Some auction)] <- queryInterface @Auction env.principalP
+  auction.clock === proposal.clock
 
 
 -- | A bid settles the bidder's exchange, and the principal's open

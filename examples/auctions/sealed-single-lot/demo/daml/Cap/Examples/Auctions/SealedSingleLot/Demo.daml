@@ -15,7 +15,6 @@ import Splice.TokenStandard.Utils (basicAccount)
 import Splice.Testing.Utils (discloseMany', emptyExtraArgs)
 import Splice.Testing.TokenStandard.WalletClientV2 (checkBalance, listAllocationsV2)
 
-import Cap.Auctions.TermsV1 (Quote (..))
 import Cap.Auctions.AuctionV1
 import Cap.Auctions.BidV1
 import Cap.Auctions.Utils.Sealed (mkBidSendAndReceiptAllocationSpecifications, mkPrincipalSendAndReceiptAllocationSpecifications, uniformPriceName)

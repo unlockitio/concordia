@@ -11,7 +11,8 @@ import Daml.Script
 import Splice.Api.Token.MetadataV1 (emptyMetadata)
 
 import Cap.Exchange.ExchangeV1 (Exchange (..), ExchangeTerms (..), Sending (..))
-import Cap.Auctions.TermsV1
+import Cap.Auctions.AuctionV1
+import Cap.Auctions.BidV1 (Quote (..))
 import Cap.Auctions.Utils.Common.Clearing
 import Cap.Exchange.Utils.Common.TransferLegs (mkTransferLegBatches)
 

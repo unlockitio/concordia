@@ -263,7 +263,7 @@ closeDecision rules arg = do
   let (actionId, actionCid) = expectSingleAction records
       snapshots = expectSameSnapshots records
       timing = expectSameExecutionTiming records
-      (outcome, uncounted) =
+      (outcome, notCountedVoters) =
         expectFinalOutcome majorityMechanism now (expectSameSchedule records) (weightsOf rules) records
   consumeVoteRecords recordCids
   output <- case outcome of
@@ -291,5 +291,5 @@ closeDecision rules arg = do
       closedAt = now
       outcome = fmap (const AcceptedAction with actionId; actionInput = None) outcome
       output
-      uncounted
+      notCountedVoters
     meta = emptyMetadata

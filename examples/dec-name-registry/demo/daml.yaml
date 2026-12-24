@@ -27,7 +27,6 @@ data-dependencies:
 - ../../../cap-exchange/testing/lib/splice-amulet-0.1.25.dar
 - ../../../cap-exchange/testing/lib/splice-util-token-standard-wallet-1.1.2.dar
 - ../../../cap-exchange/testing/.daml/dist/cap-exchange-testing-0.1.0.dar
-- ../../../cap-auctions/terms/.daml/dist/cap-auctions-terms-v1-0.1.0.dar
 - ../../../cap-auctions/auction/.daml/dist/cap-auctions-auction-v1-0.1.0.dar
 - ../../../cap-auctions/bid/.daml/dist/cap-auctions-bid-v1-0.1.0.dar
 - ../../../cap-exchange/exchange/.daml/dist/cap-exchange-v1-0.1.0.dar

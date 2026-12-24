@@ -21,8 +21,7 @@ import Cap.Core.Checks (Ignored)
 import Cap.Core.Fetch (HasCheckedFetch (..))
 import Cap.Exchange.ExchangeV1 (Accounts, Admin, SettleBatchContext)
 import Cap.Exchange.Utils.Common.Accounts (expectSameOwner)
-import Cap.Auctions.TermsV1 (AuctionInfo (..), AuctionSchedule, AuctionTerms)
-import Cap.Auctions.AuctionV1 (Auction, AuctionView (..))
+import Cap.Auctions.AuctionV1 (Auction, AuctionView (..), AuctionInfo (..), AuctionSchedule, AuctionTerms)
 import Cap.Auctions.Utils.Sealed
 
 import Cap.Auctions.Testing.Templates.Sealed.Bid (TestSealedBid)
@@ -58,6 +57,7 @@ template TestSealedAuction
     interface instance Auction for TestSealedAuction where
       view = AuctionView with
         auctionInfo; terms; schedule; principalAccounts; principalAllocationCids
+        clock = None
         meta = emptyMetadata
 
     -- | Picks the winners, settles the exchanges and cancels the allocations

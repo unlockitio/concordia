@@ -36,7 +36,6 @@ module Cap.Auctions.Utils.Dutch
     mkPrincipalSendAllocationSpecification
   , validDutchAuctionProposal
   , validateAcceptedBeforeBiddingOpens
-  , mkClockMeta
   , validAuctionProposalAccept
   , validAuctionProposalReject
   , validAuctionProposalWithdraw
@@ -85,12 +84,12 @@ import Cap.Exchange.Utils.Common.Settlement
 import Cap.Exchange.Utils.Common.TransferLegs
   (mkMakerSendingTransferLeg, mkMakerSendingTransferLegBatch)
 import Cap.Exchange.Utils.Common.Transfers (sendTakerLegNowAndExpectCompleted)
-import Cap.Auctions.TermsV1 (AuctionInfo (..), AuctionSchedule (..), AuctionTerms (..), Direction (..), PriceClock, Quote (..))
-import Cap.Auctions.AuctionV1 (AuctionView (..))
+import Cap.Auctions.AuctionV1 (AuctionView (..), AuctionInfo (..), AuctionSchedule (..), AuctionTerms (..), Direction (..), PriceClock)
+import Cap.Auctions.BidV1 (Quote (..))
 import Cap.Auctions.Utils.Common.Choices
 import Cap.Auctions.Utils.Common.Clearing (payAsBidName)
 import Cap.Auctions.Utils.Common.Allocations (validateAllocationsMatchSpecifications)
-import Cap.Auctions.Utils.Common.Clock (mkClockMeta, dutchClockPrice, validDutchClock, validDutchClockDeadline)
+import Cap.Auctions.Utils.Common.Clock (dutchClockPrice, validDutchClock, validDutchClockDeadline)
 import Cap.Auctions.Utils.Common.Terms (biddingWindow, validAuctionInfo, validAuctionSchedule, validAuctionTerms, validateLotAmount, windowBefore)
 import Cap.Auctions.Utils.Common.Exchanges (mkAuctionExchange)
 

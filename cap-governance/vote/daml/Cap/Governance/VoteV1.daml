@@ -212,7 +212,7 @@ data DecisionResult = DecisionResult
     outcome : DecisionOutcome AcceptedAction
     output : Optional ClosingOutput
     -- ^ Some for DO_Accepted, None for the other outcomes.
-    uncounted : Map Text [Text]
+    notCountedVoters : Map Text [Text]
     -- ^ Each voter whose vote the mechanism did not count, by identity, with
     -- the reasons: no vote, a vote that does not decode or fails the
     -- mechanism's checks, a voter on more than one record, or an identity with

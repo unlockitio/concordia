@@ -16,7 +16,6 @@ import Splice.Testing.Utils
 import Splice.Testing.TokenStandard.MultiRegistry (MultiRegistry)
 import Splice.Testing.TokenStandard.WalletClientV2 (checkBalance, checkUnlockedBalance, listAllocationsV2)
 
-import Cap.Auctions.TermsV1 (Quote (..))
 import Cap.Auctions.AuctionV1
 import Cap.Auctions.BidV1
 import Cap.Auctions.Utils.Sealed (mkBidSendAndReceiptAllocationSpecifications, mkPrincipalSendAndReceiptAllocationSpecifications)
@@ -30,27 +29,40 @@ import Cap.Auctions.Testing.Templates.Sealed.AuctionProposal (TestSealedAuctionP
 import Cap.Auctions.Testing.Templates.Sealed.Bid (TestSealedBid)
 
 
--- | SETUP: a sealed auction that the principal accepted, with its open
--- allocations of the lot and of its receipt of the payment. The time is
--- biddingOpensAt.
-setupOpenSealedAuction : Text -> Script AuctionEnv
-setupOpenSealedAuction name = do
+-- | SETUP: the proposal of a sealed auction.
+setupSealedAuctionProposal : Text -> Script AuctionEnv
+setupSealedAuctionProposal name = do
   env <- setupAuctionEnv name
-  let principalAccounts = mkAccounts env.principalP
-  proposalCid <- submit env.authorityP $ createCmd TestSealedAuctionProposal with
+  _ <- submit env.authorityP $ createCmd TestSealedAuctionProposal with
     principal = env.principalP
     auctionInfo = env.auctionInfo
     terms = env.terms
     schedule = env.schedule
     invited = [env.aliceP, env.bobP, env.carolP]
+  pure env
+
+-- | The principal's wallet allocates the lot and its receipt of the payment
+-- openly, and accepts the proposal.
+acceptSealedAuctionProposal : AuctionEnv -> ContractId AuctionProposal -> Script ()
+acceptSealedAuctionProposal env proposalCid = do
+  let principalAccounts = mkAccounts env.principalP
   principalAllocationCids <- allocateSpecifications env.registries env.principalP env.auctionInfo.settlement
     (mkPrincipalSendAndReceiptAllocationSpecifications env.terms env.schedule principalAccounts)
   _ <- submit env.principalP $
-    exerciseCmd (toInterfaceContractId @AuctionProposal proposalCid) AuctionProposal_Accept with
+    exerciseCmd proposalCid AuctionProposal_Accept with
       actors = [env.principalP]
       principalAccounts
       principalAllocationCids
       extraArgs = emptyExtraArgs
+  pure ()
+
+-- | SETUP: the sealed auction of setupSealedAuctionProposal, which the
+-- principal accepted. The time is biddingOpensAt.
+setupOpenSealedAuction : Text -> Script AuctionEnv
+setupOpenSealedAuction name = do
+  env <- setupSealedAuctionProposal name
+  [(proposalCid, _)] <- queryInterface @AuctionProposal env.principalP
+  acceptSealedAuctionProposal env proposalCid
   setTime env.schedule.biddingOpensAt
   pure env
 
@@ -71,6 +83,17 @@ prepareClose registries operatorP auctionCid = do
         settleBatchContexts = closeContexts.settleBatchContexts
         cancelContexts = closeContexts.cancelContexts
   pure (closeArgument, closeContexts.disclosures)
+
+
+-- | A sealed auction has no clock, and its views show none.
+test_viewsShowNoClock : Script ()
+test_viewsShowNoClock = do
+  env <- setupSealedAuctionProposal "sealed-views"
+  [(proposalCid, Some proposal)] <- queryInterface @AuctionProposal env.principalP
+  proposal.clock === None
+  acceptSealedAuctionProposal env proposalCid
+  [(_, Some auction)] <- queryInterface @Auction env.principalP
+  auction.clock === None
 
 
 -- | A bidder raises its quote within the budget of its open allocation

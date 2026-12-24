@@ -48,7 +48,7 @@ privateMajorityVote = do
 
   result <- close env decision
   expectAccepted result
-  result.uncounted === Map.empty
+  result.notCountedVoters === Map.empty
   case result.output of
     Some (CO_Executed _) -> pure ()
     other -> fail ("expected CO_Executed, got " <> show other)
@@ -146,7 +146,7 @@ expiredWithoutQuorum = do
   passVoteBefore
   result <- close env decision
   result.outcome === DO_Expired
-  Map.keys result.uncounted === ["alice", "carol"]
+  Map.keys result.notCountedVoters === ["alice", "carol"]
 
 
 ------------------  SNAPSHOTS  ------------------

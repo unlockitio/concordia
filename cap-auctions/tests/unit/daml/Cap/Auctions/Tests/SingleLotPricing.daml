@@ -9,7 +9,8 @@ import qualified DA.Map as Map
 import DA.Optional (fromOptional)
 import Daml.Script
 
-import Cap.Auctions.TermsV1
+import Cap.Auctions.AuctionV1
+import Cap.Auctions.BidV1 (Quote (..))
 import Cap.Auctions.Utils.Common.Clearing
 
 import Cap.Auctions.Tests.Fixtures (LotTerms (..), checkCase, clearingCases, mkTerms)

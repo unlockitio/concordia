@@ -36,7 +36,8 @@ import qualified DA.Map as Map
 import DA.Optional (fromOptional)
 
 import Cap.Exchange.ExchangeV1 (Accounts, Exchange, ExchangeId)
-import Cap.Auctions.TermsV1 (AuctionTerms (..), Direction (..), Quote (..))
+import Cap.Auctions.AuctionV1 (AuctionTerms (..), Direction (..))
+import Cap.Auctions.BidV1 (Quote (..))
 import Cap.Auctions.Utils.Common.Exchanges (mkAuctionExchange)
 
 

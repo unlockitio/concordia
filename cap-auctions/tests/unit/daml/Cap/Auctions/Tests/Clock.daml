@@ -7,7 +7,8 @@ import DA.Date (Month (..), date)
 import DA.Time (RelTime, addRelTime, hours, microseconds, time)
 import Daml.Script
 
-import Cap.Auctions.TermsV1
+import Cap.Auctions.AuctionV1 (Direction (..), PriceClock (..))
+import Cap.Auctions.BidV1 (Quote (..))
 import Cap.Auctions.Utils.Common.Clock
 
 

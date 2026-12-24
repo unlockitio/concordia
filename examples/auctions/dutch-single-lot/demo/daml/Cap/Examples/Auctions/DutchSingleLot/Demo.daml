@@ -19,8 +19,8 @@ import Splice.TokenStandard.Utils (basicAccount)
 import Splice.Testing.Utils (discloseMany', emptyExtraArgs, queryDisclosure')
 import Splice.Testing.TokenStandard.WalletClientV2 (checkBalance, listAllocationsV2, listUnlockedHoldingCidsFor)
 
-import Cap.Auctions.TermsV1 (PriceClock (..), Quote (..))
 import Cap.Auctions.AuctionV1
+import Cap.Auctions.BidV1 (Quote (..))
 import Cap.Auctions.Utils.Dutch (mkBidderReceiptAllocationSpecification, dutchClockPrice, mkPrincipalSendAllocationSpecification)
 
 import Cap.Examples.Auctions.DutchSingleLot.Auction

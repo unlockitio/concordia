@@ -20,7 +20,7 @@ import qualified Splice.Api.Token.AllocationV2 as Alloc
 import Cap.Core.Checks (requireMet)
 import Cap.Core.Fetch (HasCheckedFetch (..))
 import Cap.Exchange.ExchangeV1 (Accounts (..))
-import Cap.Auctions.TermsV1 (AuctionInfo (..), AuctionSchedule (..), AuctionTerms, Quote)
+import Cap.Auctions.AuctionV1 (AuctionInfo (..), AuctionSchedule (..), AuctionTerms)
 import Cap.Auctions.BidV1
 import Cap.Auctions.Utils.Sealed
 

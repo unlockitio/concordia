@@ -30,7 +30,7 @@ import Splice.Api.Token.MetadataV1 (emptyMetadata)
 import Cap.Core.AuthenticIdV1 (AuthenticId (..))
 import Cap.Core.FractionV1 (Fraction (..))
 import Cap.Core.Identity (Identity)
-import Cap.Governance.Automation (AppContext (..), ExecutionContext (..), defaultCloseContext, findTargetCidsByInterface, findVotingByInterface, findDecisionsByInterface, lookupByAuthenticId, noExtraArgs)
+import Cap.Governance.Automation (AppContext (..), ExecutionContext (..), ServiceParties (..), defaultCloseContext, findTargetCidsByInterface, findVotingByInterface, findDecisionsByInterface, lookupByAuthenticId, noExtraArgs)
 import Cap.Governance.Utils (boolVoteCodec)
 import Cap.Governance.VoteV1 (DecisionInfo, Reason (..), Vote (..), VoteRecord, VoteRecordView (..))
 import Cap.Governance.VotingV1 (Voting_CastVote (..), Voting_CastVoteResult)
@@ -162,8 +162,7 @@ decOperatorServiceOf network actorP identity = DecOperatorService with
 -- acting party and reads as the decentralized party.
 backendOf : Network -> Party -> AppContext
 backendOf network actorP = AppContext with
-  actorP
-  readParties = [network.decOperator]
+  parties = ServiceParties with actorP; readParties = [network.decOperator]
   closeContext = namingCloseContext
 
 -- | The close context of NamingRules. A NamingVoteRecord names no target,
@@ -172,13 +171,13 @@ backendOf network actorP = AppContext with
 -- NamingRules, an app template, finds the registry through the Target view,
 -- and presents it for every decision. An action that does not use it
 -- ignores it.
-namingCloseContext : AppContext -> DecisionInfo -> [VoteRecordView] -> Script ExecutionContext
-namingCloseContext ctx decision records = do
-  execution <- defaultCloseContext ctx decision records
-  let parties = ctx.actorP :: ctx.readParties
-  rules <- query @NamingRules parties
+namingCloseContext : ServiceParties -> DecisionInfo -> [VoteRecordView] -> Script ExecutionContext
+namingCloseContext parties decision records = do
+  execution <- defaultCloseContext parties decision records
+  let readers = parties.actorP :: parties.readParties
+  rules <- query @NamingRules readers
   let registryIds = [rule.registryId | (_, rule) <- rules, rule.decOperatorRulesId == decision.resolverId]
-  (registryCids, _) <- findTargetCidsByInterface parties registryIds
+  (registryCids, _) <- findTargetCidsByInterface readers registryIds
   pure execution with targetCids = Map.union execution.targetCids registryCids
 
 

@@ -17,7 +17,6 @@ import Splice.Api.Token.MetadataV1 (emptyMetadata)
 import Cap.Core.Checks (requireMet)
 import Cap.Core.Time (phaseAt, validateIsOpen)
 import Cap.Exchange.Utils.Common.Accounts (validateAccountsOwnedBy)
-import Cap.Auctions.TermsV1 (AuctionInfo (..), AuctionSchedule (..), AuctionTerms (..))
 import Cap.Auctions.AuctionV1
 import Cap.Auctions.Utils.Sealed
 
@@ -44,6 +43,7 @@ template TestSealedAuctionProposal
     interface instance AuctionProposal for TestSealedAuctionProposal where
       view = AuctionProposalView with
         auctionInfo; terms; schedule
+        clock = None
         rights = Map.fromList
           [ (APR_Accept, [[principal]])
           , (APR_Reject, [[principal]])

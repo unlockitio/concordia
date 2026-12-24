@@ -8,6 +8,7 @@
 module Cap.Governance.Automation
   ( -- * Context
     AppContext (..)
+  , ServiceParties (..)
   , ExecutionContext (..)
   , defaultContext
   , defaultCloseContext
@@ -53,14 +54,19 @@ import Cap.Governance.VotingV1 (Voting, Voting_Close (..), Voting_CloseResult (.
 
 ------------------  CONTEXT  ------------------
 
--- | Who the closing service is, and what the app supplies beyond the views.
-data AppContext = AppContext
+-- | The parties that the closing service submits and reads as.
+data ServiceParties = ServiceParties
   with
     actorP : Party
     -- ^ The party the service submits as.
     readParties : [Party]
     -- ^ The parties whose contracts the service reads (e.g. a DecParty)
-    closeContext : AppContext -> DecisionInfo -> [VoteRecordView] -> Script ExecutionContext
+
+-- | Who the closing service is, and what the app supplies beyond the views.
+data AppContext = AppContext
+  with
+    parties : ServiceParties
+    closeContext : ServiceParties -> DecisionInfo -> [VoteRecordView] -> Script ExecutionContext
     -- ^ The context of a Voting_Close. The service submits with whatever
     -- context it returns, and the ledger decides: a context the action
     -- cannot use makes the closing fail. defaultCloseContext uses only the
@@ -81,19 +87,18 @@ data ExecutionContext = ExecutionContext
 -- | A service that uses only the views.
 defaultContext : Party -> [Party] -> AppContext
 defaultContext actorP readParties = AppContext with
-  actorP
-  readParties
+  parties = ServiceParties with actorP; readParties
   closeContext = defaultCloseContext
 
 -- | The service's party closes. The targets are the keys of the records'
 -- targets, found through the Target view. A target that matches no contract,
 -- or more than one, is left out. No extraArgs and no disclosures.
-defaultCloseContext : AppContext -> DecisionInfo -> [VoteRecordView] -> Script ExecutionContext
-defaultCloseContext ctx _ records = do
+defaultCloseContext : ServiceParties -> DecisionInfo -> [VoteRecordView] -> Script ExecutionContext
+defaultCloseContext parties _ records = do
   let targetIds = dedup (concatMap (Map.keys . (.targets)) records)
-  (targetCids, _) <- findTargetCidsByInterface (visibleTo ctx) targetIds
+  (targetCids, _) <- findTargetCidsByInterface (visibleTo parties) targetIds
   pure ExecutionContext with
-    actors = [ctx.actorP]
+    actors = [parties.actorP]
     targetCids
     extraArgs = noExtraArgs
     disclosures = []
@@ -103,15 +108,15 @@ noExtraArgs = ExtraArgs with context = emptyChoiceContext; meta = emptyMetadata
 
 -- | Submits as the actors, reads as the service's parties, and discloses
 -- the context's contracts.
-submitOptionsFor : AppContext -> ExecutionContext -> SubmitOptions
-submitOptionsFor ctx execution =
-  actAs execution.actors <> readAs ctx.readParties <> discloseMany execution.disclosures
+submitOptionsFor : ServiceParties -> ExecutionContext -> SubmitOptions
+submitOptionsFor parties execution =
+  actAs execution.actors <> readAs parties.readParties <> discloseMany execution.disclosures
 
 -- | The parties whose contracts a submission as actorP, reading as
 -- readParties, can use. The service queries as them, so that it finds
 -- exactly the contracts it can submit with.
-visibleTo : AppContext -> [Party]
-visibleTo ctx = ctx.actorP :: ctx.readParties
+visibleTo : ServiceParties -> [Party]
+visibleTo parties = parties.actorP :: parties.readParties
 
 ------------------  SUBMISSION FAILURES  ------------------
 
@@ -280,14 +285,14 @@ closeDecisionCmd votingCid recordCids execution =
 -- keeps no state between runs and tries every decision.
 runClosings : AppContext -> AuthenticId -> Script ClosingsRun
 runClosings ctx resolverId = do
-  decisions <- findDecisionsByInterface (visibleTo ctx) resolverId
+  decisions <- findDecisionsByInterface (visibleTo ctx.parties) resolverId
   outcomes <- forA decisions \(decision, records) -> do
-    voting <- findVotingByInterface (visibleTo ctx) resolverId
+    voting <- findVotingByInterface (visibleTo ctx.parties) resolverId
     case voting of
       Left err -> pure (decision, NoResolver err)
       Right votingCid -> do
-        execution <- ctx.closeContext ctx decision (map snd records)
-        result <- trySubmit (submitOptionsFor ctx execution)
+        execution <- ctx.closeContext ctx.parties decision (map snd records)
+        result <- trySubmit (submitOptionsFor ctx.parties execution)
           (closeDecisionCmd votingCid (map fst records) execution)
         pure (decision, either (failureOutcome . submissionFailureOf) (Closed . (.result)) result)
   pure ClosingsRun with

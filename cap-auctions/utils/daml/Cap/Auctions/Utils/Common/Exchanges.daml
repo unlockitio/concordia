@@ -19,7 +19,8 @@ import Splice.Api.Token.MetadataV1 (emptyMetadata)
 import Splice.Api.Token.HoldingV2 (InstrumentId (..))
 
 import Cap.Exchange.ExchangeV1 (Accounts, Exchange (..), ExchangeTerms (..), Sending (..))
-import Cap.Auctions.TermsV1 (AuctionTerms (..), Direction (..), Quote (..))
+import Cap.Auctions.AuctionV1 (AuctionTerms (..), Direction (..))
+import Cap.Auctions.BidV1 (Quote (..))
 
 
 -- Exchanges

@@ -25,7 +25,6 @@ packages:
 - ./cap-exchange/testing
 - ./cap-exchange/tests/unit
 - ./cap-exchange/tests/ledger
-- ./cap-auctions/terms
 - ./cap-auctions/auction
 - ./cap-auctions/bid
 - ./cap-auctions/utils

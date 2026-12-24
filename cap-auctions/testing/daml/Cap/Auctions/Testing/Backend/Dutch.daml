@@ -26,8 +26,8 @@ import Cap.Exchange.Utils.Common.TransferLegs (mkMakerSendingTransferLeg, mkMake
 import Cap.Exchange.Testing.Registry (requestSettleBatchContext, requestTransferContext)
 import Cap.Exchange.Testing.Backend.Allocations (findAllocationsByInterface)
 import Cap.Exchange.Testing.Wallet (discloseTokenAllocations)
-import Cap.Auctions.TermsV1 (Quote (..))
 import Cap.Auctions.AuctionV1 (AuctionView (..))
+import Cap.Auctions.BidV1 (Quote (..))
 import Cap.Auctions.Utils.Dutch (mkDutchAuctionExchange)
 
 

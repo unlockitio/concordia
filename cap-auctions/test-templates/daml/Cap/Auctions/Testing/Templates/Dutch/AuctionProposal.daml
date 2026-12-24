@@ -16,7 +16,6 @@ import Splice.Api.Token.MetadataV1 (emptyMetadata)
 
 import Cap.Core.Checks (requireMet)
 import Cap.Exchange.Utils.Common.Accounts (validateAccountsOwnedBy)
-import Cap.Auctions.TermsV1 (AuctionInfo (..), AuctionSchedule (..), AuctionTerms (..), PriceClock)
 import Cap.Auctions.AuctionV1
 import Cap.Auctions.Utils.Dutch
 
@@ -42,12 +41,13 @@ template TestDutchAuctionProposal
     interface instance AuctionProposal for TestDutchAuctionProposal where
       view = AuctionProposalView with
         auctionInfo; terms; schedule
+        clock = Some clock
         rights = Map.fromList
           [ (APR_Accept, [[principal]])
           , (APR_Reject, [[principal]])
           , (APR_Withdraw, [Set.toList auctionInfo.resolverId.authorities])
           ]
-        meta = mkClockMeta clock
+        meta = emptyMetadata
 
       auctionProposal_acceptImpl _ arg = do
         now <- getTime

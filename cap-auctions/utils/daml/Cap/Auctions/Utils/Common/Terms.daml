@@ -24,7 +24,8 @@ import qualified DA.Text as T
 
 import Cap.Core.Checks (Unmet)
 import Cap.Core.Time (Window (..))
-import Cap.Auctions.TermsV1 (AuctionInfo (..), AuctionSchedule (..), AuctionTerms (..), Direction (..), Quote (..))
+import Cap.Auctions.AuctionV1 (AuctionInfo (..), AuctionSchedule (..), AuctionTerms (..), Direction (..))
+import Cap.Auctions.BidV1 (Quote (..))
 
 
 -- The auction's info, terms and schedule

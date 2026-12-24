@@ -24,7 +24,7 @@ import DA.Map (Map)
 import qualified DA.Map as Map
 import qualified DA.Set as Set
 
-import Splice.Api.Token.MetadataV1 (ExtraArgs (..))
+import Splice.Api.Token.MetadataV1 (ExtraArgs (..), emptyMetadata)
 import qualified Splice.Api.Token.AllocationV2 as Alloc
 import Splice.Api.Token.HoldingV2 (Holding)
 
@@ -33,8 +33,8 @@ import Cap.Core.Checks (requireMet)
 import Cap.Core.Time (phaseAt, requireClosed, validateIsOpen)
 import Cap.Exchange.ExchangeV1 (Accounts, SettleBatchContext, TransferContext)
 import Cap.Exchange.Utils.Common.Accounts (expectSameOwner)
-import Cap.Auctions.TermsV1 (AuctionInfo (..), AuctionSchedule (..), AuctionTerms (..), PriceClock, Quote (..))
-import Cap.Auctions.AuctionV1 (Auction, AuctionView (..))
+import Cap.Auctions.AuctionV1 (Auction, AuctionView (..), AuctionInfo (..), AuctionSchedule (..), AuctionTerms (..), PriceClock)
+import Cap.Auctions.BidV1 (Quote (..))
 import Cap.Auctions.Utils.Dutch
 
 
@@ -60,7 +60,8 @@ template TestDutchAuction
     interface instance Auction for TestDutchAuction where
       view = AuctionView with
         auctionInfo; terms; schedule; principalAccounts; principalAllocationCids
-        meta = mkClockMeta clock
+        clock = Some clock
+        meta = emptyMetadata
 
     -- | Buys an amount of the lot at the clock price of now. The bid
     -- transfers the payment from the bidder's holdings to the principal,

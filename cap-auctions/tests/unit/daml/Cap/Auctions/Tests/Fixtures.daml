@@ -18,7 +18,7 @@ import Splice.TokenStandard.Utils (basicAccount)
 
 import Cap.Core.AuthenticIdV1 (AuthenticId (..))
 import Cap.Exchange.ExchangeV1 (Accounts (..))
-import Cap.Auctions.TermsV1
+import Cap.Auctions.AuctionV1
 import Cap.Auctions.BidV1
 
 

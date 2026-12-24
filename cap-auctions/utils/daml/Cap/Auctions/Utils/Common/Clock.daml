@@ -20,17 +20,13 @@ module Cap.Auctions.Utils.Common.Clock
   , validQuotesAtClockPrice
   , validQuoteAppend
 
-    -- * Metadata
-  , mkClockMeta
   ) where
 
-import qualified DA.TextMap as TextMap
 import DA.Time (RelTime, convertRelTimeToMicroseconds, microseconds, subTime)
 
-import Splice.Api.Token.MetadataV1 (Metadata (..))
-
 import Cap.Core.Checks (Unmet)
-import Cap.Auctions.TermsV1 (Direction (..), PriceClock (..), Quote (..))
+import Cap.Auctions.AuctionV1 (Direction (..), PriceClock (..))
+import Cap.Auctions.BidV1 (Quote (..))
 
 
 -- Ticks
@@ -141,16 +137,3 @@ validQuotesAtClockPrice price quotes =
 validQuoteAppend : [Quote] -> [Quote] -> Unmet
 validQuoteAppend oldQuotes newQuotes =
   [ "the existing quotes are changed" | take (length oldQuotes) newQuotes /= oldQuotes ]
-
-
--- Metadata
------------
-
-mkClockMeta : PriceClock -> Metadata
-mkClockMeta clock = Metadata with
-  values = TextMap.fromList
-    [ ("cap-auctions/clock/start-price", show clock.startPrice)
-    , ("cap-auctions/clock/price-step", show clock.priceStep)
-    , ("cap-auctions/clock/tick-interval-microseconds", show (convertRelTimeToMicroseconds clock.tickInterval))
-    ]
-

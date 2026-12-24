@@ -174,7 +174,7 @@ finalVotes weights votes =
 
 -- | The final outcome that the mechanism evaluates at a time from the vote
 -- records and the weights, and every voter whose vote was not counted, with
--- the reasons for DecisionResult.uncounted. Fails while the state is
+-- the reasons for DecisionResult.notCountedVoters. Fails while the state is
 -- pending. From the schedule's voteBefore, a pending state breaks the rule of
 -- DecisionSchedule, and the failure says so.
 expectFinalOutcome

@@ -39,8 +39,7 @@ import Cap.Core.Checks (Check, ContractFilter, Contracts, Unmet, ignoreFailing, 
 import Cap.Core.Fetch (HasCheckedFetch (..), fetchChecked, validateInGroup)
 import Cap.Exchange.ExchangeV1 (Accounts (..), Exchange, ExchangeId)
 import Cap.Exchange.Utils.Common.Allocations (expectCancelAllocations)
-import Cap.Auctions.TermsV1 (AuctionInfo (..), Quote)
-import Cap.Auctions.AuctionV1 (AuctionView (..))
+import Cap.Auctions.AuctionV1 (AuctionView (..), AuctionInfo (..))
 import Cap.Auctions.BidV1
 import Cap.Auctions.Utils.Common.Clearing (PricingRule, clearQuotes)
 

@@ -16,7 +16,6 @@ import Splice.Api.Token.HoldingV2 (InstrumentId (..))
 import Splice.TokenStandard.Utils (basicAccount)
 
 import Cap.Exchange.ExchangeV1 (Accounts (..))
-import Cap.Auctions.TermsV1
 import Cap.Auctions.BidV1
 import Cap.Auctions.AuctionV1
 import Cap.Auctions.Utils.Sealed (mkBidSendAndReceiptAllocationSpecifications, mkPrincipalSendAndReceiptAllocationSpecifications, validBidSendAndReceiptAllocations)
@@ -223,6 +222,7 @@ test_validAuctionProposalAccept : Script ()
 test_validAuctionProposalAccept = do
   let proposal = AuctionProposalView with
         auctionInfo = auction; terms = auctionTerms; schedule = auctionSchedule
+        clock = None
         rights = Map.fromList [(APR_Accept, [[principalParty]])]
         meta = emptyMetadata
       acceptWith accounts = AuctionProposal_Accept with

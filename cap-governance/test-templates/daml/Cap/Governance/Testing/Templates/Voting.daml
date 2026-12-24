@@ -186,7 +186,7 @@ closeDecision voting arg = do
       (actionId, action) = expectSingleAction records
       snapshots = expectSameSnapshots records
       weights = fmap (.weight) voting.voters
-      (outcome, uncounted) =
+      (outcome, notCountedVoters) =
         expectFinalOutcome (spliceMechanism voting.share) now (expectSameSchedule records) weights records
   consumeVoteRecords recordCids
   output <- case outcome of
@@ -209,7 +209,7 @@ closeDecision voting arg = do
       closedAt = now
       outcome = fmap (const AcceptedAction with actionId; actionInput = None) outcome
       output
-      uncounted
+      notCountedVoters
     meta = emptyMetadata
 
 

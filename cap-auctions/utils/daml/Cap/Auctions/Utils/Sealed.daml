@@ -75,9 +75,8 @@ import Cap.Exchange.Utils.Common.Allocations
   ( expectCancelAllocations, expectCancelNotSettledAllocations, fetchAllocations
   , mkOpenAllocationSpecification, mkOpenReceiptAllocationSpecification )
 import Cap.Exchange.Utils.Common.Settlement (settleExchanges)
-import Cap.Auctions.TermsV1 (AuctionInfo (..), AuctionSchedule (..), AuctionTerms, Quote)
-import Cap.Auctions.AuctionV1 (AuctionView (..))
-import Cap.Auctions.BidV1 (Bid)
+import Cap.Auctions.AuctionV1 (AuctionView (..), AuctionInfo (..), AuctionSchedule (..), AuctionTerms)
+import Cap.Auctions.BidV1 (Bid, Quote)
 import Cap.Auctions.Utils.Common.Allocations (validateAllocationsMatchSpecifications)
 import Cap.Auctions.Utils.Common.Bid
   ( bidAllocationCids, cancelReplacedAllocations, clearBids, closeBid

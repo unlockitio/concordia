@@ -25,7 +25,7 @@ import Cap.Core.Checks (Check, require, requireMet)
 import Cap.Core.Fetch (HasCheckedFetch (..), fetchChecked, fetchCheckedAny)
 import Cap.Core.Identity (Identity)
 import Cap.Core.Time (Window (..), requireOpen)
-import Cap.Auctions.TermsV1 (Direction (..), PriceClock (..))
+import Cap.Auctions.AuctionV1 (Direction (..), PriceClock (..))
 import Cap.Auctions.Utils.Common.Clock (validDutchClockDeadline)
 import Cap.Governance.ExecutionV1 (ActionId, ExecutionTiming (..))
 import Cap.Governance.Mechanisms.Splice (spliceMechanism, spliceMechanismName)
@@ -258,7 +258,7 @@ closeDecision rules self arg = do
   (decision, presented) <- fetchVoteRecords rules recordCids
   let records = map snd presented
   let (actionId, action) = expectSingleAction records
-  let (outcome, uncounted) =
+  let (outcome, notCountedVoters) =
         expectFinalOutcome (spliceMechanism rules.config.thresholds.vote) now (expectSameSchedule records) (activeMemberVotingWeights rulesView) records
   let accepted = AcceptedAction with
         actionId
@@ -283,7 +283,7 @@ closeDecision rules self arg = do
       closedAt = now
       outcome = fmap (const accepted) outcome
       output
-      uncounted
+      notCountedVoters
     meta = emptyMetadata
 
 

@@ -18,7 +18,20 @@ import Splice.Api.Token.MetadataV1
 import Splice.Api.Token.AllocationV2 (Allocation)
 
 import Cap.Exchange.ExchangeV1 (Accounts)
-import Cap.Auctions.TermsV1 (AuctionInfo, AuctionSchedule, AuctionTerms, Quote)
+import Cap.Auctions.AuctionV1 (AuctionInfo, AuctionSchedule, AuctionTerms)
+
+
+-- Quotes
+---------
+
+-- | An offer to buy or sell an amount of the lot at a price.
+data Quote = Quote
+  with
+    price : Decimal
+    -- ^ Units of the payment per unit of the lot.
+    amount : Decimal
+    -- ^ An amount of the lot.
+  deriving (Eq, Show, Ord)
 
 
 -- Bid proposals
