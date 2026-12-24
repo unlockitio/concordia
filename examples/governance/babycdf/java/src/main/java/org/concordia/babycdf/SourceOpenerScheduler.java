@@ -786,7 +786,7 @@ public final class SourceOpenerScheduler {
     // it would let a later cycle, or a later stage, act on a verdict no bound snapshot supports.
     collector.withdrawHistorical(number);
     historicalNumbers.remove(number);
-    String reason=collector.proposalRejection(number);skipped(proposalSkips,reason);recordReason(perSource,number,skipReason(reason));if(reason.equals("pin_too_large")||reason.equals("unsafe_pin_path"))log.accept("[Intake] skipped round="+SourceEvidenceCollector.REPO+"/pull/"+number+" subject="+number+" reason="+reason+" rule="+(reason.equals("pin_too_large")?"pin.max_length_131072":"proposal.file_path"));}
+    String reason=collector.proposalRejection(number);skipped(proposalSkips,reason);recordReason(perSource,number,skipReason(reason));if(reason.equals("pin_too_large")||reason.equals("unsafe_pin_path")||reason.equals("not_a_proposal_change"))log.accept("[Intake] skipped round="+SourceEvidenceCollector.REPO+"/pull/"+number+" subject="+number+" reason="+reason+" rule="+(reason.equals("pin_too_large")?"pin.max_length_131072":reason.equals("not_a_proposal_change")?"proposal.changed_file":"proposal.file_path"));}
    if(++seenProposals%INVENTORY_CHUNK==0||seenProposals==proposals.size())log.accept("[Intake] catalogue "+seenProposals+"/"+proposals.size()+" proposals");}
   List<VerifiedAmendment> amendments=List.of();
   // CHAMPION + AMENDMENTS: VerifiedAmendment.parse requires a ready pin for BOTH sides of every

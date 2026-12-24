@@ -51,6 +51,8 @@ public enum IntakeBatchOutcome {
     /** Bounded source-skip vocabulary; reasons never contain raw source content. */
     public enum SkipReason {
         NO_COMPLETE_READY_PIN,
+    /** Complete files evidence contains no added or modified non-template proposal Markdown. */
+    NOT_A_PROPOSAL_CHANGE,
         CLOSED_WITHOUT_VOTE,
         LIFECYCLE_PENDING,
         INVALID_PIN_SCHEMA,

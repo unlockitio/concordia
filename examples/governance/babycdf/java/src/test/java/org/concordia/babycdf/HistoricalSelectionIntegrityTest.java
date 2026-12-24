@@ -56,6 +56,10 @@ class HistoricalSelectionIntegrityTest {
         String extraEvent = "";      // e.g. a reopened event
         String extraComment = "";    // e.g. a trusted GitVote closure
         boolean failPulls = false;
+        /** Files endpoint body, when set; otherwise one added proposal Markdown file. */
+        String files = null;
+        /** When true, the files endpoint fails, leaving the files evidence incomplete. */
+        boolean filesUnavailable = false;
         /**
          * Body served to the collector's uncached {@code fresh()} re-read, when set: snapshot B.
          *
@@ -125,8 +129,10 @@ class HistoricalSelectionIntegrityTest {
                 if (p.contains("/trees/"))
                     body = "{\"truncated\":false,\"tree\":[{\"path\":\"proposals/p.md\""
                             + ",\"type\":\"blob\",\"sha\":\"" + "b".repeat(40) + "\"}]}";
+                else if (p.endsWith("/files") && filesUnavailable)
+                    return new SourceEvidenceFetch.Response(500, new byte[0], "", "", Map.of());
                 else if (p.endsWith("/files"))
-                    body = "[{\"filename\":\"proposals/p.md\",\"status\":\"added\",\"sha\":\""
+                    body = files != null ? files : "[{\"filename\":\"proposals/p.md\",\"status\":\"added\",\"sha\":\""
                             + "b".repeat(40) + "\"}]";
                 else if (p.endsWith("/events")) {
                     eventsReads++;
@@ -465,7 +471,7 @@ class HistoricalSelectionIntegrityTest {
                     HistoricalDecisionInputs.DECIDER_GITHUB_ID));
             collector.historicalAllowlist(APPROVED);
             var scheduler = new SourceOpenerScheduler(collector, ledger, queue,
-                    Clock.fixed(NOW, ZoneOffset.UTC), SourceOpenerScheduler.Scope.GENERIC, m -> {})
+                    Clock.fixed(NOW, ZoneOffset.UTC), SourceOpenerScheduler.Scope.GENERIC, logs::add)
                     .historicalSelection(new HistoricalPolicySelection(collector.historicalSource(),
                              APPROVED));
             return scheduler.automaticCycle(null);
@@ -805,6 +811,126 @@ class HistoricalSelectionIntegrityTest {
                 "the bound snapshot is not historical, so nothing may open");
         assertEquals(0, sent.size());
         assertFalse(collector.historicallyExempt(PROPOSAL));
+    }
+
+    final List<String> logs = new ArrayList<>();
+
+    static String fileRows(String... pathStatus) {
+        var rows = new ArrayList<String>();
+        for (int i = 0; i < pathStatus.length; i += 2)
+            rows.add("{\"filename\":\"" + pathStatus[i] + "\",\"status\":\"" + pathStatus[i + 1]
+                    + "\",\"sha\":\"" + "b".repeat(40) + "\"}");
+        return "[" + String.join(",", rows) + "]";
+    }
+
+    String summary() {
+        return logs.stream().filter(line -> line.startsWith("[Intake] catalogue summary"))
+                .reduce((first, second) -> second).orElseThrow();
+    }
+
+    void assertNotAProposalChange(boolean historical, String files) throws Exception {
+        var proposal = new Github();
+        if (!historical) { proposal.mergedAt = null; proposal.assignees = 1; }
+        cycle(proposal, proposal.collector());
+        assertEquals(List.of(historical ? HistoricalPolicySelection.HISTORICAL : HistoricalPolicySelection.BALLOT),
+                openedPolicies(), "control: the same route opens a proposal file");
+        int baseline = proposal.seen.size();
+        sent.clear(); logs.clear();
+        root = java.nio.file.Files.createDirectory(root.resolve("not-a-proposal"));
+        var github = new Github();
+        if (!historical) { github.mergedAt = null; github.assignees = 1; }
+        github.files = files;
+        cycle(github, github.collector());
+        assertTrue(openedPolicies().isEmpty(), "no round opens on either route");
+        assertFalse(bindingSubmitted());
+        assertTrue(summary().contains("not_a_proposal_change=1"), summary());
+        assertTrue(logs.stream().anyMatch(line -> line.contains("reason=not_a_proposal_change")), logs.toString());
+        assertEquals(1, github.seen.stream().filter(p -> p.endsWith("/files")).count(), "files fetched once");
+        assertTrue(github.seen.size() <= baseline, "no extra GitHub request: " + github.seen);
+    }
+
+    @Test void theProposalChangeGateRefusesTheBallotRoute() throws Exception {
+        assertNotAProposalChange(false, fileRows("proposals/_template.md", "modified"));
+    }
+
+    @Test void theProposalChangeGateRefusesTheHistoricalRoute() throws Exception {
+        assertNotAProposalChange(true, fileRows(".github/pull_request_template.md", "added",
+                "proposals/_template.md", "added"));
+    }
+
+    @Test void aRemovedOnlyProposalFileOpensNoRound() throws Exception {
+        assertNotAProposalChange(false, fileRows("proposals/x.md", "removed"));
+    }
+
+    @Test void malformedFilesEvidenceFailsClosedWithoutDefinitiveExclusion() throws Exception {
+        for (boolean historical : List.of(false, true))
+            for (String files : List.of("[{\"filename\":\"proposals/x.md\",\"sha\":\"" + "b".repeat(40) + "\"}]",
+                    "[{\"status\":\"added\",\"sha\":\"" + "b".repeat(40) + "\"}]")) {
+                sent.clear(); logs.clear();
+                var github = new Github();
+                if (!historical) { github.mergedAt = null; github.assignees = 1; }
+                github.files = files;
+                cycle(github, github.collector());
+                assertTrue(openedPolicies().isEmpty(), files);
+                assertFalse(summary().contains("not_a_proposal_change"), summary());
+                assertTrue(summary().contains("no_complete_ready_pin=1"), summary());
+            }
+    }
+
+    @Test void malformedPinFieldsNeverBecomeDefinitiveExclusions() throws Exception {
+        for (boolean historical : List.of(false, true))
+            for (String files : List.of(
+                    "[{\"filename\":\"proposals/_template.md\",\"status\":\"modified\"}]",
+                    "[{\"filename\":\"proposals/_template.md\",\"status\":\"modified\",\"sha\":\"invalid\"}]",
+                    fileRows("proposals/_template.md", "renamed"))) {
+                sent.clear(); logs.clear();
+                root = java.nio.file.Files.createDirectory(root.resolve("malformed-" + historical + "-" + files.length()));
+                var github = new Github();
+                if (!historical) { github.mergedAt = null; github.assignees = 1; }
+                github.files = files;
+                cycle(github, github.collector());
+                assertTrue(openedPolicies().isEmpty(), files);
+                assertFalse(logs.stream().anyMatch(line -> line.contains("not_a_proposal_change")), logs.toString());
+                assertTrue(summary().contains("no_complete_ready_pin=1"), summary());
+            }
+    }
+
+    @Test void unsafeRenameSourceKeepsTheUnsafePathReason() throws Exception {
+        for (boolean historical : List.of(false, true)) {
+            sent.clear(); logs.clear();
+            root = java.nio.file.Files.createDirectory(root.resolve("unsafe-previous-" + historical));
+            var github = new Github();
+            if (!historical) { github.mergedAt = null; github.assignees = 1; }
+            github.files = "[{\"filename\":\"proposals/_template.md\",\"status\":\"renamed\",\"previous_filename\":\"proposals/../x.md\",\"sha\":\""
+                    + "b".repeat(40) + "\"}]";
+            cycle(github, github.collector());
+            assertTrue(openedPolicies().isEmpty());
+            assertFalse(logs.stream().anyMatch(line -> line.contains("not_a_proposal_change")), logs.toString());
+            assertTrue(summary().contains("unsafe_pin_path=1"), summary());
+        }
+    }
+
+    @Test void unavailableFilesEvidenceFailsClosedWithoutDefinitiveExclusion() throws Exception {
+        for (boolean historical : List.of(false, true)) {
+            sent.clear(); logs.clear();
+            root = java.nio.file.Files.createDirectory(root.resolve("files-unavailable-" + historical));
+            var github = new Github();
+            if (!historical) { github.mergedAt = null; github.assignees = 1; }
+            github.filesUnavailable = true;
+            cycle(github, github.collector());
+            assertTrue(openedPolicies().isEmpty());
+            assertFalse(logs.stream().anyMatch(line -> line.contains("not_a_proposal_change")), logs.toString());
+            assertTrue(summary().contains("no_complete_ready_pin=1"), summary());
+        }
+    }
+
+    @Test void anAmendmentOpensUnderTheBallotPolicy() throws Exception {
+        var github = new Github();
+        github.mergedAt = null;
+        github.assignees = 1;
+        github.files = fileRows("proposals/p.md", "modified");
+        cycle(github, github.collector());
+        assertEquals(List.of(HistoricalPolicySelection.BALLOT), openedPolicies());
     }
 
     @Test void anOrdinaryChampionedProposalOpensUnderTheBallotPolicy() throws Exception {

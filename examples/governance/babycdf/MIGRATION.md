@@ -1,5 +1,14 @@
 # BabyCDF gov-interfaces baseline
 
+New ballot and historical openings require an `added` or `modified` Markdown file (`.md`,
+case-insensitive) at any depth under `proposals/` or `rfps/`, with no `template` in its basename
+(case-insensitive). Modified amendments qualify. Renamed files never qualify, even with content
+changes; removed and unchanged files do not. Copied and changed do not establish the required
+addition or modification and are excluded. The existing paginated files fetch is reused with
+no extra request. Complete nonqualifying lists report `not_a_proposal_change` in the log and
+summary; incomplete or malformed lists fail closed, never as that exclusion. Catalogue ingestion
+still keeps every PR. Milestones and already-open or executed rounds are unchanged; other gates remain.
+
 Proposal opening now uses a separate evidence-bound capability, not the historical
 decision classifier's evidence proof. OPEN requires an active latest trusted coherent
 GitVote interval (no closure or cancellation) to use BallotQuorumV1. Earlier failed or

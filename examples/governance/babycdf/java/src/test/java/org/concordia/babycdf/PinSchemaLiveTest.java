@@ -11,8 +11,8 @@ class PinSchemaLiveTest {
  SourceEvidenceCollector collector(String path,String status,String previous){
   return new SourceEvidenceCollector(new SourceEvidenceFetch((u,e)->{
    String body;
-   if(u.getPath().endsWith("files"))body=JSON.writeValueAsString(List.of(Map.of("filename",path,"status",status,"previous_filename",previous,"sha","b".repeat(40),"patch","")));
-   else if(u.getPath().contains("trees"))body=JSON.writeValueAsString(Map.of("truncated",false,"tree",List.of(Map.of("type","blob","path",path,"sha","b".repeat(40)))));
+   if(u.getPath().endsWith("files"))body=JSON.writeValueAsString(List.of(Map.of("filename",path,"status",status,"previous_filename",previous,"sha","b".repeat(40),"patch",""),Map.of("filename","proposals/qualifying.md","status","added","sha","b".repeat(40))));
+   else if(u.getPath().contains("trees"))body=JSON.writeValueAsString(Map.of("truncated",false,"tree",List.of(Map.of("type","blob","path",path,"sha","b".repeat(40)),Map.of("type","blob","path","proposals/qualifying.md","sha","b".repeat(40)))));
    else body="{\"created_at\":\"2026-01-01T00:00:00Z\",\"assignees\":[{\"login\":\"champion\"}],\"head\":{\"sha\":\""+"a".repeat(40)+"\"}}";
    return new SourceEvidenceFetch.Response(200,body.getBytes(java.nio.charset.StandardCharsets.UTF_8),"","",Map.of());
   },Clock.fixed(NOW,ZoneOffset.UTC)));
@@ -28,7 +28,7 @@ class PinSchemaLiveTest {
    try(var q=new SourceOpenerQueue(dir,new SourceOpenerQueueTest.Ledger())){assertEquals(1,q.snapshot().size());}
   }
   for(String status:List.of("added","modified","renamed","copied","changed")){
-   var r=collector("proposals/p",status,"").readyProposal(1,NOW).orElseThrow();
+   var r=collector("proposals/p",status,status.equals("renamed")?"proposals/previous.md":"").readyProposal(1,NOW).orElseThrow();
    try(var q=new SourceOpenerQueue(Files.createDirectory(root.resolve(status)).toRealPath(),new SourceOpenerQueueTest.Ledger())){assertDoesNotThrow(()->q.enqueue(r,binding(r)));}
   }
  }
@@ -100,7 +100,7 @@ class PinSchemaLiveTest {
   assertThrows(java.io.IOException.class,()->new SourceOpenerQueue(dir,new SourceOpenerQueueTest.Ledger()));
  }
  /** Subject 2000 carries a path beyond the Daml code-point bound; the rest are legitimate. */
- static String badPath(long n){return "proposals/"+(n==2000?"x".repeat(1030):"p"+n);}
+ static String badPath(long n){return "proposals/"+(n==2000?"x".repeat(1030)+".md":"p"+n+".md");}
  @Test void fullAndIncrementalCompleteWithUnsafeSourceAndGoodRounds()throws Exception {
   var credentials=new ArrayList<com.daml.ledger.api.v2.EventOuterClass.CreatedEvent>();
   for(long n=2000;n<2004;n++)credentials.add(AllEligibleSourceRoundsTest.credential(n,true,SourceEvidenceCollector.REPO));

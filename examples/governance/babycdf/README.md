@@ -1,5 +1,14 @@
 # BabyCDF advisory demo
 
+Proposal opening, both ballot and historical, also requires at least one `added` or `modified`
+Markdown file (`.md`, case-insensitive) at any depth under `proposals/` or `rfps/`, whose basename
+contains no `template` (case-insensitive). Modified amendments qualify. Renamed (even with content
+changes), removed and unchanged files do not. Copied and changed do not prove the required addition
+or modification, so are excluded. The existing paginated files fetch is reused with no extra
+request. A complete nonqualifying list reports `not_a_proposal_change` in the log and summary;
+incomplete or malformed evidence fails closed, never as that exclusion. Every PR remains in the
+catalogue; milestones and already-open or executed rounds are untouched. Other gates still apply.
+
 Proposal opening uses source state and complete trusted GitVote evidence, not the
 historical decision cutoff. OPEN requires an active latest authenticated interval, with
 no closure or cancellation, to use BallotQuorumV1. Earlier failed or cancelled intervals

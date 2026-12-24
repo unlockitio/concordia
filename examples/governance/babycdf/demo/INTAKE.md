@@ -918,6 +918,25 @@ network while any `babycdf-live_intake-batch-*-journal` still exists, for exampl
 these volumes. The refusal names the volumes and the reason, in the same shape as the existing
 writer-journal refusal.
 
+## Proposal file eligibility
+
+The catalogue still retains every PR. Before either BALLOT or HISTORICAL opening, the existing
+paginated `/pulls/{n}/files?per_page=100` evidence must contain at least one `added` or `modified`
+Markdown file (`.md`, case-insensitive) anywhere under `proposals/` or `rfps/`, at any depth,
+whose basename does not contain `template` (case-insensitive). Modified existing proposal text
+is an amendment and qualifies. `renamed` never qualifies, even with content changes; neither do
+`removed` or `unchanged`. `copied` and `changed` are excluded because they do not establish the
+explicitly required added or modified proposal text.
+
+A complete, well-formed file list with no qualifying change opens nothing and reports
+`SKIPPED(not_a_proposal_change)`, visible per source and in the opener summary. Missing status,
+malformed entries, fetch errors or incomplete pagination fail closed through the existing
+incomplete-evidence mechanism, never as `not_a_proposal_change`. Route selection precedes the
+files fetch, so this shared gate runs when the existing list becomes available, before any
+opening submission. It makes no additional GitHub request and does not weaken any other gate.
+The earlier champion short-circuit still takes precedence where applicable. Milestones are
+issues, so are unaffected; already-open or executed ledger rounds are untouched.
+
 ## Champion rule: a proposal opens only if someone owns it
 
 A proposal round opens only if the proposal has a **champion**. The champion is the pull request's

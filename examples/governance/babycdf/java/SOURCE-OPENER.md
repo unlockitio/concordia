@@ -145,6 +145,23 @@ production CLI is wired but no live runtime/network/stack validation was perform
 
 ## Proposal opening routes
 
+Both BALLOT and HISTORICAL routes require a qualifying proposal file change in the existing
+paginated files evidence: an `added` or `modified` Markdown file (`.md`, case-insensitive)
+anywhere under `proposals/` or `rfps/`, at any depth, whose basename contains no `template`
+(case-insensitive). Modified amendments qualify. Renamed files never qualify, even with content
+changes; removed and unchanged files do not. Copied and changed statuses do not establish the
+explicitly required added or modified proposal text, so are excluded.
+Matching uses exact top-level `proposals/` and `rfps/` prefixes, as used by the source repository.
+
+Route selection happens before files collection. The shared gate therefore runs at the first
+point where the existing files list is available, before either route can obtain a ready
+opening capability and before submission. No additional GitHub request is made. Complete,
+well-formed nonqualifying lists report `not_a_proposal_change` per source and in the summary;
+incomplete pagination, fetch failures, malformed entries or missing status fail closed through
+the existing incomplete-evidence mechanism, never as that exclusion. Catalogue ingestion still
+keeps every PR. Milestones and rounds already open or executed on the ledger are untouched;
+all other opening gates remain in force.
+
 Opening and decision eligibility are separate. OPEN selects `BallotQuorumV1` only when
 its latest authenticated, coherent GitVote interval is active (created, with no closure
 or cancellation); a latest closed (passed or failed) interval is NO_OPEN

@@ -252,11 +252,18 @@ public final class SourceEvidenceCollector {
   // The first response is handed on, so a championed proposal is NOT fetched twice: the full
   // collection reuses it and the request count for a championed source is unchanged.
   var batch=proposal(number,asOf,first);lastProposalBatches.put(number,batch);if(!batch.gaps().isEmpty()||batch.entries().size()!=1)return Optional.empty();
+   // PROPOSAL CHANGE GATE, for the ballot and the historical route alike, on the files list this
+   // collection already fetched. Only a complete, well-formed list may exclude; anything else
+   // keeps the existing incomplete-pin refusal.
+
   var entry=batch.entries().getFirst();
   for(var f:entry.payload().get("files")instanceof List<?> l?l:List.of())
    if(f instanceof List<?> row&&row.size()==4&&(!SourceEvidence.safePinPath(String.valueOf(row.get(0)))
     ||(!String.valueOf(row.get(3)).isEmpty()&&!SourceEvidence.safePinPath(String.valueOf(row.get(3)))))){
     proposalRejections.put(number,"unsafe_pin_path");return Optional.empty();}
+   var change="partial_files".equals(entry.payload().get("pin_status"))?null:proposalChange(entry.payload().get("files"));
+   if(change==null)return Optional.empty();
+   if(!change){proposalRejections.put(number,"not_a_proposal_change");return Optional.empty();}
   if(!Boolean.TRUE.equals(entry.payload().get("eligible"))||!"ready".equals(entry.payload().get("pin_status")))return Optional.empty();
   String pin;try{pin=json.writeValueAsString(List.of(entry.payload().get("head"),entry.payload().get("files")));}catch(Exception invalid){throw new IOException("invalid ready proposal pin");}
   if(pin.length()>131072){proposalRejections.put(number,"pin_too_large");return Optional.empty();}
@@ -365,6 +372,24 @@ public final class SourceEvidenceCollector {
  public void historicalAllowlist(Set<Long> approved){
   this.historicalAllowlist=approved==null?null:Set.copyOf(approved);
  }
+ private static final Set<String> FILE_STATUSES=Set.of("added","removed","modified","renamed","copied","changed","unchanged");
+ /** Returns null for malformed evidence, never a definitive exclusion. */
+ static Boolean proposalChange(Object files) {
+  if(!(files instanceof List<?> rows))return null;
+  boolean change=false;
+  for(var f:rows) {
+   if(!(f instanceof List<?> row)||row.size()!=4||!(row.get(0)instanceof String path)||!(row.get(1)instanceof String status)
+     ||path.isEmpty()||!FILE_STATUSES.contains(status)||!(row.get(2)instanceof String blob)||!blob.matches("[0-9a-f]{40}")
+      ||!(row.get(3)instanceof String previous)||(status.equals("renamed")&&previous.isEmpty())
+      ||(!previous.isEmpty()&&!SourceEvidence.safePinPath(previous)))return null;
+   String base=path.substring(path.lastIndexOf('/')+1).toLowerCase(Locale.ROOT);
+   // Modified includes amendments. Renamed never counts, even with content changes. Copied and
+   // changed do not establish the explicitly required added or modified proposal text.
+   change|=(status.equals("added")||status.equals("modified"))&&(path.startsWith("proposals/")||path.startsWith("rfps/"))
+     &&base.endsWith(".md")&&!base.contains("template");
+  }
+  return change;
+ }
  public static final String REPO="canton-foundation/canton-dev-fund";
  private static final String ROOT="https://api.github.com/repos/"+REPO;
  private final SourceEvidenceFetch fetch;
@@ -437,6 +462,16 @@ public final class SourceEvidenceCollector {
   for(var node:tree.data().path("tree"))if(node.path("type").asText().equals("blob"))membership.put(node.path("path").asText(),node.path("sha").asText());
   var proposal=SourceEvidence.proposal(number,head,files.data(),membership,complete);
   if(!complete)gaps.add("incomplete metadata/files/head tree; no executable pin");
+   boolean validFiles=files.data().isArray();
+   var paths=new HashSet<String>();
+   for(var file:files.data()) {
+    validFiles&=file.isObject()&&file.path("filename").isTextual()&&!file.path("filename").asText().isEmpty()
+      &&paths.add(file.path("filename").asText())&&file.path("status").isTextual()&&FILE_STATUSES.contains(file.path("status").asText())
+       &&file.path("sha").isTextual()&&file.path("sha").asText().matches("[0-9a-f]{40}")
+       &&(file.path("previous_filename").isMissingNode()||file.path("previous_filename").isTextual())
+       &&(!file.path("status").asText().equals("renamed")||!file.path("previous_filename").asText("").isEmpty());
+   }
+   if(!validFiles)gaps.add("malformed files evidence; no executable pin");
   Instant at=time(metadata.data(),"created_at");
   if(!at.isAfter(asOf)) {
    var payload=new TreeMap<String,Object>();payload.put("body_digest",SourceObservation.hash(metadata.data().path("body").asText("")));payload.put("eligible",proposal.eligible());payload.put("pin_status",proposal.status());payload.put("head",head);

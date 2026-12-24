@@ -84,8 +84,8 @@ class OpenerClassificationIsolationTest {
                 if (closed && incomplete) return new SourceEvidenceFetch.Response(503, new byte[0], "", "", Map.of());
                 body = closed ? "[{\"id\":3,\"event\":\"closed\",\"actor\":{\"id\":7},\"created_at\":\"2026-02-01T00:00:00Z\"}]" : "[]";
             } else if (path.endsWith("comments")) body = path.contains("/4/") ? openingVoteComments(4) : "[]";
-            else if (path.endsWith("files")) body = "[{\"filename\":\"proposals/p\",\"status\":\"added\",\"sha\":\"" + "c".repeat(40) + "\"}]";
-            else if (path.contains("trees")) body = "{\"truncated\":false,\"tree\":[{\"type\":\"blob\",\"path\":\"proposals/p\",\"sha\":\"" + "c".repeat(40) + "\"}]}";
+            else if (path.endsWith("files")) body = "[{\"filename\":\"proposals/p.md\",\"status\":\"added\",\"sha\":\"" + "c".repeat(40) + "\"}]";
+            else if (path.contains("trees")) body = "{\"truncated\":false,\"tree\":[{\"type\":\"blob\",\"path\":\"proposals/p.md\",\"sha\":\"" + "c".repeat(40) + "\"}]}";
             else {
                 boolean champion = path.endsWith("/4");
                 body = "{\"number\":" + (closed ? 3 : champion ? 4 : path.endsWith("/2") ? 2 : 1)

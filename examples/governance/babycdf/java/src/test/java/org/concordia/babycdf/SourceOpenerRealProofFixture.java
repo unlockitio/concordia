@@ -109,9 +109,9 @@ final class SourceOpenerRealProofFixture {
         String sha="b".repeat(40), blob="c".repeat(40);
         var fetch=new SourceEvidenceFetch((uri,etag)->{
             String body=uri.getPath().endsWith("comments") ? OpenerClassificationIsolationTest.openingVoteComments(Long.parseLong(uri.getPath().split("/")[5])) : uri.getPath().endsWith("events") ? "[]" : uri.getPath().endsWith("files")
-                    ? "[{\"filename\":\"proposals/p\",\"status\":\"added\",\"sha\":\""+blob+"\"}]"
+                    ? "[{\"filename\":\"proposals/p.md\",\"status\":\"added\",\"sha\":\""+blob+"\"}]"
                     : uri.getPath().contains("trees")
-                    ? "{\"truncated\":false,\"tree\":[{\"type\":\"blob\",\"path\":\"proposals/p\",\"sha\":\""+blob+"\"}]}"
+                    ? "{\"truncated\":false,\"tree\":[{\"type\":\"blob\",\"path\":\"proposals/p.md\",\"sha\":\""+blob+"\"}]}"
                     : "{\"number\":"+Long.parseLong(uri.getPath().split("/")[5])+",\"state\":\"open\",\"merged_at\":null,\"created_at\":\"2026-01-01T00:00:00Z\",\"assignees\":[{\"login\":\"champion\"}],\"head\":{\"sha\":\""+sha+"\"}}";
             return new SourceEvidenceFetch.Response(200,body.getBytes(java.nio.charset.StandardCharsets.UTF_8),"","",Map.of());
         },Clock.fixed(NOW,ZoneOffset.UTC));
@@ -191,7 +191,7 @@ final class SourceOpenerRealProofFixture {
 
     SourceOpenerRealProofFixture amended() throws Exception {
         String head="b".repeat(40), blob="c".repeat(40), repo=SourceEvidenceCollector.REPO;
-        var file=new SourceEvidence.FilePin("proposals/p","added",blob,"");
+        var file=new SourceEvidence.FilePin("proposals/p.md","added",blob,"");
         var original=new SourceEvidence.Proposal(184,head,List.of(file),true,"ready");
         var amending=new SourceEvidence.Proposal(475,head,List.of(file),true,"ready");
         String manifest="{\"scheme\":\"babycdf-amendments/v1\",\"amendments\":[{\"repo\":\""+repo
@@ -202,9 +202,9 @@ final class SourceOpenerRealProofFixture {
                 Map.of(184L,original,475L,amending),Set.of(123L)).getFirst();
         var fetch=new SourceEvidenceFetch((uri,etag)->{
             String body=uri.getPath().endsWith("comments") ? OpenerClassificationIsolationTest.openingVoteComments(Long.parseLong(uri.getPath().split("/")[5])) : uri.getPath().endsWith("events") ? "[]" : uri.getPath().endsWith("files")
-                    ? "[{\"filename\":\"proposals/p\",\"status\":\"added\",\"sha\":\""+blob+"\"}]"
+                    ? "[{\"filename\":\"proposals/p.md\",\"status\":\"added\",\"sha\":\""+blob+"\"}]"
                     : uri.getPath().contains("trees")
-                    ? "{\"truncated\":false,\"tree\":[{\"type\":\"blob\",\"path\":\"proposals/p\",\"sha\":\""+blob+"\"}]}"
+                    ? "{\"truncated\":false,\"tree\":[{\"type\":\"blob\",\"path\":\"proposals/p.md\",\"sha\":\""+blob+"\"}]}"
                     : "{\"created_at\":\"2026-01-01T00:00:00Z\",\"assignees\":[{\"login\":\"champion\"}],\"head\":{\"sha\":\""+head+"\"}}";
             return new SourceEvidenceFetch.Response(200,body.getBytes(java.nio.charset.StandardCharsets.UTF_8),"","",Map.of());
         },Clock.fixed(NOW,ZoneOffset.UTC));

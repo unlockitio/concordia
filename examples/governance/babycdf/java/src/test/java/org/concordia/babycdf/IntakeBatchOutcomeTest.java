@@ -100,7 +100,7 @@ class IntakeBatchOutcomeTest {
         String expected = "[Intake] batch kind=proposal index=1/2 size=2 digest=45d6ba6d5c500c2c13672bbea765b5b0e15bcc3d86d77fb8f3107a4de4d70003"
             + " opened=1 closed_without_vote=0 already_open=0 opened_elsewhere=0 opened_elsewhere_diverged=0 identity_mismatch=0 submission_uncertain=0 blocked=0"
             + " parent_pending=0 parent_rejected=0 parent_absent=0 skipped=1"
-            + " skipped_no_complete_ready_pin=0 skipped_closed_without_vote=0 skipped_lifecycle_pending=0 skipped_invalid_pin_schema=1 skipped_unsafe_pin_path=0 skipped_pin_too_large=0"
+            + " skipped_no_complete_ready_pin=0 skipped_not_a_proposal_change=0 skipped_closed_without_vote=0 skipped_lifecycle_pending=0 skipped_invalid_pin_schema=1 skipped_unsafe_pin_path=0 skipped_pin_too_large=0"
             + " skipped_no_recognized_milestone_vote_comment=0 skipped_round_evidence_conflict=0"
             + " skipped_amendment_outside_chunk=0 skipped_amendment_side_not_ready=0"
             + " skipped_historical_evidence_changed=0"

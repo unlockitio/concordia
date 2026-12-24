@@ -31,9 +31,9 @@ class SourceOpenerDeterministicFailureTest {
         String sha = "a".repeat(40), blob = "b".repeat(40);
         var fetch = new SourceEvidenceFetch((u, e) -> {
             String body = u.getPath().endsWith("files")
-                    ? "[{\"filename\":\"proposals/p\",\"status\":\"added\",\"sha\":\"" + blob + "\"}]"
+                    ? "[{\"filename\":\"proposals/p.md\",\"status\":\"added\",\"sha\":\"" + blob + "\"}]"
                     : u.getPath().contains("trees")
-                    ? "{\"truncated\":false,\"tree\":[{\"type\":\"blob\",\"path\":\"proposals/p\",\"sha\":\"" + blob + "\"}]}"
+                    ? "{\"truncated\":false,\"tree\":[{\"type\":\"blob\",\"path\":\"proposals/p.md\",\"sha\":\"" + blob + "\"}]}"
                     : "{\"created_at\":\"2026-01-01T00:00:00Z\",\"assignees\":[{\"login\":\"champion\"}],\"head\":{\"sha\":\"" + sha + "\"}}";
             return new SourceEvidenceFetch.Response(200, body.getBytes(), "", "", Map.of());
         }, Clock.fixed(now, ZoneOffset.UTC));

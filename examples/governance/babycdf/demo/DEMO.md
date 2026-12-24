@@ -1618,6 +1618,16 @@ Use `BABYCDF_HTTP_VIA=host ./ledger.sh http contracts` or `BABYCDF_HTTP_VIA=host
 
 Steps 3 and 4 select existing open, published, unresolved proposal and milestone rounds respectively, without curated subject numbers. Selection requires a fresh Intake journal observation of a correlated pending GitVote and no delegated-vote receipt. Unknown evidence is ineligible. A read-only ledger candidate query and offline journal selector run before the attempt marker; several eligible rounds list round IDs, subject URLs, closing times and exact selector commands. Step 3 now accepts the same explicit round selector as step 4. The milestone requires an actual pinned approval of its own original proposal. Live acceptance remains pending.
 
+Before either ballot or historical opening, the existing files evidence must show at least one
+`added` or `modified` Markdown file (`.md`, case-insensitive), at any depth under `proposals/`
+or `rfps/`, with no `template` in its basename (case-insensitive). Modified amendments qualify.
+Renamed files never qualify, even with content changes; removed and unchanged files do not.
+Copied and changed statuses do not establish the required addition or modification and are
+excluded. A complete nonqualifying list reports `not_a_proposal_change` per source and in the
+summary; incomplete or malformed evidence fails closed, never as that exclusion. No extra
+GitHub request is made. Every PR remains catalogued, and milestones and already-open or
+executed rounds are untouched. All other opening gates still apply.
+
 A proposal round only ever **opens** if the proposal has a **champion**, meaning at least one GitHub
 assignee on the pull request; an unassigned proposal has no champion and opens nothing, counted as
 `no_champion`. One assignee is as good as several, the rule gates opening only so rounds already

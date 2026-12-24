@@ -303,7 +303,7 @@ class AllEligibleSourceRoundsTest {
   },Clock.fixed(NOW,ZoneOffset.UTC)));
   scheduler(rows,journal,logs,collector).automaticCycle(null);
   var summary=logs.stream().filter(l->l.startsWith("[Intake] catalogue summary")).findFirst().orElseThrow();
-  assertTrue(summary.contains("no_complete_ready_pin=1"),summary);
+  assertTrue(summary.contains("not_a_proposal_change=1"),summary);
   assertTrue(summary.contains("accepted_for_opening=0"),summary);
  }
 

@@ -28,6 +28,15 @@ range flags. Every source is freshly checked before collection and submission.
 Changed or archived identities are held, never substituted under an old intent.
 The opener journal is shared across ranges and all invocations; uncertain submissions
 require authoritative receipt/action reconciliation, never blind resubmission.
+Both ballot and historical proposal opening first require an `added` or `modified` Markdown
+file (`.md`, case-insensitive) at any depth under `proposals/` or `rfps/`, with no `template` in
+its basename (case-insensitive). Modified amendments qualify. Renamed files, even with content
+changes, removed and unchanged files do not. Copied and changed statuses do not prove the
+required addition or modification, so are excluded. The existing files fetch is reused, with
+no extra request. Complete nonqualifying lists report `not_a_proposal_change` in the log and
+summary; incomplete or malformed lists fail closed, never as that exclusion. All PRs remain
+in the catalogue; milestones and already-open or executed rounds are untouched. Other gates remain.
+
 There is no automatic conversion of historical rounds. Proposal opening uses the
 [source-state/GitVote matrix](../java/SOURCE-OPENER.md#proposal-opening-routes):
 OPEN with a trusted coherent active GitVote, whose latest interval is not closed or
