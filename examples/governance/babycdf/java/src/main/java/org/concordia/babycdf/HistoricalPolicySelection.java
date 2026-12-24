@@ -45,9 +45,9 @@ import java.util.Set;
  */
 final class HistoricalPolicySelection {
 
-    /** The pinned Daml policy constructor names; never spelled ad hoc at a call site. */
-    static final String BALLOT = "BallotQuorumV1";
-    static final String HISTORICAL = "HistoricalDeciderV1";
+    /** The pinned Daml round-authority constructor names; never spelled ad hoc at a call site. */
+    static final String BALLOT = RoundAuthorityCodec.LEDGER;
+    static final String HISTORICAL = RoundAuthorityCodec.ATTESTED;
 
     /**
      * The evidence a historical selection is bound to: the classified source identity plus digests

@@ -29,7 +29,7 @@ manualIdentityRejectsWrongSubjectAndPin = script do
   (source,subject) <- fixtureSource state.opener False
   now <- getTime
   ref <- submit state.opener $ exerciseCmd state.governor ProposeAgenda with
-    policy = BallotQuorumV1
+    authority = ledgerAuthority
     proposer = state.opener; roundId = runId <> ":existing"; agenda = Grant subject
     baseVersion = 0; closesAt = addRelTime now (hours 2); source = Some source; primaryRights = presentedRights state.core state.credentials
   Some proposal <- queryContractId state.opener ref

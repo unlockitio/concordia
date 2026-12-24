@@ -111,7 +111,7 @@ proposerAuthorization = do
   primaryRights <- fixturePrimaryRights opener governor
   (sourceRequest,pinnedSubject) <- fixtureSource opener False
   let proposal proposer roundId = exerciseCmd governor ProposeAgenda with
-        policy = BallotQuorumV1
+        authority = ledgerAuthority
         proposer; roundId; agenda = Grant pinnedSubject; baseVersion = 0; source = Some sourceRequest
         closesAt = now `addRelTime` hours 1; primaryRights
       checkProposal proposer roundId = do
@@ -121,7 +121,7 @@ proposerAuthorization = do
             fingerprint = Source.contentDigest observation
         sourceCid <- submit opener $ createCmd (Source.SourceObservationCredential opener Source.repository observation fingerprint 1 None)
         cid <- submit (actAs proposer <> readAs opener) $ exerciseCmd governor ProposeAgenda with
-          policy = BallotQuorumV1; proposer; roundId; agenda = Grant (GithubSubject "proposal" observation.sourceUrl fingerprint)
+          authority = ledgerAuthority; proposer; roundId; agenda = Grant (GithubSubject "proposal" observation.sourceUrl fingerprint)
           baseVersion = 0; source = Some (sourceRequest with credentialCid = sourceCid; expectedFingerprint = fingerprint; originalProposal = number)
           closesAt = now `addRelTime` hours 1; primaryRights
         Some created <- queryContractId opener cid
@@ -228,7 +228,7 @@ capRuleAndSeparateApprovalsWithMilestone = do
                 [previous] -> Some (request with previousRound = Some previous)
                 _ -> initialSource
         submit (actAs proposer <> readAs opener) $ exerciseCmd governor ProposeAgenda with
-          policy = BallotQuorumV1
+          authority = ledgerAuthority
           proposer; roundId; agenda; baseVersion; source; closesAt = opened `addRelTime` hours 1; primaryRights
       invite proposal = submit opener $ exerciseCmd proposal InviteBallots
       cast voter cid option = submit voter $ exerciseCmd cid CastAgendaVote with option
@@ -237,7 +237,7 @@ capRuleAndSeparateApprovalsWithMilestone = do
       execute cid targets = submit opener $ exerciseCmd cid Executable_Execute with
         actors = [opener]; targetCids = targets; extraArgs = extra
   submitMustFail outsider $ exerciseCmd governor ProposeAgenda with
-    policy = BallotQuorumV1
+    authority = ledgerAuthority
     proposer = outsider; roundId = "outsider"; agenda = Grant proposalSubject
     baseVersion = 0; source = None; closesAt = now `addRelTime` hours 1; primaryRights
   first <- propose a "rule-v1" (Architecture (RuleDraft "architecture-review" 1 "interfaces" ruleRefV1)) 0
@@ -295,12 +295,12 @@ capRuleAndSeparateApprovalsWithMilestone = do
     proposalCid = first; ballotCids = [votedA,votedB,bc,bd,be]; closure = BallotClosure
   abstained <- cast c bc (Count.Voted Yes)
   setTime (now `addRelTime` hours 1)
-  Resolution verdict executions <- resolve first [votedA,votedB,abstained,bd,be]
+  Resolution verdict executions _ _ _ _ <- resolve first [votedA,votedB,abstained,bd,be]
   verdict === Count.Decided Yes
   forA_ [votedA,votedB,abstained,bd,be] $ \cid -> do
     consumed <- queryContractId opener cid
     assert (case consumed of None -> True; Some _ -> False)
-  Resolution _ [staleExecution] <- resolve stale [ta1,tb1,tc1,td,te]
+  Resolution _ [staleExecution] _ _ _ _ <- resolve stale [ta1,tb1,tc1,td,te]
   let [execution] = executions
       target cid = Map.fromList [(registryKey opener, coerceContractId cid)]
   submitMustFail outsider $ exerciseCmd execution Executable_Execute with
@@ -325,7 +325,7 @@ capRuleAndSeparateApprovalsWithMilestone = do
   sc1 <- cast c sc (Count.Voted Yes)
   current <- getTime
   setTime (current `addRelTime` hours 1)
-  Resolution _ [secondExec] <- resolve second [sa1,sb1,sc1,sd,se]
+  Resolution _ [secondExec] _ _ _ _ <- resolve second [sa1,sb1,sc1,sd,se]
   submitMustFail opener $ exerciseCmd secondExec Executable_Execute with
     actors = [opener]; targetCids = target registry; extraArgs = extra
   updated <- execute secondExec (target (coerceContractId nextRegistry : ContractId RuleRegistry))
@@ -378,7 +378,7 @@ capRuleAndSeparateApprovalsWithMilestone = do
   Some approvedGrant <- queryContractId a (coerceContractId grantCid : ContractId ApprovedGrantProposal)
   approvedGrant.proposal.kind === "proposal"
   submitMustFail a $ exerciseCmd governor ProposeAgenda with
-    policy = BallotQuorumV1
+    authority = ledgerAuthority
     proposer = a; roundId = "unpinned"; agenda = Milestone milestoneSubject
     baseVersion = 0; source = None; closesAt = current `addRelTime` hours 2; primaryRights
   milestone <- propose f "milestone" (Milestone illustrativeMilestone) 0
@@ -388,7 +388,7 @@ capRuleAndSeparateApprovalsWithMilestone = do
   mc1 <- cast c mc Count.Abstained
   current <- getTime
   setTime (current `addRelTime` hours 1)
-  Resolution split noExecution <- resolve milestone [ma1,mb1,mc1,md,me]
+  Resolution split noExecution _ _ _ _ <- resolve milestone [ma1,mb1,mc1,md,me]
   split === Count.Undecided
   noExecution === []
   -- Missing delivery evidence is blocked, never an illustrative executable approval.
@@ -447,7 +447,7 @@ capRuleAndSeparateApprovalsWithMilestone = do
   forA_ absentVotes (=== Count.Absent)
   current <- getTime
   setTime (current `addRelTime` hours 1)
-  Resolution quorateVerdict quorateExecutions <-
+  Resolution quorateVerdict quorateExecutions _ _ _ _ <-
     resolve quorate castQuorate
   quorateVerdict === Count.Decided Yes
   length quorateExecutions === 1
@@ -527,11 +527,11 @@ capRuleAndSeparateApprovalsWithMilestone = do
   -- Stage D: resolution consumes durable records without credential fetches.
   current <- getTime
   setTime (current `addRelTime` hours 1)
-  Resolution orderVerdictA _ <- resolve orderA castA
+  Resolution orderVerdictA _ _ _ _ _ <- resolve orderA castA
   orderVerdictA === Count.Decided Yes
   (afterResolveA, _, _) <- voteRecordsVisibleTo witnesses
   afterResolveA === 5
-  Resolution orderVerdictB _ <- resolve orderB castB
+  Resolution orderVerdictB _ _ _ _ _ <- resolve orderB castB
   orderVerdictB === Count.Decided Yes
   (afterResolveB, yesAfterResolve, absentAfterResolve) <- voteRecordsVisibleTo witnesses
   -- Zero now, and for a different reason than at stage A: these records were
@@ -570,7 +570,7 @@ capRuleAndSeparateApprovalsWithMilestone = do
   soloAbsentCast === 2
   current <- getTime
   setTime (current `addRelTime` hours 1)
-  Resolution soloVerdict soloExecutions <- resolve solo soloCast
+  Resolution soloVerdict soloExecutions _ _ _ _ <- resolve solo soloCast
   soloVerdict === Count.Decided Yes
   length soloExecutions === 1
   (soloAfterResolve, _, _) <- voteRecordsVisibleTo witnesses
@@ -615,7 +615,7 @@ capRuleAndSeparateApprovalsWithMilestone = do
   currentStale <- getTime
   setTime (currentStale `addRelTime` hours 1)
   -- The VOTE succeeds: three core YES, exactly three credentials presented.
-  Resolution staleVerdict staleExecutions <- resolve staleAgenda staleCast
+  Resolution staleVerdict staleExecutions _ _ _ _ <- resolve staleAgenda staleCast
   staleVerdict === Count.Decided Yes
   length staleExecutions === 1
   -- The EXECUTION is refused, on the current registry, for snapshot drift.
@@ -639,7 +639,7 @@ capRuleAndSeparateApprovalsWithMilestone = do
     if ballot.voter `elem` two then cast ballot.voter cid (Count.Voted Yes) else pure cid
   current <- getTime
   setTime (current `addRelTime` hours 1)
-  Resolution shortVerdict shortExecutions <- resolve short castShort
+  Resolution shortVerdict shortExecutions _ _ _ _ <- resolve short castShort
   shortVerdict === Count.Lapsed
   shortExecutions === []
   pure ()

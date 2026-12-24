@@ -23,11 +23,11 @@ triggerOnlyMilestone = script do
   let firstRound = "canton-foundation/canton-dev-fund/issues/540/comments/6038684918"
       secondRound = "canton-foundation/canton-dev-fund/issues/540/comments/6606684361"
   first <- submit opener $ exerciseCmd governor ProposeAgenda with
-    policy = BallotQuorumV1
+    authority = ledgerAuthority
     proposer = opener; roundId = firstRound; agenda = Milestone subject; baseVersion = 0
     source = Some source; closesAt = addRelTime now (days 21); primaryRights = rights
   submitMustFail opener $ exerciseCmd governor ProposeAgenda with
-    policy = BallotQuorumV1
+    authority = ledgerAuthority
     proposer = opener; roundId = secondRound; agenda = Milestone subject; baseVersion = 0
     source = Some (source with previousRound = Some firstRound)
     closesAt = addRelTime now (days 21); primaryRights = rights
@@ -43,14 +43,14 @@ triggerOnlyMilestone = script do
       presented = [(member,right) | (member,right) <- rights, member `elem` voters]
   cast <- forA (zip ballots loaded) $ \(cid,Some ballot) ->
     if ballot.voter `elem` voters then submit ballot.voter $ exerciseCmd cid CastAgendaVote with option = Count.Voted Yes else pure cid
-  Resolution verdict executions <- submit opener $ exerciseCmd governor ResolveAgenda with
+  Resolution verdict executions _ _ _ _ <- submit opener $ exerciseCmd governor ResolveAgenda with
     proposalCid = first; ballotCids = cast; closure = BallotClosure
   verdict === Count.Decided Yes
   length executions === 0
   approvals <- query @ApprovedMilestone opener
   length approvals === 0
   submitMustFail opener $ exerciseCmd governor ProposeAgenda with
-    policy = BallotQuorumV1
+    authority = ledgerAuthority
     proposer = opener; roundId = secondRound; agenda = Milestone subject; baseVersion = 0
     source = Some (source with previousRound = Some firstRound)
     closesAt = addRelTime now (days 21); primaryRights = rights

@@ -40,21 +40,21 @@ ballotQuorumRoundPinsPolicyOnEveryContract = script do
   proposalCid <- submit opener $ exerciseCmd governor ProposeAgenda with
     proposer = opener; roundId = "policy-ballot-round"; agenda = Grant subject
     baseVersion = 0; closesAt = addRelTime now (hours 1)
-    policy = BallotQuorumV1
+    authority = ledgerAuthority
     source = Some request; primaryRights = rights
 
   Some proposal <- queryContractId opener proposalCid
-  proposal.policy === BallotQuorumV1
+  proposal.authority === ledgerAuthority
 
   receipts <- query @AgendaRoundReceipt opener
   let roundReceipts = [r | (_, r) <- receipts, r.roundId == "policy-ballot-round"]
   length roundReceipts === 1
-  forA_ roundReceipts $ \receipt -> receipt.policy === BallotQuorumV1
+  forA_ roundReceipts $ \receipt -> receipt.authority === ledgerAuthority
 
   actions <- query @AgendaAction opener
   let roundActions = [a | (_, a) <- actions, a.agenda == Grant subject]
   length roundActions === 1
-  forA_ roundActions $ \action -> action.policy === BallotQuorumV1
+  forA_ roundActions $ \action -> action.authority === ledgerAuthority
 
 -- No attestation is an explicit undecided closure, not an opening prerequisite.
 historicalDeciderWithoutEvidenceIsUndecided : Script ()
@@ -62,9 +62,9 @@ historicalDeciderWithoutEvidenceIsUndecided = script do
   (opener, governor, rights) <- policyGovernor "policy-decider"
   (request, subject) <- fixtureSource opener False
   now <- getTime
-  let open policy roundId = exerciseCmd governor ProposeAgenda with
+  let open authority roundId = exerciseCmd governor ProposeAgenda with
         proposer = opener; roundId; agenda = Grant subject
-        baseVersion = 0; closesAt = addRelTime now (hours 1); policy
+        baseVersion = 0; closesAt = addRelTime now (hours 1); authority
         source = Some request; primaryRights = rights
   decider <- allocateParty "policy-decider-holder"
   credential <- submitMulti [opener, decider] [] $ createCmd HistoricalDeciderCredential with
@@ -73,14 +73,14 @@ historicalDeciderWithoutEvidenceIsUndecided = script do
   _ <- submit opener $ createCmd HistoricalRoundBinding with
     opener; roundId = "policy-decider-round"
     deciderIdentity = HistoricalRoundIdentity decider 51727488 credential
-  historical <- submit opener $ open HistoricalDeciderV1 "policy-decider-round"
-  Resolution verdict executions <- submit opener $ exerciseCmd governor ResolveAgenda with
+  historical <- submit opener $ open attestedAuthority "policy-decider-round"
+  Resolution verdict executions _ _ _ _ <- submit opener $ exerciseCmd governor ResolveAgenda with
     proposalCid = historical; ballotCids = []; closure = HistoricalClosure None
   verdict === Count.Undecided
   executions === []
   _ <- submit opener $ exerciseCmd governor ProposeAgenda with
     proposer = opener; roundId = "policy-ballot-control"; agenda = Grant subject
-    baseVersion = 0; closesAt = addRelTime now (hours 1); policy = BallotQuorumV1
+    baseVersion = 0; closesAt = addRelTime now (hours 1); authority = ledgerAuthority
     source = Some (request with previousRound = Some "policy-decider-round"); primaryRights = rights
   pure ()
 
@@ -96,9 +96,9 @@ historicalDeciderRejectsArchitectureAgenda = script do
         designText = "architecture agenda cannot replay a historical decision"
         ruleRef = ruleRefV1
   submitMustFail opener $ createCmd
-    (AgendaAction opener Set.empty (Architecture draft) 0 HistoricalDeciderV1 None)
+    (AgendaAction opener Set.empty (Architecture draft) 0 attestedAuthority None)
   -- The same agenda under the ballot count is accepted, so the refusal above is
   -- attributable to the policy pairing and not to the agenda being invalid.
   _ <- submit opener $ createCmd
-    (AgendaAction opener Set.empty (Architecture draft) 0 BallotQuorumV1 None)
+    (AgendaAction opener Set.empty (Architecture draft) 0 ledgerAuthority None)
   pure ()

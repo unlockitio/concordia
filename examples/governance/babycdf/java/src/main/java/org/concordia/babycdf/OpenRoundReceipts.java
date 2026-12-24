@@ -19,7 +19,7 @@ final class OpenRoundReceipts {
                 if (found.size() != 1) continue;
                 var action = found.getFirst().getCreateArguments();
                 boolean same = true;
-                for (String field : List.of("opener", "agenda", "policy", "sourceSnapshot", "baseVersion"))
+                for (String field : List.of("opener", "agenda", RoundAuthorityCodec.FIELD, "sourceSnapshot", "baseVersion"))
                     if (!IntakeLedger.field(receipt, field).equals(IntakeLedger.field(action, field))) same = false;
                 if (same) result.put(entry.getKey(), receipt);
             } catch (IOException | RuntimeException held) { }
@@ -42,8 +42,7 @@ final class OpenRoundReceipts {
                 if (!ServiceLedgerValues.party(receipt, "opener").equals(owner)) continue;
                 round = IntakeLedger.text(receipt, "roundId");
                 if (!seen.add(round)) { held.add(round); continue; }
-                var pinnedPolicy = IntakeLedger.field(receipt, "policy");
-                if (!pinnedPolicy.hasEnum() || !pinnedPolicy.getEnum().getConstructor().equals(policy)) continue;
+                if (!RoundAuthorityCodec.of(receipt).equals(policy)) continue;
                 if (!ServiceSourceSnapshot.validate(owner, ServiceLedgerValues.value(receipt, "agenda"),
                         ServiceLedgerValues.optionalValue(receipt, "sourceSnapshot"), round)) {
                     held.add(round); continue;

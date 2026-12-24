@@ -218,6 +218,6 @@ class HistoricalElectorateDecodeTest {
         assertEquals(1, sent.size(), "a withdrawn round binds nothing and simply opens");
         var exercise = sent.getFirst().getCommands().getCommands(0).getExercise();
         assertEquals(HistoricalPolicySelection.BALLOT, IntakeLedger
-                .field(exercise.getChoiceArgument().getRecord(), "policy").getEnum().getConstructor());
+                .field(exercise.getChoiceArgument().getRecord(), "authority").getVariant().getConstructor());
     }
 }

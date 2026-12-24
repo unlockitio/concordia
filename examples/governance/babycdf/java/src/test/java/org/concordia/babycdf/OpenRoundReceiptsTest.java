@@ -13,8 +13,9 @@ class OpenRoundReceiptsTest {
                 .setCreateArguments(ValueOuterClass.Record.newBuilder()
                         .addFields(IntakeLedger.f("opener", ValueOuterClass.Value.newBuilder().setParty("owner").build()))
                         .addFields(IntakeLedger.f("roundId", IntakeLedger.txt(round)))
-                        .addFields(IntakeLedger.f("policy", ValueOuterClass.Value.newBuilder().setEnum(
-                                ValueOuterClass.Enum.newBuilder().setConstructor(policy)).build())))
+                        .addFields(IntakeLedger.f(RoundAuthorityCodec.FIELD, ValueOuterClass.Value.newBuilder().setVariant(
+                                ValueOuterClass.Variant.newBuilder().setConstructor(policy).setValue(ValueOuterClass.Value.newBuilder()
+                                        .setRecord(ValueOuterClass.Record.getDefaultInstance()))).build())))
                 .build();
     }
     private static EventOuterClass.CreatedEvent validReceipt(String round) throws Exception {
@@ -36,18 +37,18 @@ class OpenRoundReceiptsTest {
         var agenda = ValueOuterClass.Value.newBuilder().setVariant(ValueOuterClass.Variant.newBuilder().setConstructor("Grant")
                 .setValue(SourceCatalogueCodec.record("kind", IntakeLedger.txt("proposal"), "url", IntakeLedger.txt(observation.url()),
                         "contentVersion", IntakeLedger.txt(fingerprint)))).build();
-        return receipt(round, "BallotQuorumV1").toBuilder().setCreateArguments(
-                receipt(round, "BallotQuorumV1").getCreateArguments().toBuilder()
+        return receipt(round, RoundAuthorityCodec.LEDGER).toBuilder().setCreateArguments(
+                receipt(round, RoundAuthorityCodec.LEDGER).getCreateArguments().toBuilder()
                         .addFields(IntakeLedger.f("agenda", agenda))
                         .addFields(IntakeLedger.f("sourceSnapshot", ValueOuterClass.Value.newBuilder().setOptional(
                                 ValueOuterClass.Optional.newBuilder().setValue(snapshot)).build()))).build();
     }
     @Test void newRoundAppearsAfterIdleAndDuplicateIsHeldWithoutStarvingAnotherRound() throws Exception {
-        assertTrue(OpenRoundReceipts.validated(List.of(), "owner", "BallotQuorumV1").isEmpty());
+        assertTrue(OpenRoundReceipts.validated(List.of(), "owner", RoundAuthorityCodec.LEDGER).isEmpty());
         var first = validReceipt("first");
         var second = validReceipt("second");
-        assertEquals(java.util.Set.of("first"), OpenRoundReceipts.validated(List.of(first), "owner", "BallotQuorumV1").keySet());
-        assertEquals(java.util.Set.of("second"), OpenRoundReceipts.validated(List.of(first, first, second), "owner", "BallotQuorumV1").keySet());
+        assertEquals(java.util.Set.of("first"), OpenRoundReceipts.validated(List.of(first), "owner", RoundAuthorityCodec.LEDGER).keySet());
+        assertEquals(java.util.Set.of("second"), OpenRoundReceipts.validated(List.of(first, first, second), "owner", RoundAuthorityCodec.LEDGER).keySet());
     }
     @Test void tamperedSnapshotIsHeldWithoutBlockingValidReceipt() throws Exception {
         var valid = validReceipt("valid");
@@ -55,21 +56,21 @@ class OpenRoundReceiptsTest {
                 .clearFields().addAllFields(valid.getCreateArguments().getFieldsList().stream()
                         .filter(field -> !field.getLabel().equals("roundId")).toList())
                 .addFields(IntakeLedger.f("roundId", IntakeLedger.txt("changed")))).build();
-        assertEquals(java.util.Set.of("valid"), OpenRoundReceipts.validated(List.of(tampered, valid), "owner", "BallotQuorumV1").keySet());
+        assertEquals(java.util.Set.of("valid"), OpenRoundReceipts.validated(List.of(tampered, valid), "owner", RoundAuthorityCodec.LEDGER).keySet());
     }
     @Test void missingLinkedActionIsHeld() throws Exception {
         var receipt = validReceipt("linked").getCreateArguments();
         assertTrue(OpenRoundReceipts.linked(java.util.Map.of("linked", receipt), List.of()).isEmpty());
     }
     @Test void emptyLedgerIsIdle() throws Exception {
-        assertTrue(OpenRoundReceipts.validated(List.of(), "owner", "BallotQuorumV1").isEmpty());
+        assertTrue(OpenRoundReceipts.validated(List.of(), "owner", RoundAuthorityCodec.LEDGER).isEmpty());
     }
     @Test void missingSnapshotAndUnknownPolicyAreHeld() throws Exception {
-        assertTrue(OpenRoundReceipts.validated(List.of(receipt("missing", "BallotQuorumV1"),
-                receipt("unknown", "Unknown")), "owner", "BallotQuorumV1").isEmpty());
+        assertTrue(OpenRoundReceipts.validated(List.of(receipt("missing", RoundAuthorityCodec.LEDGER),
+                receipt("unknown", "Unknown")), "owner", RoundAuthorityCodec.LEDGER).isEmpty());
     }
     @Test void foreignOwnerIsExcluded() throws Exception {
-        assertTrue(OpenRoundReceipts.validated(List.of(receipt("foreign", "BallotQuorumV1")),
-                "another-owner", "BallotQuorumV1").isEmpty());
+        assertTrue(OpenRoundReceipts.validated(List.of(receipt("foreign", RoundAuthorityCodec.LEDGER)),
+                "another-owner", RoundAuthorityCodec.LEDGER).isEmpty());
     }
 }

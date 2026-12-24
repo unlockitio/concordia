@@ -118,7 +118,7 @@ recording otherDelegate = do
         cid <- if number == 184 then pure source.credentialCid else submit opener $ createCmd
           (Source.SourceObservationCredential opener Source.repository observation fingerprint 1 None)
         submit opener $ exerciseCmd governor ProposeAgenda with
-          proposer = opener; roundId = round; agenda = Grant (GithubSubject "proposal" observation.sourceUrl fingerprint); policy = BallotQuorumV1
+          proposer = opener; roundId = round; agenda = Grant (GithubSubject "proposal" observation.sourceUrl fingerprint); authority = ledgerAuthority
           baseVersion = 0; source = Some (source with credentialCid = cid; expectedFingerprint = fingerprint; originalProposal = number)
           closesAt = now `addRelTime` hours 1; primaryRights = rights
   proposal <- open "delegated-round"
@@ -245,7 +245,7 @@ validityBoundaries = script do
   (source, subject) <- fixtureSource opener False
   proposal <- submit opener $ exerciseCmd governor ProposeAgenda with
     proposer = opener; roundId = "expiry-cast"; agenda = Grant subject; baseVersion = 0
-    policy = BallotQuorumV1
+    authority = ledgerAuthority
     source = Some source; closesAt = now `addRelTime` hours 6; primaryRights = rights
   ballots <- submit opener $ exerciseCmd proposal InviteBallots
   Some ballot <- queryContractId opener (head ballots)

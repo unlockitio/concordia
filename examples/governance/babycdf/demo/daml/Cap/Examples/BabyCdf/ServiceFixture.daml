@@ -15,7 +15,7 @@ resolveAndExecuteFixture state = do
   ballots <- query @AgendaBallot state.opener
   forA_ proposals $ \(proposal,p) -> do
     let selected = [ref | (ref,b) <- ballots, b.roundId == p.roundId]
-    Resolution _ executions <- submit state.opener $ exerciseCmd state.governor ResolveAgenda with
+    Resolution _ executions _ _ _ _ <- submit state.opener $ exerciseCmd state.governor ResolveAgenda with
       proposalCid = proposal; ballotCids = selected; closure = BallotClosure
     forA_ executions $ \execution -> do
       Some active <- queryContractId state.opener (fromInterfaceContractId @AgendaExecution execution)
@@ -41,7 +41,7 @@ activateRuleFixture state _ = do
     case [a | (ref,a) <- actions, toInterfaceContractId ref == p.actionCid] of
       [a] -> case a.agenda of
         Architecture _ -> do
-          Resolution _ [execution] <- submit state.opener $ exerciseCmd state.governor ResolveAgenda with
+          Resolution _ [execution] _ _ _ _ <- submit state.opener $ exerciseCmd state.governor ResolveAgenda with
             proposalCid = proposal; ballotCids = [ref | (ref,b) <- ballots, b.roundId == p.roundId]; closure = BallotClosure
           _ <- submit state.opener $ exerciseCmd execution Executable_Execute with
             actors = [state.opener]; targetCids = Map.singleton (registryKey state.opener) (coerceContractId state.registry); extraArgs = extra

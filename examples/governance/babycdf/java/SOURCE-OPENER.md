@@ -9,7 +9,7 @@ corresponding `--automatic-source` configuration. Explicit opening uses
 is finite and retry identity follows the authoritative ledger attempt lineage. Independent consumers
 use `worker vote-importer run-once|watch|start|stop` and
 `worker historical-attestor run-once|watch|start|stop`. Their Java `--rounds`
-entrypoint discovers committed policy-filtered receipts, not operator manifests.
+entrypoint discovers committed authority-filtered receipts, not operator manifests.
 Empty scans succeed; watch polls for later rounds. `up` never invokes these roles.
 The old batch dispatcher rejects with migration guidance. Bare
 `Intake --integrated-demo` and `Intake --automatic-source` are retired bundled
@@ -19,7 +19,7 @@ ledger ACL isolation. See [operator commands and migration](../demo/WORKERS.md).
 
 Catalogue, finite opening, vote import and historical attestation have separate
 role entrypoints. Missing delegation gates only delegated registration, never
-cataloguing or opening. The importer scans existing open ballot-policy topics
+cataloguing or opening. The importer scans existing open ledger-authority topics
 from committed receipts and captures real per-round evidence through
 `DelegatedVoteEvidence` and the existing GitVote closure parser. A held topic does
 not starve others. The former bundled `IntakeActions` composition is legacy code,
@@ -162,13 +162,13 @@ the existing incomplete-evidence mechanism, never as that exclusion. Catalogue i
 keeps every PR. Milestones and rounds already open or executed on the ledger are untouched;
 all other opening gates remain in force.
 
-Opening and decision eligibility are separate. OPEN selects `BallotQuorumV1` only when
+Opening and decision eligibility are separate. OPEN selects `LedgerAuthority` only when
 its latest authenticated, coherent GitVote interval is active (created, with no closure
 or cancellation); a latest closed (passed or failed) interval is NO_OPEN
 `open_vote_closed` and a latest cancelled one is NO_OPEN `open_vote_cancelled`. MERGED
-with authenticated, coherent GitVote creation or closure selects `BallotQuorumV1`. A
+with authenticated, coherent GitVote creation or closure selects `LedgerAuthority`. A
 creation needs no closed results table. MERGED with proven complete GitVote absence selects
-`HistoricalDeciderV1`, with the explicitly provisioned exact identity and committed
+`AttestedAuthority`, with the explicitly provisioned exact identity and committed
 round binding. OPEN without GitVote and CLOSED unmerged never open a new round.
 Unknown, incomplete, contradictory, edited, spoofed, duplicate or wrong-subject
 evidence stays WAIT, never ordinary fallback; a `## Vote cancelled` not posted by the
@@ -188,7 +188,7 @@ of one `/vote`, one trusted creation within 5 minutes and at most one terminator
 trusted `## Vote closed` or `## Vote cancelled`. Every earlier interval must be complete
 and failed or cancelled; the last one selects the ballot, and is active when it has no
 terminator. A MERGED proposal with a cancelled earlier interval followed by a new
-creation now selects `BallotQuorumV1` as a re-vote; it formerly waited
+creation now selects `LedgerAuthority` as a re-vote; it formerly waited
 (`ambiguous_gitvote_interval`) because cancellation was not recognised. A passed earlier interval, an incomplete or overlapping
 interval or an unpaired command stays WAIT. A re-vote binds round
 `<repo>/pull/<n>/vote/<creation comment id>`, so it cannot deduplicate against the

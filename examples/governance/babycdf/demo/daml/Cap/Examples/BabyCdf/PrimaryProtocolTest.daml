@@ -34,7 +34,7 @@ openingCoverage = script do
   (source,subject) <- fixtureSource opener False
   issued <- getTime
   let open roundId closesAt primaryRights = exerciseCmd governor ProposeAgenda with
-        policy = BallotQuorumV1
+        authority = ledgerAuthority
         proposer = opener; roundId; agenda = Grant subject; baseVersion = 0; source = Some source; closesAt; primaryRights
   _ <- submit opener $ open "fresh-21d" (addRelTime issued (days 21)) rights
   submitMustFail opener $ open "missing-primary" (addRelTime issued (days 21)) (take 4 rights)
@@ -46,7 +46,7 @@ openingCoverage = script do
       fingerprint = Source.contentDigest observation
   otherSource <- submit opener $ createCmd (Source.SourceObservationCredential opener Source.repository observation fingerprint 1 None)
   _ <- submit opener $ exerciseCmd governor ProposeAgenda with
-    policy = BallotQuorumV1; proposer = opener; roundId = "aged-eight-days"
+    authority = ledgerAuthority; proposer = opener; roundId = "aged-eight-days"
     agenda = Grant (GithubSubject "proposal" observation.sourceUrl fingerprint); baseVersion = 0
     source = Some (source with credentialCid = otherSource; expectedFingerprint = fingerprint; originalProposal = 185)
     closesAt = addRelTime issued (days 29); primaryRights = rights
@@ -70,7 +70,7 @@ castRevokedRightIsRejected = script do
   (source,subject) <- fixtureSource opener False
   now <- getTime
   proposal <- submit opener $ exerciseCmd governor ProposeAgenda with
-    policy = BallotQuorumV1
+    authority = ledgerAuthority
     proposer = opener; roundId = "revoked-cast"; agenda = Grant subject; baseVersion = 0
     source = Some source; closesAt = addRelTime now (days 21); primaryRights = rights
   ballots <- submit opener $ exerciseCmd proposal InviteBallots
@@ -107,7 +107,7 @@ castChecksBoundCredential = script do
   (source,subject) <- fixtureSource opener False
   now <- getTime
   proposal <- submit opener $ exerciseCmd governor ProposeAgenda with
-    policy = BallotQuorumV1
+    authority = ledgerAuthority
     proposer = opener; roundId = "cast-check"; agenda = Grant subject; baseVersion = 0
     source = Some source; closesAt = addRelTime now (days 21); primaryRights = rights
   Some topic <- queryContractId opener proposal
@@ -147,7 +147,7 @@ threeYesExecution afterDeadline = script do
   (source,subject) <- fixtureSource opener False
   now <- getTime
   proposal <- submit opener $ exerciseCmd governor ProposeAgenda with
-    policy = BallotQuorumV1
+    authority = ledgerAuthority
     proposer = opener; roundId = "early-three"; agenda = Grant subject; baseVersion = 0
     source = Some source; closesAt = addRelTime now (days 21); primaryRights = rights
   prepared <- query @AgendaBallot opener
@@ -170,7 +170,7 @@ threeYesExecution afterDeadline = script do
       fingerprint = Source.contentDigest observation
   otherSource <- submit opener $ createCmd (Source.SourceObservationCredential opener Source.repository observation fingerprint 1 None)
   other <- submit opener $ exerciseCmd governor ProposeAgenda with
-    policy = BallotQuorumV1
+    authority = ledgerAuthority
     proposer = opener; roundId = "foreign-round"; agenda = Grant (GithubSubject "proposal" observation.sourceUrl fingerprint); baseVersion = 0
     source = Some (source with credentialCid = otherSource; expectedFingerprint = fingerprint; originalProposal = 185)
     closesAt = addRelTime now (days 21); primaryRights = rights
@@ -181,7 +181,7 @@ threeYesExecution afterDeadline = script do
     RegisteredRight cid -> submit opener $ exerciseCmd cid RegisteredVotingRight_Revoke
     DirectRight cid -> submit opener $ exerciseCmd cid DirectVotingRight_Revoke
   if afterDeadline then setTime (addRelTime now (days 31)) else pure ()
-  Resolution verdict [execution] <- submit opener $ exerciseCmd governor ResolveAgenda with
+  Resolution verdict [execution] _ _ _ _ <- submit opener $ exerciseCmd governor ResolveAgenda with
     proposalCid = proposal; ballotCids = cast; closure = BallotClosure
   verdict === Count.Decided Yes
   atResolution <- getTime
@@ -205,7 +205,7 @@ noEarlyRejection = script do
   (source,subject) <- fixtureSource opener False
   now <- getTime
   proposal <- submit opener $ exerciseCmd governor ProposeAgenda with
-    policy = BallotQuorumV1
+    authority = ledgerAuthority
     proposer = opener; roundId = "three-no"; agenda = Grant subject; baseVersion = 0
     source = Some source; closesAt = addRelTime now (days 21); primaryRights = rights
   ballots <- submit opener $ exerciseCmd proposal InviteBallots
@@ -231,7 +231,7 @@ primaryThreshold = script do
   (source,subject) <- fixtureSource opener False
   now <- getTime
   proposal <- submit opener $ exerciseCmd governor ProposeAgenda with
-    policy = BallotQuorumV1
+    authority = ledgerAuthority
     proposer = opener; roundId = "two-yes"; agenda = Grant subject; baseVersion = 0
     source = Some source; closesAt = addRelTime now (days 21); primaryRights = rights
   prepared <- query @AgendaBallot opener
@@ -254,7 +254,7 @@ primaryThreshold = script do
   Some stillOpen <- queryContractId opener proposal
   stillOpen.roundId === "two-yes"
   setTime (addRelTime now (days 21))
-  Resolution verdict executions <- submit opener $ exerciseCmd governor ResolveAgenda with
+  Resolution verdict executions _ _ _ _ <- submit opener $ exerciseCmd governor ResolveAgenda with
     proposalCid = proposal; ballotCids = cast; closure = BallotClosure
   assert (verdict /= Count.Decided Yes)
   executions === []

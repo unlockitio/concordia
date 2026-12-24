@@ -176,7 +176,7 @@ public final class SandboxBallots implements Advisory.LedgerApi, AutoCloseable {
                 .addFields(fieldValue("baseVersion", ValueOuterClass.Value.newBuilder().setInt64(0).build()))
                 .addFields(fieldValue("closesAt", ValueOuterClass.Value.newBuilder().setTimestamp(
                         Math.multiplyExact(Math.addExact(ledgerTimeSeconds, 3600), 1_000_000)).build()))
-                .addFields(fieldValue("policy", ValueOuterClass.Value.newBuilder().setEnum(ValueOuterClass.Enum.newBuilder().setConstructor("BallotQuorumV1")).build())).build();
+                .addFields(fieldValue(RoundAuthorityCodec.FIELD, RoundAuthorityCodec.encode(RoundAuthorityCodec.LEDGER))).build();
         var exercise = CommandsOuterClass.ExerciseCommand.newBuilder().setTemplateId(ValueOuterClass.Identifier.newBuilder()
                 .setPackageId(pkg).setModuleName(MODULE).setEntityName("AgendaGovernor"))
                 .setContractId(c.governorContractId()).setChoice("ProposeAgenda")

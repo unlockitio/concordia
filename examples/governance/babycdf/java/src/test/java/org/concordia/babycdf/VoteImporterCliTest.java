@@ -73,8 +73,7 @@ class VoteImporterCliTest {
                         return List.of(proposal.toBuilder().setTemplateId(IntakeLedger.id(pkg,module,entity)).setCreateArguments(fields).build());
                     }
                     var good = fixture.createdRows(entity).stream().map(event -> event.toBuilder().addWitnessParties("opener").setTemplateId(IntakeLedger.id(pkg,module,entity))
-                            .setCreateArguments(event.getCreateArguments().toBuilder().addFields(IntakeLedger.f("policy",ValueOuterClass.Value.newBuilder()
-                                    .setEnum(ValueOuterClass.Enum.newBuilder().setConstructor("BallotQuorumV1")).build()))).build()).toList();
+                            .setCreateArguments(event.getCreateArguments().toBuilder().addFields(IntakeLedger.f(RoundAuthorityCodec.FIELD,RoundAuthorityCodec.encode(RoundAuthorityCodec.LEDGER)))).build()).toList();
                     if(entity.equals("AgendaRoundReceipt")) {
                         var broken = good.getFirst().toBuilder().setContractId("held-receipt");
                         var fields = broken.getCreateArguments().toBuilder().clearFields();

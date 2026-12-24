@@ -651,7 +651,7 @@ public final class SourceOpenerLedger implements SourceOpenerQueue.Ledger,AutoCl
    bindings.ensure(b.roundId(),electorate());
    policy=HistoricalPolicySelection.HISTORICAL;
   }
-  var args=record("primaryRights",primaryRights,"proposer",ValueOuterClass.Value.newBuilder().setParty(party).build(),"roundId",text(b.roundId()),"agenda",agenda(b),"baseVersion",integer(0),"closesAt",timestamp(deadline),"source",ValueOuterClass.Value.newBuilder().setOptional(ValueOuterClass.Optional.newBuilder().setValue(source(b))).build(),"policy",ValueOuterClass.Value.newBuilder().setEnum(ValueOuterClass.Enum.newBuilder().setConstructor(policy)).build());
+  var args=record("primaryRights",primaryRights,"proposer",ValueOuterClass.Value.newBuilder().setParty(party).build(),"roundId",text(b.roundId()),"agenda",agenda(b),"baseVersion",integer(0),"closesAt",timestamp(deadline),"source",ValueOuterClass.Value.newBuilder().setOptional(ValueOuterClass.Optional.newBuilder().setValue(source(b))).build(),RoundAuthorityCodec.FIELD,RoundAuthorityCodec.encode(policy));
   String choice="ProposeAgenda";
   if(b.kind().equals("proposal")&&!b.amendmentOriginal().isEmpty()) {
    var verified=amendments.get(b.roundId());if(verified==null)throw new IOException("verified amendment must be restored, never journal assertion");

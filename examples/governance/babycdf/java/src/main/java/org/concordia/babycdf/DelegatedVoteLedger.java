@@ -159,7 +159,7 @@ public final class DelegatedVoteLedger implements DelegatedVoteService.Ledger {
         var ge = one(RULE,"AgendaGovernor",governorCid); var g = ge.getCreateArguments();
         var pe = one(RULE,"AgendaProposal",proposalCid); var p = pe.getCreateArguments();
     if (committedRoundSubjects) {
-        var receipt = OpenRoundReceipts.linked(OpenRoundReceipts.validated(active(RULE, "AgendaRoundReceipt"), opener, "BallotQuorumV1"),
+        var receipt = OpenRoundReceipts.linked(OpenRoundReceipts.validated(active(RULE, "AgendaRoundReceipt"), opener, RoundAuthorityCodec.LEDGER),
                 active(RULE, "AgendaAction")).get(text(p, "roundId"));
         if (receipt == null || !field(receipt, "actionCid").equals(field(p, "actionCid")))
             throw new IOException("BLOCKED: authoritative ballot round receipt missing or mismatched");

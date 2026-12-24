@@ -55,7 +55,7 @@ cases = [
     ('catalogue-query-removed', live,
      '  rows <- query @Cap.Examples.BabyCdf.SourceCatalogue.SourceObservationCredential opener',
      '  let rows = []'),
-    ('weakened-count', rule, 'atLeastPresent 3', 'atLeastPresent 2'),
+    ('weakened-count', rule, 'minPresent = 3; earlyYesAt = Some 3', 'minPresent = 2; earlyYesAt = Some 3'),
     ('reader-member-read', live, 'let required = [CanReadAs contract.opener]',
      'let required = [CanReadAs member, CanReadAs contract.opener]'),
     ('reader-act-as', live, 'let required = [CanReadAs contract.opener]',

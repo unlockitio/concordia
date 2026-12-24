@@ -997,11 +997,11 @@ later cycle.
 coherent active GitVote: the latest creation has no subsequent closure or cancellation.
 A latest closed vote (passed or failed) or cancelled vote does not open a new round.
 A new vote after a failed or cancelled interval can open through the revote path.
-MERGED with trusted coherent GitVote still selects `BallotQuorumV1`, including failed
+MERGED with trusted coherent GitVote still selects `LedgerAuthority`, including failed
 or cancelled votes. Deliberately, a cancelled earlier interval followed by a new creation
-now selects ballot policy for MERGED too, rather than the former ambiguous-interval WAIT.
+now selects the ledger authority for MERGED too, rather than the former ambiguous-interval WAIT.
 Normal authenticated creation does not require a closed results table. MERGED with proven complete GitVote
-absence selects `HistoricalDeciderV1` only with the provisioned exact identity and
+absence selects `AttestedAuthority` only with the provisioned exact identity and
 committed binding. OPEN without GitVote and CLOSED unmerged do not open new rounds.
 Unknown, incomplete, contradictory, edited, spoofed, duplicate or wrong-subject evidence
 stays WAIT, never ordinary fallback. A human `## Vote cancelled`, like an untrusted
@@ -1028,7 +1028,7 @@ vote. The decider party must be disjoint from the opener and the electorate, so 
 round cannot introduce a voting right; the primary-rights checks, the milestone parent gate and every
 ordinary ballot rule are unchanged. Milestones are never historical.
 
-**No attestation is needed to open.** A historical round is opened under `HistoricalDeciderV1` against
+**No attestation is needed to open.** A historical round is opened under `AttestedAuthority` against
 a precreated opener-signed `HistoricalRoundBinding` keyed by `(opener, roundId)`; replay follows
 opening, never precedes it. A round opened with no recorded attestation closes as `Undecided` and
 executes nothing.

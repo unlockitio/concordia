@@ -1,5 +1,13 @@
 # BabyCDF gov-interfaces baseline
 
+Source-dated rounds S1: the round `policy` enum is replaced by an `authority` variant
+(`LedgerAuthority`, `ExternalAuthority`, `AttestedAuthority`, each with a terms record) plus a
+`counting` rule pinned on the receipt. A missing or unknown authority now fails closed and
+blocks the resolver scan; nothing defaults to the ledger count. `ExternalAuthority` is not
+openable in S1 and no External receipt can exist. Resolutions and `SourceAttemptOutcome` now
+record `tally`, `closeReason`, `trigger` and `resolvedAt`. The wire encoding changed, so a fresh
+ledger is required.
+
 New ballot and historical openings require an `added` or `modified` Markdown file (`.md`,
 case-insensitive) at any depth under `proposals/` or `rfps/`, with no `template` in its basename
 (case-insensitive). Modified amendments qualify. Renamed files never qualify, even with content
@@ -11,9 +19,9 @@ still keeps every PR. Milestones and already-open or executed rounds are unchang
 
 Proposal opening now uses a separate evidence-bound capability, not the historical
 decision classifier's evidence proof. OPEN requires an active latest trusted coherent
-GitVote interval (no closure or cancellation) to use BallotQuorumV1. Earlier failed or
-cancelled intervals permit revoting. MERGED keeps BallotQuorumV1 for trusted coherent
-GitVote; cancelled-then-creation now selects it as a revote rather than the former WAIT; MERGED with complete proven absence uses HistoricalDeciderV1
+GitVote interval (no closure or cancellation) to use LedgerAuthority. Earlier failed or
+cancelled intervals permit revoting. MERGED keeps LedgerAuthority for trusted coherent
+GitVote; cancelled-then-creation now selects it as a revote rather than the former WAIT; MERGED with complete proven absence uses AttestedAuthority
 with exact provisioned identity and committed binding. OPEN without GitVote and
 CLOSED unmerged do not open; uncertain evidence waits. Already-opened policies are unchanged.
 

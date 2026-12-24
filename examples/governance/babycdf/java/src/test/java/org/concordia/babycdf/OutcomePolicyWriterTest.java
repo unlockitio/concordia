@@ -30,8 +30,8 @@ class OutcomePolicyWriterTest {
 
     @TempDir Path path;
 
-    /** The Daml enum constructor these ordinary ballot writers must send. */
-    private static final String EXPECTED = "BallotQuorumV1";
+    /** The Daml round-authority constructor these ordinary ballot writers must send. */
+    private static final String EXPECTED = RoundAuthorityCodec.LEDGER;
 
     /** The only grant command the sandbox opener accepts, as AdvisoryTest constructs it. */
     private static Advisory.BallotCommand ballotCommand() {
@@ -42,14 +42,14 @@ class OutcomePolicyWriterTest {
     }
 
     private static String policyOf(ValueOuterClass.Record args) throws Exception {
-        var value = IntakeLedger.field(args, "policy");
-        assertTrue(value.hasEnum(),
-                "policy must be sent as a Daml enum, not as " + value.getSumCase() + "; a text or"
-                + " variant encoding would be rejected by the ledger");
-        return value.getEnum().getConstructor();
+        var value = IntakeLedger.field(args, RoundAuthorityCodec.FIELD);
+        assertTrue(value.hasVariant(),
+                "authority must be sent as a Daml variant, not as " + value.getSumCase() + "; a text or"
+                + " enum encoding would be rejected by the ledger");
+        return RoundAuthorityCodec.decode(value);
     }
 
-    @Test void sourceOpenerLedgerSubmitsTheBallotQuorumPolicy() throws Exception {
+    @Test void sourceOpenerLedgerSubmitsTheLedgerAuthority() throws Exception {
         var exercise = openThroughSourceOpenerLedger();
         assertEquals("ProposeAgenda", exercise.getChoice());
         assertEquals(EXPECTED, policyOf(exercise.getChoiceArgument().getRecord()),
@@ -107,7 +107,7 @@ class OutcomePolicyWriterTest {
         }
     }
 
-    @Test void sandboxBallotsSubmitsTheBallotQuorumPolicy() throws Exception {
+    @Test void sandboxBallotsSubmitsTheLedgerAuthority() throws Exception {
         var command = ballotCommand();
         var request = SandboxBallots.request(command, "e".repeat(64), "user", 1_700_000_000L);
         var exercise = request.getCommands().getCommands(0).getExercise();
@@ -124,15 +124,15 @@ class OutcomePolicyWriterTest {
      * catches one of them drifting to its own spelling of the field or to another constructor while
      * its own test keeps passing.
      */
-    @Test void bothWritersSendThePolicyUnderTheSameLabelAndConstructor() throws Exception {
+    @Test void bothWritersSendTheAuthorityUnderTheSameLabelAndConstructor() throws Exception {
         var opener = openThroughSourceOpenerLedger().getChoiceArgument().getRecord();
         var sandbox = SandboxBallots.request(ballotCommand(), "e".repeat(64), "user", 1_700_000_000L)
                 .getCommands().getCommands(0).getExercise().getChoiceArgument().getRecord();
 
         assertEquals(policyLabels(sandbox), policyLabels(opener),
                 "both writers must send the policy under exactly the same single label");
-        assertEquals(List.of("policy"), policyLabels(opener),
-                "the agreed label must be `policy`, matching the Daml field name");
+        assertEquals(List.of(RoundAuthorityCodec.FIELD), policyLabels(opener),
+                "the agreed label must be `authority`, matching the Daml field name");
         assertEquals(policyOf(sandbox), policyOf(opener),
                 "both writers must send the same outcome policy constructor");
         assertEquals(EXPECTED, policyOf(opener),
@@ -142,7 +142,7 @@ class OutcomePolicyWriterTest {
     /** Every label in the submitted record that names a policy field, in order. */
     private static List<String> policyLabels(ValueOuterClass.Record args) {
         return args.getFieldsList().stream().map(ValueOuterClass.RecordField::getLabel)
-                .filter(l -> l.equals("policy")).toList();
+                .filter(l -> l.equals(RoundAuthorityCodec.FIELD)).toList();
     }
 
     /**
@@ -154,7 +154,7 @@ class OutcomePolicyWriterTest {
      * <p>Built the same way as {@code SourceReceiptClassifierTest}, with `policy` added in the
      * declared position. The assertion is on the production verdict, not on a helper.
      */
-    @Test void theProductionReceiptReaderAcceptsARecordCarryingThePolicyField() throws Exception {
+    @Test void theProductionReceiptReaderAcceptsARecordCarryingTheAuthorityField() throws Exception {
         var binding = new SourceOpenerQueue.Binding(SourceCatalogueCodec.REPOSITORY, 184, "proposal",
                 "credential", 1, "f".repeat(64), "e".repeat(64), "policy-round", NOW, 184,
                 "[\"" + "b".repeat(40) + "\",[[\"proposals/x\",\"added\",\"" + "c".repeat(40) + "\",\"\"]]]",
@@ -175,7 +175,7 @@ class OutcomePolicyWriterTest {
      * both runs could in principle be wrong together. Sensitivity is evidenced separately, by the
      * recorded probe that corrupts a field the reader checks and observes this suite fail.
      */
-    @Test void theProductionReceiptReaderGivesTheSameVerdictWithAndWithoutThePolicyField() throws Exception {
+    @Test void theProductionReceiptReaderGivesTheSameVerdictWithAndWithoutTheAuthorityField() throws Exception {
         var binding = new SourceOpenerQueue.Binding(SourceCatalogueCodec.REPOSITORY, 184, "proposal",
                 "credential", 1, "f".repeat(64), "e".repeat(64), "policy-round", NOW, 184,
                 "[\"" + "b".repeat(40) + "\",[[\"proposals/x\",\"added\",\"" + "c".repeat(40) + "\",\"\"]]]",
@@ -220,9 +220,8 @@ class OutcomePolicyWriterTest {
                 "agenda", SourceOpenerLedger.agenda(b),
                 "actionCid", ValueOuterClass.Value.newBuilder().setContractId("action").build()));
         if (withPolicy) {
-            fields.add("policy");
-            fields.add(ValueOuterClass.Value.newBuilder().setEnum(ValueOuterClass.Enum.newBuilder()
-                    .setConstructor(EXPECTED)).build());
+            fields.add(RoundAuthorityCodec.FIELD);
+            fields.add(RoundAuthorityCodec.encode(EXPECTED));
         }
         fields.add("sourceSnapshot");
         fields.add(ValueOuterClass.Value.newBuilder().setOptional(

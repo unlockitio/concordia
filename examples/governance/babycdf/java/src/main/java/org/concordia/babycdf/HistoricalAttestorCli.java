@@ -57,7 +57,7 @@ final class HistoricalAttestorCli {
             AgentPolling.run(configuration.watch() ? Intake.sourceInterval(environment) : 0, () -> {
                 HistoricalConsumerJournal.reconcile(configuration.journal(), rpc, configuration.owner(), members);
                 var receipts = OpenRoundReceipts.linked(OpenRoundReceipts.validated(rpc.active("AgendaRoundReceipt"),
-                        configuration.owner(), "HistoricalDeciderV1"), rpc.active("AgendaAction"));
+                        configuration.owner(), RoundAuthorityCodec.ATTESTED), rpc.active("AgendaAction"));
                 var bindings = rpc.active("HistoricalRoundBinding");
                 for (var entry : receipts.entrySet()) {
                     try {

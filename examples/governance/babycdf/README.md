@@ -11,10 +11,10 @@ catalogue; milestones and already-open or executed rounds are untouched. Other g
 
 Proposal opening uses source state and complete trusted GitVote evidence, not the
 historical decision cutoff. OPEN requires an active latest authenticated interval, with
-no closure or cancellation, to use BallotQuorumV1. Earlier failed or cancelled intervals
-permit revoting. MERGED keeps BallotQuorumV1 for coherent authenticated GitVote, with
+no closure or cancellation, to use LedgerAuthority. Earlier failed or cancelled intervals
+permit revoting. MERGED keeps LedgerAuthority for coherent authenticated GitVote, with
 cancelled-then-creation now admitted as a revote rather than the former WAIT; MERGED with proven complete GitVote absence uses
-HistoricalDeciderV1 only with the provisioned exact identity and committed binding.
+AttestedAuthority only with the provisioned exact identity and committed binding.
 OPEN without GitVote and CLOSED unmerged do not open. Unresolved evidence waits.
 Existing rounds and milestone rules are unchanged. See
 [java/SOURCE-OPENER.md](java/SOURCE-OPENER.md#proposal-opening-routes) for the matrix

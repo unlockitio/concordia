@@ -29,7 +29,7 @@ openingIdentityAndTimeBoundaries = script do
       credential = credentialData with issuedAt; expiresAt
       open roundId = exerciseCmd governor ProposeAgenda with
         proposer = opener; roundId; agenda = Grant subject; baseVersion = 0
-        closesAt = addRelTime now (hours 3); policy = HistoricalDeciderV1
+        closesAt = addRelTime now (hours 3); authority = attestedAuthority
         source = Some source; primaryRights = rights
   cid <- submitMulti [opener, decider] [] $ createCmd credential
   wrong <- submitMulti [opener, decider] [] $ createCmd credential with deciderGithubId = 123
@@ -56,12 +56,12 @@ openingIdentityAndTimeBoundaries = script do
   otherSource <- submit opener $ createCmd (Source.SourceObservationCredential opener Source.repository observation fingerprint 1 None)
   _ <- submit opener $ exerciseCmd governor ProposeAgenda with
     proposer = opener; roundId = "just-before-expiry"; agenda = Grant (GithubSubject "proposal" observation.sourceUrl fingerprint); baseVersion = 0
-    closesAt = addRelTime now (hours 3); policy = HistoricalDeciderV1
+    closesAt = addRelTime now (hours 3); authority = attestedAuthority
     source = Some (source with credentialCid = otherSource; expectedFingerprint = fingerprint; originalProposal = 185); primaryRights = rights
   setTime expiresAt
   _ <- bind "exact-expiry" cid historicalDeciderGithubId
   submitMustFail opener $ open "exact-expiry"
-  Resolution verdict executions <- submit opener $ exerciseCmd governor ResolveAgenda with
+  Resolution verdict executions _ _ _ _ <- submit opener $ exerciseCmd governor ResolveAgenda with
     proposalCid = durable; ballotCids = []; closure = HistoricalClosure (Some recorded)
   verdict === Count.Decided Yes
   length executions === 1

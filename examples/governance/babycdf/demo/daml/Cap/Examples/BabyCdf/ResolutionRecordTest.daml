@@ -1,0 +1,284 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Every existing resolution path records its trigger, tally and close reason,
+-- on the returned Resolution and on the durable SourceAttemptOutcome.
+module Cap.Examples.BabyCdf.ResolutionRecordTest where
+
+import Daml.Script
+import DA.Assert
+import DA.Foldable (forA_)
+import DA.Time
+import qualified DA.Set as Set
+import qualified Cap.Governance.Utils.Count as Count
+import Cap.Examples.BabyCdf.RuleVote
+import Cap.Examples.BabyCdf.HistoricalDecider
+import qualified Cap.Examples.BabyCdf.HistoricalDeciderCredentialTest as C
+import qualified Cap.Examples.BabyCdf.HistoricalDecisionAttestationTest as A
+import Cap.Examples.BabyCdf.PrimaryRightsFixture
+import Cap.Examples.BabyCdf.Rights (RightRef)
+import Cap.Examples.BabyCdf.SourceAgenda (SourceAgendaRequest)
+import Cap.Examples.BabyCdf.SourceAgendaFixtures
+
+outcomeOf : Party -> Text -> Script SourceAttemptOutcome
+outcomeOf opener roundId = do
+  rows <- query @SourceAttemptOutcome opener
+  case [o | (_, o) <- rows, o.roundId == roundId] of
+    [o] -> pure o
+    _ -> abort "expected one outcome for the round"
+
+ballotSetup : Text -> Script (Party, [Party], ContractId AgendaGovernor, SourceAgendaRequest, GithubSubject, [(Party, RightRef)])
+ballotSetup label = do
+  opener <- allocateParty label
+  members <- mapA allocateParty (map (\s -> label <> "-" <> s) ["a","b","c","d","e","f","g"])
+  governor <- submit opener $ createCmd (AgendaGovernor opener label (Set.fromList (take 5 members)) (Set.fromList (drop 5 members)))
+  _ <- submit opener $ createCmd (FreshSourceOpeningScope opener)
+  (request, subject) <- fixtureSource opener False
+  rights <- fixturePrimaryRights opener governor
+  pure (opener, members, governor, request, subject, rights)
+
+ledgerWindowEndRecordsQuorumNotMet : Script ()
+ledgerWindowEndRecordsQuorumNotMet = script do
+  (opener, _, governor, request, subject, rights) <- ballotSetup "record-lapsed"
+  now <- getTime
+  let closesAt = addRelTime now (hours 1)
+  proposal <- submit opener $ exerciseCmd governor ProposeAgenda with
+    authority = ledgerAuthority; proposer = opener; roundId = "lapsed"; source = Some request
+    agenda = Grant subject; baseVersion = 0; closesAt; primaryRights = rights
+  [(_, receipt)] <- query @AgendaRoundReceipt opener
+  receipt.authority === ledgerAuthority
+  receipt.counting === QuorumCount (QuorumTerms with minPresent = 3; earlyYesAt = Some 3; earlyNoAt = Some 3)
+  ballots <- submit opener $ exerciseCmd proposal InviteBallots
+  setTime closesAt
+  resolution <- submit opener $ exerciseCmd governor ResolveAgenda with
+    proposalCid = proposal; ballotCids = ballots; closure = BallotClosure
+  let tally = TallySummary with
+        present = 0; yes = 0; no = 0; abstain = 0; absent = 5; quorumRequired = 3; quorumMet = False
+  resolution.verdict === Count.Lapsed
+  resolution.tally === Some tally
+  resolution.closeReason === (DeadlineReachedQuorumNotMet with closesAt)
+  resolution.trigger === (TriggeredByLedgerClose with closesAt)
+  resolution.resolvedAt === closesAt
+  outcome <- outcomeOf opener "lapsed"
+  outcome.verdict === Count.Lapsed
+  outcome.tally === Some tally
+  outcome.closeReason === (DeadlineReachedQuorumNotMet with closesAt)
+  outcome.trigger === (TriggeredByLedgerClose with closesAt)
+  outcome.resolvedAt === closesAt
+
+ledgerWindowEndRecordsQuorumMet : Script ()
+ledgerWindowEndRecordsQuorumMet = script do
+  (opener, members, governor, request, subject, rights) <- ballotSetup "record-quorate"
+  now <- getTime
+  let closesAt = addRelTime now (hours 1)
+  proposal <- submit opener $ exerciseCmd governor ProposeAgenda with
+    authority = ledgerAuthority; proposer = opener; roundId = "quorate"; source = Some request
+    agenda = Grant subject; baseVersion = 0; closesAt; primaryRights = rights
+  ballots <- submit opener $ exerciseCmd proposal InviteBallots
+  loaded <- mapA (queryContractId opener) ballots
+  let abstainers = take 3 (Set.toList (Set.fromList (take 5 members)))
+  cast <- forA (zip ballots loaded) $ \(cid, Some ballot) ->
+    if ballot.voter `elem` abstainers then submit ballot.voter $ exerciseCmd cid CastAgendaVote with option = Count.Abstained else pure cid
+  setTime closesAt
+  resolution <- submit opener $ exerciseCmd governor ResolveAgenda with
+    proposalCid = proposal; ballotCids = cast; closure = BallotClosure
+  resolution.verdict === Count.Undecided
+  resolution.tally === Some (TallySummary with
+    present = 3; yes = 0; no = 0; abstain = 3; absent = 2; quorumRequired = 3; quorumMet = True)
+  resolution.closeReason === (DeadlineReachedQuorumMet with closesAt)
+  resolution.trigger === (TriggeredByLedgerClose with closesAt)
+
+ledgerEarlyYesRecordsEarlyTrigger : Script ()
+ledgerEarlyYesRecordsEarlyTrigger = script do
+  (opener, members, governor, request, subject, rights) <- ballotSetup "record-early"
+  now <- getTime
+  proposal <- submit opener $ exerciseCmd governor ProposeAgenda with
+    authority = ledgerAuthority; proposer = opener; roundId = "early"; source = Some request
+    agenda = Grant subject; baseVersion = 0; closesAt = addRelTime now (hours 1); primaryRights = rights
+  ballots <- submit opener $ exerciseCmd proposal InviteBallots
+  loaded <- mapA (queryContractId opener) ballots
+  let voters = take 3 (Set.toList (Set.fromList (take 5 members)))
+  cast <- forA (zip ballots loaded) $ \(cid, Some ballot) ->
+    if ballot.voter `elem` voters then submit ballot.voter $ exerciseCmd cid CastAgendaVote with option = Count.Voted Yes else pure cid
+  resolution <- submit opener $ exerciseCmd governor ResolveAgenda with
+    proposalCid = proposal; ballotCids = cast; closure = BallotClosure
+  resolution.verdict === Count.Decided Yes
+  length resolution.executions === 1
+  resolution.tally === Some (TallySummary with
+    present = 3; yes = 3; no = 0; abstain = 0; absent = 2; quorumRequired = 3; quorumMet = True)
+  resolution.closeReason === (EarlyDecision with side = Yes)
+  resolution.trigger === (TriggeredByEarlyQuorum with side = Yes; count = 3)
+  resolution.resolvedAt === now
+  outcome <- outcomeOf opener "early"
+  outcome.closeReason === (EarlyDecision with side = Yes)
+  outcome.trigger === (TriggeredByEarlyQuorum with side = Yes; count = 3)
+
+historicalSetup : Text -> Script (Party, ContractId AgendaGovernor, ContractId AgendaProposal, SourceAgendaRequest, ContractId ActiveHistoricalDeciderAuthorization, Party, ActiveHistoricalDeciderAuthorization)
+historicalSetup roundId = do
+  (opener, decider, delegate, _, credential, authorization, auth) <- C.setup ()
+  members <- mapA allocateParty (map (\s -> roundId <> "-" <> s) ["a","b","c","d","e","f","g"])
+  governor <- submit opener $ createCmd (AgendaGovernor opener "foundation" (Set.fromList (take 5 members)) (Set.fromList (drop 5 members)))
+  _ <- submit opener $ createCmd (FreshSourceOpeningScope opener)
+  rights <- fixturePrimaryRights opener governor
+  (source, subject) <- fixtureSource opener False
+  now <- getTime
+  _ <- submit opener $ createCmd (HistoricalRoundBinding opener roundId (HistoricalRoundIdentity decider authorization.deciderGithubId credential))
+  proposal <- submit opener $ exerciseCmd governor ProposeAgenda with
+    proposer = opener; roundId; agenda = Grant subject; baseVersion = 0
+    closesAt = addRelTime now (hours 1); authority = attestedAuthority; source = Some source; primaryRights = rights
+  pure (opener, governor, proposal, source, auth, delegate, authorization)
+
+historicalResolutionCopiesAttestation : Script ()
+historicalResolutionCopiesAttestation = script do
+  (opener, governor, proposal, source, auth, delegate, authorization) <- historicalSetup "attested"
+  [(_, receipt)] <- query @AgendaRoundReceipt opener
+  receipt.counting === QuorumCount (QuorumTerms with minPresent = 3; earlyYesAt = None; earlyNoAt = None)
+  let evidence = A.signed ((A.example authorization.validFrom) with
+        number = 184; sourceFingerprint = source.expectedFingerprint
+        outcome = DecidedClosedUnmerged; mergeCommitSha = "")
+  recorded <- submit (actAs delegate <> readAs opener) $ exerciseCmd auth RecordHistoricalDecision with members = Set.empty; evidence
+  now <- getTime
+  resolution <- submit opener $ exerciseCmd governor ResolveAgenda with
+    proposalCid = proposal; ballotCids = []; closure = HistoricalClosure (Some recorded)
+  let trigger = TriggeredByAttestation with
+        attestationCid = recorded; decisionDigest = evidence.decisionDigest
+        decidedAt = evidence.decidedAt; githubEventId = evidence.githubEventId
+  resolution.verdict === Count.Decided No
+  resolution.tally === None
+  resolution.closeReason === AttestationRecorded {}
+  resolution.trigger === trigger
+  resolution.resolvedAt === now
+  outcome <- outcomeOf opener "attested"
+  outcome.trigger === trigger
+  outcome.closeReason === AttestationRecorded {}
+  outcome.tally === None
+
+historicalMissingAttestationIsExplicit : Script ()
+historicalMissingAttestationIsExplicit = script do
+  (opener, governor, proposal, _, _, _, _) <- historicalSetup "missing"
+  resolution <- submit opener $ exerciseCmd governor ResolveAgenda with
+    proposalCid = proposal; ballotCids = []; closure = HistoricalClosure None
+  resolution.verdict === Count.Undecided
+  resolution.executions === []
+  resolution.tally === None
+  resolution.closeReason === AttestationMissing {}
+  resolution.trigger === TriggeredByAttestationMissing {}
+  outcome <- outcomeOf opener "missing"
+  outcome.closeReason === AttestationMissing {}
+  outcome.trigger === TriggeredByAttestationMissing {}
+
+architectureDraft : RuleDraft
+architectureDraft = RuleDraft with
+  ruleId = "architecture-review"; version = 1
+  designText = "external authority refusal control"; ruleRef = ruleRefV1
+
+-- The Architecture agenda with no snapshot is valid on its own, so the only
+-- difference between the refused and accepted creates is the authority.
+externalAuthorityActionIsRefused : Script ()
+externalAuthorityActionIsRefused = script do
+  opener <- allocateParty "external-action"
+  submitMustFail opener $ createCmd
+    (AgendaAction opener Set.empty (Architecture architectureDraft) 0 externalAuthority None)
+  _ <- submit opener $ createCmd
+    (AgendaAction opener Set.empty (Architecture architectureDraft) 0 ledgerAuthority None)
+  pure ()
+
+externalAuthorityIsNotOpenable : Script ()
+externalAuthorityIsNotOpenable = script do
+  (opener, _, governor, request, subject, rights) <- ballotSetup "record-external"
+  now <- getTime
+  let open authority roundId = exerciseCmd governor ProposeAgenda with
+        authority; proposer = opener; roundId; source = Some request
+        agenda = Grant subject; baseVersion = 0; closesAt = addRelTime now (hours 1); primaryRights = rights
+  submitMustFail opener $ open externalAuthority "external"
+  before <- query @AgendaRoundReceipt opener
+  before === []
+  _ <- submit opener $ open ledgerAuthority "ledger-control"
+  after <- query @AgendaRoundReceipt opener
+  map (\(_, r) -> r.roundId) after === ["ledger-control"]
+
+-- The receipt itself refuses an External authority. Every cast reads the round
+-- receipt by key, so with no External receipt no External ballot can be cast.
+externalReceiptAndBallotAreRefused : Script ()
+externalReceiptAndBallotAreRefused = script do
+  (opener, _, governor, request, subject, rights) <- ballotSetup "record-external-receipt"
+  now <- getTime
+  proposal <- submit opener $ exerciseCmd governor ProposeAgenda with
+    authority = ledgerAuthority; proposer = opener; roundId = "ledger-receipt"; source = Some request
+    agenda = Grant subject; baseVersion = 0; closesAt = addRelTime now (hours 1); primaryRights = rights
+  ballots <- submit opener $ exerciseCmd proposal InviteBallots
+  [(receiptCid, receipt)] <- query @AgendaRoundReceipt opener
+  submit opener $ archiveCmd receiptCid
+  submitMustFail opener $ createCmd receipt with
+    authority = externalAuthority; counting = pinnedCounting externalAuthority
+  -- With the round's receipt gone and no External one creatable, casting fails.
+  forA_ ballots $ \cid -> do
+    Some ballot <- queryContractId opener cid
+    submitMustFail ballot.voter $ exerciseCmd cid CastAgendaVote with option = Count.Voted Yes
+  -- The unchanged Ledger receipt is still accepted, and casting resumes.
+  _ <- submit opener $ createCmd receipt
+  case ballots of
+    cid :: _ -> do
+      Some ballot <- queryContractId opener cid
+      _ <- submit ballot.voter $ exerciseCmd cid CastAgendaVote with option = Count.Voted Yes
+      pure ()
+    [] -> abort "expected ballots"
+
+attestedRoundRefusesCasts : Script ()
+attestedRoundRefusesCasts = script do
+  (opener, _, proposal, _, _, _, _) <- historicalSetup "attested-cast"
+  ballots <- submit opener $ exerciseCmd proposal InviteBallots
+  forA_ ballots $ \cid -> do
+    Some ballot <- queryContractId opener cid
+    submitMustFail ballot.voter $ exerciseCmd cid CastAgendaVote with option = Count.Voted Yes
+  after <- mapA (queryContractId opener) ballots
+  forA_ after $ \(Some ballot) -> ballot.vote === Count.Absent
+
+ledgerSplitAtDeadlineRecordsTally : Script ()
+ledgerSplitAtDeadlineRecordsTally = script do
+  (opener, members, governor, request, subject, rights) <- ballotSetup "record-split"
+  now <- getTime
+  let closesAt = addRelTime now (hours 1)
+  proposal <- submit opener $ exerciseCmd governor ProposeAgenda with
+    authority = ledgerAuthority; proposer = opener; roundId = "split"; source = Some request
+    agenda = Grant subject; baseVersion = 0; closesAt; primaryRights = rights
+  ballots <- submit opener $ exerciseCmd proposal InviteBallots
+  loaded <- mapA (queryContractId opener) ballots
+  let primaries = Set.toList (Set.fromList (take 5 members))
+      option voter
+        | voter `elem` take 2 primaries = Some (Count.Voted Yes)
+        | voter `elem` take 2 (drop 2 primaries) = Some (Count.Voted No)
+        | otherwise = None
+  cast <- forA (zip ballots loaded) $ \(cid, Some ballot) -> case option ballot.voter of
+    Some vote -> submit ballot.voter $ exerciseCmd cid CastAgendaVote with option = vote
+    None -> pure cid
+  setTime closesAt
+  resolution <- submit opener $ exerciseCmd governor ResolveAgenda with
+    proposalCid = proposal; ballotCids = cast; closure = BallotClosure
+  resolution.tally === Some (TallySummary with
+    present = 4; yes = 2; no = 2; abstain = 0; absent = 1; quorumRequired = 3; quorumMet = True)
+  -- shareOfVotes 1 2 makes a 2-2 split a tie with both sides at half, so Count
+  -- finds no single winner and the verdict is Undecided.
+  resolution.verdict === Count.Undecided
+  resolution.trigger === (TriggeredByLedgerClose with closesAt)
+  resolution.closeReason === (DeadlineReachedQuorumMet with closesAt)
+
+-- Three YES votes resolved at or after the deadline record the deadline, not an
+-- early decision: the early trigger applies only while the window is still open.
+ledgerThreeYesAtDeadlineRecordsLedgerClose : Script ()
+ledgerThreeYesAtDeadlineRecordsLedgerClose = script do
+  (opener, members, governor, request, subject, rights) <- ballotSetup "record-yes-late"
+  now <- getTime
+  let closesAt = addRelTime now (hours 1)
+  proposal <- submit opener $ exerciseCmd governor ProposeAgenda with
+    authority = ledgerAuthority; proposer = opener; roundId = "yes-late"; source = Some request
+    agenda = Grant subject; baseVersion = 0; closesAt; primaryRights = rights
+  ballots <- submit opener $ exerciseCmd proposal InviteBallots
+  loaded <- mapA (queryContractId opener) ballots
+  let voters = take 3 (Set.toList (Set.fromList (take 5 members)))
+  cast <- forA (zip ballots loaded) $ \(cid, Some ballot) ->
+    if ballot.voter `elem` voters then submit ballot.voter $ exerciseCmd cid CastAgendaVote with option = Count.Voted Yes else pure cid
+  setTime closesAt
+  resolution <- submit opener $ exerciseCmd governor ResolveAgenda with
+    proposalCid = proposal; ballotCids = cast; closure = BallotClosure
+  resolution.verdict === Count.Decided Yes
+  resolution.trigger === (TriggeredByLedgerClose with closesAt)
+  resolution.closeReason === (DeadlineReachedQuorumMet with closesAt)

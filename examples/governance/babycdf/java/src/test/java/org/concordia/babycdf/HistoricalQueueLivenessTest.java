@@ -268,7 +268,7 @@ class HistoricalQueueLivenessTest {
             var args = command.getExercise().getChoiceArgument().getRecord();
             var source = IntakeLedger.field(args, "source").getOptional().getValue().getRecord();
             out.put(IntakeLedger.number(source, "originalProposal"),
-                    IntakeLedger.field(args, "policy").getEnum().getConstructor());
+                    IntakeLedger.field(args, "authority").getVariant().getConstructor());
         }
         return out;
     }

@@ -32,5 +32,5 @@ template IntakeRequest
         now <- getTime
         exercise governorCid ProposeAgenda with
           proposer = opener; roundId; agenda; baseVersion; source = Some source; primaryRights
-          policy = BallotQuorumV1
+          authority = ledgerAuthority
           closesAt = addRelTime now (seconds windowSeconds)

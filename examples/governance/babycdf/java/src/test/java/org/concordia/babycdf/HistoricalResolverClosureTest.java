@@ -45,6 +45,12 @@ final class HistoricalResolverClosureTest {
         return ValueOuterClass.Value.newBuilder().setVariant(ValueOuterClass.Variant.newBuilder()
                 .setConstructor(constructor).setValue(inner)).build();
     }
+    private static ValueOuterClass.Value authority(String constructor) {
+        return ValueOuterClass.Value.newBuilder().setVariant(ValueOuterClass.Variant.newBuilder()
+                .setConstructor(constructor).setValue(ValueOuterClass.Value.newBuilder()
+                        .setRecord(ValueOuterClass.Record.getDefaultInstance()))).build();
+    }
+
     private static ValueOuterClass.Value enumeration(String constructor) {
         return ValueOuterClass.Value.newBuilder().setEnum(
                 ValueOuterClass.Enum.newBuilder().setConstructor(constructor)).build();
@@ -177,7 +183,7 @@ final class HistoricalResolverClosureTest {
                 .addFields(IntakeLedger.f("consortiumId", text("cdf")))
                 .addFields(IntakeLedger.f("primaryRights",
                         ValueOuterClass.Value.newBuilder().setGenMap(rights).build()));
-        if (policy != null) proposal.addFields(IntakeLedger.f("policy", enumeration(policy)));
+        if (policy != null) proposal.addFields(IntakeLedger.f(RoundAuthorityCodec.FIELD, authority(policy)));
         ledger.acs.put("AgendaProposal", List.of(EventOuterClass.CreatedEvent.newBuilder()
                 .setContractId("proposal").setCreateArguments(proposal).build()));
         ledger.acs.put("AgendaBallot", ballots);
@@ -188,7 +194,7 @@ final class HistoricalResolverClosureTest {
                 "proposer", party(OPENER),
                 "roundId", text("round"),
                 "baseVersion", integer(0),
-                "policy", policy == null ? enumeration("BallotQuorumV1") : enumeration(policy),
+                RoundAuthorityCodec.FIELD, policy == null ? authority(RoundAuthorityCodec.LEDGER) : authority(policy),
                 "historicalIdentity", identityValue(IDENTITY),
                 "voters", electorate,
                 "sourceSnapshot", optional(snapshot)))));
@@ -233,7 +239,7 @@ final class HistoricalResolverClosureTest {
     }
 
     @Test void aHistoricalRoundSuppliesTheMatchingAttestationAndNoBallots() throws Exception {
-        var ledger = round("HistoricalDeciderV1", true, MATCHING, 0);
+        var ledger = round(RoundAuthorityCodec.ATTESTED, true, MATCHING, 0);
         var candidate = ledgerUnder(ledger).discover().getFirst();
         var argument = closureOf(candidate);
         var closure = IntakeLedger.field(argument, "closure");
@@ -247,7 +253,7 @@ final class HistoricalResolverClosureTest {
     }
 
     @Test void aHistoricalRoundWithoutAttestationSuppliesNoneAndStillNoBallots() throws Exception {
-        var ledger = round("HistoricalDeciderV1", false, MATCHING, 0);
+        var ledger = round(RoundAuthorityCodec.ATTESTED, false, MATCHING, 0);
         var argument = closureOf(ledgerUnder(ledger).discover().getFirst());
         var closure = IntakeLedger.field(argument, "closure");
         assertEquals("HistoricalClosure", closure.getVariant().getConstructor());
@@ -257,7 +263,7 @@ final class HistoricalResolverClosureTest {
     }
 
     @Test void anAttestationForAnotherSourceRevisionIsNotSupplied() throws Exception {
-        var ledger = round("HistoricalDeciderV1", true, "f".repeat(64), 0);
+        var ledger = round(RoundAuthorityCodec.ATTESTED, true, "f".repeat(64), 0);
         var argument = closureOf(ledgerUnder(ledger).discover().getFirst());
         var closure = IntakeLedger.field(argument, "closure");
         assertFalse(IntakeLedger.field(closure.getVariant().getValue().getRecord(), "attestationCid")
@@ -266,7 +272,7 @@ final class HistoricalResolverClosureTest {
     }
 
     @Test void aHistoricalRoundIsSelectedEvenThoughOpeningCreatedFiveAbsentBallots() throws Exception {
-        var ledger = round("HistoricalDeciderV1", true, MATCHING, 0);
+        var ledger = round(RoundAuthorityCodec.ATTESTED, true, MATCHING, 0);
         assertEquals(5, ledger.acs.get("AgendaBallot").size(), "the round really does carry five ballots");
         var closure = IntakeLedger.field(closureOf(ledgerUnder(ledger).discover().getFirst()), "closure");
         assertEquals("HistoricalClosure", closure.getVariant().getConstructor(),
@@ -274,7 +280,7 @@ final class HistoricalResolverClosureTest {
     }
 
     @Test void aBallotRoundKeepsFiveSortedBallotsAndBallotClosure() throws Exception {
-        var ledger = round("BallotQuorumV1", false, MATCHING, 3);
+        var ledger = round(RoundAuthorityCodec.LEDGER, false, MATCHING, 3);
         var argument = closureOf(ledgerUnder(ledger).discover().getFirst());
         var closure = IntakeLedger.field(argument, "closure");
         assertEquals("BallotClosure", closure.getVariant().getConstructor());
@@ -285,21 +291,26 @@ final class HistoricalResolverClosureTest {
         assertEquals(ballots.stream().sorted().toList(), ballots, "and they stay sorted");
     }
 
-    @Test void aRoundWithNoPolicyLabelKeepsTheExistingBallotBehaviour() throws Exception {
+    @Test void aRoundWithNoAuthorityLabelFailsClosed() throws Exception {
         var ledger = round(null, false, MATCHING, 3);
-        var closure = IntakeLedger.field(closureOf(ledgerUnder(ledger).discover().getFirst()), "closure");
-        assertEquals("BallotClosure", closure.getVariant().getConstructor(),
-                "an absent policy label is the pre-existing ballot shape");
+        assertThrows(IOException.class, () -> ledgerUnder(ledger).discover(),
+                "an absent authority never defaults to the ledger count");
     }
 
     @Test void anUnknownPolicyFailsClosed() throws Exception {
         var ledger = round("SomethingElseV9", false, MATCHING, 3);
         var failure = assertThrows(IOException.class, () -> ledgerUnder(ledger).discover());
-        assertEquals("BLOCKED: unknown pinned outcome policy", failure.getMessage());
+        assertEquals("BLOCKED: unknown pinned round authority", failure.getMessage());
+    }
+
+    @Test void anExternalAuthorityFailsClosedUntilItHasAClosure() throws Exception {
+        var ledger = round(RoundAuthorityCodec.EXTERNAL, false, MATCHING, 3);
+        var failure = assertThrows(IOException.class, () -> ledgerUnder(ledger).discover());
+        assertEquals("BLOCKED: external round authority has no resolver closure yet", failure.getMessage());
     }
 
     @Test void ambiguousAttestationsForTheSameRoundFailClosed() throws Exception {
-        var ledger = round("HistoricalDeciderV1", true, MATCHING, 0);
+        var ledger = round(RoundAuthorityCodec.ATTESTED, true, MATCHING, 0);
         var existing = ledger.historical.get(HistoricalDecisionLedger.ATTESTATION);
         var duplicate = existing.getFirst().toBuilder().setContractId("attestation-dup").build();
         ledger.historical.put(HistoricalDecisionLedger.ATTESTATION, List.of(existing.getFirst(), duplicate));
@@ -313,7 +324,7 @@ final class HistoricalResolverClosureTest {
     }
 
     @Test void allThreeOpeningBoundIdentityFieldsMatchingSuppliesTheAttestation() throws Exception {
-        var ledger = round("HistoricalDeciderV1", true, MATCHING, 0, Lineage.initial(), IDENTITY);
+        var ledger = round(RoundAuthorityCodec.ATTESTED, true, MATCHING, 0, Lineage.initial(), IDENTITY);
         var cid = attestationCid(ledger);
         assertTrue(cid.getOptional().hasValue(),
                 "a complete attestation matching deciderParty, deciderGithubId and credentialCid is supplied");
@@ -321,7 +332,7 @@ final class HistoricalResolverClosureTest {
     }
 
     @Test void aDifferentDeciderPartyWithholdsTheAttestation() throws Exception {
-        var ledger = round("HistoricalDeciderV1", true, MATCHING, 0, Lineage.initial(),
+        var ledger = round(RoundAuthorityCodec.ATTESTED, true, MATCHING, 0, Lineage.initial(),
                 new ResolverLedger.HistoricalIdentity("other-decider",
                         HistoricalDecisionInputs.DECIDER_GITHUB_ID, "credential-1"));
         assertFalse(attestationCid(ledger).getOptional().hasValue(),
@@ -329,14 +340,14 @@ final class HistoricalResolverClosureTest {
     }
 
     @Test void aDifferentDeciderGithubIdWithholdsTheAttestation() throws Exception {
-        var ledger = round("HistoricalDeciderV1", true, MATCHING, 0, Lineage.initial(),
+        var ledger = round(RoundAuthorityCodec.ATTESTED, true, MATCHING, 0, Lineage.initial(),
                 new ResolverLedger.HistoricalIdentity("decider", 999_999L, "credential-1"));
         assertFalse(attestationCid(ledger).getOptional().hasValue(),
                 "RuleVote.daml:567 compares evidence.deciderGithubId to the pinned identity");
     }
 
     @Test void aDifferentCredentialCidWithholdsTheAttestation() throws Exception {
-        var ledger = round("HistoricalDeciderV1", true, MATCHING, 0, Lineage.initial(),
+        var ledger = round(RoundAuthorityCodec.ATTESTED, true, MATCHING, 0, Lineage.initial(),
                 new ResolverLedger.HistoricalIdentity("decider",
                         HistoricalDecisionInputs.DECIDER_GITHUB_ID, "credential-other"));
         assertFalse(attestationCid(ledger).getOptional().hasValue(),
@@ -344,7 +355,7 @@ final class HistoricalResolverClosureTest {
     }
 
     @Test void aMissingPinnedIdentityFailsClosedAndNeverDowngradesToBallots() throws Exception {
-        var ledger = round("HistoricalDeciderV1", true, MATCHING, 0);
+        var ledger = round(RoundAuthorityCodec.ATTESTED, true, MATCHING, 0);
         var receipt = ledger.acs.get("AgendaRoundReceipt").getFirst();
         var fields = receipt.getCreateArguments().toBuilder();
         for (int i = 0; i < fields.getFieldsCount(); i++)
@@ -358,14 +369,14 @@ final class HistoricalResolverClosureTest {
     }
 
     @Test void aMissingReceiptForAHistoricalRoundFailsClosed() throws Exception {
-        var ledger = round("HistoricalDeciderV1", true, MATCHING, 0);
+        var ledger = round(RoundAuthorityCodec.ATTESTED, true, MATCHING, 0);
         ledger.acs.put("AgendaRoundReceipt", List.of());
         assertEquals("BLOCKED: historical round receipt missing or ambiguous",
                 assertThrows(IOException.class, () -> ledgerUnder(ledger).discover()).getMessage());
     }
 
     @Test void aMalformedPinnedIdentityFailsClosed() throws Exception {
-        var ledger = round("HistoricalDeciderV1", true, MATCHING, 0);
+        var ledger = round(RoundAuthorityCodec.ATTESTED, true, MATCHING, 0);
         var receipt = ledger.acs.get("AgendaRoundReceipt").getFirst();
         var fields = receipt.getCreateArguments().toBuilder();
         for (int i = 0; i < fields.getFieldsCount(); i++)
@@ -380,7 +391,7 @@ final class HistoricalResolverClosureTest {
 
     @Test void aNonInitialLineageSuppliesTheAttestationBoundToTheVersionedFingerprint() throws Exception {
         var lineage = Lineage.successor();
-        var ledger = round("HistoricalDeciderV1", true, MATCHING, 0, lineage, IDENTITY);
+        var ledger = round(RoundAuthorityCodec.ATTESTED, true, MATCHING, 0, lineage, IDENTITY);
         var cid = attestationCid(ledger);
         assertTrue(cid.getOptional().hasValue(),
                 "a successor snapshot at version > 1 must still resolve on its own pinned fingerprint");
@@ -424,14 +435,14 @@ final class HistoricalResolverClosureTest {
 
     @Test void aVersionOneFingerprintIsWithheldFromANonInitialRound() throws Exception {
         // The attestation carries the version-1 digest while the round pins the version-4 one.
-        var ledger = round("HistoricalDeciderV1", true, proposalObservation().fingerprint(), 0,
+        var ledger = round(RoundAuthorityCodec.ATTESTED, true, proposalObservation().fingerprint(), 0,
                 Lineage.successor(), IDENTITY);
         assertFalse(attestationCid(ledger).getOptional().hasValue(),
                 "an attestation bound to the initial fingerprint must not resolve a successor round");
     }
 
     @Test void resolverStepRefusesANonUndecidedVerdictForMissingEvidence() throws Exception {
-        var ledger = round("HistoricalDeciderV1", false, MATCHING, 0);
+        var ledger = round(RoundAuthorityCodec.ATTESTED, false, MATCHING, 0);
         var transport = new ResolverLedger(ledger, OPENER, PKG, GOVERNOR, "user-resolver");
         var journal = Files.createTempDirectory(
                 java.nio.file.Path.of(System.getProperty("java.io.tmpdir")), "slice6-resolver");
@@ -452,7 +463,7 @@ final class HistoricalResolverClosureTest {
     }
 
     @Test void resolverStepRefusesAnExecutionForMissingEvidence() throws Exception {
-        var ledger = round("HistoricalDeciderV1", false, MATCHING, 0);
+        var ledger = round(RoundAuthorityCodec.ATTESTED, false, MATCHING, 0);
         var candidates = new ResolverLedger(ledger, OPENER, PKG, GOVERNOR, "user-resolver").discover();
         var journal = Files.createTempDirectory(
                 java.nio.file.Path.of(System.getProperty("java.io.tmpdir")), "slice6-resolver");
@@ -470,7 +481,7 @@ final class HistoricalResolverClosureTest {
     }
 
     @Test void resolverNarratesRejectionForAnUndecidedHistoricalRound() throws Exception {
-        var ledger = round("HistoricalDeciderV1", false, MATCHING, 0);
+        var ledger = round(RoundAuthorityCodec.ATTESTED, false, MATCHING, 0);
         var candidates = new ResolverLedger(ledger, OPENER, PKG, GOVERNOR, "user-resolver").discover();
         var journal = Files.createTempDirectory(
                 java.nio.file.Path.of(System.getProperty("java.io.tmpdir")), "slice6-resolver");
@@ -510,7 +521,7 @@ final class HistoricalResolverClosureTest {
     }
 
     @Test void anAttestedHistoricalRoundResolvesBeforeClosesAtWithNoBallotsAndItsAttestation() throws Exception {
-        var ledger = round("HistoricalDeciderV1", true, MATCHING, 0);
+        var ledger = round(RoundAuthorityCodec.ATTESTED, true, MATCHING, 0);
         var candidate = ledgerUnder(ledger).discover().getFirst();
         assertTrue(ledger.clock.isBefore(candidate.closesAt()));
         assertTrue(Resolver.ready(candidate, ledger.clock));
@@ -526,7 +537,7 @@ final class HistoricalResolverClosureTest {
     }
 
     @Test void anUnattestedHistoricalRoundWaitsForClosesAt() throws Exception {
-        var ledger = round("HistoricalDeciderV1", false, MATCHING, 0);
+        var ledger = round(RoundAuthorityCodec.ATTESTED, false, MATCHING, 0);
         var candidate = ledgerUnder(ledger).discover().getFirst();
         assertFalse(Resolver.ready(candidate, ledger.clock));
         assertFalse(Resolver.ready(candidate, candidate.closesAt().minusNanos(1000)));
@@ -537,7 +548,7 @@ final class HistoricalResolverClosureTest {
     }
 
     @Test void aMismatchedAttestationDoesNotMakeAHistoricalRoundReadyEarly() throws Exception {
-        var ledger = round("HistoricalDeciderV1", true, "f".repeat(64), 0);
+        var ledger = round(RoundAuthorityCodec.ATTESTED, true, "f".repeat(64), 0);
         var candidate = ledgerUnder(ledger).discover().getFirst();
         assertFalse(Resolver.ready(candidate, ledger.clock));
         assertTrue(Resolver.ready(candidate, candidate.closesAt()));
@@ -557,7 +568,7 @@ final class HistoricalResolverClosureTest {
     }
 
     @Test void ballotRoundReadinessStillNeedsThreeYesOrClosesAt() throws Exception {
-        for (String policy : java.util.Arrays.asList(null, "BallotQuorumV1")) {
+        for (String policy : java.util.List.of(RoundAuthorityCodec.LEDGER)) {
             for (int yes = 0; yes <= 5; yes++) {
                 var ledger = round(policy, true, MATCHING, yes);
                 var candidate = ledgerUnder(ledger).discover().getFirst();

@@ -75,17 +75,18 @@ final class ResolverLedger implements Resolver.Transport {
                     throw new IOException("BLOCKED: malformed primary vote");
             }
             // The closure follows the policy the ROUND WAS OPENED UNDER, read from the proposal
-            // itself, which is the same value RuleVote.daml:867-868 checks the closure against.
+            // itself, which is the same value RuleVote.daml:1126-1127 checks the closure against.
             // It is never inferred from how many ballots happen to exist: opening a historical
             // round also creates five Absent ballots, so a ballot count proves nothing here.
-            // An absent label is the pre-existing BallotQuorumV1 shape, so rounds written before
-            // the policy field existed keep resolving exactly as they do today.
-            String policy = policy(proposal);
+            // A missing or unknown authority fails closed; nothing defaults to the ledger count.
+            String policy = RoundAuthorityCodec.of(proposal);
             ValueOuterClass.Value closure;
             var ballotValues = ValueOuterClass.List.newBuilder();
-            if (policy.equals("HistoricalDeciderV1")) {
+            if (policy.equals(RoundAuthorityCodec.EXTERNAL))
+                throw new IOException("BLOCKED: external round authority has no resolver closure yet");
+            if (policy.equals(RoundAuthorityCodec.ATTESTED)) {
                 // A historical round carries NO ballots at all and never counts members. Missing
-                // evidence stays None, which RuleVote.daml:544-546 resolves to Undecided without
+                // evidence stays None, which RuleVote.daml:792-794 resolves to Undecided without
                 // execution; there is no fallback to counting the ballots.
                 closure = ValueOuterClass.Value.newBuilder().setVariant(
                         ValueOuterClass.Variant.newBuilder().setConstructor("HistoricalClosure")
@@ -113,23 +114,7 @@ final class ResolverLedger implements Resolver.Transport {
         return List.copyOf(result);
     }
 
-    /**
-     * The pinned outcome policy of a round, read from its proposal. Nothing infers it from ballots
-     * and nothing falls back to the other rule. A record that does not carry the label at all is
-     * the pre-existing ballot-count shape; a label that is present must be a recognized enum.
-     */
-    private static String policy(ValueOuterClass.Record proposal) throws IOException {
-        var fields = proposal.getFieldsList().stream()
-                .filter(f -> f.getLabel().equals("policy")).toList();
-        if (fields.isEmpty()) return "BallotQuorumV1";
-        var pinned = value(proposal, "policy");
-        if (!pinned.hasEnum() || !Set.of("BallotQuorumV1", "HistoricalDeciderV1")
-                .contains(pinned.getEnum().getConstructor()))
-            throw new IOException("BLOCKED: unknown pinned outcome policy");
-        return pinned.getEnum().getConstructor();
-    }
-
-    /** The three opening-bound identity fields RuleVote.daml:564-568 compares, and nothing else. */
+    /** The three opening-bound identity fields RuleVote.daml:813-816 compares, and nothing else. */
     record HistoricalIdentity(String deciderParty, long deciderGithubId, String credentialCid) { }
 
     /**
@@ -183,7 +168,7 @@ final class ResolverLedger implements Resolver.Transport {
         long number = IntakeLedger.number(observation, "number");
         String fingerprint = IntakeLedger.text(snapshot, "fingerprint");
         // The opening-bound decider identity is pinned on the ROUND RECEIPT, not on the proposal,
-        // and RuleVote.daml:562-568 aborts a historical resolution that has no pinned identity and
+        // and RuleVote.daml:810-816 aborts a historical resolution that has no pinned identity and
         // refuses an attestation whose deciderParty, deciderGithubId or credentialCid differ from
         // it. Reading the authoritative receipt here means a supplied attestation is one the ledger
         // will actually accept, instead of an intent that can only abort.

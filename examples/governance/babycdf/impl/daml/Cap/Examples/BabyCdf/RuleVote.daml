@@ -201,17 +201,68 @@ agendaResolution opener roundId = ResolutionInfo with
 data Agenda = Architecture RuleDraft | Grant GithubSubject | Milestone GithubSubject
   deriving (Eq, Show)
 
--- Which outcome rule a round was opened under. Pinned per round at creation, so
--- a round can never be reinterpreted under a rule it was not opened with.
--- BallotQuorumV1 is the ballot count; HistoricalDeciderV1 replays an already
--- decided committee-era Foundation decision.
-data OutcomePolicy = BallotQuorumV1 | HistoricalDeciderV1
+-- Who decides a round, pinned per round at creation, so a round can never be
+-- reinterpreted under a rule it was not opened with. LedgerAuthority counts
+-- ledger ballots; AttestedAuthority replays an already decided committee-era
+-- Foundation decision; ExternalAuthority is reserved for source-system rounds
+-- and is not openable yet. The terms records are deliberately empty for now.
+data LedgerTerms = LedgerTerms {}
   deriving (Eq, Show)
 
+data ExternalTerms = ExternalTerms {}
+  deriving (Eq, Show)
+
+data AttestedTerms = AttestedTerms {}
+  deriving (Eq, Show)
+
+data RoundAuthority
+  = LedgerAuthority LedgerTerms
+  | ExternalAuthority ExternalTerms
+  | AttestedAuthority AttestedTerms
+  deriving (Eq, Show)
+
+data QuorumTerms = QuorumTerms with
+    minPresent : Int
+    earlyYesAt : Optional Int
+    earlyNoAt : Optional Int
+  deriving (Eq, Show)
+
+-- How a round is counted. Always derived from the authority, never chosen by a caller.
+data CountingRule = QuorumCount QuorumTerms
+  deriving (Eq, Show)
+
+ledgerAuthority : RoundAuthority
+ledgerAuthority = LedgerAuthority LedgerTerms
+
+externalAuthority : RoundAuthority
+externalAuthority = ExternalAuthority ExternalTerms
+
+attestedAuthority : RoundAuthority
+attestedAuthority = AttestedAuthority AttestedTerms
+
+pinnedCounting : RoundAuthority -> CountingRule
+pinnedCounting (LedgerAuthority _) = QuorumCount (QuorumTerms with minPresent = 3; earlyYesAt = Some 3; earlyNoAt = Some 3)
+pinnedCounting _ = QuorumCount (QuorumTerms with minPresent = 3; earlyYesAt = None; earlyNoAt = None)
+
+isAttested : RoundAuthority -> Bool
+isAttested (AttestedAuthority _) = True
+isAttested _ = False
+
+-- Only ledger-counted rounds accept member ballots.
+isLedgerAuthority : RoundAuthority -> Bool
+isLedgerAuthority (LedgerAuthority _) = True
+isLedgerAuthority _ = False
+
+isExternal : RoundAuthority -> Bool
+isExternal (ExternalAuthority _) = True
+isExternal _ = False
+
 -- A replayed historical decision only ever concerns a Foundation grant proposal.
-policyAgendaCompatible : OutcomePolicy -> Agenda -> Bool
-policyAgendaCompatible BallotQuorumV1 _ = True
-policyAgendaCompatible HistoricalDeciderV1 agenda = case agenda of
+-- External rounds fit no agenda yet, so they cannot be opened.
+policyAgendaCompatible : RoundAuthority -> Agenda -> Bool
+policyAgendaCompatible (LedgerAuthority _) _ = True
+policyAgendaCompatible (ExternalAuthority _) _ = False
+policyAgendaCompatible (AttestedAuthority _) agenda = case agenda of
   Grant _ -> True
   _ -> False
 
@@ -241,10 +292,91 @@ data AgendaClosure
   | HistoricalClosure with attestationCid : Optional (ContractId HistoricalDecisionAttestation)
   deriving (Eq, Show)
 
-policyClosureMatches : OutcomePolicy -> AgendaClosure -> Bool
-policyClosureMatches BallotQuorumV1 BallotClosure = True
-policyClosureMatches HistoricalDeciderV1 (HistoricalClosure _) = True
+policyClosureMatches : RoundAuthority -> AgendaClosure -> Bool
+policyClosureMatches (LedgerAuthority _) BallotClosure = True
+policyClosureMatches (AttestedAuthority _) (HistoricalClosure _) = True
 policyClosureMatches _ _ = False
+
+-- Generic source-system records. Not yet used by any round.
+data SourceRef = SourceRef with
+    system : Text
+    instanceId : Text
+    subject : Text
+    externalRoundId : Optional Text
+  deriving (Eq, Show)
+
+data SourceCastEvidence = SourceCastEvidence with
+    sourceRef : SourceRef
+    actor : Text
+    castOption : Text
+    castAt : Time
+  deriving (Eq, Show)
+
+data SourceClosure = SourceClosure with
+    closureRef : Text
+    closedAt : Time
+    actor : Text
+    externalResult : Text
+    inFavor : Int
+    against : Int
+    abstain : Int
+    notVoted : Int
+    inFavorPercentage : Decimal
+    againstPercentage : Decimal
+    abstainPercentage : Decimal
+    notVotedPercentage : Decimal
+    deadlineInferred : Optional Bool
+    attributedCount : Int
+    unattributedCount : Int
+  deriving (Eq, Show)
+
+-- What caused a round to resolve.
+data ResolutionTrigger
+  = TriggeredByLedgerClose with closesAt : Time
+  | TriggeredByEarlyQuorum with side : RuleVote; count : Int
+  | TriggeredBySourceClosure with closure : SourceClosure
+  | TriggeredByAttestation with
+      attestationCid : ContractId HistoricalDecisionAttestation
+      decisionDigest : Text
+      decidedAt : Time
+      githubEventId : Int
+  | TriggeredByAttestationMissing {}
+  deriving (Eq, Show)
+
+data TallySummary = TallySummary with
+    present : Int
+    yes : Int
+    no : Int
+    abstain : Int
+    absent : Int
+    quorumRequired : Int
+    quorumMet : Bool
+  deriving (Eq, Show)
+
+-- Why a round closed. A source closure carries only deadlineInferred: the
+-- source's configured duration is known, so at-deadline (Some True) versus
+-- early (Some False) is derived from it, and None means it could not be derived.
+data CloseReason
+  = DeadlineReachedQuorumNotMet with closesAt : Time
+  | DeadlineReachedQuorumMet with closesAt : Time
+  | EarlyDecision with side : RuleVote
+  | SourceRoundClosed with deadlineInferred : Optional Bool
+  | AttestationRecorded {}
+  | AttestationMissing {}
+  deriving (Eq, Show)
+
+tallyOf : Int -> Count.Casts RuleVote -> TallySummary
+tallyOf quorumRequired casts = TallySummary with
+    present = length (filter Count.isPresent votes)
+    yes = length (filter (== Yes) voted)
+    no = length (filter (== No) voted)
+    abstain = length (filter (== Count.Abstained) votes)
+    absent = length (filter (not . Count.isPresent) votes)
+    quorumRequired
+    quorumMet = Count.atLeastPresent quorumRequired casts
+  where
+    votes = map (.vote) (Map.values casts)
+    voted = map fst (Count.weightedVotes casts)
 
 validAgenda : Agenda -> Bool
 validAgenda (Architecture draft) = draft.ruleId == "architecture-review"
@@ -383,6 +515,10 @@ data SourceAttemptState = SourceAttemptLive | SourceAttemptRetryable | SourceAtt
 template SourceAttemptOutcome
   with opener : Party; kind : Text; number : Int; roundId : Text
        verdict : Count.Verdict RuleVote
+       tally : Optional TallySummary
+       closeReason : CloseReason
+       trigger : ResolutionTrigger
+       resolvedAt : Time
   where
     signatory opener
     ensure number > 0 && roundId /= "" && (kind == "proposal" || kind == "milestone")
@@ -425,8 +561,8 @@ openSourceAttempt opener snapshot = do
     latest = snapshot.roundId; state = SourceAttemptLive; verdict = None
   pure ()
 
-closeSourceAttempt : Party -> Optional SourceAgendaSnapshot -> Count.Verdict RuleVote -> Update ()
-closeSourceAttempt opener snapshot verdict = case snapshot of
+closeSourceAttempt : Party -> Optional SourceAgendaSnapshot -> Resolution -> Update ()
+closeSourceAttempt opener snapshot resolution = case snapshot of
   None -> pure ()
   Some copied -> do
     let kind = case copied.observation.kind of
@@ -436,12 +572,15 @@ closeSourceAttempt opener snapshot verdict = case snapshot of
     assertMsg "source resolution must close the current live attempt"
       (current.latest == copied.roundId && current.state == SourceAttemptLive)
     archive cid
-    let nextState = case verdict of
+    let verdict = resolution.verdict
+        nextState = case verdict of
           Count.Decided Yes -> SourceAttemptApproved
           Count.Decided No -> SourceAttemptRejected
           _ -> SourceAttemptRetryable
     _ <- create SourceAttemptOutcome with
       opener; kind; number = copied.observation.number; roundId = copied.roundId; verdict
+      tally = resolution.tally; closeReason = resolution.closeReason
+      trigger = resolution.trigger; resolvedAt = resolution.resolvedAt
     _ <- create current with state = nextState; verdict = Some verdict
     pure ()
 
@@ -455,7 +594,8 @@ template SourceRoundHead
 template AgendaRoundReceipt
   with opener : Party; proposer : Party; roundId : Text; baseVersion : Int
        agenda : Agenda; actionCid : ContractId Action
-       policy : OutcomePolicy
+       authority : RoundAuthority
+       counting : CountingRule
        historicalIdentity : Optional HistoricalRoundIdentity
        voters : Set Party
        sourceSnapshot : Optional SourceAgendaSnapshot
@@ -464,6 +604,9 @@ template AgendaRoundReceipt
     observer Set.toList voters
     ensure roundId /= "" && baseVersion >= 0 && validAgenda agenda
       && agendaSnapshotConsistent opener agenda sourceSnapshot
+      && counting == pinnedCounting authority
+      -- External rounds cannot exist until S2 deliberately admits them.
+      && not (isExternal authority)
       && (case sourceSnapshot of
         None -> case agenda of Architecture _ -> True; _ -> False
         Some copied -> validSnapshot copied && copied.roundId == roundId && copied.opener == opener)
@@ -472,19 +615,20 @@ template AgendaRoundReceipt
 
 template AgendaAction
   with opener : Party; members : Set Party; agenda : Agenda; baseVersion : Int
-       policy : OutcomePolicy
+       authority : RoundAuthority
        sourceSnapshot : Optional SourceAgendaSnapshot
   where
     signatory opener
     observer Set.toList members
     ensure validAgenda agenda && agendaSnapshotConsistent opener agenda sourceSnapshot
-      && policyAgendaCompatible policy agenda
+      && policyAgendaCompatible authority agenda
       -- Direct creation retains the historical grant/source pairing.
-      && (case policy of
-        HistoricalDeciderV1 -> case sourceSnapshot of
+      && (case authority of
+        AttestedAuthority _ -> case sourceSnapshot of
           Some copied -> copied.observation.kind == Source.SourceProposal
           None -> False
-        BallotQuorumV1 -> True)
+        LedgerAuthority _ -> True
+        ExternalAuthority _ -> False)
     interface instance Action for AgendaAction where
       view = ActionView with
         authorizers = [[opener]]
@@ -575,7 +719,7 @@ template AgendaBallot
         assertMsg "ballot does not belong to this round"
           (receipt.actionCid == actionCid && voter `Set.member` receipt.voters)
         assertMsg "historical round is decided by recorded evidence, not by member votes"
-          (receipt.policy == BallotQuorumV1)
+          (isLedgerAuthority receipt.authority)
         now <- getTime
         assertMsg "voting closed" (now < closesAt)
         assertMsg "already cast" (vote == Count.Absent)
@@ -603,6 +747,10 @@ instance IsVoteRecord AgendaBallot RuleVote where
 data Resolution = Resolution with
     verdict : Count.Verdict RuleVote
     executions : [ContractId Executable]
+    tally : Optional TallySummary
+    closeReason : CloseReason
+    trigger : ResolutionTrigger
+    resolvedAt : Time
   deriving (Eq, Show)
 
 -- Resolution of a historical round. Nothing here counts a vote: the verdict is
@@ -623,12 +771,12 @@ resolveHistorically opener members proposalCid proposal attestationCid = do
   assertMsg "receipt does not pin the historical rule for this round"
     (receipt.opener == opener && receipt.roundId == proposal.roundId
       && receipt.voters == members
-      && receipt.proposer == proposal.proposer && receipt.policy == HistoricalDeciderV1
+      && receipt.proposer == proposal.proposer && isAttested receipt.authority
       && receipt.actionCid == proposal.actionCid
       && receipt.sourceSnapshot == proposal.sourceSnapshot)
   actionData <- fetch (fromInterfaceContractId @AgendaAction @Action proposal.actionCid)
   assertMsg "action lineage does not match this historical round"
-    (actionData.opener == opener && actionData.policy == HistoricalDeciderV1
+    (actionData.opener == opener && isAttested actionData.authority
       && actionData.members == members && actionData.agenda == receipt.agenda
       && actionData.sourceSnapshot == receipt.sourceSnapshot
       && actionData.baseVersion == receipt.baseVersion)
@@ -641,9 +789,9 @@ resolveHistorically opener members proposalCid proposal attestationCid = do
       && agendaSnapshotConsistent opener receipt.agenda (Some copied)
       && proposal.subject == Reason copied.observation.sourceUrl copied.fingerprint)
   now <- getTime
-  verdict <- case attestationCid of
+  (verdict, trigger, closeReason) <- case attestationCid of
     -- No evidence supplied: remain undecided without execution.
-    None -> pure Count.Undecided
+    None -> pure (Count.Undecided, TriggeredByAttestationMissing {}, AttestationMissing {})
     Some cid -> do
       attestation <- fetch cid
       let evidence = attestation.evidence
@@ -666,9 +814,14 @@ resolveHistorically opener members proposalCid proposal attestationCid = do
         (attestation.deciderParty == identity.deciderParty
           && evidence.deciderGithubId == identity.deciderGithubId
           && attestation.credentialCid == identity.credentialCid)
-      pure (case evidence.outcome of
-        DecidedMerged -> Count.Decided Yes
-        DecidedClosedUnmerged -> Count.Decided No)
+      let decided = case evidence.outcome of
+            DecidedMerged -> Count.Decided Yes
+            DecidedClosedUnmerged -> Count.Decided No
+          attested = TriggeredByAttestation with
+            attestationCid = cid; decisionDigest = evidence.decisionDigest
+            decidedAt = evidence.decidedAt; githubEventId = evidence.githubEventId
+          recorded = AttestationRecorded {}
+      pure (decided, attested, recorded)
   executions <- case verdict of
     Count.Decided Yes | executablePin copied.pin -> do
       result <- exercise proposal.actionCid Action_AuthorizeExecution with
@@ -685,15 +838,17 @@ resolveHistorically opener members proposalCid proposal attestationCid = do
         extraArgs = ExtraArgs with context = emptyChoiceContext; meta = emptyMetadata
       pure result.executionCids
     _ -> pure []
-  closeSourceAttempt opener proposal.sourceSnapshot verdict
+  let resolution = Resolution with
+        verdict; executions; tally = None; closeReason; trigger; resolvedAt = now
+  closeSourceAttempt opener proposal.sourceSnapshot resolution
   archive proposalCid
-  pure Resolution with verdict; executions
+  pure resolution
 
 template AgendaProposal
   with opener : Party; members : Set Party; roundId : Text
        actionCid : ContractId Action; closesAt : Time
        proposer : Party; subject : Reason
-       policy : OutcomePolicy
+       authority : RoundAuthority
        sourceSnapshot : Optional SourceAgendaSnapshot
        consortiumId : Text; primaryRights : Map Party RightRef
   where
@@ -712,7 +867,7 @@ template AgendaProposal
         -- Same refusal as the direct choice, and for the same reason: a
         -- historical round carries no member votes, whatever the caster holds.
         assertMsg "historical round is decided by recorded evidence, not by member votes"
-          (policy == BallotQuorumV1)
+          (isLedgerAuthority authority)
         assertMsg "caster owns the vote" (arg.ownerId == partyAsOwnerId arg.caster)
         assertMsg "not an eligible voter" (arg.caster `Set.member` members)
         now <- getTime
@@ -821,7 +976,7 @@ template AgendaGovernor
     nonconsuming choice ProposeAgenda : ContractId AgendaProposal
       with proposer : Party; roundId : Text; agenda : Agenda
            baseVersion : Int; closesAt : Time
-           policy : OutcomePolicy
+           authority : RoundAuthority
            source : Optional SourceAgendaRequest
            primaryRights : [(Party, RightRef)]
       controller proposer
@@ -835,10 +990,11 @@ template AgendaGovernor
         -- (repository, proposal number, fingerprint) already pinned by the
         -- mandatory source snapshot below, so no second, unverified copy of it
         -- can be introduced here.
-        assertMsg "outcome policy does not fit this agenda" (policyAgendaCompatible policy agenda)
-        historicalIdentity <- case policy of
-          BallotQuorumV1 -> pure None
-          HistoricalDeciderV1 -> do
+        assertMsg "outcome policy does not fit this agenda" (policyAgendaCompatible authority agenda)
+        historicalIdentity <- case authority of
+          LedgerAuthority _ -> pure None
+          ExternalAuthority _ -> abort "external round authority is not openable yet"
+          AttestedAuthority _ -> do
             (_, binding) <- fetchByKey @HistoricalRoundBinding (opener, roundId)
             let identity = binding.deciderIdentity
             credential <- fetch identity.credentialCid
@@ -900,10 +1056,11 @@ template AgendaGovernor
             openSourceAttempt opener copied
             pure (Some copied)
         action <- create AgendaAction with
-          opener; members = eligible permanent alternates; agenda; baseVersion; policy
+          opener; members = eligible permanent alternates; agenda; baseVersion; authority
           sourceSnapshot = snapshot
         _ <- create AgendaRoundReceipt with
-          opener; proposer; roundId; baseVersion; agenda; policy; historicalIdentity
+          opener; proposer; roundId; baseVersion; agenda; authority; historicalIdentity
+          counting = pinnedCounting authority
           voters = eligible permanent alternates
           actionCid = toInterfaceContractId action; sourceSnapshot = snapshot
         forA_ primaryRights $ \(voter, right) -> do
@@ -912,7 +1069,7 @@ template AgendaGovernor
             closesAt; consortiumId; right; vote = Count.Absent
           pure ()
         create AgendaProposal with
-          opener; members = eligible permanent alternates; roundId; policy
+          opener; members = eligible permanent alternates; roundId; authority
           consortiumId; primaryRights = Map.fromList primaryRights
           actionCid = toInterfaceContractId action; closesAt; proposer; sourceSnapshot = snapshot
           subject = case agenda of
@@ -921,7 +1078,7 @@ template AgendaGovernor
             Milestone milestone -> Reason with url = milestone.url; body = milestone.contentVersion
     nonconsuming choice ProposeAmendment : ContractId AgendaProposal
       with proposer : Party; roundId : Text; agenda : Agenda; baseVersion : Int; closesAt : Time
-           policy : OutcomePolicy
+           authority : RoundAuthority
            source : SourceAgendaRequest
            relation : AmendmentRelation
            primaryRights : [(Party, RightRef)]
@@ -949,7 +1106,7 @@ template AgendaGovernor
           None -> False)
         _ <- create SourceAmendmentRound with opener; roundId; relation
         -- Ordinary creation still validates the AMENDING source, not relabelled original.
-        exercise self ProposeAgenda with proposer; roundId; agenda; baseVersion; closesAt; policy; source = Some source; primaryRights
+        exercise self ProposeAgenda with proposer; roundId; agenda; baseVersion; closesAt; authority; source = Some source; primaryRights
 
     nonconsuming choice ResolveAgenda : Resolution
       with proposalCid : ContractId AgendaProposal
@@ -967,7 +1124,7 @@ template AgendaGovernor
         -- fallback in either direction: a mismatch is refused, never silently
         -- reinterpreted as the other rule.
         assertMsg "closure does not match the policy this round was opened under"
-          (policyClosureMatches proposal.policy closure)
+          (policyClosureMatches proposal.authority closure)
         case closure of
           HistoricalClosure attestationCid -> do
             -- A historical round carries no ballots at all, and there is no
@@ -996,13 +1153,25 @@ template AgendaGovernor
                 <> validVotes decodeRuleVote (const []) ballot)
             let casts = Cap.Governance.Utils.casts decodeRuleVote
                   (Map.fromList [(partyAsOwnerId member, 1.0) | member <- Set.toList members]) interfaceBallots
-            let yesCount = length [() | cast <- Map.values casts, cast.vote == Count.Voted Yes]
+            let QuorumCount terms = pinnedCounting proposal.authority
+                minPresent = terms.minPresent
+                -- earlyNoAt is recorded on the receipt but early-No is not acted on until S4.
+                earlyYes = case terms.earlyYesAt of
+                  Some threshold -> \count -> count >= threshold
+                  None -> const False
+                yesCount = length [() | cast <- Map.values casts, cast.vote == Count.Voted Yes]
             assertMsg "voting still open without three primary YES votes"
-              (now >= proposal.closesAt || yesCount >= 3)
-            let counted = Count.decide (Count.atLeastPresent 3) (Count.shareOfVotes 1 2) casts
-                verdict = if yesCount >= 3 then Count.Decided Yes else case counted of
+              (now >= proposal.closesAt || earlyYes yesCount)
+            let counted = Count.decide (Count.atLeastPresent minPresent) (Count.shareOfVotes 1 2) casts
+                verdict = if earlyYes yesCount then Count.Decided Yes else case counted of
                   Count.Decided Yes -> Count.Undecided
                   other -> other
+                summary = tallyOf minPresent casts
+                (trigger, closeReason) = if earlyYes yesCount && now < proposal.closesAt
+                  then ((TriggeredByEarlyQuorum with side = Yes; count = yesCount), (EarlyDecision with side = Yes))
+                  else ((TriggeredByLedgerClose with closesAt = proposal.closesAt),
+                    if summary.quorumMet then (DeadlineReachedQuorumMet with closesAt = proposal.closesAt)
+                    else (DeadlineReachedQuorumNotMet with closesAt = proposal.closesAt))
             consumeVoteRecords cids
             let actionDataCid = fromInterfaceContractId @AgendaAction @Action proposal.actionCid
             actionData <- fetch actionDataCid
@@ -1025,6 +1194,8 @@ template AgendaGovernor
                   extraArgs = ExtraArgs with context = emptyChoiceContext; meta = emptyMetadata
                 pure result.executionCids
               _ -> pure []
-            closeSourceAttempt opener proposal.sourceSnapshot verdict
+            let resolution = Resolution with
+                  verdict; executions; tally = Some summary; closeReason; trigger; resolvedAt = now
+            closeSourceAttempt opener proposal.sourceSnapshot resolution
             archive proposalCid
-            pure Resolution with verdict; executions
+            pure resolution

@@ -27,10 +27,10 @@ class HistoricalAttestorCliTest {
                 "fingerprint",IntakeLedger.txt(fingerprint),"evidenceDigest",IntakeLedger.txt(observation.bodySha256()),"pin",pin);
         var agenda=ValueOuterClass.Value.newBuilder().setVariant(ValueOuterClass.Variant.newBuilder().setConstructor("Grant").setValue(
                 SourceCatalogueCodec.record("kind",IntakeLedger.txt("proposal"),"url",IntakeLedger.txt(observation.url()),"contentVersion",IntakeLedger.txt(fingerprint)))).build();
-        var policy=ValueOuterClass.Value.newBuilder().setEnum(ValueOuterClass.Enum.newBuilder().setConstructor("HistoricalDeciderV1")).build();
+        var policy=RoundAuthorityCodec.encode(RoundAuthorityCodec.ATTESTED);
         var receipt=event("receipt",SourceCatalogueCodec.record("opener",party(owner),"roundId",IntakeLedger.txt(round),"actionCid",cid("action"),
-                "baseVersion",integer(0),"policy",policy,"agenda",agenda,"sourceSnapshot",some(snapshot),"historicalIdentity",some(identity)));
-        var action=event("action",SourceCatalogueCodec.record("opener",party(owner),"baseVersion",integer(0),"policy",policy,"agenda",agenda,"sourceSnapshot",some(snapshot)));
+                "baseVersion",integer(0),"authority",policy,"agenda",agenda,"sourceSnapshot",some(snapshot),"historicalIdentity",some(identity)));
+        var action=event("action",SourceCatalogueCodec.record("opener",party(owner),"baseVersion",integer(0),"authority",policy,"agenda",agenda,"sourceSnapshot",some(snapshot)));
         var binding=event("binding",SourceCatalogueCodec.record("opener",party(owner),"roundId",IntakeLedger.txt(round),"deciderIdentity",identity));
         var rows=new HashMap<String,List<EventOuterClass.CreatedEvent>>();
         rows.put("AgendaGovernor",new DelegatedVoteServiceTest.Wire().rows.get(DelegatedVoteLedger.RULE+":AgendaGovernor"));

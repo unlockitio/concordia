@@ -111,7 +111,7 @@ class HistoricalOpeningWiringTest {
         var exercise = sent.getFirst().getCommands().getCommands(0).getExercise();
         assertEquals("ProposeAgenda", exercise.getChoice());
         assertEquals(HistoricalPolicySelection.BALLOT, IntakeLedger
-                .field(exercise.getChoiceArgument().getRecord(), "policy").getEnum().getConstructor());
+                .field(exercise.getChoiceArgument().getRecord(), "authority").getVariant().getConstructor());
     }
 
     @Test void aSelectedHistoricalRoundBindsTheIdentityThenOpensUnderTheHistoricalPolicy()
@@ -135,7 +135,7 @@ class HistoricalOpeningWiringTest {
         assertEquals("ProposeAgenda", exercise.getChoice());
         var args = exercise.getChoiceArgument().getRecord();
         assertEquals(HistoricalPolicySelection.HISTORICAL,
-                IntakeLedger.field(args, "policy").getEnum().getConstructor());
+                IntakeLedger.field(args, "authority").getVariant().getConstructor());
         // The source pin and its lineage are preserved, not replaced by the historical policy.
         var source = IntakeLedger.field(args, "source").getOptional().getValue().getRecord();
         assertEquals("credential", IntakeLedger.field(source, "credentialCid").getContractId());
@@ -248,6 +248,6 @@ class HistoricalOpeningWiringTest {
         }
         var exercise = sent.getFirst().getCommands().getCommands(0).getExercise();
         assertEquals(HistoricalPolicySelection.BALLOT, IntakeLedger
-                .field(exercise.getChoiceArgument().getRecord(), "policy").getEnum().getConstructor());
+                .field(exercise.getChoiceArgument().getRecord(), "authority").getVariant().getConstructor());
     }
 }

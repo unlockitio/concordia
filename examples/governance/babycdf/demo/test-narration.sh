@@ -192,8 +192,12 @@ REPO_REL="examples/governance/babycdf/demo/daml/Cap/Examples/BabyCdf/Live.daml"
 # Optional synthetic boundary fixtures use separate source identities so their
 # independent tests do not reopen an existing source's live or decided attempt.
 # No live operation, vote count or narrated execution sequence is added.
-SPEC_VERSION='v33-fresh-source-opening-scope'
-SPEC_DIGEST='fccf13499016a9605394edce6da04933476c9eba1b0acafad98c8b5b1381f266'
+# v34 renames the nine `policy = BallotQuorumV1` arguments to
+# `authority = ledgerAuthority` and widens the three `Resolution` patterns with
+# four wildcards for the new recorded fields. No narration, assertion, constant,
+# vote count or control flow changed; rounds resolve by the same ballot count.
+SPEC_VERSION='v34-round-authority'
+SPEC_DIGEST='e20ff1a804136615abf35174191f9ec597d1829902922d9afac18fd020989c24'
 
 for required in "$LIVE" "$SELECTOR" "$RULE"; do
   if [ ! -f "$required" ]; then
@@ -479,15 +483,15 @@ def check_quorum_numbers(live_path, selector_path, rule_path):
     # The rule itself must still be the untouched atLeastPresent 3 /
     # shareOfVotes 1 2 decision. The demo illustrates it; it must not edit it.
     # Authorized protocol change: five primary seats, three YES, coverage through close.
-    for required in ["eligible permanent alternates = permanent", "now >= proposal.closesAt || yesCount >= 3", "if yesCount >= 3 then Count.Decided Yes", "checkRight opener consortiumId member now right", "Count.Decided Yes -> Count.Undecided", "opensAt = now", "checkRight opener consortiumId member closesAt right", "checkRight opener consortiumId voter now right", "Set.fromList primaryMembers == permanent"]:
+    for required in ["eligible permanent alternates = permanent", "now >= proposal.closesAt || earlyYes yesCount", "if earlyYes yesCount then Count.Decided Yes", "pinnedCounting (LedgerAuthority _) = QuorumCount (QuorumTerms with minPresent = 3; earlyYesAt = Some 3; earlyNoAt = Some 3)", "checkRight opener consortiumId member now right", "Count.Decided Yes -> Count.Undecided", "opensAt = now", "checkRight opener consortiumId member closesAt right", "checkRight opener consortiumId voter now right", "Set.fromList primaryMembers == permanent"]:
         if required not in rule:
             failures.append("primary protocol invariant missing: " + required)
     resolve = rule.split("nonconsuming choice ResolveAgenda : Resolution", 1)[1]
     if "checkRight" in resolve or "rights :" in resolve:
         failures.append("resolution must count durable votes without credential inputs or fetches")
-    if "Count.decide (Count.atLeastPresent 3) (Count.shareOfVotes 1 2)" not in rule:
+    if "Count.decide (Count.atLeastPresent minPresent) (Count.shareOfVotes 1 2)" not in rule:
         failures.append("the governance rule in RuleVote.daml is no longer "
-                        "Count.decide (atLeastPresent 3) (shareOfVotes 1 2)")
+                        "Count.decide (atLeastPresent minPresent) (shareOfVotes 1 2) with the pinned minPresent 3")
 
     # Voter selection must come from the recorded permanent membership through
     # the shared selector, never from ballot order.

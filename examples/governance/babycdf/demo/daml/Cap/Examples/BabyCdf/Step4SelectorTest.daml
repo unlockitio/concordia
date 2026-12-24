@@ -34,7 +34,7 @@ twoRoundSetup runId = do
   (grantSource,grantSubject) <- fixtureSource state.opener False
   now <- getTime
   _ <- submit state.opener $ exerciseCmd state.governor ProposeAgenda with
-    policy = BallotQuorumV1
+    authority = ledgerAuthority
     proposer = state.opener; roundId = "canton-foundation/canton-dev-fund/pull/184"
     agenda = Grant grantSubject; baseVersion = 0
     closesAt = addRelTime now (seconds 60); source = Some grantSource
@@ -45,7 +45,7 @@ twoRoundSetup runId = do
   length grants === 1
   (blocked,subject) <- fixtureSource state.opener True
   first <- submit state.opener $ exerciseCmd state.governor ProposeAgenda with
-    policy = BallotQuorumV1
+    authority = ledgerAuthority
     proposer = state.opener; roundId = firstRound; agenda = Milestone subject
     baseVersion = 0; closesAt = addRelTime now (days 21); source = Some blocked
     primaryRights = presentedRights state.core state.credentials
@@ -180,7 +180,7 @@ step4SingleRoundNeedsNoSelector = script do
   (grantSource,grantSubject) <- fixtureSource state.opener False
   now <- getTime
   _ <- submit state.opener $ exerciseCmd state.governor ProposeAgenda with
-    policy = BallotQuorumV1
+    authority = ledgerAuthority
     proposer = state.opener; roundId = "canton-foundation/canton-dev-fund/pull/184"
     agenda = Grant grantSubject; baseVersion = 0
     closesAt = addRelTime now (seconds 60); source = Some grantSource
@@ -189,7 +189,7 @@ step4SingleRoundNeedsNoSelector = script do
   resolveAndExecuteFixture state
   (blocked,subject) <- fixtureSource state.opener True
   _ <- submit state.opener $ exerciseCmd state.governor ProposeAgenda with
-    policy = BallotQuorumV1
+    authority = ledgerAuthority
     proposer = state.opener; roundId = firstRound; agenda = Milestone subject
     baseVersion = 0; closesAt = addRelTime now (days 21); source = Some blocked
     primaryRights = presentedRights state.core state.credentials
@@ -205,7 +205,7 @@ step4SelectorDoesNotBypassApproval = script do
   (blocked,subject) <- fixtureSource state.opener True
   now <- getTime
   _ <- submit state.opener $ exerciseCmd state.governor ProposeAgenda with
-    policy = BallotQuorumV1
+    authority = ledgerAuthority
     proposer = state.opener; roundId = firstRound; agenda = Milestone subject
     baseVersion = 0; closesAt = addRelTime now (days 21); source = Some blocked
     primaryRights = presentedRights state.core state.credentials

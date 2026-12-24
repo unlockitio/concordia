@@ -293,8 +293,8 @@ class HistoricalSelectionIntegrityTest {
         for (var request : sent) {
             var command = request.getCommands().getCommands(0);
             if (!command.hasExercise()) continue;
-            out.add(IntakeLedger.field(command.getExercise().getChoiceArgument().getRecord(), "policy")
-                    .getEnum().getConstructor());
+            out.add(IntakeLedger.field(command.getExercise().getChoiceArgument().getRecord(), "authority")
+                    .getVariant().getConstructor());
         }
         return out;
     }

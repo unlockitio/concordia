@@ -167,13 +167,13 @@ final class HistoricalReplayProductionPathTest {
                 "consortiumId", text("cdf"), "permanent", electorate))));
         ledger.acs.put("AgendaAction", List.of(created("action", record("opener", party(OPENER),
                 "members", electorate, "agenda", agenda, "baseVersion", integer(0),
-                "policy", enumeration("HistoricalDeciderV1"), "sourceSnapshot", optional(snapshot)))));
+                "authority", RoundAuthorityCodec.encode(RoundAuthorityCodec.ATTESTED), "sourceSnapshot", optional(snapshot)))));
         ledger.acs.put("AgendaProposal", List.of(created("proposal", record(
                 "opener", party(OPENER), "members", electorate, "roundId", text("round"),
                 "actionCid", ServiceLedgerValues.cid("action"), "closesAt", time(closes),
                 "sourceSnapshot", optional(snapshot), "consortiumId", text("cdf"),
                 "primaryRights", ValueOuterClass.Value.newBuilder().setGenMap(rights).build(),
-                "policy", enumeration("HistoricalDeciderV1")))));
+                "authority", RoundAuthorityCodec.encode(RoundAuthorityCodec.ATTESTED)))));
         ledger.acs.put("HistoricalRoundBinding", List.of(created("binding", record("opener", party(OPENER),
                 "roundId", text("round"), "deciderIdentity", record("deciderParty", party(DECIDER),
                 "deciderGithubId", integer(HistoricalDecisionInputs.DECIDER_GITHUB_ID),
@@ -185,7 +185,7 @@ final class HistoricalReplayProductionPathTest {
                 "opener", party(OPENER), "proposer", party(OPENER), "roundId", text("round"),
                 "baseVersion", integer(0), "agenda", agenda,
                 "actionCid", ServiceLedgerValues.cid("action"),
-                "policy", enumeration("HistoricalDeciderV1"),
+                "authority", RoundAuthorityCodec.encode(RoundAuthorityCodec.ATTESTED),
                 "historicalIdentity", optional(record("deciderParty", party(DECIDER),
                         "deciderGithubId", integer(HistoricalDecisionInputs.DECIDER_GITHUB_ID),
                         "credentialCid", ServiceLedgerValues.cid(CREDENTIAL))),
@@ -343,7 +343,7 @@ final class HistoricalReplayProductionPathTest {
                 "opener", party(OPENER), "proposer", party(OPENER), "roundId", text("round-190"),
                 "baseVersion", integer(0), "agenda", otherAgenda,
                 "actionCid", ServiceLedgerValues.cid("action-190"),
-                "policy", enumeration("HistoricalDeciderV1"),
+                "authority", RoundAuthorityCodec.encode(RoundAuthorityCodec.ATTESTED),
                 "historicalIdentity", optional(record("deciderParty", party(DECIDER),
                         "deciderGithubId", integer(HistoricalDecisionInputs.DECIDER_GITHUB_ID),
                         "credentialCid", ServiceLedgerValues.cid(CREDENTIAL))),

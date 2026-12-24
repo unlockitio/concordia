@@ -115,7 +115,7 @@ public final class DelegatedVoteTopics implements DelegatedVoteScanner.Topics {
             var authorization = authorization();
             if (authorization.isEmpty()) return List.of();
             var receipts = OpenRoundReceipts.linked(OpenRoundReceipts.validated(rpc.active(DelegatedVoteLedger.RULE,
-                    "AgendaRoundReceipt", delegate, authorizedReadAs), opener, "BallotQuorumV1"),
+                    "AgendaRoundReceipt", delegate, authorizedReadAs), opener, RoundAuthorityCodec.LEDGER),
                     rpc.active(DelegatedVoteLedger.RULE, "AgendaAction", delegate, authorizedReadAs));
             var decoder = new DelegatedVoteLedger(opener, delegate, authorizedReadAs, "unused", "unused", rpc);
             var result = new ArrayList<DelegatedVoteScanner.Topic>();

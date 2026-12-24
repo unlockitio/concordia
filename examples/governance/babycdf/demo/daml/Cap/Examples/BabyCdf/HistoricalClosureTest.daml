@@ -33,23 +33,23 @@ historicalClosures = script do
   (source, subject) <- fixtureSource opener False
   now <- getTime
   let identity = HistoricalRoundIdentity decider authorization.deciderGithubId credential
-      open roundId policy = exerciseCmd governor ProposeAgenda with
+      open roundId authority = exerciseCmd governor ProposeAgenda with
         proposer = opener; roundId; agenda = Grant subject; baseVersion = 0
-        closesAt = addRelTime now (hours 1); policy; source = Some source; primaryRights = rights
+        closesAt = addRelTime now (hours 1); authority; source = Some source; primaryRights = rights
       bind roundId = submit opener $ createCmd (HistoricalRoundBinding opener roundId identity)
       resolve proposal closure ballotCids = submit opener $ exerciseCmd governor ResolveAgenda with proposalCid = proposal; closure; ballotCids
       evidence = A.signed ((A.example authorization.validFrom) with number = 184; sourceFingerprint = source.expectedFingerprint)
-  submitMustFail opener $ open "no-identity" HistoricalDeciderV1
+  submitMustFail opener $ open "no-identity" attestedAuthority
   _ <- submit opener $ createCmd (HistoricalRoundBinding opener "wrong-identity" (identity with deciderGithubId = 1))
-  submitMustFail opener $ open "wrong-identity" HistoricalDeciderV1
+  submitMustFail opener $ open "wrong-identity" attestedAuthority
   _ <- bind "none"
-  missing <- submit opener $ open "none" HistoricalDeciderV1
-  Resolution undecided noneExecutions <- resolve missing (HistoricalClosure None) []
+  missing <- submit opener $ open "none" attestedAuthority
+  Resolution undecided noneExecutions _ _ _ _ <- resolve missing (HistoricalClosure None) []
   undecided === Count.Undecided
   noneExecutions === []
   ballotProposal <- submit opener $ exerciseCmd governor ProposeAgenda with
     proposer = opener; roundId = "ballot-control"; agenda = Grant subject; baseVersion = 0
-    closesAt = addRelTime now (hours 1); policy = BallotQuorumV1
+    closesAt = addRelTime now (hours 1); authority = ledgerAuthority
     source = Some (source with previousRound = Some "none"); primaryRights = rights
   submitMustFail opener $ exerciseCmd governor ResolveAgenda with
     proposalCid = ballotProposal; closure = HistoricalClosure None; ballotCids = []
@@ -59,7 +59,7 @@ historicalClosures = script do
   _ <- bind "merged"
   proposal <- submit opener $ exerciseCmd governor ProposeAgenda with
     proposer = opener; roundId = "merged"; agenda = Grant subject; baseVersion = 0
-    closesAt = addRelTime now (hours 2); policy = HistoricalDeciderV1
+    closesAt = addRelTime now (hours 2); authority = attestedAuthority
     source = Some (source with previousRound = Some "ballot-control"); primaryRights = rights
   ballots <- submit opener $ exerciseCmd proposal InviteBallots
   Some proposalData <- queryContractId opener proposal
@@ -119,14 +119,14 @@ historicalClosures = script do
   submit opener $ exerciseCmd credential HistoricalDeciderCredential_Revoke
   submitMustFail opener $ exerciseCmd governor ProposeAgenda with
     proposer = opener; roundId = "revoked-opening"; agenda = Grant subject; baseVersion = 0
-    closesAt = addRelTime now (hours 2); policy = HistoricalDeciderV1
+    closesAt = addRelTime now (hours 2); authority = attestedAuthority
     source = Some source; primaryRights = rights
   submitMultiMustFail [delegate] [opener] $ exerciseCmd auth RecordHistoricalDecision with
     members = Set.empty; evidence = A.signed (evidence with number = 186)
   submit opener $ exerciseCmd auth CloseHistoricalDeciderAuthorization
   submitMultiMustFail [delegate] [opener] $ exerciseCmd auth RecordHistoricalDecision with
     members = Set.empty; evidence = A.signed (evidence with number = 186)
-  Resolution yes executions <- resolve proposal (HistoricalClosure (Some currentCid)) []
+  Resolution yes executions _ _ _ _ <- resolve proposal (HistoricalClosure (Some currentCid)) []
   yes === Count.Decided Yes
   length executions === 1
   forA_ executions $ \execution -> do
@@ -148,7 +148,7 @@ closedUnmergedResolution = script do
   _ <- submit opener $ createCmd (HistoricalRoundBinding opener "unmerged" (HistoricalRoundIdentity decider authorization.deciderGithubId credential))
   proposal <- submit opener $ exerciseCmd governor ProposeAgenda with
     proposer = opener; roundId = "unmerged"; agenda = Grant subject; baseVersion = 0
-    closesAt = addRelTime now (hours 1); policy = HistoricalDeciderV1; source = Some source; primaryRights = rights
+    closesAt = addRelTime now (hours 1); authority = attestedAuthority; source = Some source; primaryRights = rights
   let evidence = A.signed ((A.example authorization.validFrom) with
         number = 184; sourceFingerprint = source.expectedFingerprint
         outcome = DecidedClosedUnmerged; mergeCommitSha = "")
