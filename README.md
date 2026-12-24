@@ -20,28 +20,28 @@ The library has packages for governance, exchanges, auctions and decentralized o
 
 | Part | What it is for | Documentation |
 | --- | --- | --- |
-| [`cap-core`](cap-core) | The types and helpers that the other parts share: contract identities, checks, checked fetches and time windows | [cap-core](docs/overview/architecture.md#cap-core) |
-| [`cap-governance`](cap-governance) | Decisions by vote, and the execution of the accepted action | [cap-governance](docs/governance/overview.md) |
-| [`cap-exchange`](cap-exchange) | Exchanges of two assets between two parties, settled in one transaction with the Token Standard V2 | [cap-exchange](docs/exchange/overview.md) |
-| [`cap-auctions`](cap-auctions) | Sealed-bid and Dutch auctions of one lot, settled with the Token Standard V2 | [cap-auctions](docs/auctions/overview.md) |
-| [`dec-operator`](dec-operator) | A decentralized party that its members operate together, and whose rules they change by vote | [Decentralized operator](docs/dec-operator/ON-LEDGER.md) |
+| [`cap-core`](cap-core) | The types and helpers that the other parts share | [Packages](docs/overview/packages.md) |
+| [`cap-governance`](cap-governance) | Decisions by vote, and the execution of the accepted action | [cap-governance](docs/cap-governance/overview.md) |
+| [`cap-exchange`](cap-exchange) | Exchanges of two assets between two parties, settled in one transaction with the Token Standard V2 | [cap-exchange](docs/cap-exchange/overview.md) |
+| [`cap-auctions`](cap-auctions) | Sealed-bid and Dutch auctions of one lot, settled with the Token Standard V2 | [cap-auctions](docs/cap-auctions/overview.md) |
+| [`dec-operator`](dec-operator) | A decentralized party that its members operate together, and whose rules they change by vote | [Decentralized operator](docs/dec-operator/background/on-ledger.md) |
 
 The other folders are `examples/`, `docs/`, `scripts/`, `lib/` (the Token Standard DARs that the packages depend on) and `api/` (a Java reader of the interface views).
 
 ## Quick start
 
-The build requires JDK 17, `dpm` and Daml SDK 3.5.11. [Build and test Concordia](docs/get-started/build-and-test.md) describes how to install them.
+The build requires JDK 17, `dpm` and Daml SDK 3.7.7. [Build and test Concordia](docs/get-started/build-and-test.md) describes how to install them.
 
 From the repository root, build every package, then run the OTC offer example on the in-memory ledger of Daml Script:
 
 ```bash
 dpm build --all
-DPM_SDK_VERSION=3.5.11 dpm test --package-root examples/exchange/otc-offer/demo
+DPM_SDK_VERSION=3.7.7 dpm test --package-root examples/exchange/otc-offer/demo
 ```
 
 `DPM_SDK_VERSION` matters if a newer SDK is also installed: `dpm test --package-root` can use that one, and then fails with `cannot satisfy --package`.
 
-[Build and test Concordia](docs/get-started/build-and-test.md) also covers the library tests, running the examples on a Canton sandbox, and [depending on the library from another package](docs/get-started/build-and-test.md#depend-on-cap-from-your-package).
+[Build and test Concordia](docs/get-started/build-and-test.md) also covers the library tests, running the examples on a Canton sandbox, and [depending on the library from another package](docs/get-started/build-and-test.md#depend-on-concordia-from-your-package).
 
 ## Examples
 
@@ -55,8 +55,9 @@ DPM_SDK_VERSION=3.5.11 dpm test --package-root examples/exchange/otc-offer/demo
 ## Documentation
 
 - [Introduction](docs/overview/introduction.md): what the library covers, what an app gets and what is left out.
-- [Architecture](docs/overview/architecture.md): how the packages depend on each other and how an app composes them.
-- [Documentation index](docs/README.md): every page, by part and by reader. It marks the pages that are still outlines.
+- [Architecture](docs/overview/architecture.md): the parts of the library, how they relate and the main design decisions.
+- [Packages](docs/overview/packages.md): a map of the repository.
+- [Documentation index](docs/README.md): a map of the documentation, and where to start.
 - [Glossary](GLOSSARY.md): the terms that the documentation uses.
 
 ## Contributing

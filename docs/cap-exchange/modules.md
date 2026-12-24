@@ -1,0 +1,130 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+# cap-exchange modules
+
+What each module of cap-exchange is for, and when a template uses it
+
+Each module's `-- |` comments document its functions and their arguments. This page gives the purpose of each module. Every function in `cap-exchange-utils` takes and returns types of `cap-exchange-v1`, of the Token Standard or of the standard library. `cap-exchange-utils` defines no data types. Function names follow [`NAMING.md`](../../NAMING.md).
+
+## cap-exchange-v1
+
+### Cap.Exchange.ExchangeV1
+
+The types of an exchange. Templates store them, and choices pass them to the helpers.
+
+- **`Exchange`** holds the terms and both parties' accounts. Its two transfer legs follow from it.
+- **`ExchangeTerms`** holds what the maker sends and what the taker sends, each a `Sending`: an instrument, an amount and the `meta` of the transfer leg. The registry's batch compares each allocation's transfer leg sides with the transfer legs, `meta` included, so the parties agree on `meta` with the terms.
+- **`Accounts`** holds the account a party sends from and the account it receives in.
+- **`TransferContext`** and **`SettleBatchContext`** hold a factory and the extra arguments to call it. They state no admin ([Trust and checks](background/trust.md#the-admin-comes-from-the-exchange)).
+- **`TransferLegBatches`**, **`AllocationBatches`** and **`FinalizedAllocationBatches`** hold the transfer legs and allocations grouped by admin, one batch each.
+
+The terms and the accounts are separate types because a workflow can fix them at different times. An offer to any taker, a request for quote or an auction fixes the terms and the maker's accounts before the taker is known, and builds the `Exchange` when it is.
+
+## cap-exchange-utils
+
+A template imports the modules its choices call.
+
+### Cap.Exchange.Utils.Common.Accounts
+
+Takes the parties of an exchange from its accounts. A template uses it in its `signatory`, `observer` and `controller` clauses, so it stores no party field that could differ from the owner of an account.
+
+- `expectSameOwner` returns the owner of a party's accounts, and aborts unless both accounts have that owner.
+- `validateDistinctAccounts` checks that no account is in the accounts of two parties. A template calls it in its `ensure` clause.
+- `validateAccountsOwnedBy` checks that a party owns both accounts, so that it cannot put another party's accounts in a contract it creates.
+
+### Cap.Exchange.Utils.Common.TransferLegs
+
+Builds the two transfer legs of an exchange from its `ExchangeId` (`mkMakerSendingTransferLeg`, `mkTakerSendingTransferLeg`). Groups the transfer legs of one or more exchanges by the admin of their instrument (`mkTransferLegBatches`). `mkMakerSendingTransferLegBatch` builds the batch of the transfer leg that the maker sends, for a choice where the taker sends its own by transfer. Every function is pure. A template uses it when it settles transfer legs one by one. `settleExchanges` calls it internally.
+
+### Cap.Exchange.Utils.Common.Allocations
+
+Works with the allocations that a party makes in advance.
+
+- **Fetch.** `fetchAllocations` fetches allocations with their views, for the settlement helpers.
+- **Specify.** The `mk…Specification` functions build the allocation specifications that a wallet creates allocations from. They build exact allocations for known transfer legs, open allocations for transfer legs not known yet, and open receipts. [Settle an exchange](background/settlement.md#exact-and-open-allocations) describes the two kinds.
+- **End.** `expectWithdrawAllocations` withdraws a party's allocations. `expectCancelAllocations` cancels them as the executors, and `expectCancelNotSettledAllocations` cancels those that a settlement did not settle.
+
+No function creates an allocation inside a choice. A registry that needs several steps to create one leaves it pending, and the choice aborts. So every allocation, receipts included, exists before the choice that settles it.
+
+### Cap.Exchange.Utils.Common.Transfers
+
+Sends a transfer leg by transfer, outside any batch. The transfer covers both sides of the transfer leg. The functions take the transfer leg and its instrument. The submitter requests the `TransferContext` with the same actors.
+
+Two functions abort unless the transfer completed, and differ in the actors of the transfer:
+
+- `sendTransferLegNowAsSenderAndExpectCompleted` transfers with the sender as the only actor, for a choice that carries only the sender's authority. The registry must hold the receiver's consent already: in Canton Coin, a `TransferPreapproval`.
+- `sendTransferLegNowAsSenderAndReceiverAndExpectCompleted` transfers with the sender and the receiver as actors, so that the registry completes the transfer in one step. For a choice that carries both parties' authority.
+
+`sendTakerLegNowAndExpectCompleted` transfers the taker's transfer leg of an exchange with the taker and the maker as actors. It takes the transfer leg and its instrument from the exchange, and calls the second function.
+
+The functions run two steps, which are also exported:
+
+- `transferNowAs` transfers with the actors that the caller passes, and returns the registry's result as it is. A choice that keeps a pending transfer in a contract of its own calls it alone.
+- `expectTransferCompleted` aborts unless the transfer completed.
+
+`Now` in a name means that the function sets `requestedAt` with `getTime`. The synchronizer must then sequence the transaction within its `ledgerTimeRecordTimeTolerance` of that time, 1 minute by default. An external party must sign within that time.
+
+### Cap.Exchange.Utils.Common.Settlement
+
+Settles transfer legs by allocation, one batch per admin.
+
+- `selectBatchAllocations` picks the allocations of each batch: those under its admin whose account is on its transfer legs.
+- `mkFinalizedAllocationBatchesInLastIteration` finalizes the allocations that end with the settlement. `mkFinalizedAllocationBatchesReservingRemainder` finalizes open allocations so that each continues in a next iteration that reserves the remainder: what it reserved minus what it sends.
+- `settleExchanges` settles the transfer legs of one or more exchanges with the allocations of every party. It is the function that a template that settles only by allocation calls.
+- `settleTransferLegsInLastIteration` settles transfer legs grouped by admin. Each open allocation settles in its last iteration, and the registry releases what it reserved and did not send.
+- `settleBatches` settles finalized allocations, one batch per admin. A workflow that settles a lot in parts, such as a Dutch auction, finalizes the allocations that continue one way and those that end the other way, and settles both with it.
+- `settleBatch` settles one Token Standard batch, with allocations that the caller finalizes.
+
+## cap-exchange-testing
+
+### Cap.Exchange.Testing.Env
+
+The ledger that exchange tests run on. `setupExchangeEnv` creates one Splice TestTokenV2 registry and two Amulet registries, a maker and a taker with holdings, and an exchange of EUR for Amulet between them. The TestTokenV2 registry belongs to the cash admin, which issues EUR and USD. The Amulet registries belong to the DSO and to a DSO party that the taker controls. The taker's Amulet (`counterfeitInstrumentId`) is for the attack tests. The taker holds any amount of it, and its registry returns contexts that the taker can pass for the instruments of the exchange.
+
+The two transfer legs of the exchange settle under two admins. The taker's Amulet can also move by transfer, because Amulet's registry completes a transfer in one step when the receiver is an actor. For an exchange whose two transfer legs settle in one batch, a test makes the taker send USD (`env with exchange.terms.takerSends.instrument = env.usdInstrumentId`). A test changes the exchange one field at a time and passes the env to the other functions:
+
+- `expectExchangeSettled` and `expectExchangeNotSettled` check both parties' balances after an acceptance.
+
+### Cap.Exchange.Testing.Registry
+
+The requests that a backend sends to the registries before it submits. Each function takes the `MultiRegistry`, not a test environment, so the tests of cap-exchange and cap-auctions use the same ones. Each returns the contexts and the disclosures that the submission needs.
+
+- `requestTransferContext` requests the `TransferContext` of one transfer leg, with the actors that the choice's transfer has.
+- `requestSettleBatchContext` and `requestSettleBatchContexts` request the `SettleBatchContext` of one batch, or of each batch of a settlement as a `Map Admin SettleBatchContext`. Pass the transfer legs and the finalized allocations that the choice settles. The registry discloses the holdings that these allocations lock, which the executors do not see.
+- `requestWithdrawContexts` and `requestCancelContexts` request the context to withdraw or cancel each allocation.
+
+In a script, Splice's `RegistryApiV2` answers these requests by reading the registry's contracts. A production backend calls the registry's HTTP API instead.
+
+### Cap.Exchange.Testing.Wallet
+
+What a party's wallet does, in addition to Splice's `WalletClientV2`.
+
+- `allocateSpecifications` creates one allocation per allocation specification, and fails unless each allocation completes. For an account whose provider must approve, call Splice's `allocateV2`, which returns the pending instruction.
+- `discloseTokenAllocations` discloses TestTokenV2 allocations to a party that does not see them. It does not disclose the holdings that they lock.
+
+### Cap.Exchange.Testing.Backend.Allocations
+
+The queries that the app backends of exchanges and auctions share.
+
+- `listSettlementAllocations` lists the allocations of a settlement that a party sees. An executor sees all of them.
+- `findAllocationsByInterface` returns the allocations with the given contract ids and their views, as `fetchAllocations` does in a choice. It fails if the party does not see one of them.
+
+### Cap.Exchange.Testing.Backend.Taker
+
+The taker's app backend for the templates of `cap-exchange-test-templates`. It runs as the taker, and queries only as the taker. There is one function per template: `prepareSettleByAllocation` and `prepareSettleByTransferAndAllocation`. Each reads the contract, lists the taker's holdings or the allocations of the settlement, and requests the contexts from the registries. It returns the choice argument and the registries' disclosures. The transfer legs take their ids from the `exchangeId` that the contract stores.
+
+The `Splice.Testing.*` modules are copies of Splice's test registries and wallet client.
+
+## Tests
+
+The unit tests (`cap-exchange/tests/unit`) test the checks and the transfer legs without a ledger. The ledger tests (`cap-exchange/tests/ledger`) call the helpers through the templates of `cap-exchange/test-templates`, on the test environment. They do not depend on an example.
+
+| Test module | Test template | Covers |
+|---|---|---|
+| `SettleByAllocation` | `TestSettleByAllocation` | `settleExchanges`, `expectCancelAllocations`, `expectWithdrawAllocations` |
+| `SettleByTransferAndAllocation` | `TestSettleByTransferAndAllocation` | A batch and a transfer in one choice: `settleTransferLegsInLastIteration`, `sendTakerLegNowAndExpectCompleted` |
+| `SettleByTransferAsSender` | `TestSettleByTransferAsSender` | A transfer with the sender as the only actor, with and without the receiver's `TransferPreapproval`: `sendTransferLegNowAsSenderAndExpectCompleted` |
+| `IteratedSettlement` | `TestSettleByAllocation` | Two exchanges settled against one open allocation of the maker, as the bids of a Dutch auction do: `mkFinalizedAllocationBatchesReservingRemainder`, `settleBatches` |
+| `AllocationRequests` | `TestAllocationRequest`, `TestSettleByAllocation` | A Token Standard wallet creates the allocations of `mkTakerExactAllocationSpecifications` from an `AllocationRequest`, and the exchange settles with them |
+
+The tests also show the attack that each check stops, and the registry rejecting each wrong context that cap-exchange does not check.

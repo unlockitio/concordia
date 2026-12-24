@@ -1,9 +1,7 @@
-# Tutorial: govern an app with a decentralized operator
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 
-## Must cover
+# Govern an app with a decentralized operator
 
-- Built on `examples/dec-name-registry`, with one runnable script per step.
-- Bootstrap a decentralized operator (`DecOperatorBootstrap`) and create the rules contract.
-- Admit and activate a member (`MembershipRequest`, `DOA_AddMember`, `DecOperatorRules_ActivateMember`).
-- Cast votes (`Voting_CastVote`) and close the decision (`Voting_Close`).
-- Execute the accepted action on a target (`NameRegistry`), and run the pending effect that a removal leaves.
+Start an operator, admit a member, vote on a change and execute it
+
+> **Not written yet.** This page is a placeholder.

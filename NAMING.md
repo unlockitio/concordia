@@ -92,7 +92,7 @@ Naming conventions for the Daml packages in this repository.
   `validateActorsForRights` (`Cap.Core.Authorization`).
 - The Token Standard names the same pattern `<Interface>Action` and
   `availableActions` (`TransferInstructionV2`, `AllocationInstructionV2`,
-  `AllocationRequestV2`). CAP uses "right" because "action" names what a
+  `AllocationRequestV2`). Concordia uses "right" because "action" names what a
   governance decision executes (`ExternalAction`, `ActionId`).
 
 ## Choice arguments

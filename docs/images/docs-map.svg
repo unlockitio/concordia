@@ -1,0 +1,134 @@
+<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1272 740' width='1272' height='740' role='img' aria-label='The folders of the documentation and the pages in each one, with the pages that are not written yet' font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+<rect width='1272' height='740' fill='#ffffff'/>
+<text x='24' y='34' font-size='15' fill='#4a4a46' font-weight="600" >General</text>
+<rect x='24' y='48' width='232' height='188' rx='8' fill='#f6f6f3' stroke='#cfcfca' stroke-width='1.5'/>
+<text x='38' y='75' font-size='16' fill='#1f1f1f' font-weight="600" >overview/</text>
+<text x='38' y='96' font-size='13.5' fill='#5c5c56' >The whole library</text>
+<rect x='38' y='110' width='204' height='24' rx='5' fill='#dbe8f7' stroke='#8fb0d6' stroke-width='1.5'/>
+<text x='47' y='127' font-size='14' fill='#33332f' >introduction</text>
+<rect x='38' y='140' width='204' height='24' rx='5' fill='#dbe8f7' stroke='#8fb0d6' stroke-width='1.5'/>
+<text x='47' y='157' font-size='14' fill='#33332f' >architecture</text>
+<rect x='38' y='170' width='204' height='24' rx='5' fill='#dbe8f7' stroke='#8fb0d6' stroke-width='1.5'/>
+<text x='47' y='187' font-size='14' fill='#33332f' >packages</text>
+<rect x='38' y='200' width='204' height='24' rx='5' fill='#ffffff' stroke='#b9b9b1' stroke-width='1.5' stroke-dasharray='4 3'/>
+<text x='47' y='217' font-size='14' fill='#33332f' >versioning-and-upgrades</text>
+<rect x='272' y='48' width='232' height='188' rx='8' fill='#f6f6f3' stroke='#cfcfca' stroke-width='1.5'/>
+<text x='286' y='75' font-size='16' fill='#1f1f1f' font-weight="600" >get-started/</text>
+<text x='286' y='96' font-size='13.5' fill='#5c5c56' >Build, test and tutorials</text>
+<rect x='286' y='110' width='204' height='24' rx='5' fill='#dbe8f7' stroke='#8fb0d6' stroke-width='1.5'/>
+<text x='295' y='127' font-size='14' fill='#33332f' >build-and-test</text>
+<rect x='286' y='140' width='204' height='24' rx='5' fill='#ffffff' stroke='#b9b9b1' stroke-width='1.5' stroke-dasharray='4 3'/>
+<text x='295' y='157' font-size='14' fill='#33332f' >tutorial-auction</text>
+<rect x='286' y='170' width='204' height='24' rx='5' fill='#ffffff' stroke='#b9b9b1' stroke-width='1.5' stroke-dasharray='4 3'/>
+<text x='295' y='187' font-size='14' fill='#33332f' >tutorial-governed-app</text>
+<rect x='520' y='48' width='232' height='188' rx='8' fill='#f6f6f3' stroke='#cfcfca' stroke-width='1.5'/>
+<text x='534' y='75' font-size='16' fill='#1f1f1f' font-weight="600" >testing/</text>
+<text x='534' y='96' font-size='13.5' fill='#5c5c56' >How the library is tested</text>
+<rect x='534' y='110' width='204' height='24' rx='5' fill='#ffffff' stroke='#b9b9b1' stroke-width='1.5' stroke-dasharray='4 3'/>
+<text x='543' y='127' font-size='14' fill='#33332f' >overview</text>
+<rect x='534' y='140' width='204' height='24' rx='5' fill='#ffffff' stroke='#b9b9b1' stroke-width='1.5' stroke-dasharray='4 3'/>
+<text x='543' y='157' font-size='14' fill='#33332f' >architecture</text>
+<rect x='534' y='170' width='204' height='24' rx='5' fill='#ffffff' stroke='#b9b9b1' stroke-width='1.5' stroke-dasharray='4 3'/>
+<text x='543' y='187' font-size='14' fill='#33332f' >modules</text>
+<rect x='768' y='48' width='232' height='188' rx='8' fill='#f6f6f3' stroke='#cfcfca' stroke-width='1.5'/>
+<text x='782' y='75' font-size='16' fill='#1f1f1f' font-weight="600" >integration/</text>
+<text x='782' y='96' font-size='13.5' fill='#5c5c56' >Clients and services</text>
+<rect x='782' y='110' width='204' height='24' rx='5' fill='#ffffff' stroke='#b9b9b1' stroke-width='1.5' stroke-dasharray='4 3'/>
+<text x='791' y='127' font-size='14' fill='#33332f' >reading-contracts</text>
+<rect x='782' y='140' width='204' height='24' rx='5' fill='#ffffff' stroke='#b9b9b1' stroke-width='1.5' stroke-dasharray='4 3'/>
+<text x='791' y='157' font-size='14' fill='#33332f' >automation</text>
+<rect x='1016' y='48' width='232' height='188' rx='8' fill='#f6f6f3' stroke='#cfcfca' stroke-width='1.5'/>
+<text x='1030' y='75' font-size='16' fill='#1f1f1f' font-weight="600" >contributing/</text>
+<text x='1030' y='96' font-size='13.5' fill='#5c5c56' >Changing the library</text>
+<rect x='1030' y='110' width='204' height='24' rx='5' fill='#ffffff' stroke='#b9b9b1' stroke-width='1.5' stroke-dasharray='4 3'/>
+<text x='1039' y='127' font-size='14' fill='#33332f' >documentation</text>
+<rect x='1030' y='140' width='204' height='24' rx='5' fill='#ffffff' stroke='#b9b9b1' stroke-width='1.5' stroke-dasharray='4 3'/>
+<text x='1039' y='157' font-size='14' fill='#33332f' >design-process</text>
+<rect x='1030' y='170' width='204' height='24' rx='5' fill='#ffffff' stroke='#b9b9b1' stroke-width='1.5' stroke-dasharray='4 3'/>
+<text x='1039' y='187' font-size='14' fill='#33332f' >releasing</text>
+<text x='24' y='266' font-size='15' fill='#4a4a46' font-weight="600" >One folder per part of the library</text>
+<rect x='24' y='280' width='232' height='330' rx='8' fill='#f6f6f3' stroke='#cfcfca' stroke-width='1.5'/>
+<text x='38' y='307' font-size='16' fill='#1f1f1f' font-weight="600" >cap-core/</text>
+<text x='38' y='328' font-size='13.5' fill='#5c5c56' >Shared types and helpers</text>
+<rect x='38' y='342' width='204' height='24' rx='5' fill='#ffffff' stroke='#b9b9b1' stroke-width='1.5' stroke-dasharray='4 3'/>
+<text x='47' y='359' font-size='14' fill='#33332f' >overview</text>
+<rect x='38' y='372' width='204' height='24' rx='5' fill='#ffffff' stroke='#b9b9b1' stroke-width='1.5' stroke-dasharray='4 3'/>
+<text x='47' y='389' font-size='14' fill='#33332f' >modules</text>
+<rect x='272' y='280' width='232' height='330' rx='8' fill='#f6f6f3' stroke='#cfcfca' stroke-width='1.5'/>
+<text x='286' y='307' font-size='16' fill='#1f1f1f' font-weight="600" >cap-governance/</text>
+<text x='286' y='328' font-size='13.5' fill='#5c5c56' >Decisions by vote</text>
+<rect x='286' y='342' width='204' height='24' rx='5' fill='#dbe8f7' stroke='#8fb0d6' stroke-width='1.5'/>
+<text x='295' y='359' font-size='14' fill='#33332f' >overview</text>
+<rect x='286' y='372' width='204' height='24' rx='5' fill='#ffffff' stroke='#b9b9b1' stroke-width='1.5' stroke-dasharray='4 3'/>
+<text x='295' y='389' font-size='14' fill='#33332f' >architecture</text>
+<rect x='286' y='402' width='204' height='24' rx='5' fill='#ffffff' stroke='#b9b9b1' stroke-width='1.5' stroke-dasharray='4 3'/>
+<text x='295' y='419' font-size='14' fill='#33332f' >modules</text>
+<text x='286' y='449' font-size='14' fill='#4a4a46' font-weight="600" >background/</text>
+<rect x='286' y='458' width='204' height='24' rx='5' fill='#ececE6' stroke='#b9b9b1' stroke-width='1.5'/>
+<text x='295' y='475' font-size='14' fill='#33332f' >execution</text>
+<text x='286' y='505' font-size='14' fill='#4a4a46' font-weight="600" >guides/</text>
+<rect x='286' y='514' width='204' height='24' rx='5' fill='#ffffff' stroke='#b9b9b1' stroke-width='1.5' stroke-dasharray='4 3'/>
+<text x='295' y='531' font-size='14' fill='#33332f' >implement-voting</text>
+<rect x='286' y='544' width='204' height='24' rx='5' fill='#ffffff' stroke='#b9b9b1' stroke-width='1.5' stroke-dasharray='4 3'/>
+<text x='295' y='561' font-size='14' fill='#33332f' >implement-a-target</text>
+<rect x='520' y='280' width='232' height='330' rx='8' fill='#f6f6f3' stroke='#cfcfca' stroke-width='1.5'/>
+<text x='534' y='307' font-size='16' fill='#1f1f1f' font-weight="600" >dec-operator/</text>
+<text x='534' y='328' font-size='13.5' fill='#5c5c56' >Decentralized operators</text>
+<rect x='534' y='342' width='204' height='24' rx='5' fill='#ffffff' stroke='#b9b9b1' stroke-width='1.5' stroke-dasharray='4 3'/>
+<text x='543' y='359' font-size='14' fill='#33332f' >overview</text>
+<rect x='534' y='372' width='204' height='24' rx='5' fill='#ffffff' stroke='#b9b9b1' stroke-width='1.5' stroke-dasharray='4 3'/>
+<text x='543' y='389' font-size='14' fill='#33332f' >architecture</text>
+<rect x='534' y='402' width='204' height='24' rx='5' fill='#ffffff' stroke='#b9b9b1' stroke-width='1.5' stroke-dasharray='4 3'/>
+<text x='543' y='419' font-size='14' fill='#33332f' >modules</text>
+<text x='534' y='449' font-size='14' fill='#4a4a46' font-weight="600" >background/</text>
+<rect x='534' y='458' width='204' height='24' rx='5' fill='#ececE6' stroke='#b9b9b1' stroke-width='1.5'/>
+<text x='543' y='475' font-size='14' fill='#33332f' >on-ledger</text>
+<rect x='534' y='488' width='204' height='24' rx='5' fill='#ececE6' stroke='#b9b9b1' stroke-width='1.5'/>
+<text x='543' y='505' font-size='14' fill='#33332f' >off-ledger</text>
+<rect x='534' y='518' width='204' height='24' rx='5' fill='#ececE6' stroke='#b9b9b1' stroke-width='1.5'/>
+<text x='543' y='535' font-size='14' fill='#33332f' >onboarding</text>
+<text x='534' y='565' font-size='14' fill='#4a4a46' font-weight="600" >guides/</text>
+<rect x='534' y='574' width='204' height='24' rx='5' fill='#ffffff' stroke='#b9b9b1' stroke-width='1.5' stroke-dasharray='4 3'/>
+<text x='543' y='591' font-size='14' fill='#33332f' >implement-the-rules</text>
+<rect x='768' y='280' width='232' height='330' rx='8' fill='#f6f6f3' stroke='#cfcfca' stroke-width='1.5'/>
+<text x='782' y='307' font-size='16' fill='#1f1f1f' font-weight="600" >cap-exchange/</text>
+<text x='782' y='328' font-size='13.5' fill='#5c5c56' >Exchanges of two assets</text>
+<rect x='782' y='342' width='204' height='24' rx='5' fill='#dbe8f7' stroke='#8fb0d6' stroke-width='1.5'/>
+<text x='791' y='359' font-size='14' fill='#33332f' >overview</text>
+<rect x='782' y='372' width='204' height='24' rx='5' fill='#ffffff' stroke='#b9b9b1' stroke-width='1.5' stroke-dasharray='4 3'/>
+<text x='791' y='389' font-size='14' fill='#33332f' >architecture</text>
+<rect x='782' y='402' width='204' height='24' rx='5' fill='#dbe8f7' stroke='#8fb0d6' stroke-width='1.5'/>
+<text x='791' y='419' font-size='14' fill='#33332f' >modules</text>
+<text x='782' y='449' font-size='14' fill='#4a4a46' font-weight="600" >background/</text>
+<rect x='782' y='458' width='204' height='24' rx='5' fill='#ececE6' stroke='#b9b9b1' stroke-width='1.5'/>
+<text x='791' y='475' font-size='14' fill='#33332f' >settlement</text>
+<rect x='782' y='488' width='204' height='24' rx='5' fill='#ececE6' stroke='#b9b9b1' stroke-width='1.5'/>
+<text x='791' y='505' font-size='14' fill='#33332f' >trust</text>
+<rect x='1016' y='280' width='232' height='330' rx='8' fill='#f6f6f3' stroke='#cfcfca' stroke-width='1.5'/>
+<text x='1030' y='307' font-size='16' fill='#1f1f1f' font-weight="600" >cap-auctions/</text>
+<text x='1030' y='328' font-size='13.5' fill='#5c5c56' >Auctions of one lot</text>
+<rect x='1030' y='342' width='204' height='24' rx='5' fill='#dbe8f7' stroke='#8fb0d6' stroke-width='1.5'/>
+<text x='1039' y='359' font-size='14' fill='#33332f' >overview</text>
+<rect x='1030' y='372' width='204' height='24' rx='5' fill='#ffffff' stroke='#b9b9b1' stroke-width='1.5' stroke-dasharray='4 3'/>
+<text x='1039' y='389' font-size='14' fill='#33332f' >architecture</text>
+<rect x='1030' y='402' width='204' height='24' rx='5' fill='#ffffff' stroke='#b9b9b1' stroke-width='1.5' stroke-dasharray='4 3'/>
+<text x='1039' y='419' font-size='14' fill='#33332f' >modules</text>
+<text x='1030' y='449' font-size='14' fill='#4a4a46' font-weight="600" >background/</text>
+<rect x='1030' y='458' width='204' height='24' rx='5' fill='#ececE6' stroke='#b9b9b1' stroke-width='1.5'/>
+<text x='1039' y='475' font-size='14' fill='#33332f' >settlement</text>
+<rect x='1030' y='488' width='204' height='24' rx='5' fill='#ececE6' stroke='#b9b9b1' stroke-width='1.5'/>
+<text x='1039' y='505' font-size='14' fill='#33332f' >trust</text>
+<text x='1030' y='535' font-size='14' fill='#4a4a46' font-weight="600" >guides/</text>
+<rect x='1030' y='544' width='204' height='24' rx='5' fill='#ffffff' stroke='#b9b9b1' stroke-width='1.5' stroke-dasharray='4 3'/>
+<text x='1039' y='561' font-size='14' fill='#33332f' >build-a-format</text>
+<rect x='24' y='630' width='1224' height='44' rx='8' fill='#f6f6f3' stroke='#cfcfca' stroke-width='1.5'/>
+<text x='38' y='658' font-size='16' fill='#1f1f1f' font-weight="600" >archive/</text>
+<text x='112' y='658' font-size='14' fill='#33332f' >Outlines of pages that are not written yet, working notes and earlier designs</text>
+<text x='24' y='706' font-size='15' fill='#1f1f1f' font-weight="600" >Key</text>
+<rect x='72' y='692' width='26' height='18' rx='4' fill='#dbe8f7' stroke='#8fb0d6' stroke-width='1.5'/>
+<text x='106' y='706' font-size='14' fill='#33332f' >Page</text>
+<rect x='161.6' y='692' width='26' height='18' rx='4' fill='#ececE6' stroke='#b9b9b1' stroke-width='1.5'/>
+<text x='195.6' y='706' font-size='14' fill='#33332f' >Background page</text>
+<rect x='332.6' y='692' width='26' height='18' rx='4' fill='#ffffff' stroke='#b9b9b1' stroke-width='1.5' stroke-dasharray='4 3'/>
+<text x='366.6' y='706' font-size='14' fill='#33332f' >Not written yet</text>
+</svg>

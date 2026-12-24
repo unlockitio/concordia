@@ -2,7 +2,7 @@
 
 # OTC offer
 
-A maker offers a taker an exchange of two assets: the maker sends 10 LOT and the taker 80 USD. The taker accepts, and the acceptance settles both transfer legs in one transaction, so neither party can end up with only one side of the exchange. The example has one template per way to settle. Each is a plain template that calls the building blocks of [cap-exchange](../../../docs/exchange/overview.md) in its choices.
+A maker offers a taker an exchange of two assets: the maker sends 10 LOT and the taker 80 USD. The taker accepts, and the acceptance settles both transfer legs in one transaction, so neither party can end up with only one side of the exchange. The example has one template per way to settle. Each is a plain template that calls the building blocks of [cap-exchange](../../../docs/cap-exchange/overview.md) in its choices.
 
 | Template | The maker | The taker |
 |---|---|---|
@@ -22,7 +22,7 @@ Each template has an accept (the taker), a reject (the taker) and a withdraw (th
         settleExchanges settlement settleBatchContexts (Map.fromList [("otc", exchange)]) allocationViews
 ```
 
-The taker supplies every context, and a context does not state its admin. The acceptance takes the admin of each transfer and batch from the instruments in the exchange, so the factory of another admin's registry rejects it. For example, the taker cannot pay with the USD of a registry it runs ([Trust and checks](../../../docs/exchange/trust.md#the-admin-comes-from-the-exchange)). If the taker's receipt is under another admin, it is not in the batch of the LOT transfer leg, and the registry aborts the batch.
+The taker supplies every context, and a context does not state its admin. The acceptance takes the admin of each transfer and batch from the instruments in the exchange, so the factory of another admin's registry rejects it. For example, the taker cannot pay with the USD of a registry it runs ([Trust and checks](../../../docs/cap-exchange/background/trust.md#the-admin-comes-from-the-exchange)). If the taker's receipt is under another admin, it is not in the batch of the LOT transfer leg, and the registry aborts the batch.
 
 ## Allocations and transfers
 
@@ -30,7 +30,7 @@ Both transfer legs are known when the maker offers, so every allocation carries 
 
 The maker and the taker are the executors of the settlement, so neither can settle the other's allocations alone. The offer carries the maker's authority and the taker controls the acceptance, so the acceptance settles with the authority of both, without the maker submitting. With the same authority, the acceptance of `MakerPrefundsTakerTransfersOtcOffer` makes the maker, who receives the USD, an actor of the transfer. No acceptance creates an allocation: the parties create every allocation, receipts included, from their wallets.
 
-The executors are observers of every allocation of the settlement, so the taker sees the maker's allocations. It does not see the holdings that they lock, which the registry discloses with the settle batch context. No template transfers holdings that the offer names, which is an [antipattern](../../../docs/exchange/settlement.md#antipattern-the-submitter-spends-the-other-partys-holdings).
+The executors are observers of every allocation of the settlement, so the taker sees the maker's allocations. It does not see the holdings that they lock, which the registry discloses with the settle batch context. No template transfers holdings that the offer names, which is an [antipattern](../../../docs/cap-exchange/background/settlement.md#antipattern-the-submitter-spends-the-other-partys-holdings).
 
 ## Packages
 

@@ -1,8 +1,7 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
 # Write documentation
 
-## Must cover
+Where each kind of page goes, and the writing rules
 
-- The four page types (tutorial, how-to, reference, explanation) and where each kind of fact goes, with each fact in one place.
-- The writing style of docs.canton.network and its linter.
-- Module reference generated with `dpm docs`, as `docs/gen-daml-docs.sh` in Splice does: `-- |` comments, and `-- ^` field comments below the field.
-- Keeping pages current: which pages a package change updates, and the drift check.
+> **Not written yet.** This page is a placeholder.

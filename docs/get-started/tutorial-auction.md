@@ -1,8 +1,7 @@
-# Tutorial: run a sealed-bid auction
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 
-## Must cover
+# Run a sealed-bid auction
 
-- Built on `examples/auctions/sealed-single-lot` and the test registries in `cap-exchange/testing`.
-- The auction proposal of the principal, a bid proposal, and bids with allocations.
-- Close the auction, award the lot and settle at close (`settleAtClose`).
-- The same lot as a Dutch auction that settles at bid (`examples/auctions/dutch-single-lot`, 0053).
+A sealed-bid auction from the proposal to the settlement
+
+> **Not written yet.** This page is a placeholder.

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# CAP query API
+# Concordia query API
 
-Standalone Java 21 reader for the authoritative CAP interfaces in this checkout.
+Standalone Java 21 reader for the authoritative Concordia interfaces in this checkout.
 The shared registry, query port and PQS JDBC adapter expose active interface
 views only. No choices or write operations are exposed. The API does not enforce
 application authorization: use a restricted reader role, authentication,

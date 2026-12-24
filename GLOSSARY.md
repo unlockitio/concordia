@@ -57,11 +57,11 @@ the resolver may have other signatories. `DecisionInfo.resolverId.authorities`.
 **Resolver in a governance flow** — a template the app writes, signed by the
 decentralized party. It collects the ballots, and each mechanism is a choice on
 it, run under the decentralized party's authority ·
-[Resolver](docs/archive/governance-rationale.md#resolver).
+[Resolver](docs/archive/cap-governance/governance-rationale.md#resolver).
 
 **Voter** — a party allowed to submit a ballot to a resolver. Its right to vote
 and its weight come from voting rights ·
-[Governance flows in Canton](docs/governance/overview.md#2-governance-flows-in-canton).
+[Governance flows in Canton](docs/cap-governance/overview.md#2-governance-flows-in-canton).
 
 **Outcome** — what a mechanism decides. The resolver passes it to
 `Action_Execute` as `outcome`. An action that defers execution stores it in
@@ -70,7 +70,7 @@ the `Timelock` it creates.
 **Parameters** — what the action applies to its targets. They come from the
 outcome (for example, the median of the proposed fees) or are fixed by the
 action (for example, reduce the fee by 2%) ·
-[Governance flows in Canton](docs/governance/overview.md#2-governance-flows-in-canton).
+[Governance flows in Canton](docs/cap-governance/overview.md#2-governance-flows-in-canton).
 
 **Target** — a contract a decision acts on, named by an `AuthenticId`. Targets
 are presented as a `Map AuthenticId AnyContractId`. `Cap.Governance.Utils`.
@@ -92,7 +92,7 @@ on, judged by a policy the action supplies. `DriftPolicy` and `fetchTargetMatchi
 **Action** — implemented by the owner of a target to let a decentralized party authorize
 changes to it. It declares its targets and authorizers and reads its targets'
 state for snapshots. `Action` in `Cap.Governance.ExecutionV1` ·
-[Action and Timelock](docs/archive/governance-rationale.md#action-and-timelock).
+[Action and Timelock](docs/archive/cap-governance/governance-rationale.md#action-and-timelock).
 
 **Timelock** — an accepted action that executes in a later transaction, from
 `opensAt`, unless a canceller cancels it or it expires. The closing creates it

@@ -1,0 +1,106 @@
+<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1205 806' width='1205' height='806' role='img' aria-label='The directories of the Concordia repository, with one row per part and one column per kind of package' font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+<rect width='1205' height='806' fill='#ffffff'/>
+<text x='193' y='42' font-size='15' fill='#4a4a46' font-weight="600" >Interfaces and types</text>
+<text x='410' y='42' font-size='15' fill='#4a4a46' font-weight="600" >Helpers</text>
+<text x='532' y='42' font-size='15' fill='#4a4a46' font-weight="600" >Templates</text>
+<text x='669' y='42' font-size='15' fill='#4a4a46' font-weight="600" >Automation models</text>
+<text x='846' y='42' font-size='15' fill='#4a4a46' font-weight="600" >Test support</text>
+<text x='1023' y='42' font-size='15' fill='#4a4a46' font-weight="600" >Tests</text>
+<rect x='14' y='58' width='1177' height='84' rx='8' fill='#f6f6f3' stroke='#cfcfca' stroke-width='1.5'/>
+<text x='28' y='89' font-size='16' fill='#1f1f1f' font-weight="600" >cap-core/</text>
+<rect x='189' y='68' width='205' height='26' rx='5' fill='#dbe8f7' stroke='#8fb0d6' stroke-width='1.5'/>
+<text x='198' y='86' font-size='14' fill='#33332f' font-family='ui-monospace, Menlo, Consolas, monospace'>authentic-id/types</text>
+<rect x='189' y='100' width='205' height='26' rx='5' fill='#dbe8f7' stroke='#8fb0d6' stroke-width='1.5'/>
+<text x='198' y='118' font-size='14' fill='#33332f' font-family='ui-monospace, Menlo, Consolas, monospace'>fraction/types</text>
+<rect x='406' y='68' width='110' height='26' rx='5' fill='#ececE6' stroke='#b9b9b1' stroke-width='1.5'/>
+<text x='415' y='86' font-size='14' fill='#33332f' font-family='ui-monospace, Menlo, Consolas, monospace'>utils</text>
+<rect x='1019' y='68' width='150' height='26' rx='5' fill='#fbeed3' stroke='#d9bd80' stroke-width='1.5'/>
+<text x='1028' y='86' font-size='14' fill='#33332f' font-family='ui-monospace, Menlo, Consolas, monospace'>tests/unit</text>
+<rect x='1019' y='100' width='150' height='26' rx='5' fill='#fbeed3' stroke='#d9bd80' stroke-width='1.5'/>
+<text x='1028' y='118' font-size='14' fill='#33332f' font-family='ui-monospace, Menlo, Consolas, monospace'>tests/ledger</text>
+<rect x='14' y='154' width='1177' height='180' rx='8' fill='#f6f6f3' stroke='#cfcfca' stroke-width='1.5'/>
+<text x='28' y='185' font-size='16' fill='#1f1f1f' font-weight="600" >cap-governance/</text>
+<rect x='189' y='164' width='205' height='26' rx='5' fill='#dbe8f7' stroke='#8fb0d6' stroke-width='1.5'/>
+<text x='198' y='182' font-size='14' fill='#33332f' font-family='ui-monospace, Menlo, Consolas, monospace'>execution</text>
+<rect x='189' y='196' width='205' height='26' rx='5' fill='#dbe8f7' stroke='#8fb0d6' stroke-width='1.5'/>
+<text x='198' y='214' font-size='14' fill='#33332f' font-family='ui-monospace, Menlo, Consolas, monospace'>vote</text>
+<rect x='189' y='228' width='205' height='26' rx='5' fill='#dbe8f7' stroke='#8fb0d6' stroke-width='1.5'/>
+<text x='198' y='246' font-size='14' fill='#33332f' font-family='ui-monospace, Menlo, Consolas, monospace'>voting</text>
+<rect x='189' y='260' width='205' height='26' rx='5' fill='#dbe8f7' stroke='#8fb0d6' stroke-width='1.5'/>
+<text x='198' y='278' font-size='14' fill='#33332f' font-family='ui-monospace, Menlo, Consolas, monospace'>confirmation</text>
+<rect x='189' y='292' width='205' height='26' rx='5' fill='#dbe8f7' stroke='#8fb0d6' stroke-width='1.5'/>
+<text x='198' y='310' font-size='14' fill='#33332f' font-family='ui-monospace, Menlo, Consolas, monospace'>voting-rights</text>
+<rect x='406' y='164' width='110' height='26' rx='5' fill='#ececE6' stroke='#b9b9b1' stroke-width='1.5'/>
+<text x='415' y='182' font-size='14' fill='#33332f' font-family='ui-monospace, Menlo, Consolas, monospace'>utils</text>
+<rect x='665' y='164' width='165' height='26' rx='5' fill='#e8dff3' stroke='#b39ccf' stroke-width='1.5'/>
+<text x='674' y='182' font-size='14' fill='#33332f' font-family='ui-monospace, Menlo, Consolas, monospace'>automation</text>
+<rect x='1019' y='164' width='150' height='26' rx='5' fill='#fbeed3' stroke='#d9bd80' stroke-width='1.5'/>
+<text x='1028' y='182' font-size='14' fill='#33332f' font-family='ui-monospace, Menlo, Consolas, monospace'>tests/unit</text>
+<rect x='14' y='346' width='1177' height='52' rx='8' fill='#f6f6f3' stroke='#cfcfca' stroke-width='1.5'/>
+<text x='28' y='377' font-size='16' fill='#1f1f1f' font-weight="600" >dec-operator/</text>
+<rect x='189' y='356' width='205' height='26' rx='5' fill='#dbe8f7' stroke='#8fb0d6' stroke-width='1.5'/>
+<text x='198' y='374' font-size='14' fill='#33332f' font-family='ui-monospace, Menlo, Consolas, monospace'>rules</text>
+<rect x='528' y='356' width='125' height='26' rx='5' fill='#ececE6' stroke='#b9b9b1' stroke-width='1.5'/>
+<text x='537' y='374' font-size='14' fill='#33332f' font-family='ui-monospace, Menlo, Consolas, monospace'>templates</text>
+<rect x='665' y='356' width='165' height='26' rx='5' fill='#e8dff3' stroke='#b39ccf' stroke-width='1.5'/>
+<text x='674' y='374' font-size='14' fill='#33332f' font-family='ui-monospace, Menlo, Consolas, monospace'>automation</text>
+<rect x='1019' y='356' width='150' height='26' rx='5' fill='#fbeed3' stroke='#d9bd80' stroke-width='1.5'/>
+<text x='1028' y='374' font-size='14' fill='#33332f' font-family='ui-monospace, Menlo, Consolas, monospace'>tests/unit</text>
+<rect x='14' y='410' width='1177' height='84' rx='8' fill='#f6f6f3' stroke='#cfcfca' stroke-width='1.5'/>
+<text x='28' y='441' font-size='16' fill='#1f1f1f' font-weight="600" >cap-exchange/</text>
+<rect x='189' y='420' width='205' height='26' rx='5' fill='#dbe8f7' stroke='#8fb0d6' stroke-width='1.5'/>
+<text x='198' y='438' font-size='14' fill='#33332f' font-family='ui-monospace, Menlo, Consolas, monospace'>exchange</text>
+<rect x='406' y='420' width='110' height='26' rx='5' fill='#ececE6' stroke='#b9b9b1' stroke-width='1.5'/>
+<text x='415' y='438' font-size='14' fill='#33332f' font-family='ui-monospace, Menlo, Consolas, monospace'>utils</text>
+<rect x='842' y='420' width='165' height='26' rx='5' fill='#fbeed3' stroke='#d9bd80' stroke-width='1.5'/>
+<text x='851' y='438' font-size='14' fill='#33332f' font-family='ui-monospace, Menlo, Consolas, monospace'>testing</text>
+<rect x='842' y='452' width='165' height='26' rx='5' fill='#fbeed3' stroke='#d9bd80' stroke-width='1.5'/>
+<text x='851' y='470' font-size='14' fill='#33332f' font-family='ui-monospace, Menlo, Consolas, monospace'>test-templates</text>
+<rect x='1019' y='420' width='150' height='26' rx='5' fill='#fbeed3' stroke='#d9bd80' stroke-width='1.5'/>
+<text x='1028' y='438' font-size='14' fill='#33332f' font-family='ui-monospace, Menlo, Consolas, monospace'>tests/unit</text>
+<rect x='1019' y='452' width='150' height='26' rx='5' fill='#fbeed3' stroke='#d9bd80' stroke-width='1.5'/>
+<text x='1028' y='470' font-size='14' fill='#33332f' font-family='ui-monospace, Menlo, Consolas, monospace'>tests/ledger</text>
+<rect x='14' y='506' width='1177' height='116' rx='8' fill='#f6f6f3' stroke='#cfcfca' stroke-width='1.5'/>
+<text x='28' y='537' font-size='16' fill='#1f1f1f' font-weight="600" >cap-auctions/</text>
+<rect x='189' y='516' width='205' height='26' rx='5' fill='#dbe8f7' stroke='#8fb0d6' stroke-width='1.5'/>
+<text x='198' y='534' font-size='14' fill='#33332f' font-family='ui-monospace, Menlo, Consolas, monospace'>terms</text>
+<rect x='189' y='548' width='205' height='26' rx='5' fill='#dbe8f7' stroke='#8fb0d6' stroke-width='1.5'/>
+<text x='198' y='566' font-size='14' fill='#33332f' font-family='ui-monospace, Menlo, Consolas, monospace'>auction</text>
+<rect x='189' y='580' width='205' height='26' rx='5' fill='#dbe8f7' stroke='#8fb0d6' stroke-width='1.5'/>
+<text x='198' y='598' font-size='14' fill='#33332f' font-family='ui-monospace, Menlo, Consolas, monospace'>bid</text>
+<rect x='406' y='516' width='110' height='26' rx='5' fill='#ececE6' stroke='#b9b9b1' stroke-width='1.5'/>
+<text x='415' y='534' font-size='14' fill='#33332f' font-family='ui-monospace, Menlo, Consolas, monospace'>utils</text>
+<rect x='842' y='516' width='165' height='26' rx='5' fill='#fbeed3' stroke='#d9bd80' stroke-width='1.5'/>
+<text x='851' y='534' font-size='14' fill='#33332f' font-family='ui-monospace, Menlo, Consolas, monospace'>testing</text>
+<rect x='842' y='548' width='165' height='26' rx='5' fill='#fbeed3' stroke='#d9bd80' stroke-width='1.5'/>
+<text x='851' y='566' font-size='14' fill='#33332f' font-family='ui-monospace, Menlo, Consolas, monospace'>test-templates</text>
+<rect x='1019' y='516' width='150' height='26' rx='5' fill='#fbeed3' stroke='#d9bd80' stroke-width='1.5'/>
+<text x='1028' y='534' font-size='14' fill='#33332f' font-family='ui-monospace, Menlo, Consolas, monospace'>tests/unit</text>
+<rect x='1019' y='548' width='150' height='26' rx='5' fill='#fbeed3' stroke='#d9bd80' stroke-width='1.5'/>
+<text x='1028' y='566' font-size='14' fill='#33332f' font-family='ui-monospace, Menlo, Consolas, monospace'>tests/ledger</text>
+<text x='18' y='652' font-size='15' fill='#4a4a46' font-weight="600" >Other directories</text>
+<rect x='14.0' y='664' width='225.8' height='60' rx='8' fill='#f6f6f3' stroke='#cfcfca' stroke-width='1.5'/>
+<text x='26.0' y='689' font-size='15' fill='#1f1f1f' font-weight="600" >examples/</text>
+<text x='26.0' y='710' font-size='14' fill='#33332f' >Example apps</text>
+<rect x='251.8' y='664' width='225.8' height='60' rx='8' fill='#f6f6f3' stroke='#cfcfca' stroke-width='1.5'/>
+<text x='263.8' y='689' font-size='15' fill='#1f1f1f' font-weight="600" >lib/</text>
+<text x='263.8' y='710' font-size='14' fill='#33332f' >Token Standard DARs</text>
+<rect x='489.6' y='664' width='225.8' height='60' rx='8' fill='#f6f6f3' stroke='#cfcfca' stroke-width='1.5'/>
+<text x='501.6' y='689' font-size='15' fill='#1f1f1f' font-weight="600" >api/</text>
+<text x='501.6' y='710' font-size='14' fill='#33332f' >Java reader of the views</text>
+<rect x='727.4000000000001' y='664' width='225.8' height='60' rx='8' fill='#f6f6f3' stroke='#cfcfca' stroke-width='1.5'/>
+<text x='739.4000000000001' y='689' font-size='15' fill='#1f1f1f' font-weight="600" >scripts/</text>
+<text x='739.4000000000001' y='710' font-size='14' fill='#33332f' >Sandbox test script</text>
+<rect x='965.2' y='664' width='225.8' height='60' rx='8' fill='#f6f6f3' stroke='#cfcfca' stroke-width='1.5'/>
+<text x='977.2' y='689' font-size='15' fill='#1f1f1f' font-weight="600" >docs/</text>
+<text x='977.2' y='710' font-size='14' fill='#33332f' >These pages</text>
+<text x='18' y='758' font-size='15' fill='#1f1f1f' font-weight="600" >Key</text>
+<rect x='66' y='744' width='26' height='18' rx='4' fill='#dbe8f7' stroke='#8fb0d6' stroke-width='1.5'/>
+<text x='100' y='758' font-size='14' fill='#33332f' >Interfaces and types</text>
+<rect x='274.0' y='744' width='26' height='18' rx='4' fill='#ececE6' stroke='#b9b9b1' stroke-width='1.5'/>
+<text x='308.0' y='758' font-size='14' fill='#33332f' >Helpers and templates</text>
+<rect x='489.4' y='744' width='26' height='18' rx='4' fill='#e8dff3' stroke='#b39ccf' stroke-width='1.5'/>
+<text x='523.4' y='758' font-size='14' fill='#33332f' >Daml Script models of off-ledger services</text>
+<rect x='852.8' y='744' width='26' height='18' rx='4' fill='#fbeed3' stroke='#d9bd80' stroke-width='1.5'/>
+<text x='886.8' y='758' font-size='14' fill='#33332f' >Test packages</text>
+</svg>

@@ -1,8 +1,8 @@
 # Build and test Concordia
 
-Install the toolchain, build every package, run the Daml Script tests and depend on CAP from your own package
+Install the toolchain, build every package, run the Daml Script tests and depend on Concordia from your own package
 
-Concordia builds with `dpm`, the Daml Project Manager, and Daml SDK 3.5.11. No CAP package is released, so you build the DARs from source and reference them from your package.
+Concordia builds with `dpm`, the Daml Project Manager, and Daml SDK 3.7.7. No Concordia package is released, so you build the DARs from source and reference them from your package.
 
 ## Install the toolchain
 
@@ -11,7 +11,7 @@ CI pins the versions in `.github/workflows/ci.yml`:
 | Tool | Version | Used for |
 |---|---|---|
 | `dpm` | 1.0.10 | Building, testing and running a sandbox |
-| Daml SDK | 3.5.11 | The `sdk-version` of every `daml.yaml` |
+| Daml SDK | 3.7.7 | The `sdk-version` of every `daml.yaml` |
 | JDK | 17 | `dpm test`, `dpm sandbox` and `dpm script` |
 
 1. Install a JDK 17 and put `java` on your `PATH`.
@@ -23,7 +23,7 @@ CI pins the versions in `.github/workflows/ci.yml`:
    For Windows and for a manual install, see [dpm](https://docs.canton.network/sdks-tools/cli-tools/dpm).
 3. Install the SDK that the packages pin:
    ```bash
-   dpm install 3.5.11
+   dpm install 3.7.7
    ```
 4. Check the versions:
    ```bash
@@ -64,7 +64,7 @@ dpm test --package-root cap-auctions/tests/unit
 dpm test --package-root cap-auctions/tests/ledger
 ```
 
-CI runs every package that matches `.*/tests/[^/]*`, which is each of the above. [Testing](../contributing/testing.md) lists what each test package covers and what CI runs.
+CI runs every package that matches `.*/tests/[^/]*`, which is each of the above.
 
 **Demos and end-to-end flows.**
 
@@ -99,16 +99,16 @@ If a sandbox already listens on the port, the script runs every DAR on it and le
 
 The script uses `lsof` to find the process on the port. Without `lsof`, it always starts its own sandbox, which fails if the port is in use.
 
-## Depend on CAP from your package
+## Depend on Concordia from your package
 
-Until the first release, build CAP from source and add its DARs to the `data-dependencies` of your `daml.yaml`:
+Until the first release, build Concordia from source and add its DARs to the `data-dependencies` of your `daml.yaml`:
 
 1. Clone this repository and check out the commit you build against.
 2. Run `dpm build --all`.
 3. Reference the DARs of the packages you use, and the Token Standard DARs they depend on, from `lib/`:
 
 ```yaml
-sdk-version: 3.5.11
+sdk-version: 3.7.7
 name: my-app
 version: 0.1.0
 source: daml
@@ -126,14 +126,13 @@ build-options:
 
 Replace `<concordia>` with the path of your clone.
 
-**List the DAR of every CAP package that you import**, as `examples/dec-name-registry/names/daml.yaml` does.
+**List the DAR of every Concordia package that you import**, as `examples/dec-name-registry/names/daml.yaml` does.
 
-**Use Daml-LF target 2.3 or later.** Every CAP package builds with `--target=2.3`. A package cannot depend on a package that targets a later Daml-LF version than its own.
+**Use Daml-LF target 2.3 or later.** Every Concordia package builds with `--target=2.3`. A package cannot depend on a package that targets a later Daml-LF version than its own.
 
-**Pin the commit.** Every CAP package has version `0.1.0`, and its package ID depends on its source. A rebuild from another commit gives a package with the same name and version and another package ID. A participant rejects the second package on upload with `KNOWN_PACKAGE_VERSION`. To run a new build on the same participant, start from a new sandbox. CAP is pre-release, and its interfaces, choices and package names still change between commits.
+**Pin the commit.** Every Concordia package has version `0.1.0`, and its package ID depends on its source. A rebuild from another commit gives a package with the same name and version and another package ID. A participant rejects the second package on upload with `KNOWN_PACKAGE_VERSION`. To run a new build on the same participant, start from a new sandbox. Concordia is pre-release, and its interfaces, choices and package names still change between commits.
 
 ## Next steps
 
-- [Tutorial: govern an app with a decentralized operator](tutorial-governed-app.md)
-- [Tutorial: run a sealed-bid auction](tutorial-auction.md)
-- [Testing](../contributing/testing.md)
+- [Packages](../overview/packages.md): where each package is in the repository.
+- [Examples](../../README.md#examples)

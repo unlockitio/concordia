@@ -1,44 +1,74 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
 # Introduction to Concordia
 
-What CAP covers, what it gives an app, and what it leaves out
+What Concordia gives an app and what it covers
 
-**Concordia** (**CAP** in these pages and in the package names) is a Daml library for decisions by vote, auctions and other multi-party workflows. In each, several parties submit inputs, a rule turns the inputs into an outcome, and the outcome changes contracts on the ledger.
+**Concordia** is a Daml library for decisions by vote, exchanges, auctions and other multi-party workflows. In each, several parties submit inputs, a rule turns the inputs into an outcome, and the outcome changes contracts on the ledger.
 
-> **Pre-release.** No CAP package is released. Until the first release, any package, interface, type or choice can change, be renamed or be removed. The first release freezes every package that defines interfaces, because an interface definition cannot be upgraded ([Smart contract upgrade](https://docs.canton.network/appdev/deep-dives/smart-contract-upgrade)). [Versioning and upgrades](versioning-and-upgrades.md) describes what can change after that.
+These pages assume that the reader knows what a Daml template, a contract and a choice are ([Daml documentation](https://docs.canton.network)).
 
-## What CAP covers
-
-CAP has four parts, each a set of Daml packages:
-
-- **cap-governance: decisions by vote.** Voters cast votes on a decision. A **resolver**, a contract of a template that an app writes, closes the decision with a voting mechanism, such as the vote of the Splice DSO. The accepted action executes with the authority of the resolver's signatories. It executes in the transaction that closes the decision, or later through a timelock that can be cancelled.
-- **cap-auctions: auctions that settle through the Token Standard.** A principal sells or buys a lot from competing bidders. Settlement moves the assets through Token Standard V2 allocations ([CIP-0112](https://github.com/canton-foundation/cips/blob/main/cip-0112/cip-0112.md)), which reserve a party's assets, or authorize their receipt, for the auction. CAP provides helpers for sealed-bid and English ans Dutch clock formats over a single lot, and three pricing rules: pay-as-bid, uniform price and Vickrey.
-- **dec-operator: decentralized operators.** A **decentralized party** is hosted on several participant nodes, and a threshold of them must confirm every transaction it signs. A **decentralized operator** is a set of members that operate one decentralized party together, as the Super Validators operate the DSO party ([SV governance reference](https://docs.canton.network/overview/reference/sv-governance-reference)). The members change the operator's rules contract by vote, through cap-governance: they add and remove members, and change the configuration, payout weights and synchronizer states. Each member's off-ledger automation service changes the topology of the decParty to match the rules contract.
-- **cap-core: shared types and helpers.** The `AuthenticId` type names a contract without its contract ID, by the parties that sign it and a name. The other parts also use the checks, time windows and checked fetches of cap-core. The checks cover the bids and votes that a resolver reads. A failed check can either abort for example in a contract that does not match the id it presents or be ignored so that one invalid input does not block the decision or the auction, for example a voter that has two vote records.
+> **Pre-release.** No Concordia package is released. Until the first release, any package, interface, type or choice can change, be renamed or be removed.
 
 ## What an app gets
 
-An app defines the templates of its workflow. CAP gives it three things:
+An app defines the templates of its workflow. Concordia gives it three things:
 
-- **Interfaces.** Code that does not know the app's templates reads and exercises its contracts through the interfaces that the templates implement. Such code includes other apps, wallets, the automation models below and the DecOperator service of each member of a decentralized operator. For example, a wallet written against the `Bid` interface can show the bids of any auction format whose bids implement it.
-- **Helpers.** The doc comments of the interface choices list the rules that an implementation must follow, and the utility packages provide helpers that check them. The app's choice calls the helper instead of writing the check. The utility packages also provide helpers that do other work, such as closing a decision, executing its action, applying a pricing rule and settling an auction.
-- **Automation models.** `cap-governance-automation` models, in Daml Script, the automation that closes decisions and runs their pending effects. It acts only through the cap-governance interfaces, and the app supplies what their views do not give. A second model covers the DecOperator service. This automation service is a future extension of hte library, it is not provided yet.
+- **Interfaces.** Concordia defines an interface only where code must work with a contract whose template it does not know. For example, a wallet written against the `Bid` interface can show the bids of any auction app whose bids implement it.
+- **Helpers.** Functions that the choices of the app call to check the inputs, close a decision, execute its action, apply a pricing rule or settle an exchange.
+- **Automation models.** Example code of what an off-ledger service has to do, such as closing decisions. Concordia does not provide the services themselves yet.
 
-## When a template is enough
+If all the code that reads or exercises an app's contracts knows their templates, a plain template that calls the helpers is enough.
 
-CAP defines an interface only where code must work with a contract whose template it does not know when it is compiled. If no such code reads or exercises an app's contracts, a plain template is enough, and implementing a CAP interface adds nothing.
+## What Concordia covers
 
-The helpers work through type classes, such as `IsVoteRecord`, or through the interfaces and plain values of their types, such as a bid's `[Quote]`, so that an app can write instances of them for its own templates without depending on the interfaces. 
+Concordia has five parts. An app uses only the parts it needs.
 
-## What CAP leaves out
+### cap-core: shared types and helpers
 
-- **Other formats.** CAP does not implement yet complex mechanisms such as combinatorial auctions, continuous double auctions, delegated voting or quadratic funding.
-- **Custody, matching engines and off-ledger settlement.** cap-auctions covers only what the ledger enforces.
-- **User interfaces, indexers and wallets.** CAP is a Daml library for now. Its examples run as Daml Script, in memory or on a Canton sandbox.
+The other parts are built on it. It provides:
+
+- **Names for contracts.** An `AuthenticId` names a contract by the parties that sign it and a name. It stays the same when the contract changes.
+- **Checks.** A check returns the conditions that are not met. The choice then aborts, or ignores the input that failed. For example, a voter with two vote records does not block the decision for the others.
+- **Checked fetches.** They read a contract and verify that it is the one the choice expects.
+- **Time windows.** The period in which a step is allowed, such as voting.
+- **Fractions.** Exact thresholds, such as two thirds of the voters.
+
+### cap-governance: decisions by vote
+
+Voters decide whether an **action**, a change to one or more contracts, takes effect. The contracts it changes are its **targets**.
+
+- A **vote record** is a contract that holds a decision: the proposed actions and the votes cast on them.
+- A **resolver** is the contract that closes the decision. It evaluates the votes with a voting mechanism, and executes the accepted action with the authority of its signatories. Concordia includes the mechanism with which the Super Validators vote on changes to the Global Synchronizer.
+- **Voting rights** are contracts that state how much each voter's vote weighs, for decisions where the weights differ.
+- A **timelock** is a contract that executes an accepted action later. It can be cancelled before that.
+- A **pending effect** is work that an executed action leaves for a later transaction.
+- An **action confirmation** is a way to execute an action without a vote. Each confirmer states that it computed the same action, and the action executes when enough of them do. Concordia defines only its interfaces so far.
+
+### dec-operator: decentralized operators
+
+A **decentralized party** is a party that several organizations operate together, so that none of them can act alone. Those organizations are the members of a **decentralized operator**. For example, the Super Validators operate the party that governs the Global Synchronizer.
+
+The **rules contract** records the members and the configuration of the operator. The members change it by vote, through cap-governance. Outside the ledger, each member runs a service, the **DecOperator service**, that applies those changes to the decentralized party.
+
+### cap-exchange: exchanges of two assets
+
+An **exchange** is a trade between two parties. The **maker** proposes the terms and the **taker** accepts them. Each sends an asset to the other, and both transfers happen in one transaction or neither does. An over-the-counter (OTC) offer is an example.
+
+The assets are tokens that follow the [Token Standard V2](https://github.com/canton-foundation/cips/blob/main/cip-0112/cip-0112.md). Each party sends its asset when the trade settles, or reserves it in advance.
+
+### cap-auctions: auctions of one lot
+
+A **principal** sells or buys a **lot**, an amount of one asset, and bidders compete for it. Each winner and the principal then make one exchange, which cap-exchange settles.
+
+- In a **sealed-bid** auction, bidders place bids while bidding is open. The auction then closes, and a pricing rule sets the winners and the price: pay-as-bid, uniform price or Vickrey.
+- In a **Dutch** auction, the price falls over time, and a bidder buys at the current price. The Dutch clock gives the current price.
+
+Concordia also has the price clock of an English auction, in which the price rises, but no helpers for the rest of that format.
 
 ## Next steps
 
-- [Architecture](architecture.md): how the packages depend on each other and how an app composes them.
+- [Architecture](architecture.md): the parts of the library, how they relate and the main design decisions.
+- [Packages](packages.md): where each package is in the repository, and what it holds.
 - [Build and test Concordia](../get-started/build-and-test.md)
-- [Tutorial: govern an app with a decentralized operator](../get-started/tutorial-governed-app.md)
-- [Tutorial: run a sealed-bid auction](../get-started/tutorial-auction.md)
-- [Examples](../examples.md): what each example shows and how to run it.
+- [Examples](../../README.md#examples): what each example shows.

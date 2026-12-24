@@ -13,12 +13,12 @@ transaction.
 | `cap-exchange-test-templates` | `test-templates` | The templates that the ledger tests call the helpers through. Not for production |
 | `cap-exchange-testing` | `testing` | The test environment, with the Splice test registries and their DARs in `testing/lib` |
 
-The documentation is in [`docs/exchange`](../docs/exchange/overview.md):
+The documentation is in [`docs/cap-exchange`](../docs/cap-exchange/overview.md):
 
-- [Overview](../docs/exchange/overview.md): what cap-exchange is for and what it leaves to the app.
-- [Settle an exchange](../docs/exchange/settlement.md): the ways to authorize each transfer leg side.
-- [Trust and checks](../docs/exchange/trust.md): what the registries check, what cap-exchange checks, and why a context states no admin.
-- [Modules](../docs/exchange/modules.md): what each module is for, and the tests.
+- [Overview](../docs/cap-exchange/overview.md): what cap-exchange is for and what it leaves to the app.
+- [Settle an exchange](../docs/cap-exchange/background/settlement.md): the ways to authorize each transfer leg side.
+- [Trust and checks](../docs/cap-exchange/background/trust.md): what the registries check, what cap-exchange checks, and why a context states no admin.
+- [Modules](../docs/cap-exchange/modules.md): what each module is for, and the tests.
 
 The example is [`examples/exchange/otc-offer`](../examples/exchange/otc-offer/README.md).
 
