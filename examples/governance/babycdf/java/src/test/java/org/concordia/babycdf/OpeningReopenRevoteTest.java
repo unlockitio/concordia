@@ -144,7 +144,8 @@ class OpeningReopenRevoteTest {
         assertEquals(OpeningPolicySelection.Route.BALLOT, selection.route());
         assertEquals(7322010821L, selection.revoteCreation());
         closed(7400000000L, PASSED, "2026-12-18T00:00:00Z");
-        assertEquals(7322010821L, classify("open", null).revoteCreation());
+        assertEquals(OpeningPolicySelection.Route.NO_OPEN, classify("open", null).route());
+        assertEquals("open_vote_closed", classify("open", null).reason());
     }
 
     @Test void priorPassedIncompleteOrOverlappingIntervalStillWaits() {

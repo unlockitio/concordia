@@ -266,7 +266,11 @@ automatic eligible catalogue candidates; explicitly blank selects none; a
 nonempty numeric filter optionally narrows selection and malformed values refuse.
 No externally approved proposal list is required. Opening follows the source-state
 and trusted-GitVote matrix in [SOURCE-OPENER.md](../java/SOURCE-OPENER.md#proposal-opening-routes),
-without a calendar cutoff. Historical decision attestation has no calendar bound;
+without a calendar cutoff. An OPEN PR opens only while its latest trusted GitVote is
+active, not closed or cancelled. Earlier failed or cancelled intervals permit revoting.
+MERGED retains ballot routing for trusted GitVote; deliberately, a cancelled earlier
+interval followed by a new creation now selects BALLOT instead of the former WAIT.
+Historical decision attestation has no calendar bound;
 actual identity and authority checks still apply to opening. Opening identity reaches only
 round-opener and historical-attestor; authorization CID/delegate reach only the
 attestor. Ordinary cataloguers and vote-importer receive no historical authority.

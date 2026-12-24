@@ -30,7 +30,8 @@ The opener journal is shared across ranges and all invocations; uncertain submis
 require authoritative receipt/action reconciliation, never blind resubmission.
 There is no automatic conversion of historical rounds. Proposal opening uses the
 [source-state/GitVote matrix](../java/SOURCE-OPENER.md#proposal-opening-routes):
-OPEN/MERGED with trusted coherent GitVote uses ballot policy; MERGED with proven
+OPEN with a trusted coherent active GitVote, whose latest interval is not closed or
+cancelled, and MERGED with trusted coherent GitVote use ballot policy; MERGED with proven
 complete absence requires historical identity and binding; OPEN without GitVote and
 CLOSED unmerged do not open. Uncertain evidence waits. Historical decisions have no
 calendar cutoff and existing receipt policies never change. Credential/authorization

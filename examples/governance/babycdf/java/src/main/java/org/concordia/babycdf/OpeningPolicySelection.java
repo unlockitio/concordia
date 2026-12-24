@@ -81,6 +81,7 @@ final class OpeningPolicySelection {
             if (SourceEvidence.voteCommand(body)) commandPresent = true;
             boolean creation = body.startsWith("## Vote created");
             boolean closure = body.startsWith("## Vote closed");
+            boolean cancellation = body.startsWith("## Vote cancelled");
             Instant created = timestamp(comment.path("created_at"));
             Instant updated = timestamp(comment.path("updated_at"));
             if (created == null || updated == null) return waitFor("mutable_comment_evidence");
@@ -91,7 +92,7 @@ final class OpeningPolicySelection {
             String commentSubject = comment.path("issue_url").asText("");
             if (!commentSubject.equals("https://api.github.com/repos/" + SourceEvidenceCollector.REPO
                     + "/issues/" + number)) return waitFor("wrong_comment_subject");
-            if (!creation && !closure) continue;
+            if (!creation && !closure && !cancellation) continue;
             var actor = comment.path("user");
             if (closure && !body.contains("**passed**") && !body.contains("**failed**")
                     && !body.toLowerCase(java.util.Locale.ROOT).contains("not pass"))
@@ -113,6 +114,7 @@ final class OpeningPolicySelection {
         if (commandPresent && !vote) return waitFor("unresolved_vote_command");
         long revoteCreation = 0L;
         Instant firstCreation = null;
+        JsonNode latestTerminator = null;
         if (vote) {
             var timeline = new ArrayList<JsonNode>();
             for (var comment : comments) {
@@ -133,7 +135,7 @@ final class OpeningPolicySelection {
                             || java.time.Duration.between(triggerAt, at).compareTo(java.time.Duration.ofMinutes(5)) > 0)
                         return waitFor("incoherent_vote_interval");
                     current[1] = comment;
-                } else if (body.startsWith("## Vote closed")) {
+                } else if (body.startsWith("## Vote closed") || body.startsWith("## Vote cancelled")) {
                     if (current == null || current[1] == null || current[2] != null)
                         return waitFor("incoherent_vote_interval");
                     current[2] = comment;
@@ -146,11 +148,13 @@ final class OpeningPolicySelection {
                 }
             }
             for (int i = 0; i < intervals.size() - 1; i++)
-                if (!failedClosure(intervals.get(i)[2])) return waitFor("ambiguous_gitvote_interval");
+                if (!failedClosure(intervals.get(i)[2]) && !cancelled(intervals.get(i)[2]))
+                    return waitFor("ambiguous_gitvote_interval");
             var last = intervals.getLast();
             if (last[1] == null) return waitFor("ambiguous_vote_trigger");
             firstCreation = timestamp(intervals.getFirst()[1].path("created_at"));
             if (intervals.size() > 1) revoteCreation = last[1].path("id").longValue();
+            latestTerminator = last[2];
         }
         var eventIds = new HashSet<Long>();
         var ordered = new ArrayList<JsonNode>();
@@ -168,6 +172,8 @@ final class OpeningPolicySelection {
         }
         Instant cutoff = firstCreation != null ? firstCreation : merged != null ? merged : Instant.MAX;
         if (!automaticReopensOnly(ordered, cutoff, merged)) return waitFor("ambiguous_event_history");
+        if (vote && state.equals("open") && latestTerminator != null)
+            return new Selection(Route.NO_OPEN, cancelled(latestTerminator) ? "open_vote_cancelled" : "open_vote_closed", null);
         if (vote) return new Selection(Route.BALLOT, "trusted_gitvote", null, revoteCreation);
         if (state.equals("open")) return new Selection(Route.NO_OPEN, "open_without_gitvote", null);
         String head = proposal.path("head").path("sha").asText("");
@@ -205,6 +211,10 @@ final class OpeningPolicySelection {
                 && (body.contains("**failed**") || body.toLowerCase(java.util.Locale.ROOT).contains("not pass"));
     }
 
+    private static boolean cancelled(JsonNode terminator) {
+        return terminator != null && terminator.path("body").asText("").startsWith("## Vote cancelled");
+    }
+
     static boolean automaticReopensOnly(java.util.List<JsonNode> events, Instant cutoff, Instant merged) {
         var lifecycle = new ArrayList<JsonNode>();
         for (var event : events) {
@@ -236,7 +246,8 @@ final class OpeningPolicySelection {
     }
 
     private static boolean voteEvidence(String body) {
-        return SourceEvidence.voteCommand(body) || body.startsWith("## Vote created") || body.startsWith("## Vote closed");
+        return SourceEvidence.voteCommand(body) || body.startsWith("## Vote created") || body.startsWith("## Vote closed")
+                || body.startsWith("## Vote cancelled");
     }
 
     private static String normalized(String body) { return body.replace("\r\n", "\n"); }

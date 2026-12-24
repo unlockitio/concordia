@@ -974,13 +974,19 @@ the round does **not** open: a proposal unchampioned at the moment its evidence 
 opened. The opposite race is harmless, because a proposal that gains an assignee simply opens on a
 later cycle.
 
-**Opening route and decision eligibility are separate.** OPEN or MERGED with trusted,
-coherent GitVote creation or closure selects `BallotQuorumV1`; normal authenticated
-creation does not require a closed results table. MERGED with proven complete GitVote
+**Opening route and decision eligibility are separate.** OPEN requires a trusted,
+coherent active GitVote: the latest creation has no subsequent closure or cancellation.
+A latest closed vote (passed or failed) or cancelled vote does not open a new round.
+A new vote after a failed or cancelled interval can open through the revote path.
+MERGED with trusted coherent GitVote still selects `BallotQuorumV1`, including failed
+or cancelled votes. Deliberately, a cancelled earlier interval followed by a new creation
+now selects ballot policy for MERGED too, rather than the former ambiguous-interval WAIT.
+Normal authenticated creation does not require a closed results table. MERGED with proven complete GitVote
 absence selects `HistoricalDeciderV1` only with the provisioned exact identity and
 committed binding. OPEN without GitVote and CLOSED unmerged do not open new rounds.
 Unknown, incomplete, contradictory, edited, spoofed, duplicate or wrong-subject evidence
-stays WAIT, never ordinary fallback. An edited human comment counts only when its
+stays WAIT, never ordinary fallback. A human `## Vote cancelled`, like an untrusted
+closure, is `untrusted_gitvote` WAIT. An edited human comment counts only when its
 complete GitHub GraphQL edit history shows no vote evidence in any revision; edited
 GitVote comments and missing history stay WAIT. Actual pagination termination and capture gaps
 matter; `per_page=100` does not prove completeness.

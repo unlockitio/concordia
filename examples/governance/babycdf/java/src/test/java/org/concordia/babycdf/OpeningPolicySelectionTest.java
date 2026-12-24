@@ -31,13 +31,15 @@ class OpeningPolicySelectionTest {
         }
     }
 
-    @Test void trustedClosureSelectsBallotButClosedUnmergedStillCannotOpen() throws Exception {
+    @Test void trustedClosureOpensOnlyMergedNotOpenOrClosedUnmerged() throws Exception {
         String creation = vote("created", 106591916L, "197");
         String close = vote("closed", 106591916L, "197").replace("Vote closed (#197)", "Vote closed (#197) **passed**");
         String comments = creation.substring(0, creation.length()-1) + ","
                 + close.substring(close.indexOf("{\"id\":7")).replace("\"id\":7", "\"id\":8").replace("#issuecomment-7", "#issuecomment-8");
+        assertEquals("open_vote_closed", OpeningPolicySelection.classify(197,
+                capture("open", "null", comments, true)).reason());
         assertEquals(OpeningPolicySelection.Route.BALLOT, OpeningPolicySelection.classify(197,
-                capture("open", "null", comments, true)).route());
+                capture("closed", "\"2026-05-01T00:00:00Z\"", comments, true)).route());
         assertEquals(OpeningPolicySelection.Route.NO_OPEN, OpeningPolicySelection.classify(197,
                 capture("closed", "null", comments, true)).route());
     }

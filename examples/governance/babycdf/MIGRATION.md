@@ -1,8 +1,10 @@
 # BabyCDF gov-interfaces baseline
 
 Proposal opening now uses a separate evidence-bound capability, not the historical
-decision classifier's evidence proof. OPEN or MERGED with trusted coherent GitVote
-uses BallotQuorumV1; MERGED with complete proven absence uses HistoricalDeciderV1
+decision classifier's evidence proof. OPEN requires an active latest trusted coherent
+GitVote interval (no closure or cancellation) to use BallotQuorumV1. Earlier failed or
+cancelled intervals permit revoting. MERGED keeps BallotQuorumV1 for trusted coherent
+GitVote; cancelled-then-creation now selects it as a revote rather than the former WAIT; MERGED with complete proven absence uses HistoricalDeciderV1
 with exact provisioned identity and committed binding. OPEN without GitVote and
 CLOSED unmerged do not open; uncertain evidence waits. Already-opened policies are unchanged.
 
