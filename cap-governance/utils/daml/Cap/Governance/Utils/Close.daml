@@ -205,8 +205,9 @@ expectSingleAction records = case expectSameActions records of
 
 ------------------  CONSUME  ------------------
 
--- | Consumes the vote records, so that no later closing reads them again.
+-- | Consumes the vote records, as fetchVoteRecords returns them, so that no
+-- later closing reads them again.
 -- Standing records are left as they are. Through the VoteRecord interface, a
 -- resolver SHOULD consume only the records it did not ignore.
-consumeVoteRecords : IsVoteRecord r => [ContractId r] -> Update ()
-consumeVoteRecords = mapA_ consume
+consumeVoteRecords : IsVoteRecord r => [(ContractId r, r)] -> Update ()
+consumeVoteRecords = mapA_ (uncurry consume)

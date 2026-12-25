@@ -20,10 +20,9 @@ import Cap.Core.Time
 import Cap.Core.Tests.Fixtures
 
 
-template Grouped
+template OwnerSigned
   with
     owner : Party
-    group : Text
   where
     signatory owner
 
@@ -81,13 +80,6 @@ instance HasCheckedFetch Probe AuthenticId where
 resolverId : Party -> AuthenticId
 resolverId party = AuthenticId with authorities = Set.fromList [party]; name = "resolver"
 
-signatoriesIdOf : Party -> Text -> AuthenticId
-signatoriesIdOf party name = AuthenticId with authorities = Set.fromList [party]; name
-
--- | A group of the owner's contracts, told apart by its name.
-groupOf : Party -> Text -> Text
-groupOf party name = show party <> "/" <> name
-
 setupProbe : Text -> Script (Party, ContractId Probe)
 setupProbe ns = do
   owner <- allocateParty (ns <> "-owner")
@@ -100,7 +92,8 @@ fetchCheckedAnyAcceptsTheIdTheContractCarries = do
   (owner, probe) <- setupProbe "checked-ok"
   signed <- submit owner $ createCmd SignedTarget with signer = owner; readers = []
   result <- submit owner $ exerciseCmd probe Probe_FetchCheckedAny with
-    id = signatoriesIdOf owner "signed"; cid = coerceContractId signed
+    id = AuthenticId with authorities = Set.singleton owner; name = "signed"
+    cid = coerceContractId signed
   result === signed
 
 fetchCheckedAnyRefusesAnotherId : Script ()
@@ -109,7 +102,8 @@ fetchCheckedAnyRefusesAnotherId = do
   signed <- submit owner $ createCmd SignedTarget with signer = owner; readers = []
   submitMustFailContaining "Contract group identifier mismatch" owner $
     exerciseCmd probe Probe_FetchCheckedAny with
-      id = signatoriesIdOf owner "other"; cid = coerceContractId signed
+      id = AuthenticId with authorities = Set.singleton owner; name = "other"
+      cid = coerceContractId signed
 
 fetchCheckedAnyRefusesAnotherSigner : Script ()
 fetchCheckedAnyRefusesAnotherSigner = do
@@ -118,7 +112,8 @@ fetchCheckedAnyRefusesAnotherSigner = do
   signed <- submit other $ createCmd SignedTarget with signer = other; readers = [owner]
   submitMustFailContaining "Contract group identifier mismatch" owner $
     exerciseCmd probe Probe_FetchCheckedAny with
-      id = signatoriesIdOf owner "signed"; cid = coerceContractId signed
+      id = AuthenticId with authorities = Set.singleton owner; name = "signed"
+      cid = coerceContractId signed
 
 validateInGroupAcceptsTheContractsId : Script ()
 validateInGroupAcceptsTheContractsId = do
@@ -163,7 +158,7 @@ validateSignedByIdAuthoritiesNeedsEveryAuthority : Script ()
 validateSignedByIdAuthoritiesNeedsEveryAuthority = do
   owner <- allocateParty "id-owner"
   other <- allocateParty "id-other"
-  let contract = Grouped with owner; group = groupOf owner "g"
+  let contract = OwnerSigned with owner
   validateSignedByIdAuthorities (AuthenticId with authorities = Set.singleton owner; name = "k") contract === []
   validateSignedByIdAuthorities (AuthenticId with authorities = Set.empty; name = "k") contract === []
   validateSignedByIdAuthorities (AuthenticId with authorities = Set.fromList [owner, other]; name = "k") contract

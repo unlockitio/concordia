@@ -72,7 +72,7 @@ template RecordResolver
         pure (decision, map fst presented)
 
 instance HasCheckedFetch RecordResolver AuthenticId where
-  contractGroupId resolver = authenticIdIn resolver.authorityP "resolver"
+  contractGroupId resolver = mkAuthenticId resolver.authorityP "resolver"
 
 setupRecordResolver : Text -> Script (Party, ContractId RecordResolver)
 setupRecordResolver ns = do
@@ -84,7 +84,7 @@ setupRecordResolver ns = do
 fetchVoteRecordsReturnsTheDecisionAndTheRecords : Script ()
 fetchVoteRecordsReturnsTheDecisionAndTheRecords = do
   (authorityP, resolver) <- setupRecordResolver "records-ok"
-  let decision = decisionOf authorityP "d"
+  let decision = mkDecisionInfo authorityP "d"
   a <- submit authorityP (createCmd (boolVotesRecord authorityP [("alice", Voted True)]))
   b <- submit authorityP (createCmd (boolVotesRecord authorityP [("bob", Voted True)]))
   result <- submit authorityP (exerciseCmd resolver FetchRecords with cids = [a, b])
@@ -93,7 +93,7 @@ fetchVoteRecordsReturnsTheDecisionAndTheRecords = do
 fetchVoteRecordsKeepsAVoterOnTwoRecords : Script ()
 fetchVoteRecordsKeepsAVoterOnTwoRecords = do
   (authorityP, resolver) <- setupRecordResolver "records-twice"
-  let decision = decisionOf authorityP "d"
+  let decision = mkDecisionInfo authorityP "d"
   a <- submit authorityP (createCmd (boolVotesRecord authorityP [("alice", Voted True)]))
   b <- submit authorityP (createCmd (boolVotesRecord authorityP [("alice", Voted True)]))
   result <- submit authorityP (exerciseCmd resolver FetchRecords with cids = [a, b])
@@ -110,14 +110,14 @@ fetchVoteRecordsRefusesRecordsOfTwoDecisions : Script ()
 fetchVoteRecordsRefusesRecordsOfTwoDecisions = do
   (authorityP, resolver) <- setupRecordResolver "records-other"
   a <- submit authorityP (createCmd (boolVotesRecord authorityP [("alice", Voted True)]))
-  b <- submit authorityP (createCmd ((boolVotesRecord authorityP [("bob", Voted True)]) with decision = decisionOf authorityP "e"))
+  b <- submit authorityP (createCmd ((boolVotesRecord authorityP [("bob", Voted True)]) with decision = mkDecisionInfo authorityP "e"))
   submitMustFailContaining "Contract group identifier mismatch" authorityP $
     exerciseCmd resolver FetchRecords with cids = [a, b]
 
 fetchVoteRecordsRefusesADecisionOfAnotherResolver : Script ()
 fetchVoteRecordsRefusesADecisionOfAnotherResolver = do
   (authorityP, resolver) <- setupRecordResolver "records-resolver"
-  let decision = (decisionOf authorityP "d") with resolverId = authenticIdIn authorityP "other"
+  let decision = (mkDecisionInfo authorityP "d") with resolverId = mkAuthenticId authorityP "other"
   a <- submit authorityP (createCmd ((boolVotesRecord authorityP [("alice", Voted True)]) with decision))
   submitMustFailContaining "Contract group identifier mismatch" authorityP $
     exerciseCmd resolver FetchRecords with cids = [a]

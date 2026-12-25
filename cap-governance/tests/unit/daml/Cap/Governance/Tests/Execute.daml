@@ -68,7 +68,7 @@ sameOnComparesOnlyTheProjection = do
 
 bothOfNeedsBothPolicies : Script ()
 bothOfNeedsBothPolicies = do
-  let policy = bothOf (sameOn (.transferFee)) (sameOn (.epoch))
+  let policy = bothPolicies (sameOn (.transferFee)) (sameOn (.epoch))
   policy (Fees 0.01 3) (Fees 0.01 3) === True
   policy (Fees 0.01 3) (Fees 0.01 4) === False
   policy (Fees 0.01 3) (Fees 0.02 3) === False
@@ -81,7 +81,7 @@ bothOfNeedsBothPolicies = do
 targetStateMatchesDecodesAndAppliesThePolicy : Script ()
 targetStateMatchesDecodesAndAppliesThePolicy = do
   authorityP <- allocateParty "state-matches"
-  let targetId = authenticIdIn authorityP "fees"
+  let targetId = mkAuthenticId authorityP "fees"
       recorded state = Snapshot with state; cid = None
   validStateForSnapshot (unchanged : DriftPolicy Int) targetId (recorded None) 6 === []
   validStateForSnapshot (unchanged : DriftPolicy Int) targetId (recorded (Some (AV_Text "5"))) 5
@@ -99,19 +99,19 @@ fetchTargetMatchingSnapshotChecksTheFetchedState = do
   unchangedCid <- createTargetCmd env.authorityP "unchanged" 5
   drifted <- createTargetCmd env.authorityP "drifted" 6
   let snapshots = Map.fromList
-        [ (authenticIdIn env.authorityP "unchanged", stateSnapshot 5)
-        , (authenticIdIn env.authorityP "drifted", stateSnapshot 5)
+        [ (mkAuthenticId env.authorityP "unchanged", stateSnapshot 5)
+        , (mkAuthenticId env.authorityP "drifted", stateSnapshot 5)
         ]
       targetCids = Map.fromList
-        [ (authenticIdIn env.authorityP "unchanged", coerceContractId unchangedCid)
-        , (authenticIdIn env.authorityP "drifted", coerceContractId drifted)
+        [ (mkAuthenticId env.authorityP "unchanged", coerceContractId unchangedCid)
+        , (mkAuthenticId env.authorityP "drifted", coerceContractId drifted)
         ]
   fetched <- submit env.authorityP $ exerciseCmd env.probe ExecuteProbe_FetchTargetMatchingSnapshot with
-    id = authenticIdIn env.authorityP "unchanged"; snapshots; targetCids
+    id = mkAuthenticId env.authorityP "unchanged"; snapshots; targetCids
   fetched === unchangedCid
   submitMustFailContaining "has drifted from its snapshot" env.authorityP $
     exerciseCmd env.probe ExecuteProbe_FetchTargetMatchingSnapshot with
-      id = authenticIdIn env.authorityP "drifted"; snapshots; targetCids
+      id = mkAuthenticId env.authorityP "drifted"; snapshots; targetCids
 
 
 ------------------  MERGING SNAPSHOTS  ------------------
@@ -123,7 +123,7 @@ snapshotsMergeWithoutConflictsReportsEveryConflict : Script ()
 snapshotsMergeWithoutConflictsReportsEveryConflict = do
   authorityP <- allocateParty "merge-conflicts"
   [c1, c2] <- dummyCids authorityP 2
-  let [k1, k2, k3, k9] = map (authenticIdIn authorityP) ["k1", "k2", "k3", "k9"]
+  let [k1, k2, k3, k9] = map (mkAuthenticId authorityP) ["k1", "k2", "k3", "k9"]
       actionSnapshots = Map.fromList
         [ (k1, openSnapshot)
         , (k2, openSnapshot with state = Some (AV_Int 1))
@@ -148,7 +148,7 @@ mergeSnapshotsFillsOnlyTheOpenParts : Script ()
 mergeSnapshotsFillsOnlyTheOpenParts = do
   authorityP <- allocateParty "merge-fills"
   [c1, c2, c3] <- dummyCids authorityP 3
-  let [k1, k2, k3, k4, k9] = map (authenticIdIn authorityP) ["k1", "k2", "k3", "k4", "k9"]
+  let [k1, k2, k3, k4, k9] = map (mkAuthenticId authorityP) ["k1", "k2", "k3", "k4", "k9"]
       actionSnapshots = Map.fromList
         [ (k1, openSnapshot)
         , (k2, openSnapshot with state = Some (AV_Int 2))

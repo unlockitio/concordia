@@ -4,7 +4,7 @@
 -- module uses stays in that module.
 module Cap.Governance.Tests.Fixtures
   ( -- * Ids and snapshots
-    authenticIdIn
+    mkAuthenticId
   , openSnapshot
   , stateSnapshot
 
@@ -16,7 +16,7 @@ module Cap.Governance.Tests.Fixtures
     -- * Stored actions and vote records
   , FeeAction (..)
   , TestVoteRecord (..)
-  , decisionOf
+  , mkDecisionInfo
   , recordIn
   , votesRecord
   , actionsRecord
@@ -54,8 +54,8 @@ import Cap.Governance.VoteV1 (DecisionInfo (..), DecisionSchedule (..), Vote)
 ------------------  IDS AND SNAPSHOTS  ------------------
 
 -- | The AuthenticId with one authority and a name.
-authenticIdIn : Party -> Text -> AuthenticId
-authenticIdIn party name = AuthenticId with authorities = Set.fromList [party]; name
+mkAuthenticId : Party -> Text -> AuthenticId
+mkAuthenticId party name = AuthenticId with authorities = Set.fromList [party]; name
 
 -- | A snapshot that fixes neither the state nor the contract.
 openSnapshot : Snapshot
@@ -89,10 +89,10 @@ data FeeAction
 instance HasActionId FeeAction where
   actionIdOf = showActionId
 
--- | The decision decisionId of the resolver authenticIdIn party "resolver".
-decisionOf : Party -> Text -> DecisionInfo
-decisionOf party decisionId = DecisionInfo with
-  resolverId = authenticIdIn party "resolver"
+-- | The decision decisionId of the resolver mkAuthenticId party "resolver".
+mkDecisionInfo : Party -> Text -> DecisionInfo
+mkDecisionInfo party decisionId = DecisionInfo with
+  resolverId = mkAuthenticId party "resolver"
   mechanism = "majority"
   id = decisionId
   trackingCid = None
@@ -109,12 +109,12 @@ template TestVoteRecord
   where
     signatory signer
 
--- | A record of the decision decisionOf party decisionId, with no votes and
+-- | A record of the decision mkDecisionInfo party decisionId, with no votes and
 -- no actions.
 recordIn : Party -> Text -> TestVoteRecord
 recordIn party decisionId = TestVoteRecord with
   signer = party
-  decision = decisionOf party decisionId
+  decision = mkDecisionInfo party decisionId
   votes = Map.empty
   actions = []
 
@@ -134,7 +134,7 @@ instance IsVoteRecord TestVoteRecord where
   scheduleOf _ = scheduleWith None
   timingOf _ = ET_Atomic
   snapshotsOf _ = Map.empty
-  consume _ = pure ()
+  consume _ _ = pure ()
 
 instance HasVoteActions TestVoteRecord FeeAction where
   actionsOf = (.actions)
@@ -142,7 +142,7 @@ instance HasVoteActions TestVoteRecord FeeAction where
 
 ------------------  CONTRACTS  ------------------
 
--- | A target whose state is its value, named authenticIdIn authorityP tag.
+-- | A target whose state is its value, named mkAuthenticId authorityP tag.
 template TestTarget
   with
     authorityP : Party

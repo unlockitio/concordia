@@ -34,12 +34,12 @@ addMemberThenActivate = do
     decOperatorRulesId = env.rulesId
     requester = "d"
     actingParties = Set.singleton env.rD
-    participantNode = nodeOf "d"
+    participantNode = mkParticipantNode "d"
   result <- decide env $ GA_DecOperator $ DOA_AddMember AddMember with
     requestCid = coerceContractId requestCid
     applicant = "d"
     actingParties = Set.singleton env.rD
-    participantNode = nodeOf "d"
+    participantNode = mkParticipantNode "d"
     payoutWeight = 1.0
   expectAccepted result
   dStatus <- getMemberStatusByInterface env "d"
@@ -101,7 +101,7 @@ thresholdIsReadAtClose = do
   recordCid <- cast env env.rA "a" recordCid yes
   recordCid <- cast env env.rB "b" recordCid yes
 
-  result <- decide env (GA_DecOperator (DOA_SetConfig (configWith (Fraction 3 4))))
+  result <- decide env (GA_DecOperator (DOA_SetConfig (mkConfig (Fraction 3 4))))
   expectAccepted result
 
   closeMustFail env env.rC recordCid

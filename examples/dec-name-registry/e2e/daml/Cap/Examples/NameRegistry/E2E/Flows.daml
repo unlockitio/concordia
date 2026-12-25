@@ -86,17 +86,17 @@ updateFees = do
   decision <- requestDecision network network.aP "a" (GA_UpdateFees newFees)
 
   castVote network network.aP "a" decision yes
-  run <- runClosings (backendOf network network.aP) network.rulesId
+  run <- runClosings (mkAppContext network network.aP) network.rulesId
   run.pending === [decision]
   run.closed === []
 
   castVote network network.bP "b" decision yes
-  run <- runClosings (backendOf network network.aP) network.rulesId
+  run <- runClosings (mkAppContext network network.aP) network.rulesId
   expectAccepted run decision
   fees <- getFeesFromNameRegistry network
   fees === newFees
 
-  run <- runClosings (backendOf network network.bP) network.rulesId
+  run <- runClosings (mkAppContext network network.bP) network.rulesId
   run.closed === []
   run.pending === []
 
@@ -108,12 +108,12 @@ expireAtVoteBefore = do
   (network, _) <- startNetwork
   decision <- requestDecision network network.aP "a" (GA_UpdateFees newFees)
   castVote network network.aP "a" decision yes
-  run <- runClosings (backendOf network network.aP) network.rulesId
+  run <- runClosings (mkAppContext network network.aP) network.rulesId
   run.pending === [decision]
 
   passTime (days 7)
   castVoteMustFail network network.bP "b" decision yes
-  run <- runClosings (backendOf network network.aP) network.rulesId
+  run <- runClosings (mkAppContext network network.aP) network.rulesId
   expectExpired run decision
   fees <- getFeesFromNameRegistry network
   fees === initialFees
@@ -136,7 +136,7 @@ defaultContextCannotUpdateFees = do
     [(refused, SF_UnexpectedLedgerState _)] -> refused === decision
     other -> abort ("expected one refused closing, got " <> show other)
 
-  run <- runClosings (backendOf network network.aP) network.rulesId
+  run <- runClosings (mkAppContext network network.aP) network.rulesId
   expectAccepted run decision
 
 -- | d applies, and the registrars admit it by vote. d is Admitted and does
@@ -154,11 +154,11 @@ admitAndActivate = do
     requestCid = coerceContractId requestCid
     applicant = "d"
     actingParties = Set.singleton network.dP
-    participantNode = nodeOf "d"
+    participantNode = mkParticipantNode "d"
     payoutWeight = 1.0
   castVote network network.aP "a" admission yes
   castVote network network.bP "b" admission yes
-  run <- runClosings (backendOf network network.aP) network.rulesId
+  run <- runClosings (mkAppContext network network.aP) network.rulesId
   expectAccepted run admission
   dStatus <- getMemberStatusByInterface network "d"
   dStatus === Some Admitted
@@ -169,13 +169,13 @@ admitAndActivate = do
   castVoteMustFail network network.dP "d" decision yes
 
   let services =
-        [ decOperatorServiceOf network network.aP "a"
-        , decOperatorServiceOf network network.bP "b"
-        , decOperatorServiceOf network network.cP "c"
-        , decOperatorServiceOf network network.dP "d"
+        [ mkDecOperatorService network network.aP "a"
+        , mkDecOperatorService network network.bP "b"
+        , mkDecOperatorService network network.cP "c"
+        , mkDecOperatorService network network.dP "d"
         ]
   let [aService, bService, cService, _] = services
-      dNode = nodeOf "d"
+      dNode = mkParticipantNode "d"
   topology <- reconcileUntilStable [aService, bService, cService] topology
   let topologyAfterNomination = syncTopologyOf topology
   Map.lookup dNode.participantId topologyAfterNomination.hosts === Some HostInfo with permission = Observation; hostingState = HS_Nominated
@@ -197,10 +197,10 @@ admitAndActivate = do
 
   castVote network network.aP "a" decision yes
   castVote network network.bP "b" decision yes
-  run <- runClosings (backendOf network network.aP) network.rulesId
+  run <- runClosings (mkAppContext network network.aP) network.rulesId
   run.pending === [decision]
   castVote network network.dP "d" decision yes
-  run <- runClosings (backendOf network network.aP) network.rulesId
+  run <- runClosings (mkAppContext network network.aP) network.rulesId
   expectAccepted run decision
   fees <- getFeesFromNameRegistry network
   fees === newFees
@@ -216,20 +216,20 @@ removeMember = do
   removal <- requestDecision network network.aP "a" (GA_DecOperator (DOA_RemoveMember "c"))
   castVote network network.aP "a" removal yes
   castVote network network.bP "b" removal yes
-  run <- runClosings (backendOf network network.aP) network.rulesId
+  run <- runClosings (mkAppContext network network.aP) network.rulesId
   expectAccepted run removal
   cStatus <- getMemberStatusByInterface network "c"
   cStatus === None
   effects <- queryInterface @PendingEffect network.decOperator
   length effects === 1
 
-  let aService = decOperatorServiceOf network network.aP "a"
-      bService = decOperatorServiceOf network network.bP "b"
-      cService = decOperatorServiceOf network network.cP "c"
+  let aService = mkDecOperatorService network network.aP "a"
+      bService = mkDecOperatorService network network.bP "b"
+      cService = mkDecOperatorService network network.cP "c"
   [cRun] <- runAllMemberAutomations [cService] topology
   cRun.pendingEffects.executed === []
 
-  let cNode = nodeOf "c"
+  let cNode = mkParticipantNode "c"
   topology <- reconcile cService topology
   topology <- reconcile aService topology
   let topologyAfterOneSignature = syncTopologyOf topology
@@ -238,8 +238,8 @@ removeMember = do
 
   topology <- reconcileUntilStable [aService, bService, cService] topology
   let topologyAfterRemoval = syncTopologyOf topology
-  Map.keys topologyAfterRemoval.hosts === [(nodeOf "a").participantId, (nodeOf "b").participantId]
-  topologyAfterRemoval.owners === Set.fromList [(nodeOf "a").namespace, (nodeOf "b").namespace]
+  Map.keys topologyAfterRemoval.hosts === [(mkParticipantNode "a").participantId, (mkParticipantNode "b").participantId]
+  topologyAfterRemoval.owners === Set.fromList [(mkParticipantNode "a").namespace, (mkParticipantNode "b").namespace]
   (topologyAfterRemoval.confirmationThreshold, topologyAfterRemoval.namespaceThreshold) === (2, 2)
 
   [aRun, bRun] <- runAllMemberAutomations [aService, bService] topology
@@ -302,7 +302,7 @@ releaseAndClaim = do
   decision <- requestDecision network network.aP "a" (GA_UpdateReleaseTerms (Some releaseTerms))
   castVote network network.aP "a" decision yes
   castVote network network.bP "b" decision yes
-  run <- runClosings (backendOf network network.aP) network.rulesId
+  run <- runClosings (mkAppContext network network.aP) network.rulesId
   expectAccepted run decision
 
   -- Registrar a's client reads the rules, the registry, the name's record and

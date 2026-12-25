@@ -188,7 +188,7 @@ closeDecision voting arg = do
       weights = fmap (.weight) voting.voters
       (outcome, notCountedVoters) =
         expectFinalOutcome (spliceMechanism voting.share) now (expectSameSchedule records) weights records
-  consumeVoteRecords recordCids
+  consumeVoteRecords presented
   output <- case outcome of
     DO_Accepted () -> Some <$> case expectSameExecutionTiming records of
       ET_Atomic -> do
@@ -257,7 +257,7 @@ instance IsVoteRecord TestVoteRecord where
   scheduleOf record = record.schedule
   timingOf record = record.timing
   snapshotsOf record = record.snapshots
-  consume = archive
+  consume cid _ = archive cid
 
 instance HasVoteActions TestVoteRecord TestGovernanceAction where
   actionsOf record = record.actions

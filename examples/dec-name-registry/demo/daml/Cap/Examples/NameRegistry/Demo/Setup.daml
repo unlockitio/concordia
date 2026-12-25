@@ -75,14 +75,14 @@ asMember env party = actAs party <> readAs env.dro
 ------------------  CONFIGURATION  ------------------
 
 -- | The participant node and namespace key of a member.
-nodeOf : Text -> ParticipantNode
-nodeOf identity = ParticipantNode with
+mkParticipantNode : Text -> ParticipantNode
+mkParticipantNode identity = ParticipantNode with
   participantId = identity <> "::participant"
   namespace = identity <> "::namespace"
 
 -- | A configuration with every threshold at the share.
-configWith : Fraction -> DecOperatorConfig
-configWith share = DecOperatorConfig with
+mkConfig : Fraction -> DecOperatorConfig
+mkConfig share = DecOperatorConfig with
   thresholds = ThresholdConfig with vote = share; confirmation = share; namespace = share
   voting = VotingConfig with voteTimeout = days 7; castCooldown = days 1; maxActions = 1
   onboarding = OnboardingConfig with
@@ -117,7 +117,7 @@ founders : Env -> Time -> Map Text Member
 founders env now = Map.fromList
   [ (identity, Member with
       actingParties = Set.singleton party
-      participantNode = nodeOf identity
+      participantNode = mkParticipantNode identity
       status = Active
       admittedAt = now
       admissionNumber = 0
@@ -135,7 +135,7 @@ bootstrap env = do
     decOperatorRulesId = env.rulesId
     synchronizerId = "sync-1"
     members = founders env now
-    config = configWith (Fraction 2 3)
+    config = mkConfig (Fraction 2 3)
     signers = Map.fromList [("a", env.rA)]
   bootstrapCid <- submit env.rB $ exerciseCmd bootstrapCid DecOperatorBootstrap_Sign with member = "b"; signer = env.rB
   bootstrapCid <- submit env.rC $ exerciseCmd bootstrapCid DecOperatorBootstrap_Sign with member = "c"; signer = env.rC

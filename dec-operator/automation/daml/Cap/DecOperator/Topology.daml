@@ -26,7 +26,7 @@ module Cap.DecOperator.Topology
   , HostingState (..)
   , TopologyChange (..)
   , bootstrapTopology
-  , thresholdOf
+  , computeThreshold
   , confirmingHosts
   , nextSharedChange
   , nextOwnHostingChange
@@ -125,8 +125,8 @@ data TopologyChange
 ------------------  THRESHOLDS  ------------------
 
 -- | The fraction of the count, rounded up, and at least 1.
-thresholdOf : Fraction -> Int -> Int
-thresholdOf fraction count =
+computeThreshold : Fraction -> Int -> Int
+computeThreshold fraction count =
   max 1 ((fraction.numerator * count + fraction.denominator - 1) / fraction.denominator)
 
 -- | The participant ids with Confirmation permission.
@@ -143,9 +143,9 @@ confirmingHosts topology =
 bootstrapTopology : ThresholdConfig -> [ParticipantNode] -> SynchronizerTopology
 bootstrapTopology thresholds nodes = SynchronizerTopology with
   hosts = Map.fromList [(node.participantId, HostInfo with permission = Confirmation; hostingState = HS_Hosting) | node <- nodes]
-  confirmationThreshold = thresholdOf thresholds.confirmation (length nodes)
+  confirmationThreshold = computeThreshold thresholds.confirmation (length nodes)
   owners = Set.fromList [node.namespace | node <- nodes]
-  namespaceThreshold = thresholdOf thresholds.namespace (length nodes)
+  namespaceThreshold = computeThreshold thresholds.namespace (length nodes)
   proposals = Map.empty
 
 
@@ -169,13 +169,13 @@ nextSharedChange rules topology = listToOptional (removals <> admissions <> thre
     removals =
       [ TC_RemoveHost with
           participantId
-          confirmationThreshold = thresholdOf fractions.confirmation (Set.size (Set.delete participantId confirming))
+          confirmationThreshold = computeThreshold fractions.confirmation (Set.size (Set.delete participantId confirming))
       | participantId <- Map.keys topology.hosts
       , not (Set.member participantId memberIds)
       ]
         <> [ TC_RemoveOwner with
                namespace
-               namespaceThreshold = thresholdOf fractions.namespace (Set.size topology.owners - 1)
+               namespaceThreshold = computeThreshold fractions.namespace (Set.size topology.owners - 1)
            | namespace <- Set.toList topology.owners
            , not (Set.member namespace memberNamespaces)
            ]
@@ -190,7 +190,7 @@ nextSharedChange rules topology = listToOptional (removals <> admissions <> thre
         <> [ TC_Promote with
                participantId = node.participantId
                namespace = node.namespace
-               confirmationThreshold = thresholdOf fractions.confirmation (Set.size confirming + 1)
+               confirmationThreshold = computeThreshold fractions.confirmation (Set.size confirming + 1)
            | node <- admitted
            , Some host <- [Map.lookup node.participantId topology.hosts]
            , host.permission == Observation
@@ -198,14 +198,14 @@ nextSharedChange rules topology = listToOptional (removals <> admissions <> thre
            ]
         <> [ TC_AddOwner with
                namespace = node.namespace
-               namespaceThreshold = thresholdOf fractions.namespace (Set.size topology.owners + 1)
+               namespaceThreshold = computeThreshold fractions.namespace (Set.size topology.owners + 1)
            | node <- admitted
            , Set.member node.participantId confirming
            , not (Set.member node.namespace topology.owners)
            ]
 
-    targetConfirmation = thresholdOf fractions.confirmation (Set.size confirming)
-    targetNamespace = thresholdOf fractions.namespace (Set.size topology.owners)
+    targetConfirmation = computeThreshold fractions.confirmation (Set.size confirming)
+    targetNamespace = computeThreshold fractions.namespace (Set.size topology.owners)
     thresholds =
       [ TC_SetThresholds with confirmationThreshold = targetConfirmation; namespaceThreshold = targetNamespace
       | targetConfirmation /= topology.confirmationThreshold || targetNamespace /= topology.namespaceThreshold

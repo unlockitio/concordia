@@ -263,7 +263,7 @@ closeDecision rules self arg = do
   let accepted = AcceptedAction with
         actionId
         actionInput = None
-  consumeVoteRecords recordCids
+  consumeVoteRecords presented
   output <- case outcome of
     DO_Accepted () -> do
       (newRules, created) <- executeGovernanceAction rulesView rules.registryId arg.targetCids action
@@ -432,7 +432,7 @@ instance IsVoteRecord NamingVoteRecord where
   scheduleOf record = record.schedule
   timingOf _ = ET_Atomic
   snapshotsOf _ = Map.empty
-  consume = archive
+  consume cid _ = archive cid
 
 instance HasVoteActions NamingVoteRecord GovernanceAction where
   actionsOf record = record.actions

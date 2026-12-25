@@ -26,7 +26,7 @@ thresholdsAt vote confirmation namespace = ThresholdConfig with vote; confirmati
 
 validThresholdConfigAcceptsTheDefault : Script ()
 validThresholdConfigAcceptsTheDefault = do
-  validConfig (configOf (Fraction 2 3)) === []
+  validConfig validDecOperatorConfig === []
   validThresholdConfig (thresholdsAt (Fraction 4 7) (Fraction 2 3) (Fraction 1 1)) === []
 
 -- Two sets of members that each reach the vote threshold must share a member.
@@ -60,10 +60,9 @@ validThresholdConfigReportsInvalidFractionsFirst =
 
 validConfigRefusesSettingsThatStopTheOperator : Script ()
 validConfigRefusesSettingsThatStopTheOperator = do
-  let base = configOf (Fraction 2 3)
-      config = base with
+  let config = validDecOperatorConfig with
         voting = VotingConfig with voteTimeout = seconds 0; castCooldown = seconds (-5); maxActions = 0
-        onboarding = base.onboarding with freezeTimeout = seconds 0; retryDelay = days (-2)
+        onboarding = validDecOperatorConfig.onboarding with freezeTimeout = seconds 0; retryDelay = days (-2)
         maxTextLength = 0
   validConfig config
     === [ "the vote timeout " <> show (seconds 0) <> " is not positive"
@@ -76,20 +75,19 @@ validConfigRefusesSettingsThatStopTheOperator = do
 
 validConfigAcceptsNoCastCooldown : Script ()
 validConfigAcceptsNoCastCooldown = do
-  let base = configOf (Fraction 2 3)
-  validConfig (base with voting = base.voting with castCooldown = seconds 0) === []
+  validConfig (validDecOperatorConfig with voting = validDecOperatorConfig.voting with castCooldown = seconds 0) === []
 
 
 ------------------  BOOTSTRAP  ------------------
 
 bootstrapWith : Parties -> DecOperatorConfig -> DecOperatorBootstrap
 bootstrapWith ps config = DecOperatorBootstrap with
-  decOperatorRulesId = decOperatorRulesIdOf ps.operator
+  decOperatorRulesId = mkDecOperatorRulesId ps.operator
   synchronizerId = "sync-1"
   members = Map.fromList
     [ (partyToText ps.alice, Member with
         actingParties = Set.singleton ps.alice
-        participantNode = node "alice"
+        participantNode = mkParticipantNode "alice"
         status = Active
         admittedAt = fixtureTime
         admissionNumber = 0
@@ -101,28 +99,27 @@ bootstrapWith ps config = DecOperatorBootstrap with
 bootstrapRefusesAnInvalidConfig : Script ()
 bootstrapRefusesAnInvalidConfig = do
   ps <- allocate "unit-bootstrap-config"
-  let base = configOf (Fraction 2 3)
-  _ <- submit ps.alice $ createCmd (bootstrapWith ps base)
+  _ <- submit ps.alice $ createCmd (bootstrapWith ps validDecOperatorConfig)
   submitMustFail ps.alice $ createCmd
-    (bootstrapWith ps (base with thresholds = thresholdsAt (Fraction 1 2) (Fraction 2 3) (Fraction 2 3)))
+    (bootstrapWith ps (validDecOperatorConfig with thresholds = thresholdsAt (Fraction 1 2) (Fraction 2 3) (Fraction 2 3)))
   submitMustFail ps.alice $ createCmd
-    (bootstrapWith ps (base with maxTextLength = 0))
+    (bootstrapWith ps (validDecOperatorConfig with maxTextLength = 0))
 
 -- Members may share an acting party, not a participant node.
 bootstrapRefusesSharedNodes : Script ()
 bootstrapRefusesSharedNodes = do
   ps <- allocate "unit-bootstrap-nodes"
-  let base = bootstrapWith ps (configOf (Fraction 2 3))
+  let base = bootstrapWith ps validDecOperatorConfig
       fund = Member with
         actingParties = Set.fromList [ps.alice]
-        participantNode = node "fund"
+        participantNode = mkParticipantNode "fund"
         status = Active
         admittedAt = fixtureTime
         admissionNumber = 0
         payoutWeight = 1.25
       withFund member = base with members = Map.insert "fund" member base.members
   _ <- submit ps.alice $ createCmd (withFund fund)
-  submitMustFail ps.alice $ createCmd (withFund (fund with participantNode = node "alice"))
+  submitMustFail ps.alice $ createCmd (withFund (fund with participantNode = mkParticipantNode "alice"))
   submitMustFail ps.alice $ createCmd
     (withFund (fund with participantNode = ParticipantNode with participantId = "fund::participant"; namespace = "alice::namespace"))
   pure ()
@@ -131,10 +128,10 @@ bootstrapRefusesSharedNodes = do
 bootstrapSignNamesTheMember : Script ()
 bootstrapSignNamesTheMember = do
   ps <- allocate "unit-bootstrap-sign"
-  let base = bootstrapWith ps (configOf (Fraction 2 3))
+  let base = bootstrapWith ps validDecOperatorConfig
       fund = Member with
         actingParties = Set.fromList [ps.alice]
-        participantNode = node "fund"
+        participantNode = mkParticipantNode "fund"
         status = Active
         admittedAt = fixtureTime
         admissionNumber = 0

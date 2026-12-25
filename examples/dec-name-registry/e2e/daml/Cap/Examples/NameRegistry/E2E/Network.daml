@@ -77,8 +77,8 @@ setupNetwork = do
 ------------------  BOOTSTRAP  ------------------
 
 -- | The participant node and namespace of a member.
-nodeOf : Identity -> ParticipantNode
-nodeOf identity = ParticipantNode with
+mkParticipantNode : Identity -> ParticipantNode
+mkParticipantNode identity = ParticipantNode with
   participantId = identity <> "::participant"
   namespace = identity <> "::namespace"
 
@@ -112,12 +112,12 @@ initialFees = Fees with minPrice = 10.0; registrarShare = 0.2
 -- topology on the synchronizer of the bootstrap.
 bootstrap : Network -> Script Topology
 bootstrap network = do
-  let topology = Map.fromList [(syncId, bootstrapTopology namingConfig.thresholds (map nodeOf ["a", "b", "c"]))]
+  let topology = Map.fromList [(syncId, bootstrapTopology namingConfig.thresholds (map mkParticipantNode ["a", "b", "c"]))]
   now <- getTime
   let founders = Map.fromList
         [ (identity, Member with
             actingParties = Set.singleton actorP
-            participantNode = nodeOf identity
+            participantNode = mkParticipantNode identity
             status = Active
             admittedAt = now
             admissionNumber = 0
@@ -148,8 +148,8 @@ startNetwork = do
 ------------------  DECOPERATOR SERVICES  ------------------
 
 -- | The DecOperator service of a member, which submits as the acting party.
-decOperatorServiceOf : Network -> Party -> Identity -> DecOperatorService
-decOperatorServiceOf network actorP identity = DecOperatorService with
+mkDecOperatorService : Network -> Party -> Identity -> DecOperatorService
+mkDecOperatorService network actorP identity = DecOperatorService with
   member = identity
   actorP
   decOperator = network.decOperator
@@ -160,8 +160,8 @@ decOperatorServiceOf network actorP identity = DecOperatorService with
 
 -- | The app backend that a registrar runs. It closes as the registrar's
 -- acting party and reads as the decentralized party.
-backendOf : Network -> Party -> AppContext
-backendOf network actorP = AppContext with
+mkAppContext : Network -> Party -> AppContext
+mkAppContext network actorP = AppContext with
   parties = ServiceParties with actorP; readParties = [network.decOperator]
   closeContext = namingCloseContext
 
@@ -197,7 +197,7 @@ requestForMembership network actorP identity =
     decOperatorRulesId = network.rulesId
     requester = identity
     actingParties = Set.singleton actorP
-    participantNode = nodeOf identity
+    participantNode = mkParticipantNode identity
 
 -- | The registrar requests a decision on the action, through the app's own
 -- choice, and gets the decision that the request opened.

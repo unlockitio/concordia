@@ -54,13 +54,14 @@ import Cap.Governance.VoteV1 (DecisionInfo, DecisionSchedule, Reason (..), Vote,
 -- belongs to the decision its HasCheckedFetch instance names. votesOf gives
 -- the votes encoded: a template that stores decoded votes encodes them with
 -- the codec of its mechanism. scheduleOf gives the times of the decision, and
--- timingOf when its accepted action executes.
+-- timingOf when its accepted action executes. consume takes the record as
+-- fetched, so that it does not fetch it again.
 class HasCheckedFetch r DecisionInfo => IsVoteRecord r where
   votesOf : r -> Map Text (Vote AnyValue)
   scheduleOf : r -> DecisionSchedule
   timingOf : r -> ExecutionTiming
   snapshotsOf : r -> Map AuthenticId Snapshot
-  consume : ContractId r -> Update ()
+  consume : ContractId r -> r -> Update ()
 
 
 -- Inteface instances
@@ -72,8 +73,7 @@ instance IsVoteRecord VoteRecord where
   scheduleOf record = (view record).schedule
   timingOf record = (view record).timing
   snapshotsOf record = (view record).targets
-  consume cid = do
-    record <- fetch cid
+  consume cid record =
     unless (null (view record).consumers) $ exercise cid VoteRecord_Consume
 
 

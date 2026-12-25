@@ -82,8 +82,8 @@ sharedAliceOps ps =
 validDistinctNodesRefusesASharedNodeOrKey : Script ()
 validDistinctNodesRefusesASharedNodeOrKey = do
   ps <- allocate "unit-distinct-nodes"
-  let nodesWith bankNode = Map.fromList [(partyToText ps.alice, node "alice"), ("bank", bankNode)]
-  validateAreDistinctNodes (nodesWith (node "bank")) === []
+  let nodesWith bankNode = Map.fromList [(partyToText ps.alice, mkParticipantNode "alice"), ("bank", bankNode)]
+  validateAreDistinctNodes (nodesWith (mkParticipantNode "bank")) === []
   validateAreDistinctNodes (nodesWith (ParticipantNode with participantId = "alice::participant"; namespace = "bank::namespace"))
     === ["the participant node alice::participant of " <> show "bank" <> " is also used by " <> show (partyToText ps.alice)]
   validateAreDistinctNodes (nodesWith (ParticipantNode with participantId = "bank::participant"; namespace = "alice::namespace"))

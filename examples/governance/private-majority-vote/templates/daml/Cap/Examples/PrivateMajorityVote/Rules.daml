@@ -265,7 +265,7 @@ closeDecision rules arg = do
       timing = expectSameExecutionTiming records
       (outcome, notCountedVoters) =
         expectFinalOutcome majorityMechanism now (expectSameSchedule records) (weightsOf rules) records
-  consumeVoteRecords recordCids
+  consumeVoteRecords presented
   output <- case outcome of
     DO_Accepted () -> Some <$> case timing of
       ET_Atomic -> do

@@ -46,27 +46,27 @@ allocate prefix = do
 fixtureTime : Time
 fixtureTime = time (date 2026 Jan 1) 0 0 0
 
-node : Text -> ParticipantNode
-node name = ParticipantNode with participantId = name <> "::participant"; namespace = name <> "::namespace"
+mkParticipantNode : Text -> ParticipantNode
+mkParticipantNode name = ParticipantNode with participantId = name <> "::participant"; namespace = name <> "::namespace"
 
-decOperatorRulesIdOf : Party -> AuthenticId
-decOperatorRulesIdOf operator = AuthenticId with authorities = Set.singleton operator; name = "test-operator"
+mkDecOperatorRulesId : Party -> AuthenticId
+mkDecOperatorRulesId operator = AuthenticId with authorities = Set.singleton operator; name = "test-operator"
 
 rulesView : Parties -> Bool -> DecOperatorRulesView
 rulesView ps enableReadmission = DecOperatorRulesView with
-  decOperatorRulesId = decOperatorRulesIdOf ps.operator
+  decOperatorRulesId = mkDecOperatorRulesId ps.operator
   synchronizers = Map.fromList [("sync-1", SS_Active)]
   members = Map.fromList
     [ (partyToText ps.alice, Member with
         actingParties = Set.fromList [ps.alice, ps.aliceOps]
-        participantNode = node "alice"
+        participantNode = mkParticipantNode "alice"
         status = Active
         admittedAt = fixtureTime
         admissionNumber = 0
         payoutWeight = 2.5)
     , ("bank", Member with
         actingParties = Set.singleton ps.bank
-        participantNode = node "bank"
+        participantNode = mkParticipantNode "bank"
         status = Admitted
         admittedAt = fixtureTime
         admissionNumber = 0
@@ -75,21 +75,20 @@ rulesView ps enableReadmission = DecOperatorRulesView with
   formerMembers = Map.fromList
     [ (partyToText ps.former, FormerMember with
         actingParties = Set.singleton ps.former
-        participantNode = node "former"
+        participantNode = mkParticipantNode "former"
         admissionNumber = 0)
     ]
-  config =
-    let base = configOf (Fraction 2 3)
-    in base with onboarding = base.onboarding with enableReadmission
+  config = validDecOperatorConfig with
+    onboarding = validDecOperatorConfig.onboarding with enableReadmission
   meta = emptyMetadata
 
--- | A valid configuration with every threshold at the fraction.
-configOf : Fraction -> DecOperatorConfig
-configOf fraction = DecOperatorConfig with
+-- | A valid configuration with every threshold at two thirds.
+validDecOperatorConfig : DecOperatorConfig
+validDecOperatorConfig = DecOperatorConfig with
   thresholds = ThresholdConfig with
-    vote = fraction
-    confirmation = fraction
-    namespace = fraction
+    vote = Fraction 2 3
+    confirmation = Fraction 2 3
+    namespace = Fraction 2 3
   voting = VotingConfig with voteTimeout = days 7; castCooldown = days 1; maxActions = 3
   onboarding = OnboardingConfig with
     freezeTimeout = days 1

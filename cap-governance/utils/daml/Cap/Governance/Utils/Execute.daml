@@ -31,7 +31,7 @@ module Cap.Governance.Utils.Execute
   , unchanged
   , allowAnyDrift
   , sameOn
-  , bothOf
+  , bothPolicies
 
     -- * Checking targets at execution
   , fetchTargetMatchingSnapshot
@@ -183,8 +183,8 @@ allowAnyDrift _ _ = True
 sameOn : Eq b => (a -> b) -> DriftPolicy a
 sameOn f snapshot live = f snapshot == f live
 
-bothOf : DriftPolicy a -> DriftPolicy a -> DriftPolicy a
-bothOf p q snapshot live = p snapshot live && q snapshot live
+bothPolicies : DriftPolicy a -> DriftPolicy a -> DriftPolicy a
+bothPolicies p q snapshot live = p snapshot live && q snapshot live
 
 
 ------------------  CHECKING TARGETS  ------------------

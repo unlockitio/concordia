@@ -213,7 +213,7 @@ stays pending.
   `find<Thing>`, and one that returns values read from the ledger
   `get<Thing>`. End the name in `ByInterface` when the helper queries by
   interface (`findRulesByInterface`, `getMemberStatusByInterface`).
-  `<field>Of` reads a value without a query.
+  `<thing>Of` reads a value without a query.
 - End the name of a Daml Script helper that models an off-ledger component
   and queries the ledger in `ByInterface` when it queries by interface
   (`queryInterface`, `queryInterfaceContractId`), and in `ByAppTemplate`
@@ -244,20 +244,19 @@ stays pending.
   `encode<Thing>` / `decode<Thing>`, for the value.
 - Name a function argument that takes a decoder `decode<Thing>`.
 
-## Reading values
+## Reading and building values
 
-- Name a function that reads a value out of a view or record `<field>Of`.
-
-## Building values
-
-- Name a function that builds a new value from its arguments
-  `mk<Thing>`, for the value it returns: `mkAccounts`,
-  `mkOpenAllocationSpecification`, `mkMakerSendingTransferLeg`,
-  `mkAuctionExchange`. Use it for test fixtures as well (`mkTestBid`), and
+- Name a pure function `<thing>Of` when it takes one argument and the result
+  is a fact about it: a field, a selection of fields or a value derived from
+  them. The name reads as "the `<thing>` of this `<argument>`".
+- Name a function `mk<Thing>` when it combines several arguments, or adds
+  values that the argument does not hold, such as constants, defaults or an
+  empty `meta`: `mkMakerSendingTransferLeg exchangeId exchange`,
+  `mkAccounts party`. Use it for test fixtures as well (`mkTestBid`), and
   for a Daml Script helper that reads inputs from the ledger to build the
   value.
-- Do not end a builder in `Of`: `<field>Of` reads a value that its argument
-  already holds.
+- To choose, ask whether the argument alone decides the result. If it does,
+  use `Of`. If the function adds anything, use `mk`.
 - Name a builder for the value, not for where it comes from:
   `mkPrincipalSendAndReceiptAllocationSpecifications terms schedule accounts`, not
   `principalAllocationSpecificationsFromTerms`.

@@ -77,7 +77,7 @@ instance IsVoteRecord PrivateVoteRecord where
   scheduleOf record = record.schedule
   timingOf record = record.timing
   snapshotsOf record = record.targets
-  consume = archive
+  consume cid _ = archive cid
 
 instance HasVoteActions PrivateVoteRecord (ContractId ExternalAction) where
   actionsOf record = record.actions

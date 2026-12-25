@@ -60,7 +60,7 @@ template VoteRecordProbe
         cids : [ContractId ExternalAction]
       controller authorityP
       do forA cids \cid -> do
-          action <- fetchExternalAction (validateSignedByIdAuthorities (authenticIdIn trustedAuthorityP "governance")) cid
+          action <- fetchExternalAction (validateSignedByIdAuthorities (mkAuthenticId trustedAuthorityP "governance")) cid
           pure (actionIdOf action, cid)
 
     nonconsuming choice VoteRecordProbe_TakeStateSnapshotsWith : Map AuthenticId Snapshot
@@ -146,15 +146,15 @@ takeStateSnapshotsWithReadsOnlyTheOpenTargets = do
   unread <- createTargetCmd env.authorityP "unread" (-1)
   taken <- submit env.authorityP $ exerciseCmd env.probe VoteRecordProbe_TakeStateSnapshotsWith with
     actionSnapshots = Map.fromList
-      [ (authenticIdIn env.authorityP "read", openSnapshot)
-      , (authenticIdIn env.authorityP "unread", openSnapshot)
-      , (authenticIdIn env.authorityP "fixed", stateSnapshot 7)
+      [ (mkAuthenticId env.authorityP "read", openSnapshot)
+      , (mkAuthenticId env.authorityP "unread", openSnapshot)
+      , (mkAuthenticId env.authorityP "fixed", stateSnapshot 7)
       ]
     targetCids = Map.fromList
-      [ (authenticIdIn env.authorityP "read", coerceContractId read)
-      , (authenticIdIn env.authorityP "unread", coerceContractId unread)
+      [ (mkAuthenticId env.authorityP "read", coerceContractId read)
+      , (mkAuthenticId env.authorityP "unread", coerceContractId unread)
       ]
-  taken === Map.fromList [(authenticIdIn env.authorityP "read", stateSnapshot 5)]
+  taken === Map.fromList [(mkAuthenticId env.authorityP "read", stateSnapshot 5)]
 
 -- A contract is recorded for every target whose contract the action left
 -- open, including one whose state it fixed; a target whose contract it fixed
@@ -167,17 +167,17 @@ takeCidSnapshotsWithRecordsOnlyTheOpenContracts = do
   cidFixed <- createTargetCmd env.authorityP "cid-fixed" 3
   taken <- submit env.authorityP $ exerciseCmd env.probe VoteRecordProbe_TakeCidSnapshotsWith with
     actionSnapshots = Map.fromList
-      [ (authenticIdIn env.authorityP "open", openSnapshot)
-      , (authenticIdIn env.authorityP "state-fixed", stateSnapshot 2)
-      , (authenticIdIn env.authorityP "cid-fixed", openSnapshot with cid = Some (coerceContractId cidFixed))
+      [ (mkAuthenticId env.authorityP "open", openSnapshot)
+      , (mkAuthenticId env.authorityP "state-fixed", stateSnapshot 2)
+      , (mkAuthenticId env.authorityP "cid-fixed", openSnapshot with cid = Some (coerceContractId cidFixed))
       ]
     targetCids = Map.fromList
-      [ (authenticIdIn env.authorityP "open", coerceContractId openCid)
-      , (authenticIdIn env.authorityP "state-fixed", coerceContractId stateFixed)
+      [ (mkAuthenticId env.authorityP "open", coerceContractId openCid)
+      , (mkAuthenticId env.authorityP "state-fixed", coerceContractId stateFixed)
       ]
   taken === Map.fromList
-    [ (authenticIdIn env.authorityP "open", openSnapshot with cid = Some (coerceContractId openCid))
-    , (authenticIdIn env.authorityP "state-fixed", openSnapshot with cid = Some (coerceContractId stateFixed))
+    [ (mkAuthenticId env.authorityP "open", openSnapshot with cid = Some (coerceContractId openCid))
+    , (mkAuthenticId env.authorityP "state-fixed", openSnapshot with cid = Some (coerceContractId stateFixed))
     ]
 
 

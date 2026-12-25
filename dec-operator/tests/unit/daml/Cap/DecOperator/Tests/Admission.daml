@@ -40,10 +40,10 @@ template ExecuteHarness
 -- outsider.
 fundRequest : Parties -> MembershipRequest
 fundRequest ps = MembershipRequest with
-  decOperatorRulesId = decOperatorRulesIdOf ps.operator
+  decOperatorRulesId = mkDecOperatorRulesId ps.operator
   requester = "fund"
   actingParties = Set.singleton ps.outsider
-  participantNode = node "fund"
+  participantNode = mkParticipantNode "fund"
 
 -- | The AddMember that admits what the request states.
 addMemberFor : ContractId MembershipRequest -> MembershipRequest -> AddMember
@@ -61,17 +61,17 @@ validMembershipRequestChecksEveryField : Script ()
 validMembershipRequestChecksEveryField = do
   ps <- allocate "unit-request-check"
   let request = fundRequest ps
-      rulesId = decOperatorRulesIdOf ps.operator
+      rulesId = mkDecOperatorRulesId ps.operator
   requestCid <- submit ps.outsider $ createCmd request
   let addMember = addMemberFor requestCid request
   validMembershipRequest rulesId addMember request === []
-  validMembershipRequest (decOperatorRulesIdOf ps.alice) addMember request
+  validMembershipRequest (mkDecOperatorRulesId ps.alice) addMember request
     === ["the membership request is for another operator"]
   validMembershipRequest rulesId addMember (request with requester = "bank")
     === ["the membership request is for " <> show "bank"]
   validMembershipRequest rulesId addMember (request with actingParties = Set.singleton ps.alice)
     === ["the membership request lists other acting parties"]
-  validMembershipRequest rulesId addMember (request with participantNode = node "other")
+  validMembershipRequest rulesId addMember (request with participantNode = mkParticipantNode "other")
     === ["the membership request names another participant node"]
 
 
@@ -86,7 +86,7 @@ admissionNeedsAMatchingMembershipRequest = do
       request = fundRequest ps
   harness <- submit ps.operator $ createCmd ExecuteHarness with operator = ps.operator
 
-  otherNodeCid <- submit ps.outsider $ createCmd request with participantNode = node "other"
+  otherNodeCid <- submit ps.outsider $ createCmd request with participantNode = mkParticipantNode "other"
   submitMustFail ps.operator $ exerciseCmd harness ExecuteHarness_Execute with
     rules; action = DOA_AddMember (addMemberFor otherNodeCid request)
 

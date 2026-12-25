@@ -37,14 +37,14 @@ template PayoutHarness
 -- | The MemberState of an admission of a member of the fixtures' rules.
 createState : Parties -> Identity -> Int -> Optional [(Party, Decimal)] -> Script (ContractId MemberState)
 createState ps member admissionNumber beneficiaries = submit ps.operator $ createCmd MemberState with
-  decOperatorRulesId = decOperatorRulesIdOf ps.operator
+  decOperatorRulesId = mkDecOperatorRulesId ps.operator
   member
   actingParties = Set.empty
   admissionNumber
   beneficiaries
 
-weightsOf : Parties -> ContractId PayoutHarness -> [(Identity, ContractId MemberState)] -> Commands (Map.Map Party Decimal)
-weightsOf ps harness states = exerciseCmd harness PayoutHarness_Weights with
+weightsCmd : Parties -> ContractId PayoutHarness -> [(Identity, ContractId MemberState)] -> Commands (Map.Map Party Decimal)
+weightsCmd ps harness states = exerciseCmd harness PayoutHarness_Weights with
   rules = rulesView ps False
   memberStateCids = Map.fromList states
 
@@ -61,17 +61,17 @@ fetchesTheStateOfEveryActiveMember = do
   aliceCid <- createState ps alice 0 (Some [(ps.alice, 0.6), (ps.aliceOps, 0.4)])
   bankCid <- createState ps "bank" 0 (Some [(ps.bank, 1.0)])
 
-  weights <- submit ps.operator $ weightsOf ps harness [(alice, aliceCid)]
+  weights <- submit ps.operator $ weightsCmd ps harness [(alice, aliceCid)]
   weights === Map.fromList [(ps.alice, 1.5), (ps.aliceOps, 1.0)]
 
   -- A missing Active member, and a member that is not Active.
-  submitMustFail ps.operator $ weightsOf ps harness []
-  submitMustFail ps.operator $ weightsOf ps harness [(alice, aliceCid), ("bank", bankCid)]
+  submitMustFail ps.operator $ weightsCmd ps harness []
+  submitMustFail ps.operator $ weightsCmd ps harness [(alice, aliceCid), ("bank", bankCid)]
 
   -- The contract of another member, and of an earlier admission.
-  submitMustFail ps.operator $ weightsOf ps harness [(alice, bankCid)]
+  submitMustFail ps.operator $ weightsCmd ps harness [(alice, bankCid)]
   earlierCid <- createState ps alice 1 (Some [(ps.alice, 1.0)])
-  submitMustFail ps.operator $ weightsOf ps harness [(alice, earlierCid)]
+  submitMustFail ps.operator $ weightsCmd ps harness [(alice, earlierCid)]
 
 
 ------------------  WEIGHTS  ------------------

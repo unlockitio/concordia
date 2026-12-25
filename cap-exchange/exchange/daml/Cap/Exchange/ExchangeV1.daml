@@ -85,7 +85,7 @@ data Sending = Sending
     instrument : InstrumentId
     amount : Decimal
     meta : Metadata
-    -- ^ The metadata of the transfer leg, such as a reason. For the metadata
+    -- ^ The metadata of the transfer leg, for example a reason. For the metadata
     -- keys, see CIP-0056, "Generic Metadata":
     -- https://github.com/canton-foundation/cips/blob/main/cip-0056/cip-0056.md#generic-metadata
     -- It becomes the transfer leg's meta, and the meta of the transfer when
