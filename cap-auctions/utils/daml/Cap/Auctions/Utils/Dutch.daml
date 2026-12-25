@@ -9,10 +9,12 @@
 -- * At the acceptance, the principal makes its open allocation of the lot,
 --   reserving the supply (mkPrincipalSendAllocationSpecification).
 -- * Before it bids, the bidder makes its open receipt of the lot
---   (mkBidderReceiptAllocationSpecification). A Token Standard V2 batch needs an
---   allocation from the receiver of each transfer leg. The bidder's
---   wallet creates it, from an allocation request or as the app asks it, so
---   a registry that takes several steps to create an allocation works too.
+--   (mkBidderReceiptAllocationSpecification). For why the receiver allocates
+--   too, see CIP-0112, section 4.3.1:
+--   https://github.com/canton-foundation/cips/blob/main/cip-0112/cip-0112.md#431-configurable-executors-and-batch-settlement-via-settlementfactory
+--   The bidder's wallet creates it, from an allocation request or as the app
+--   asks it, so a registry that takes several steps to create an allocation
+--   works too.
 -- * A bid is an exchange between the principal and the bidder
 --   (mkDutchAuctionExchange). The bid transfers the payment from the bidder's
 --   holdings to the principal (payBid), and settles the lot, the transfer

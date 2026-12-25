@@ -15,9 +15,9 @@
 --   is a TransferPreapproval of the receiver, which the registry returns in
 --   the transfer context.
 -- * sendTransferLegNowAsSenderAndReceiverAndExpectCompleted: the sender and
---   the receiver. A V2 registry SHOULD complete a transfer in one step when
---   its actors include every party that must authorize it, so the receiver
---   needs no preapproval.
+--   the receiver, so the receiver needs no preapproval. For when a registry
+--   should complete a transfer in one step, see the actors of
+--   TransferFactory_Transfer (Splice.Api.Token.TransferInstructionV2).
 --
 -- Both run the same two steps, transferNowAs and expectTransferCompleted. A
 -- choice that handles a pending transfer, for example by keeping it in a
@@ -35,8 +35,9 @@
 -- The submitter supplies the context, and its factory can be of any
 -- registry. So the caller takes the instrument, with its admin, from the
 -- terms that the parties agreed to, such as the exchange, and never from the
--- submitter. The Token Standard requires a factory to reject an instrument
--- of another admin than its own.
+-- submitter. The factory must then reject an instrument of another admin (see
+-- the transfer of TransferFactory_Transfer in
+-- Splice.Api.Token.TransferInstructionV2).
 --
 -- A choice settles by transfer only what its submitter sends: the submitter
 -- does not see the other party's holdings, and they are not reserved. The

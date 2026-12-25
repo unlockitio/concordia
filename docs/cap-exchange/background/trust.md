@@ -19,7 +19,7 @@ cap-exchange does not check the terms. Both parties sign them, so terms that loo
 
 ## What cap-exchange checks
 
-- **Who the parties are.** A template takes the maker and the taker from the owners of the accounts. `expectSameOwner` aborts unless a party's sending and receiving accounts have one owner, and `validateDistinctAccounts` checks that no account is in the accounts of both parties.
+- **Who the parties are.** A template takes the maker and the taker from the owners of the accounts. `expectSameOwner` aborts unless a party's sending and receiving accounts have one owner, and `validateAreDistinctAccounts` checks that no account is in the accounts of both parties.
 
 A template that needs more checks makes them itself. For example, an auction that clears many bids ignores a bid with a wrong allocation instead of letting the registry abort the whole batch. A template can also check to give error messages that name the party and the allocation at fault.
 

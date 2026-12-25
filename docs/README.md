@@ -4,7 +4,7 @@
 
 Where each page is, and which one to read first
 
-Concordia is a Daml library for workflows in which several parties reach an outcome together on Canton, such as decisions by vote, exchanges and auctions.
+Concordia is a Daml library for multi-party workflows on Canton, such as exchanges, auctions and decisions by vote.
 
 > **Pre-release.** No Concordia package is released. Until the first release, any package, interface, type or choice can change, be renamed or be removed.
 
@@ -12,7 +12,7 @@ Concordia is a Daml library for workflows in which several parties reach an outc
 
 | Reader | Start with | Then read |
 | --- | --- | --- |
-| A library user, who builds a workflow in Daml on Concordia | [Introduction](overview/introduction.md) and [Build and test Concordia](get-started/build-and-test.md) | The overview of [cap-governance](cap-governance/overview.md), [cap-exchange](cap-exchange/overview.md) or [cap-auctions](cap-auctions/overview.md) |
+| A library user, who builds a workflow in Daml on Concordia | [Introduction](overview/introduction.md) and [Build and test Concordia](get-started/build-and-test.md) | The overview of [cap-exchange](cap-exchange/overview.md), [cap-auctions](cap-auctions/overview.md) or [cap-governance](cap-governance/overview.md) |
 | An app developer, who builds a client or a backend that reads and exercises Concordia contracts | [Architecture](overview/architecture.md) | [Concordia query API](../api/README.md) |
 | A contributor, who changes Concordia itself | [Architecture](overview/architecture.md) and [Packages](overview/packages.md) | [`NAMING.md`](../NAMING.md) and [`CONTRIBUTING.md`](../CONTRIBUTING.md) |
 

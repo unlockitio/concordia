@@ -32,7 +32,7 @@ import Cap.Auctions.BidV1 (Quote (..))
 ------------------------------------------
 
 -- | Requires the settlement to have executors, and its id to be at most 255
--- characters long, as the Token Standard requires.
+-- characters long (Splice.Api.Token.AllocationV2, SettlementInfo.id).
 validAuctionInfo : AuctionInfo -> Unmet
 validAuctionInfo auctionInfo =
   [ "the executors are empty" | null auctionInfo.settlement.executors ]

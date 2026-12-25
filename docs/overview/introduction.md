@@ -4,7 +4,7 @@
 
 What Concordia gives an app and what it covers
 
-**Concordia** is a Daml library for decisions by vote, exchanges, auctions and other multi-party workflows. In each, several parties submit inputs, a rule turns the inputs into an outcome, and the outcome changes contracts on the ledger.
+**Concordia** is a Daml library for multi-party workflows. It currently covers exchanges, auctions, decisions by vote and decentralized operators, and new workflows can be added.
 
 These pages assume that the reader knows what a Daml template, a contract and a choice are ([Daml documentation](https://docs.canton.network)).
 
@@ -15,7 +15,7 @@ These pages assume that the reader knows what a Daml template, a contract and a 
 An app defines the templates of its workflow. Concordia gives it three things:
 
 - **Interfaces.** Concordia defines an interface only where code must work with a contract whose template it does not know. For example, a wallet written against the `Bid` interface can show the bids of any auction app whose bids implement it.
-- **Helpers.** Functions that the choices of the app call to check the inputs, close a decision, execute its action, apply a pricing rule or settle an exchange.
+- **Helpers.** Functions that the choices of the app call to settle an exchange, apply a pricing rule, close a decision or execute its action.
 - **Automation models.** Example code of what an off-ledger service has to do, such as closing decisions. Concordia does not provide the services themselves yet.
 
 If all the code that reads or exercises an app's contracts knows their templates, a plain template that calls the helpers is enough.
@@ -34,6 +34,21 @@ The other parts are built on it. It provides:
 - **Time windows.** The period in which a step is allowed, such as voting.
 - **Fractions.** Exact thresholds, such as two thirds of the voters.
 
+### cap-exchange: exchanges of two assets
+
+An **exchange** is a trade between two parties. The **maker** proposes the terms and the **taker** accepts them. Each sends an asset to the other, and both transfers happen in one transaction or neither does. An over-the-counter (OTC) offer is an example.
+
+The assets are tokens that follow the [Token Standard V2](https://github.com/canton-foundation/cips/blob/main/cip-0112/cip-0112.md). Each party sends its asset when the trade settles, or reserves it in advance.
+
+### cap-auctions: auctions of one lot
+
+A **principal** sells or buys a **lot**, an amount of one asset, and bidders compete for it. Each winner and the principal then make one exchange, which cap-exchange settles.
+
+- In a **sealed-bid** auction, bidders place bids while bidding is open. The auction then closes, and a pricing rule sets the winners and the price: pay-as-bid, uniform price or Vickrey.
+- In a **Dutch** auction, the price falls over time, and a bidder buys at the current price. The Dutch clock gives the current price.
+
+Concordia also has the price clock of an English auction, in which the price rises, but no helpers for the rest of that format.
+
 ### cap-governance: decisions by vote
 
 Voters decide whether an **action**, a change to one or more contracts, takes effect. The contracts it changes are its **targets**.
@@ -50,21 +65,6 @@ Voters decide whether an **action**, a change to one or more contracts, takes ef
 A **decentralized party** is a party that several organizations operate together, so that none of them can act alone. Those organizations are the members of a **decentralized operator**. For example, the Super Validators operate the party that governs the Global Synchronizer.
 
 The **rules contract** records the members and the configuration of the operator. The members change it by vote, through cap-governance. Outside the ledger, each member runs a service, the **DecOperator service**, that applies those changes to the decentralized party.
-
-### cap-exchange: exchanges of two assets
-
-An **exchange** is a trade between two parties. The **maker** proposes the terms and the **taker** accepts them. Each sends an asset to the other, and both transfers happen in one transaction or neither does. An over-the-counter (OTC) offer is an example.
-
-The assets are tokens that follow the [Token Standard V2](https://github.com/canton-foundation/cips/blob/main/cip-0112/cip-0112.md). Each party sends its asset when the trade settles, or reserves it in advance.
-
-### cap-auctions: auctions of one lot
-
-A **principal** sells or buys a **lot**, an amount of one asset, and bidders compete for it. Each winner and the principal then make one exchange, which cap-exchange settles.
-
-- In a **sealed-bid** auction, bidders place bids while bidding is open. The auction then closes, and a pricing rule sets the winners and the price: pay-as-bid, uniform price or Vickrey.
-- In a **Dutch** auction, the price falls over time, and a bidder buys at the current price. The Dutch clock gives the current price.
-
-Concordia also has the price clock of an English auction, in which the price rises, but no helpers for the rest of that format.
 
 ## Next steps
 

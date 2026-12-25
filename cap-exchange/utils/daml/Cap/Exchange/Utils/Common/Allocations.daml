@@ -2,27 +2,26 @@
 
 -- | A party's allocations for an exchange: fetching those made in advance,
 -- making allocation specifications, withdrawing and cancelling. Each allocation states
--- its own admin and authorizing account, as the Token Standard defines it,
--- so a party's allocations come as a list. Which allocations a party makes
--- in advance is its wallet's concern, not a template's. No helper creates
--- an allocation inside a choice: a registry that takes several steps to
--- create one leaves it pending, and the choice would abort. Receipts are
--- made in advance too.
+-- its own admin and authorizing account, so a party's allocations come as a
+-- list. Which allocations a party makes in advance is its wallet's concern,
+-- not a template's. No helper creates an allocation inside a choice: a
+-- registry that takes several steps to create one leaves it pending, and the
+-- choice would abort. Receipts are made in advance too.
 --
--- The acceptance does not check the allocations against the exchange: the
--- registry's SettlementFactory_SettleBatch MUST check that they are for the
--- settlement and cover exactly the transfer legs, each side once, and it
--- aborts otherwise. A format that would rather ignore some allocations than
--- abort, such as an auction clearing many bids, checks them itself.
+-- The acceptance does not check the allocations against the exchange, because
+-- the registry's SettlementFactory_SettleBatch must do it. For what it must
+-- check, see CIP-0112, section 4.3.6:
+-- https://github.com/canton-foundation/cips/blob/main/cip-0112/cip-0112.md#436-committed-allocations-and-iterated-settlement
+-- A format that would rather ignore some allocations than abort, such as an
+-- auction clearing many bids, checks them itself.
 --
 -- An allocation specification is of one of two kinds, both committed and
 -- due by settleBefore:
 --
 -- * An exact allocation states its authorizer's sides of transfer legs
 --   that are known when it is made, and has iterated settlement disabled
---   (nextIterationFunding = None): it settles once, with exactly those
---   sides. A receipt of a known transfer leg is an exact allocation with
---   the receiver side only.
+--   (nextIterationFunding = None). A receipt of a known transfer leg is an
+--   exact allocation with the receiver side only.
 -- * An open allocation is made before its transfer legs are known, such as
 --   for an offer to any taker or an auction's bid. It states no transfer
 --   leg sides and has iterated settlement enabled, reserving funding by
@@ -30,6 +29,9 @@
 --   the executors add its authorizer's sides
 --   (Cap.Exchange.Utils.Common.Settlement, settleTransferLegsInLastIteration).
 --   An open receipt reserves nothing: its funding map is empty.
+--
+-- For iterated settlement (nextIterationFunding) and committed allocations,
+-- see the same section of CIP-0112.
 --
 -- A wallet creates the allocations from the specifications, for example
 -- from an app's allocation request (Token Standard AllocationRequest).
@@ -178,8 +180,8 @@ validateAllocationIsWithdrawn allocationCid result =
 -- authorized it, with its context from the map, and aborts unless each was
 -- withdrawn (validateAllocationIsWithdrawn). Returns them. Withdrawing needs
 -- the owner's authority only; cancelling needs that of every executor of
--- the settlement. The Token Standard does not allow withdrawing a committed
--- allocation before its settlement deadline.
+-- the settlement. For when a committed allocation can be withdrawn, see
+-- CIP-0112, section 4.3.6, linked in the module header.
 expectWithdrawAllocations
   : Party -> Map (ContractId Alloc.Allocation) ExtraArgs -> [ContractId Alloc.Allocation]
   -> Update [ContractId Alloc.Allocation]
@@ -207,8 +209,8 @@ validateAllocationIsCancelled allocationCid result =
 -- | Cancels each allocation, once, as the executors of the settlement, with
 -- its context from the map, and aborts unless each was cancelled
 -- (validateAllocationIsCancelled). Returns them. Cancelling needs the
--- authority of every executor, and the Token Standard allows it for a
--- committed allocation before its settlement deadline.
+-- authority of every executor. It also releases committed allocations
+-- (CIP-0112, section 4.3.6, linked in the module header).
 expectCancelAllocations
   : Alloc.SettlementInfo -> Map (ContractId Alloc.Allocation) ExtraArgs -> [ContractId Alloc.Allocation]
   -> Update [ContractId Alloc.Allocation]

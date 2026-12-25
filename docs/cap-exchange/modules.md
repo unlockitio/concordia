@@ -29,7 +29,7 @@ A template imports the modules its choices call.
 Takes the parties of an exchange from its accounts. A template uses it in its `signatory`, `observer` and `controller` clauses, so it stores no party field that could differ from the owner of an account.
 
 - `expectSameOwner` returns the owner of a party's accounts, and aborts unless both accounts have that owner.
-- `validateDistinctAccounts` checks that no account is in the accounts of two parties. A template calls it in its `ensure` clause.
+- `validateAreDistinctAccounts` checks that no account is in the accounts of two parties. A template calls it in its `ensure` clause.
 - `validateAccountsOwnedBy` checks that a party owns both accounts, so that it cannot put another party's accounts in a contract it creates.
 
 ### Cap.Exchange.Utils.Common.TransferLegs

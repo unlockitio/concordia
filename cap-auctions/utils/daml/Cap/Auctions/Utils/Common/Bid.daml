@@ -64,10 +64,10 @@ bidAllocationCids bid = (view (toInterface @Bid bid)).allocationCids
 --------------------------------
 
 -- | Cancels, as the settlement's executors, each of the bid's former
--- allocations that its new allocations do not list, and returns them. Its
--- bidder cannot withdraw a committed allocation before the settlement
--- deadline, so Bid_SetAllocations releases what it replaces. Needs the
--- authority of every executor, which a bid has when the executors sign it.
+-- allocations that its new allocations do not list, and returns them. The
+-- allocations are committed, so Bid_SetAllocations releases what it replaces
+-- (see Cap.Exchange.Utils.Common.Allocations). Needs the authority of every
+-- executor, which a bid has when the executors sign it.
 cancelReplacedAllocations
   : Alloc.SettlementInfo -> Map (ContractId Alloc.Allocation) ExtraArgs
   -> [ContractId Alloc.Allocation] -> [ContractId Alloc.Allocation]

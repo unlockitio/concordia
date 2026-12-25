@@ -2,17 +2,18 @@
 
 # Concordia
 
-A Daml library for workflows in which several parties are needed to reach an outcome on Canton
+A Daml library for multi-party workflows on Canton
 
-Many workflows on the [Canton Network](https://www.canton.network) depend on several parties that cannot act for each other, for example compete for an asset, agree on a trade or operate a service together. These workflows have the same steps:
+Many workflows on the [Canton Network](https://www.canton.network) involve several parties that cannot act for each other. Concordia provides [Daml](https://docs.canton.network) packages for specific workflows of this kind. It currently covers:
 
-1. **Inputs.** Each party submits its input, such as a vote, a bid or an acceptance.
-2. **Rule.** A rule that the parties know in advance turns the inputs into an outcome.
-3. **Effect.** The outcome changes contracts on the ledger, with the authority of the parties it binds. It can change a configuration, move assets or start another workflow.
+- **Exchanges:** two parties trade two assets, and both transfers settle in one transaction, with the Token Standard V2.
+- **Auctions:** bidders compete for one lot in a sealed-bid or Dutch auction, which settles with the Token Standard V2.
+- **Decisions by vote:** voters cast votes, a voting mechanism evaluates them, and the accepted action executes immediately or later.
+- **Decentralized operators:** members operate a decentralized party together, and change its members and configuration by vote.
 
-Concordia provides [Daml](https://docs.canton.network) packages for these steps. An app defines its own templates, and their choices call Concordia's helpers to check the inputs, apply the rule and execute the outcome. Concordia also defines interfaces, so that wallets, automation and other apps can work with the contracts of any app that implements them. For example, a wallet that supports the `Bid` interface can show the bids of every auction app that implements it.
+An app defines the main templates of its workflow, and their choices call Concordia's helpers. Where wallets, automation or other apps must work with contracts whose templates they do not know, Concordia defines interfaces. For example, a wallet that supports the `Bid` interface can show the bids of every app that implements it.
 
-The library has packages for governance, exchanges, auctions and decentralized operators. They share a core that depends on none of them, so packages for other workflows can use it too.
+Each workflow has its own packages, and an app uses only those it needs. A workflow can build on another: auctions settle through the exchange packages, and decentralized operators change their rules through the governance packages. All of them use a small core of ids, checks and time windows, and new workflows can be added in the same way. An app can also combine them: in the [name registry](examples/dec-name-registry/README.md), members govern the registry by vote, and expired names are sold in a Dutch auction.
 
 > **Pre-release.** No package is released, and the library is not in production. Until the first release, any package, interface, type or choice can change, be renamed or be removed.
 
@@ -21,9 +22,9 @@ The library has packages for governance, exchanges, auctions and decentralized o
 | Part | What it is for | Documentation |
 | --- | --- | --- |
 | [`cap-core`](cap-core) | The types and helpers that the other parts share | [Packages](docs/overview/packages.md) |
-| [`cap-governance`](cap-governance) | Decisions by vote, and the execution of the accepted action | [cap-governance](docs/cap-governance/overview.md) |
 | [`cap-exchange`](cap-exchange) | Exchanges of two assets between two parties, settled in one transaction with the Token Standard V2 | [cap-exchange](docs/cap-exchange/overview.md) |
 | [`cap-auctions`](cap-auctions) | Sealed-bid and Dutch auctions of one lot, settled with the Token Standard V2 | [cap-auctions](docs/cap-auctions/overview.md) |
+| [`cap-governance`](cap-governance) | Decisions by vote, and the execution of the accepted action | [cap-governance](docs/cap-governance/overview.md) |
 | [`dec-operator`](dec-operator) | A decentralized party that its members operate together, and whose rules they change by vote | [Decentralized operator](docs/dec-operator/background/on-ledger.md) |
 
 The other folders are `examples/`, `docs/`, `scripts/`, `lib/` (the Token Standard DARs that the packages depend on) and `api/` (a Java reader of the interface views).
@@ -62,7 +63,7 @@ DPM_SDK_VERSION=3.7.7 dpm test --package-root examples/exchange/otc-offer/demo
 
 ## Contributing
 
-Open an issue before starting a substantial change, because the interfaces still change. Pull requests go to the `dev` branch. [`NAMING.md`](NAMING.md) gives the naming conventions.
+Open an issue before starting a substantial change, because the interfaces still change. Pull requests go to the `dev` branch. [`CONTRIBUTING.md`](CONTRIBUTING.md) gives the steps, [`NAMING.md`](NAMING.md) the naming conventions and [`DAML_STYLE.md`](DAML_STYLE.md) the Daml style guide.
 
 ## License
 

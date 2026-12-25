@@ -2,7 +2,8 @@
 
 # Naming
 
-Naming conventions for the Daml packages in this repository.
+Naming conventions for the Daml packages in this repository. The rules on how
+to write the code are in [`DAML_STYLE.md`](DAML_STYLE.md).
 
 ## Packages
 
@@ -30,12 +31,11 @@ Naming conventions for the Daml packages in this repository.
   only. `mkOpenReceiptAllocationSpecification`,
   `mkPrincipalSendAndReceiptAllocationSpecifications`,
   `mkPrincipalSendAllocationSpecification`, `bidderReceiptAllocationCid`,
-  `makerReceiptCid`. Use "receive", "receiving" and "receiver" for what a
+  `takerReceiptCid`. Use "receive", "receiving" and "receiver" for what a
   party gets, the account it gets it into and the Token Standard's side:
   `principalReceives`, `receivingAccount`, `ReceiverSide`.
 - Name a transfer leg of an exchange after the party that sends it, with
-  "Sending": `mkMakerSendingTransferLeg`, `mkTakerSendingTransferLeg`,
-  `takerSendingTransferLeg`. Name the batch that settles only that transfer
+  "Sending": `mkMakerSendingTransferLeg`, `mkTakerSendingTransferLeg`. Name the batch that settles only that transfer
   leg the same way: `mkMakerSendingTransferLegBatch`. Do not write
   `mkMakerTransferLeg`, which does not say whether the maker sends or
   receives. In prose, "the maker's transfer leg" is the one the maker sends.
@@ -69,13 +69,15 @@ Naming conventions for the Daml packages in this repository.
   type synonym, so it documents the role and does not stop a principal or a
   bidder being passed where an admin is expected.
 
-## Interfaces and choices
+## Interfaces, templates and choices
 
 - Name an interface with a PascalCase noun.
 - Name its view type `<Interface>View`.
-- Name its choices `<Interface>_<Verb>`.
-- Name the record a choice returns `<Interface>_<Verb>Result`. Tests and
-  `*_Fetch` choices are exempt.
+- Name the choices of an interface or a template `<Interface>_<Verb>` or
+  `<Template>_<Verb>`.
+- Name the record a choice returns `<Choice>Result`, such as
+  `Bid_WithdrawResult` for `Bid_Withdraw`. Choices of test templates and
+  choices that only fetch, such as `VotingRights_PublicFetch`, are exempt.
 - Name the implementation method behind a choice `<interface>_<verb>Impl`, with
   the interface name in camelCase.
 
@@ -119,73 +121,89 @@ Naming conventions for the Daml packages in this repository.
 
 ## Checks
 
-- Name a check, a function returning `Unmet`, for the condition that holds
-  when it passes.
-- Prefix a check `valid<Thing>` when it checks the thing itself
-  (`validVotes`, `validConsumers`), and `validate<Thing><Condition>` when
-  `valid` would read as describing the thing
-  (`validateContractSignedByActingParties`, not
-  `validContractSignedByActingParties`).
-- Name a check `validateIs<Condition>` when it validates that its subject is
-  something: in a group, in a state or in a range. It is the check that goes
-  with `is<Condition>`: `isOpen` returns a `Bool`, and `validateIsOpen`
-  returns the unmet conditions. Do not name it `valid<Condition>`, which reads
-  as a valid kind of thing: `validMember` reads as "a valid member", not as
-  "the identity is a member". Examples: `validateIsMember`,
-  `validateIsPartyOfActiveMember`, `validateIsInUnitInterval`,
-  `validateIsExpired`.
-- When the subject is plural, such as a list or the values of a map, use
-  `validateAre<Condition>`: `validateAreDistinct`,
-  `validateAreDistinctNodes`.
-- Put what a helper takes right after its verb, so that the name says how
-  raw its input is:
-  - a value of the interface types: the value (`validQuotes terms quotes`,
-    `validateSentAllocation terms allocations`, `clearQuotes`);
-  - a contract or view of an interface: the interface (`validBidQuotes terms
-    bid`, `validAuctionProposalAccept view`, `clearBids`). Put these
-    helpers in a module named after the interface (`Common.Bid`);
-  - a format's input, composed from the helpers above: the format and the
-    thing (`validSealedBid`, `validDutchAuctionProposal`, `validDutchBid`).
-    These helpers live in the format's leaf module.
+A check is a function that returns `Unmet`, the list of conditions that are
+not met.
 
-  Name a helper that acts in `Update` after its action, with no such noun
-  (`fetchBids`, `payBid`, `settleAtClose`).
-- Word each unmet condition as what is wrong, not as the condition that
-  should hold: "the vote timeout 0s is not positive", not "the vote timeout
-  0s is positive". Name the values involved, and every party or identity
-  in a conflict: "the participant node p of \"bank\" is also used by
-  \"alice\"".
-- Name a type of check `<Thing>Check`, for what it checks.
-- Name a function that aborts when a single condition fails
-  `require<Condition>`.
+- Name a check for the condition that holds when it passes:
+
+  | Name | Use it when | Examples |
+  |---|---|---|
+  | `valid<Thing>` | The check covers the thing itself | `validQuotes`, `validMembers` |
+  | `validate<Thing><Condition>` | `valid<Thing>` would not say which condition is checked | `validateReasonWithinLength` |
+  | `validateIs<Condition>` | The subject is in a group, a state or a range | `validateIsMember`, `validateIsOpen`, `validateIsInUnitInterval` |
+  | `validateAre<Condition>` | The same, for a list or the values of a map | `validateAreDistinct`, `validateAreDistinctNodes` |
+
+- Do not name a check `valid<Condition>`: `validMember` reads as "a valid
+  member", not as "the identity is a member".
 - Name a function that returns a `Bool` for a condition `is<Condition>`.
+  `isOpen` returns a `Bool`, and `validateIsOpen` returns the unmet
+  conditions.
+- Name a type of check `<Thing>Check`, for what it checks.
+- Put what a helper takes right after its verb:
+  - for a value of the interface types, the value (`validQuotes`,
+    `clearQuotes`);
+  - for a contract or view of an interface, the interface
+    (`validAuctionProposalAccept`, `clearBids`);
+  - for the input of an auction format, the format and the thing
+    (`validSealedBid`, `validDutchAuctionProposal`, `validDutchBid`).
+- Word each unmet condition as what is wrong: "the vote timeout 0s is not
+  positive", not "the vote timeout 0s is positive". Name the values involved,
+  and every party or identity in a conflict: "the participant node p of
+  \"bank\" is also used by \"alice\"".
+
+## Update helpers
+
+- Name a helper that acts in `Update` after its action (`fetchBids`,
+  `payBid`).
+- Name a function that aborts when a single condition fails
+  `require<Condition>` (`requireOpen`).
 - Name a function that does something and aborts when a condition fails for
   both: `<action><Thing>Matching<Condition>` or
-  `<action><Thing>Without<Condition>`. Do not use a `Checked` suffix; 
-- When a call to a registry returns a status, such as a transfer that
-  completes or stays pending, keep the call free of any decision on that
-  status: it returns the registry's result. Name the function that aborts
-  unless the result has the status `expect<Thing><Status>`
-  (`expectTransferCompleted`, `expectAllocationCompleted`), and the
-  function that makes the call and then expects the status
-  `<action>AndExpect<Status>`
-  (`sendTransferLegNowAsSenderAndExpectCompleted`). An app that handles
-  the other statuses, for example by keeping a pending transfer in a
-  contract, uses the call without the expectation (`transferNowAs`). When a
-  format may
-  rather ignore the status than abort, write a check instead
-  (`validateAllocationIsCancelled`), which the format requires or ignores.
-- When a helper calls `getTime`, which limits the time between preparing and
-  submitting the transaction, and its caller would not expect it, put `Now`
-  in its name. When helpers differ in the actors of a call, name the actors
-  with `As<Actors>`: `sendTransferLegNowAsSenderAndExpectCompleted` and
+  `<action><Thing>Without<Condition>` (`fetchTargetMatchingSnapshot`). Do not
+  use a `Checked` suffix, which does not name the condition. `fetchChecked`
+  and `fetchCheckedAny` are the exception: `fetchChecked` keeps its name from
+  Splice.
+- Put `Now` in the name of a helper that calls `getTime` when its caller would
+  not expect it. `getTime` limits the time between preparing and submitting
+  the transaction.
+- When helpers differ in the actors of a call, name the actors with
+  `As<Actors>`: `sendTransferLegNowAsSenderAndExpectCompleted` and
   `sendTransferLegNowAsSenderAndReceiverAndExpectCompleted`.
-- Prefer a choice argument per context (`takerTransferContext`) to a
-  collection of contexts. When a choice does receive several, take a `Map` by
-  the key, such as `Map Admin SettleBatchContext`. Name the function that
-  looks one up, and aborts if there is none, `expect<Context>For<Key>`
-  (`expectSettleBatchContextForAdmin`), and pass the helpers that use it that
-  one context.
+- Name a choice argument that holds the context of one call for that call
+  (`takerTransferContext`). Name the function that looks up a context in a
+  `Map`, and aborts if there is none, `expect<Context>For<Key>`
+  (`expectSettleBatchContextForAdmin`).
+
+## Status of a registry call
+
+A call to a registry can return a status, such as a transfer that completes or
+stays pending.
+
+- Name the call without a status when it returns the registry's result as it
+  is (`transferNowAs`).
+- Name the function that aborts unless the result has a status
+  `expect<Thing><Status>` (`expectTransferCompleted`).
+- Name the function that makes the call and then expects the status
+  `<action>AndExpect<Status>`
+  (`sendTransferLegNowAsSenderAndExpectCompleted`).
+- Name the check on a status that a caller can require or ignore
+  `validate<Thing>Is<Status>` (`validateAllocationIsCancelled`).
+
+## Tests
+
+- Start the name of a test with `test_`, and separate its parts with
+  underscores. Write each part in camelCase:
+
+  | Name | Use it for | Examples |
+  |---|---|---|
+  | `test_<function>_<case>` | One case of a function | `test_clearQuotes_distinctTransferLegIds`, `test_dutchClockPrice_reverse` |
+  | `test_<function>` | A function that one test covers | `test_expectSameOwner` |
+  | `test_<behavior>` | A flow or a choice | `test_closeAfterBiddingCloses` |
+
+- Write the name of the function as it is in the code, so that a search for
+  the function finds its tests.
+- Do not use the prefix for a script that is not a test, such as a demo or a
+  setup helper.
 
 ## Filters and fetches
 
@@ -226,33 +244,6 @@ Naming conventions for the Daml packages in this repository.
   `encode<Thing>` / `decode<Thing>`, for the value.
 - Name a function argument that takes a decoder `decode<Thing>`.
 
-## Module layout
-
-- Give the export list and the definitions one order and the same
-  sections: each `-- * Section` in the export list has a `-- Section`
-  divider above its definitions, so the export list is the module's table
-  of contents.
-- Order a format module (`Cap.Auctions.Utils.Sealed`,
-  `Cap.Auctions.Utils.Dutch`) by the steps of the workflow: the auction
-  proposal, the bid proposal, the bid, then the close or the expiry. Put
-  each helper, re-exports included, in the step where a template or a
-  wallet uses it.
-- Within a section, put first the builders that a wallet or an app calls
-  before it submits (`mk<Thing>`), then the pure checks (`valid<Thing>`,
-  `validate<Thing>`), then the `Update` helpers that the choice runs. A
-  section that lists the steps of one choice in the order the choice runs
-  them says so in its name ("The bid, in order").
-- Group a module that serves several formats by topic, with pure
-  functions before `Update` functions in each section.
-- Put the steps last: an exported function that other helpers call and
-  that apps need not call.
-- Put a module's private builders that its exported builders share last,
-  in a "Smart constructors" section
-  (`mkSendAndReceiptOpenAllocationSpecifications` in
-  `Cap.Auctions.Utils.Sealed`).
-- Define a function that only one function uses in that function's
-  `where` clause, not at the top level.
-
 ## Reading values
 
 - Name a function that reads a value out of a view or record `<field>Of`.
@@ -264,9 +255,9 @@ Naming conventions for the Daml packages in this repository.
   `mkOpenAllocationSpecification`, `mkMakerSendingTransferLeg`,
   `mkAuctionExchange`. Use it for test fixtures as well (`mkTestBid`), and
   for a Daml Script helper that reads inputs from the ledger to build the
-  value (`mkTransferOtcOffer`).
+  value.
 - Do not end a builder in `Of`: `<field>Of` reads a value that its argument
-  already holds. 
+  already holds.
 - Name a builder for the value, not for where it comes from:
   `mkPrincipalSendAndReceiptAllocationSpecifications terms schedule accounts`, not
   `principalAllocationSpecificationsFromTerms`.

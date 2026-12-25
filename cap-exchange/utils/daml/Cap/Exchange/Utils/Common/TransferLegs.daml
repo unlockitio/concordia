@@ -6,13 +6,13 @@
 -- checks against the admin of the instrument in the terms. So a transfer
 -- leg here is a bare Alloc.TransferLeg. Every function is pure.
 --
--- A batch requires each transfer leg id once, and the transfer legs of
--- every exchange under one admin settle in one batch. So each exchange of a
--- settlement has an ExchangeId, and its transfer legs are
--- "<exchangeId>/maker" and "<exchangeId>/taker"
--- (mkMakerSendingTransferLeg, mkTakerSendingTransferLeg). An allocation
--- states these ids in its transfer leg sides, so the parties agree on the
--- ExchangeId with the terms.
+-- A batch requires each transfer leg id once
+-- (Splice.Api.Token.AllocationV2, SettlementFactory_SettleBatch), and the
+-- transfer legs of every exchange under one admin settle in one batch. So
+-- each exchange of a settlement has an ExchangeId, and its transfer legs are
+-- "<exchangeId>/maker" and "<exchangeId>/taker" (mkMakerSendingTransferLeg,
+-- mkTakerSendingTransferLeg). An allocation states these ids in its transfer
+-- leg sides, so the parties agree on the ExchangeId with the terms.
 -- mkTransferLegBatches groups the transfer legs of the exchanges by the
 -- admin of their instrument, one batch each. mkMakerSendingTransferLegBatch
 -- is the batch of the transfer leg the maker sends, for a choice that

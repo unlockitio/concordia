@@ -24,7 +24,7 @@ import Cap.Core.Checks (validateAreDistinct)
 import Cap.Exchange.ExchangeV1 (Admin, Exchange (..), SettleBatchContext)
 import Cap.Exchange.Utils.Common.Allocations (expectCancelAllocations, expectWithdrawAllocations, fetchAllocations)
 import Cap.Exchange.Utils.Common.Settlement (settleExchanges)
-import Cap.Exchange.Utils.Common.Accounts (expectSameOwner, validateDistinctAccounts)
+import Cap.Exchange.Utils.Common.Accounts (expectSameOwner, validateAreDistinctAccounts)
 
 
 template PrefundedOtcOffer
@@ -37,9 +37,10 @@ template PrefundedOtcOffer
     -- neither party can settle the other's allocations alone.
     makerAllocations : [ContractId Alloc.Allocation]
     -- ^ The maker's allocations, made in advance: one per admin and account
-    -- of its sides of both transfer legs. When they are committed, the
-    -- maker cannot withdraw them before the settlement deadline, and the
-    -- taker's reject still cancels them.
+    -- of its sides of both transfer legs. The taker's reject cancels them
+    -- even when they are committed. For committed allocations, see CIP-0112,
+    -- section 4.3.6:
+    -- https://github.com/canton-foundation/cips/blob/main/cip-0112/cip-0112.md#436-committed-allocations-and-iterated-settlement
     settleBefore : Time
     -- ^ The settlement deadline of every allocation. From settleBefore on,
     -- the registry rejects the acceptance.
@@ -47,7 +48,7 @@ template PrefundedOtcOffer
     signatory expectSameOwner exchange.makerAccounts
     observer expectSameOwner exchange.takerAccounts
     ensure null
-      ( validateDistinctAccounts [exchange.makerAccounts, exchange.takerAccounts]
+      ( validateAreDistinctAccounts [exchange.makerAccounts, exchange.takerAccounts]
           <> [ "the executors " <> show settlement.executors <> " are not the maker and the taker"
              | settlement.executors /= [expectSameOwner exchange.makerAccounts, expectSameOwner exchange.takerAccounts]
              ]
@@ -71,8 +72,7 @@ template PrefundedOtcOffer
 
     -- | The taker rejects the offer, which cancels the maker's allocations
     -- with the authority of both executors: the taker's as the controller,
-    -- and the maker's that the offer carries. A committed allocation can be
-    -- cancelled before its settlement deadline.
+    -- and the maker's that the offer carries.
     choice PrefundedOtcOffer_Reject : [ContractId Alloc.Allocation]
       with
         cancelContexts : Map (ContractId Alloc.Allocation) ExtraArgs
@@ -81,9 +81,8 @@ template PrefundedOtcOffer
       do expectCancelAllocations settlement cancelContexts makerAllocations
 
     -- | The maker withdraws the offer and its allocations. It cannot cancel
-    -- them: cancelling needs the taker's authority too, as an executor. A
-    -- committed allocation can be withdrawn only after its settlement
-    -- deadline, so before it the withdraw aborts.
+    -- them: cancelling needs the taker's authority too, as an executor.
+    -- Aborts while a committed allocation cannot be withdrawn yet.
     choice PrefundedOtcOffer_Withdraw : [ContractId Alloc.Allocation]
       with
         withdrawContexts : Map (ContractId Alloc.Allocation) ExtraArgs

@@ -4,11 +4,13 @@
 --
 -- cap-exchange uses regular accounts only, as Splice's holdings do: each
 -- account has an owner, who sends from it and receives into it, and the
--- helpers act as that owner (Splice's regularAccountOwner). An account
--- without an owner is, in Splice's model, a special account of the
--- instrument admin. An account's provider, if any, approves as the
--- registry's account configuration requires, outside the exchange: a
--- provider that must co-sign each transfer is not supported.
+-- helpers act as that owner (Splice's regularAccountOwner). For regular and
+-- special accounts, and the provider of an account, see CIP-0112, section
+-- 4.3.2:
+-- https://github.com/canton-foundation/cips/blob/main/cip-0112/cip-0112.md#432-accounts-instead-of-parties
+-- An account's provider, if any, approves as the registry's account
+-- configuration requires, outside the exchange: a provider that must co-sign
+-- each transfer is not supported.
 --
 -- A template takes the maker and the taker from the accounts
 -- (expectSameOwner exchange.makerAccounts), so it stores no party that
@@ -16,7 +18,7 @@
 module Cap.Exchange.Utils.Common.Accounts
   ( expectSameOwner
   , validateAccountsOwnedBy
-  , validateDistinctAccounts
+  , validateAreDistinctAccounts
   ) where
 
 import DA.List (dedup)
@@ -46,7 +48,7 @@ validateAccountsOwnedBy party accounts =
 
 -- | Requires no account to be in the accounts of more than one party. A
 -- party that sends from and receives into one account uses it once.
-validateDistinctAccounts : [Accounts] -> Unmet
-validateDistinctAccounts accountsOfParties =
+validateAreDistinctAccounts : [Accounts] -> Unmet
+validateAreDistinctAccounts accountsOfParties =
   validateAreDistinct "the account"
     (concatMap (\accounts -> dedup [accounts.sendingAccount, accounts.receivingAccount]) accountsOfParties)

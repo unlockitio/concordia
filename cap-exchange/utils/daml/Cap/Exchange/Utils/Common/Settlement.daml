@@ -1,8 +1,11 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- | Settling transfer legs by allocation. The Token Standard settles in
--- batches, one per instrument admin: a batch settles that admin's transfer
--- legs with the allocations under it, all at once.
+-- | Settling transfer legs by allocation, in one batch per instrument admin.
+-- For how a batch settles, see CIP-0112, section 4.3.1:
+-- https://github.com/canton-foundation/cips/blob/main/cip-0112/cip-0112.md#431-configurable-executors-and-batch-settlement-via-settlementfactory
+-- For iterated settlement (extraTransferLegSides and nextIterationFunding),
+-- see section 4.3.6:
+-- https://github.com/canton-foundation/cips/blob/main/cip-0112/cip-0112.md#436-committed-allocations-and-iterated-settlement
 --
 -- settleExchanges builds the transfer legs of the exchanges and settles
 -- them, one exchange or many. settleTransferLegsInLastIteration takes

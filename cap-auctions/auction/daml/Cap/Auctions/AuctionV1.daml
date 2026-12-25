@@ -41,8 +41,9 @@ data AuctionInfo = AuctionInfo
     -- ^ The name of the pricing rule.
     settlement : SettlementInfo
     -- ^ The settlement of every exchange of the auction. Its executors settle
-    -- and cancel the auction's allocations. The resolver keeps its id unique
-    -- among the auctions whose settlements can share executors.
+    -- and cancel the auction's allocations. The resolver keeps its id unique,
+    -- as CIP-0112, section 4.3.8, requires of an app:
+    -- https://github.com/canton-foundation/cips/blob/main/cip-0112/cip-0112.md#438-app-wallet-and-asset-guidelines-for-allocations
   deriving (Eq, Show)
 
 data Direction

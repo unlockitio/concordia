@@ -179,12 +179,13 @@ interface Bid where
   bid_expireImpl : ContractId Bid -> Bid_Expire -> Update Bid_ExpireResult
 
   -- | Replaces the bid's allocations, and cancels, as the executors, each
-  -- allocation that the bid no longer lists: the bidder cannot withdraw a
-  -- committed allocation before its deadline. To quote beyond what its
-  -- allocations reserve, a bidder first sets larger allocations, then
-  -- quotes. Implementations MUST require that the actors are entitled to
-  -- BR_SetAllocations, that bidding is open, and that the bid passes the
-  -- format's checks (validBidSetAllocations).
+  -- allocation that the bid no longer lists, because the allocations are
+  -- committed (CIP-0112, section 4.3.6):
+  -- https://github.com/canton-foundation/cips/blob/main/cip-0112/cip-0112.md#436-committed-allocations-and-iterated-settlement
+  -- To quote beyond what its allocations reserve, a bidder first sets larger
+  -- allocations, then quotes. Implementations MUST require that the actors
+  -- are entitled to BR_SetAllocations, that bidding is open, and that the bid
+  -- passes the format's checks (validBidSetAllocations).
   choice Bid_SetAllocations : Bid_SetAllocationsResult
     with
       actors : [Party]

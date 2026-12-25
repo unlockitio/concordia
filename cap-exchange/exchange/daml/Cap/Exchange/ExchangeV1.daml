@@ -85,12 +85,13 @@ data Sending = Sending
     instrument : InstrumentId
     amount : Decimal
     meta : Metadata
-    -- ^ The metadata of the transfer leg, such as a reason under
-    -- splice.lfdecentralizedtrust.org/reason. It becomes the transfer leg's
-    -- meta, and the meta of the transfer when the transfer leg settles by
-    -- transfer. A registry's batch matches each allocation's transfer leg
-    -- sides against the transfer legs, meta included, so the parties agree
-    -- on it with the terms.
+    -- ^ The metadata of the transfer leg, such as a reason. For the metadata
+    -- keys, see CIP-0056, "Generic Metadata":
+    -- https://github.com/canton-foundation/cips/blob/main/cip-0056/cip-0056.md#generic-metadata
+    -- It becomes the transfer leg's meta, and the meta of the transfer when
+    -- the transfer leg settles by transfer. A registry's batch matches each
+    -- allocation's transfer leg sides against the transfer legs, meta
+    -- included, so the parties agree on it with the terms.
   deriving (Eq, Show)
 
 -- | A party's account on each transfer leg: the one it sends from, and the
