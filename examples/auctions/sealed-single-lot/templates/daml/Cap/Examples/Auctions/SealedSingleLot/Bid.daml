@@ -116,7 +116,8 @@ template SingleLotBid
         now <- getTime
         requireMet (validBidWithdraw (view (toInterface @Bid this)) arg.actors now)
         archive (fromInterfaceContractId @SingleLotBid self)
-        cancelledAllocationCids <- expectCancelAllocations auctionInfo.settlement arg.cancelContexts allocationCids
+        allocations <- fetchAllocations allocationCids
+        cancelledAllocationCids <- expectCancelAllocations auctionInfo.settlement arg.cancelContexts allocations
         pure Bid_WithdrawResult with cancelledAllocationCids; meta = emptyMetadata
 
       bid_closeImpl self arg = do

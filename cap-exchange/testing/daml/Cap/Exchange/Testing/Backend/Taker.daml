@@ -23,12 +23,10 @@ import qualified DA.Map as Map
 import DA.Optional (fromOptional)
 import Daml.Script
 
-import qualified Splice.Api.Token.AllocationV2 as Alloc
 import Splice.Testing.TokenStandard.MultiRegistry (MultiRegistry)
 import Splice.Testing.TokenStandard.WalletClientV2 (listUnlockedHoldingCidsFor)
 import Splice.Testing.Utils (Disclosures')
 
-import Cap.Exchange.ExchangeV1
 import Cap.Exchange.Utils.Common.Accounts (expectSameOwner)
 import Cap.Exchange.Utils.Common.Settlement (mkFinalizedAllocationBatchesInLastIteration, selectBatchAllocations)
 import Cap.Exchange.Utils.Common.TransferLegs
@@ -37,7 +35,7 @@ import Cap.Exchange.Utils.Common.TransferLegs
 import Cap.Exchange.Testing.Registry (requestSettleBatchContext, requestSettleBatchContexts, requestTransferContext)
 import Cap.Exchange.Testing.Templates.SettleByAllocation
 import Cap.Exchange.Testing.Templates.SettleByTransferAndAllocation
-import Cap.Exchange.Testing.Backend.Allocations (findAllocationsByInterface, listSettlementAllocations)
+import Cap.Exchange.Testing.Backend.Allocations (findAllocationsByInterface, listSettlementAllocationsOfAccounts)
 
 
 -- | The settle choice of a TestSettleByAllocation: the taker's allocations of the
@@ -53,8 +51,7 @@ prepareSettleByAllocation registries takerP settleByAllocationCid = do
   -- Look up the maker's allocations that the contract names.
   makerAllocations <- findAllocationsByInterface takerP settleByAllocation.makerAllocations
   -- Find the taker's allocations of the settlement.
-  settlementAllocations <- listSettlementAllocations takerP settleByAllocation.settlement
-  let takerAllocations = allocationsOfAccounts exchange.takerAccounts settlementAllocations
+  takerAllocations <- listSettlementAllocationsOfAccounts takerP settleByAllocation.settlement exchange.takerAccounts
   -- Request a settle batch context from the registry of each admin.
   (settleBatchContexts, settleBatchContextDisclosures) <- requestSettleBatchContexts registries
     settleByAllocation.settlement transferLegBatches
@@ -79,16 +76,16 @@ prepareSettleByTransferAndAllocation registries takerP settleByTransferAndAlloca
   Some settleByTransferAndAllocation <- queryContractId takerP settleByTransferAndAllocationCid
   let exchange = settleByTransferAndAllocation.exchange
       exchangeId = settleByTransferAndAllocation.exchangeId
-      makerAdmin = exchange.terms.makerSends.instrument.admin
+      makerSendingAdmin = exchange.terms.makerSends.instrument.admin
       makerTransferLegs = [mkMakerSendingTransferLeg exchangeId exchange]
       makerTransferLegBatches = mkMakerSendingTransferLegBatch exchangeId exchange
   -- Look up the maker's allocations that the contract names.
   makerAllocations <- findAllocationsByInterface takerP settleByTransferAndAllocation.makerAllocations
   -- Find the taker's receipt of the maker's transfer leg.
-  settlementAllocations <- listSettlementAllocations takerP settleByTransferAndAllocation.settlement
-  takerReceipt@(takerReceiptCid, _) <- case allocationsOfAccounts exchange.takerAccounts settlementAllocations of
+  takerAllocations <- listSettlementAllocationsOfAccounts takerP settleByTransferAndAllocation.settlement exchange.takerAccounts
+  takerReceipt@(takerReceiptCid, _) <- case takerAllocations of
     [takerReceipt] -> pure takerReceipt
-    takerAllocations -> fail ("the taker has " <> show (length takerAllocations) <> " allocations of the settlement, not one receipt")
+    _ -> fail ("the taker has " <> show (length takerAllocations) <> " allocations of the settlement, not one receipt")
   -- Finalize the allocations that the choice settles.
   let makerFinalizedAllocationBatches = mkFinalizedAllocationBatchesInLastIteration makerTransferLegBatches
         (selectBatchAllocations makerTransferLegBatches (makerAllocations <> [takerReceipt]))
@@ -102,8 +99,8 @@ prepareSettleByTransferAndAllocation registries takerP settleByTransferAndAlloca
     takerInputHoldingCids (mkTakerSendingTransferLeg exchangeId exchange)
   -- Request the settle batch context of the maker's transfer leg.
   (makerSettleBatchContext, makerSettleBatchContextDisclosures) <- requestSettleBatchContext registries
-    settleByTransferAndAllocation.settlement makerAdmin makerTransferLegs
-    (fromOptional [] (Map.lookup makerAdmin makerFinalizedAllocationBatches))
+    settleByTransferAndAllocation.settlement makerSendingAdmin makerTransferLegs
+    (fromOptional [] (Map.lookup makerSendingAdmin makerFinalizedAllocationBatches))
   -- Build the choice argument.
   let settleArgument = TestSettleByTransferAndAllocation_Settle with
         takerInputHoldingCids
@@ -113,13 +110,3 @@ prepareSettleByTransferAndAllocation registries takerP settleByTransferAndAlloca
   pure
     ( settleArgument
     , takerTransferContextDisclosures <> makerSettleBatchContextDisclosures )
-
--- The allocations authorized by one of the accounts.
-allocationsOfAccounts
-  : Accounts -> [(ContractId Alloc.Allocation, Alloc.AllocationView)]
-  -> [(ContractId Alloc.Allocation, Alloc.AllocationView)]
-allocationsOfAccounts accounts allocations =
-  [ (allocationCid, allocationView)
-  | (allocationCid, allocationView) <- allocations
-  , allocationView.allocation.authorizer `elem` [accounts.sendingAccount, accounts.receivingAccount]
-  ]

@@ -7,6 +7,7 @@
 -- Splice.Testing.Apps.TradingAppV2_Backend).
 module Cap.Exchange.Testing.Backend.Allocations
   ( listSettlementAllocations
+  , listSettlementAllocationsOfAccounts
   , findAllocationsByInterface
   ) where
 
@@ -14,9 +15,12 @@ import Daml.Script
 
 import qualified Splice.Api.Token.AllocationV2 as Alloc
 
+import Cap.Exchange.ExchangeV1 (Accounts)
+import Cap.Exchange.Utils.Common.Accounts (accountsList)
+
 
 -- | Every allocation of the settlement that the viewer sees, with its view.
--- An executor of the settlement sees every allocation of it. Compares the
+-- An executor of the settlement sees every allocation. Compares the
 -- whole SettlementInfo, as Splice's settlement factory does when it settles
 -- an allocation.
 listSettlementAllocations
@@ -27,6 +31,18 @@ listSettlementAllocations viewerP settlement = do
     [ (allocationCid, allocationView)
     | (allocationCid, Some allocationView) <- visibleAllocations
     , allocationView.settlement == settlement
+    ]
+
+-- | The allocations of the settlement that the viewer sees
+-- (listSettlementAllocations) and that one of the accounts authorizes.
+listSettlementAllocationsOfAccounts
+  : Party -> Alloc.SettlementInfo -> Accounts -> Script [(ContractId Alloc.Allocation, Alloc.AllocationView)]
+listSettlementAllocationsOfAccounts viewerP settlement accounts = do
+  settlementAllocations <- listSettlementAllocations viewerP settlement
+  pure
+    [ (allocationCid, allocationView)
+    | (allocationCid, allocationView) <- settlementAllocations
+    , allocationView.allocation.authorizer `elem` accountsList accounts
     ]
 
 -- | The allocations that a contract names, with their views, in the order

@@ -342,3 +342,35 @@ test_settleByAllocation_cancel = do
   cancelledAllocationCids === makerAllocationCids
   checkUnlockedBalance env.makerP env.eurInstrumentId 40.0
   expectExchangeNotSettled env
+
+-- The maker and the taker have two trades, each with its own settlement, and
+-- they are the executors of both. The contract of the second trade lists the
+-- maker's allocations for it, and one for the first trade by mistake or to
+-- release it. The registry would cancel that one too, as it checks only the
+-- executors. expectCancelAllocations aborts, and cancels none of them.
+test_settleByAllocation_cancelWithAllocationOfOtherTrade : Script ()
+test_settleByAllocation_cancelWithAllocationOfOtherTrade = do
+  setupEnv <- setupExchangeEnv "prefunded-cancel-other-trade"
+  let env = setupEnv with
+        exchange.terms.makerSends.amount = 10.0 -- the maker's 40 EUR fund both trades
+      firstSettlement = env.settlement with id = "first-trade"
+      secondSettlement = env.settlement with id = "second-trade"
+      makerSpecifications = mkMakerExactAllocationSpecifications env.settleBefore env.exchangeId env.exchange
+  -- Maker's wallet: allocates for each trade.
+  firstTradeAllocationCids <- allocateSpecifications env.registries env.makerP firstSettlement makerSpecifications
+  secondTradeAllocationCids <- allocateSpecifications env.registries env.makerP secondSettlement makerSpecifications
+  checkUnlockedBalance env.makerP env.eurInstrumentId 20.0
+  _ <- submit env.makerP $ createCmd TestSettleByAllocation with
+    exchange = env.exchange
+    exchangeId = env.exchangeId
+    settlement = secondSettlement
+    makerAllocations = secondTradeAllocationCids <> take 1 firstTradeAllocationCids
+    settleBefore = env.settleBefore
+  -- Taker's backend: finds the contract of the second trade and cancels it.
+  [(secondTradeCid, secondTrade)] <- query @TestSettleByAllocation env.takerP
+  (cancelContexts, cancelContextDisclosures) <- requestCancelContexts env.registries env.takerP secondTrade.makerAllocations
+  submitWithDisclosuresMustFail'' (expectMessageContains "is for another settlement") env.takerP
+    cancelContextDisclosures $
+    exerciseCmd secondTradeCid TestSettleByAllocation_Cancel with cancelContexts
+  -- The maker's EUR is still locked for both trades.
+  checkUnlockedBalance env.makerP env.eurInstrumentId 20.0

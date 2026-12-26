@@ -209,7 +209,7 @@ closeSealedAuction auction bidCids settleBatchContexts cancelContexts = do
   let allAllocations = principalAllocations <> bidAllocations
   settled <- settleExchanges auctionInfo.settlement settleBatchContexts allExchanges allAllocations
   cancelled <- expectCancelNotSettledAllocations auctionInfo.settlement cancelContexts
-    (map fst allAllocations) settled
+    allAllocations settled
   pure (settled, cancelled, ignoredBids)
 
 

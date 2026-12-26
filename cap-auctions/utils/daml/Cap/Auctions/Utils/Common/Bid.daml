@@ -26,7 +26,7 @@ module Cap.Auctions.Utils.Common.Bid
   , closeBid
   ) where
 
-import DA.List (dedup, unique)
+import DA.List (unique)
 
 import DA.Map (Map)
 
@@ -36,7 +36,8 @@ import qualified Splice.Api.Token.AllocationV2 as Alloc
 import Cap.Core.Checks (ContractFilter, Contracts, Unmet, ignoreFailing, require, requireMet)
 import Cap.Core.Fetch (HasCheckedFetch (..), fetchChecked, validateSignedByIdAuthorities)
 import Cap.Exchange.ExchangeV1 (Accounts (..), Exchange, ExchangeId)
-import Cap.Exchange.Utils.Common.Allocations (expectCancelAllocations)
+import Cap.Exchange.Utils.Common.Accounts (accountsList)
+import Cap.Exchange.Utils.Common.Allocations (expectCancelAllocations, fetchAllocations)
 import Cap.Auctions.AuctionV1 (AuctionView (..), AuctionInfo (..))
 import Cap.Auctions.BidV1
 import Cap.Auctions.Utils.Common.Clearing (PricingRule, clearQuotes)
@@ -70,8 +71,9 @@ cancelReplacedAllocations
   : Alloc.SettlementInfo -> Map (ContractId Alloc.Allocation) ExtraArgs
   -> [ContractId Alloc.Allocation] -> [ContractId Alloc.Allocation]
   -> Update [ContractId Alloc.Allocation]
-cancelReplacedAllocations settlement cancelContexts formerAllocationCids newAllocationCids =
-  expectCancelAllocations settlement cancelContexts (filter (`notElem` newAllocationCids) formerAllocationCids)
+cancelReplacedAllocations settlement cancelContexts formerAllocationCids newAllocationCids = do
+  replacedAllocations <- fetchAllocations (filter (`notElem` newAllocationCids) formerAllocationCids)
+  expectCancelAllocations settlement cancelContexts replacedAllocations
 
 
 -- Fetching bids
@@ -113,8 +115,8 @@ validBidAccounts : HasToInterface t Bid => Accounts -> t -> Unmet
 validBidAccounts principalAccounts bid =
   [ "the account " <> show account <> " is the principal's"
   | let accounts = bidAccounts bid
-  , account <- dedup [accounts.sendingAccount, accounts.receivingAccount]
-  , account `elem` [principalAccounts.sendingAccount, principalAccounts.receivingAccount]
+  , account <- accountsList accounts
+  , account `elem` accountsList principalAccounts
   ]
 
 -- | Requires no other bid to use one of the bid's accounts. Pass the bids
@@ -123,11 +125,11 @@ distinctAccountsAmongBids : HasToInterface t Bid => [t] -> t -> Unmet
 distinctAccountsAmongBids bids bid =
   [ "the account " <> show account <> " is used by another bid"
   | let accounts = bidAccounts bid
-  , account <- dedup [accounts.sendingAccount, accounts.receivingAccount]
+  , account <- accountsList accounts
   , length (filter (usesAccount account . bidAccounts) bids) > 1
   ]
   where
-    usesAccount account accounts = account `elem` [accounts.sendingAccount, accounts.receivingAccount]
+    usesAccount account accounts = account `elem` accountsList accounts
 
 -- | Ignores the bids that use one of the principal's accounts or share an
 -- account with another bid. It fetches nothing.

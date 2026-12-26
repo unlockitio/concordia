@@ -141,7 +141,8 @@ template TestDutchAuction
       do
         requireMet (validActors "expire" [[expectSameOwner principalAccounts], Set.toList auctionInfo.resolverId.authorities] actors)
         requireClosed "the bidding window" (biddingWindow schedule)
-        _ <- expectCancelAllocations auctionInfo.settlement cancelContexts principalAllocationCids
+        principalAllocations <- fetchAllocations principalAllocationCids
+        _ <- expectCancelAllocations auctionInfo.settlement cancelContexts principalAllocations
         pure TestDutchAuction_ExpireResult with unsold = remainingLotSupply
 
 data TestDutchAuction_BidResult = TestDutchAuction_BidResult

@@ -57,7 +57,7 @@ module Cap.Exchange.Utils.Common.Allocations
   , expectCancelNotSettledAllocations
   ) where
 
-import DA.List (dedup)
+import DA.List (dedup, dedupOn)
 import DA.Map (Map)
 import qualified DA.Map as Map
 import DA.Optional (fromOptional)
@@ -216,15 +216,22 @@ validateAllocationIsCancelled allocationCid result =
   ]
 
 -- | Cancels each allocation, once, as the executors of the settlement, with
--- its context from the map, and aborts unless each was cancelled
--- (validateAllocationIsCancelled). Returns them. Cancelling needs the
--- authority of every executor. It also releases committed allocations
--- (CIP-0112, section 4.3.6, linked in the module header).
+-- its context from the map. Aborts if an allocation is for another
+-- settlement, which the registry does not check, or is not cancelled
+-- (validateAllocationIsCancelled). Returns them. Pass the allocations as
+-- fetchAllocations returns them. Cancelling needs the authority of every
+-- executor. It also releases committed allocations (CIP-0112, section 4.3.6,
+-- linked in the module header).
 expectCancelAllocations
-  : Alloc.SettlementInfo -> Map (ContractId Alloc.Allocation) ExtraArgs -> [ContractId Alloc.Allocation]
+  : Alloc.SettlementInfo -> Map (ContractId Alloc.Allocation) ExtraArgs
+  -> [(ContractId Alloc.Allocation, Alloc.AllocationView)]
   -> Update [ContractId Alloc.Allocation]
-expectCancelAllocations settlement contexts allocationCids =
-  forA (dedup allocationCids) $ \allocationCid -> do
+expectCancelAllocations settlement contexts allocations =
+  forA (dedupOn fst allocations) $ \(allocationCid, allocationView) -> do
+    requireMet
+      [ "allocation " <> show allocationCid <> " is for another settlement"
+      | allocationView.settlement /= settlement
+      ]
     extraArgs <- case Map.lookup allocationCid contexts of
       Some extraArgs -> pure extraArgs
       None -> abort ("no cancel context for allocation " <> show allocationCid)
@@ -235,13 +242,14 @@ expectCancelAllocations settlement contexts allocationCids =
     pure allocationCid
 
 -- | Cancels each allocation that the settlement did not settle
--- (expectCancelAllocations): those of allocationCids with no result in
--- settled. A workflow that settles some of the allocations it holds, such
+-- (expectCancelAllocations): those of the fetched allocations with no result
+-- in settled. A workflow that settles some of the allocations it holds, such
 -- as an auction's close, cancels the others in the same transaction.
 expectCancelNotSettledAllocations
-  : Alloc.SettlementInfo -> Map (ContractId Alloc.Allocation) ExtraArgs -> [ContractId Alloc.Allocation]
+  : Alloc.SettlementInfo -> Map (ContractId Alloc.Allocation) ExtraArgs
+  -> [(ContractId Alloc.Allocation, Alloc.AllocationView)]
   -> [(ContractId Alloc.Allocation, Alloc.AllocationResult)]
   -> Update [ContractId Alloc.Allocation]
-expectCancelNotSettledAllocations settlement contexts allocationCids settled =
+expectCancelNotSettledAllocations settlement contexts allocations settled =
   expectCancelAllocations settlement contexts
-    [allocationCid | allocationCid <- allocationCids, allocationCid `notElem` map fst settled]
+    [allocation | allocation <- allocations, fst allocation `notElem` map fst settled]

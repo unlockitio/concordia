@@ -75,7 +75,9 @@ template TestSettleByAllocation
       with
         cancelContexts : Map (ContractId Alloc.Allocation) ExtraArgs
       controller expectSameOwner exchange.takerAccounts
-      do expectCancelAllocations settlement cancelContexts makerAllocations
+      do
+        fetchedMakerAllocations <- fetchAllocations makerAllocations
+        expectCancelAllocations settlement cancelContexts fetchedMakerAllocations
 
     -- | Withdraws the maker's allocations, with the maker's authority only.
     choice TestSettleByAllocation_Withdraw : [ContractId Alloc.Allocation]

@@ -42,7 +42,7 @@ Works with the allocations that a party makes in advance.
 
 - **Fetch.** `fetchAllocations` fetches allocations with their views, for the settlement helpers.
 - **Specify.** The `mk…Specification` functions build the allocation specifications that a wallet creates allocations from. They build exact allocations for known transfer legs, open allocations for transfer legs not known yet, and open receipts. [Settle an exchange](background/settlement.md#exact-and-open-allocations) describes the two kinds.
-- **End.** `expectWithdrawAllocations` withdraws a party's allocations. `expectCancelAllocations` cancels them as the executors, and `expectCancelNotSettledAllocations` cancels those that a settlement did not settle.
+- **End.** `expectWithdrawAllocations` withdraws a party's allocations. `expectCancelAllocations` cancels them as the executors, and aborts if one is for another settlement. `expectCancelNotSettledAllocations` cancels those that a settlement did not settle.
 
 No function creates an allocation inside a choice. A registry that needs several steps to create one leaves it pending, and the choice aborts. So every allocation, receipts included, exists before the choice that settles it.
 

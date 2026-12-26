@@ -16,16 +16,24 @@
 -- (expectSameOwner exchange.makerAccounts), so it stores no party that
 -- could differ from the owner of an account.
 module Cap.Exchange.Utils.Common.Accounts
-  ( expectSameOwner
+  ( accountsList
+  , expectSameOwner
   , validateAccountsOwnedBy
   , validateAreDistinctAccounts
   ) where
 
 import DA.List (dedup)
 
+import Splice.Api.Token.HoldingV2 (Account)
+
 import Cap.Core.Checks (Unmet, validateAreDistinct)
 import Cap.Exchange.ExchangeV1 (Accounts (..))
 
+
+-- | The sending and the receiving account. Returns one account if they are
+-- the same.
+accountsList : Accounts -> [Account]
+accountsList accounts = dedup [accounts.sendingAccount, accounts.receivingAccount]
 
 -- | The party whose accounts these are. Aborts unless the sending and the
 -- receiving account have the same owner.
@@ -42,7 +50,7 @@ expectSameOwner accounts = case (accounts.sendingAccount.owner, accounts.receivi
 validateAccountsOwnedBy : Party -> Accounts -> Unmet
 validateAccountsOwnedBy party accounts =
   [ "the account " <> show account <> " is not owned by " <> show party
-  | account <- dedup [accounts.sendingAccount, accounts.receivingAccount]
+  | account <- accountsList accounts
   , account.owner /= Some party
   ]
 
@@ -51,4 +59,4 @@ validateAccountsOwnedBy party accounts =
 validateAreDistinctAccounts : [Accounts] -> Unmet
 validateAreDistinctAccounts accountsOfParties =
   validateAreDistinct "the account"
-    (concatMap (\accounts -> dedup [accounts.sendingAccount, accounts.receivingAccount]) accountsOfParties)
+    (concatMap accountsList accountsOfParties)

@@ -18,19 +18,17 @@ module Cap.Examples.Exchange.OtcOffer.Backend
 import qualified DA.Map as Map
 import Daml.Script
 
-import qualified Splice.Api.Token.AllocationV2 as Alloc
 import Splice.TokenStandard.Utils (nonIteratedAllocation)
 import Splice.Testing.TokenStandard.WalletClientV2 (listUnlockedHoldingCidsFor)
 import Splice.Testing.Utils (Disclosures')
 
-import Cap.Exchange.ExchangeV1
 import Cap.Exchange.Utils.Common.Accounts (expectSameOwner)
 import Cap.Exchange.Utils.Common.Settlement (mkFinalizedAllocationBatchesInLastIteration, selectBatchAllocations)
 import Cap.Exchange.Utils.Common.TransferLegs (mkTransferLegBatches, mkMakerSendingTransferLeg, mkTakerSendingTransferLeg)
 
 import Cap.Exchange.Testing.Env (ExchangeEnv (..))
 import Cap.Exchange.Testing.Registry (requestSettleBatchContext, requestSettleBatchContexts, requestTransferContext)
-import Cap.Exchange.Testing.Backend.Allocations (findAllocationsByInterface, listSettlementAllocations)
+import Cap.Exchange.Testing.Backend.Allocations (findAllocationsByInterface, listSettlementAllocationsOfAccounts)
 
 import Cap.Examples.Exchange.OtcOffer.MakerPrefundsTakerTransfersOtcOffer
 import Cap.Examples.Exchange.OtcOffer.PrefundedOtcOffer
@@ -49,8 +47,7 @@ preparePrefundedOtcOfferAccept env prefundedOtcOfferCid = do
   -- Look up the maker's allocations that the offer names.
   makerAllocations <- findAllocationsByInterface env.takerP prefundedOtcOffer.makerAllocations
   -- Find the taker's allocations of the settlement.
-  settlementAllocations <- listSettlementAllocations env.takerP prefundedOtcOffer.settlement
-  let takerAllocations = allocationsOfAccounts exchange.takerAccounts settlementAllocations
+  takerAllocations <- listSettlementAllocationsOfAccounts env.takerP prefundedOtcOffer.settlement exchange.takerAccounts
   -- Request a settle batch context from the registry of each admin.
   (settleBatchContexts, settleBatchContextDisclosures) <- requestSettleBatchContexts env.registries
     prefundedOtcOffer.settlement transferLegBatches
@@ -74,10 +71,10 @@ prepareMakerPrefundsTakerTransfersOtcOfferAccept env otcOfferCid = do
   Some otcOffer <- queryContractId env.takerP otcOfferCid
   let exchange = otcOffer.exchange
   -- Find the taker's receipt of the maker's transfer leg.
-  settlementAllocations <- listSettlementAllocations env.takerP otcOffer.settlement
-  takerReceiptCid <- case allocationsOfAccounts exchange.takerAccounts settlementAllocations of
+  takerAllocations <- listSettlementAllocationsOfAccounts env.takerP otcOffer.settlement exchange.takerAccounts
+  takerReceiptCid <- case takerAllocations of
     [(takerReceiptCid, _)] -> pure takerReceiptCid
-    takerAllocations -> fail ("the taker has " <> show (length takerAllocations) <> " allocations of the settlement, not one receipt")
+    _ -> fail ("the taker has " <> show (length takerAllocations) <> " allocations of the settlement, not one receipt")
   -- List the taker's unlocked holdings of what it sends.
   takerInputHoldingCids <- listUnlockedHoldingCidsFor
     exchange.takerAccounts.sendingAccount env.takerP exchange.terms.takerSends.instrument
@@ -100,13 +97,3 @@ prepareMakerPrefundsTakerTransfersOtcOfferAccept env otcOfferCid = do
   pure
     ( acceptChoiceArgument
     , takerTransferContextDisclosures <> makerSettleBatchContextDisclosures )
-
--- The allocations authorized by one of the accounts.
-allocationsOfAccounts
-  : Accounts -> [(ContractId Alloc.Allocation, Alloc.AllocationView)]
-  -> [(ContractId Alloc.Allocation, Alloc.AllocationView)]
-allocationsOfAccounts accounts allocations =
-  [ (allocationCid, allocationView)
-  | (allocationCid, allocationView) <- allocations
-  , allocationView.allocation.authorizer `elem` [accounts.sendingAccount, accounts.receivingAccount]
-  ]
