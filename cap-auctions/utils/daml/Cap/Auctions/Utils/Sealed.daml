@@ -171,23 +171,23 @@ validBidSendAndReceiptAllocations auctionInfo terms schedule accounts quotes =
 -- 6. cancels the allocations that it did not settle
 --    (expectCancelNotSettledAllocations).
 --
--- Pass the auction's contract id, which fetchBids checks the settlement's
--- binding against, and its view (Cap.Auctions.AuctionV1), which states the
--- principal's accounts and allocations. The auction is its own resolver. Returns each settled allocation
--- with its result, the allocations cancelled because no exchange uses them,
--- and the ignored bids, for the choice's result. An ignored bid stays until Bid_Expire, and its
--- bidder withdraws its allocations after the settlement deadline. The kept
--- bids rely on the checks they ran at submission (validSealedBid).
+-- Pass the auction's view (Cap.Auctions.AuctionV1), which states the
+-- principal's accounts and allocations. The auction is its own resolver.
+-- Returns each settled allocation with its result, the allocations cancelled
+-- because no exchange uses them, and the ignored bids, for the choice's
+-- result. An ignored bid stays until Bid_Expire, and its bidder withdraws its
+-- allocations after the settlement deadline. The kept bids rely on the checks
+-- they ran at submission (validSealedBid).
 closeSealedAuction
-  : (HasFetch t, HasCheckedFetch t AuctionInfo, HasToInterface t Bid)
-  => ContractId res -> AuctionView
+  : (HasFetch t, HasSignatory t, HasCheckedFetch t AuctionInfo, HasToInterface t Bid)
+  => AuctionView
   -> [ContractId t]
   -- ^ Every bid of the auction, in the order that decides ties.
   -> Map Admin SettleBatchContext
   -> Map (ContractId Alloc.Allocation) ExtraArgs
   -- ^ The context to cancel each allocation that no exchange uses.
   -> Update ([(ContractId Alloc.Allocation, Alloc.AllocationResult)], [ContractId Alloc.Allocation], Ignored t)
-closeSealedAuction auctionCid auction bidCids settleBatchContexts cancelContexts = do
+closeSealedAuction auction bidCids settleBatchContexts cancelContexts = do
   let auctionInfo = auction.auctionInfo
       schedule = auction.schedule
       principalAccounts = auction.principalAccounts
@@ -197,7 +197,7 @@ closeSealedAuction auctionCid auction bidCids settleBatchContexts cancelContexts
   let pricingRule = fromSomeNote ("the mechanism " <> auctionInfo.mechanism <> " is not supported")
         (lookup auctionInfo.mechanism capPricingRules)
       authorities = Set.toList auctionInfo.resolverId.authorities
-  presentedBids <- fetchBids auctionCid auctionInfo bidCids
+  presentedBids <- fetchBids auctionInfo bidCids
   (keptBids, ignoredBids) <- ignoreConflictingBids principalAccounts presentedBids
 
   let allExchanges = clearBids pricingRule auction keptBids

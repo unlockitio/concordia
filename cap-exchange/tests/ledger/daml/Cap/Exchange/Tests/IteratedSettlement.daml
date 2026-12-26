@@ -17,7 +17,7 @@ import Splice.Testing.TokenStandard.WalletClientV2 (checkBalance, checkUnlockedB
 import Splice.Testing.Utils (submitWithDisclosures')
 
 import Cap.Exchange.Utils.Common.Allocations
-  ( mkExactAllocationSpecifications, mkOpenAllocationSpecification, mkOpenReceiptAllocationSpecification, mkTakerExactAllocationSpecifications )
+  ( mkExactAllocationSpecification, mkOpenAllocationSpecification, mkOpenReceiptAllocationSpecification, mkTakerExactAllocationSpecifications )
 import Cap.Exchange.Utils.Common.Settlement
   ( mkFinalizedAllocationBatchesInLastIteration, mkFinalizedAllocationBatchesReservingRemainder, selectBatchAllocations )
 import Cap.Exchange.Utils.Common.TransferLegs (mkTakerSendingTransferLeg, mkTransferLegBatches)
@@ -63,11 +63,9 @@ test_iteratedSettlement_nextIterationReservesRemainder = do
   [(firstSettleCid, firstSettle)] <- query @TestSettleByAllocation env.takerP
   let transferLegBatches = mkTransferLegBatches (Map.fromList [(firstSettle.exchangeId, firstSettle.exchange)])
   [takerSendCid] <- allocateSpecifications env.registries env.takerP firstSettle.settlement
-    (mkExactAllocationSpecifications firstSettle.settleBefore
-      (Map.fromList
-        [ ( firstSettle.exchange.terms.takerSends.instrument.admin
-          , [mkTakerSendingTransferLeg firstSettle.exchangeId firstSettle.exchange] ) ])
-      [firstSettle.exchange.takerAccounts.sendingAccount])
+    [ mkExactAllocationSpecification firstSettle.settleBefore
+        firstSettle.exchange.terms.takerSends.instrument.admin firstSettle.exchange.takerAccounts.sendingAccount
+        [mkTakerSendingTransferLeg firstSettle.exchangeId firstSettle.exchange] ]
   [takerOpenReceiptCid] <- allocateSpecifications env.registries env.takerP firstSettle.settlement
     [ mkOpenReceiptAllocationSpecification firstSettle.settleBefore
         firstSettle.exchange.terms.makerSends.instrument.admin firstSettle.exchange.takerAccounts.receivingAccount ]

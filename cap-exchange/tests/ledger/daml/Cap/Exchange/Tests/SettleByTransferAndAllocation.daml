@@ -10,7 +10,6 @@
 module Cap.Exchange.Tests.SettleByTransferAndAllocation where
 
 import DA.Assert ((===))
-import qualified DA.Map as Map
 import qualified DA.TextMap as TextMap
 import DA.Time (addRelTime, microseconds)
 import Daml.Script
@@ -20,7 +19,7 @@ import Splice.Testing.TokenStandard.WalletClientV2 (listUnlockedHoldingCidsFor)
 import Splice.Testing.Utils
   (expectMessageContains, submitWithDisclosures', submitWithDisclosuresMustFail'')
 
-import Cap.Exchange.Utils.Common.Allocations (mkExactAllocationSpecifications)
+import Cap.Exchange.Utils.Common.Allocations (mkExactAllocationSpecification)
 import Cap.Exchange.Utils.Common.TransferLegs (mkMakerSendingTransferLeg, mkTakerSendingTransferLeg)
 import Cap.Exchange.Testing.Env
 import Cap.Exchange.Testing.Registry (requestTransferContext)
@@ -39,9 +38,8 @@ test_settleByTransferAndAllocation_completes : Script ()
 test_settleByTransferAndAllocation_completes = do
   env <- setupExchangeEnv "transfer-allocation"
   makerAllocations <- allocateSpecifications env.registries env.makerP env.settlement
-    (mkExactAllocationSpecifications env.settleBefore
-      (Map.fromList [(env.exchange.terms.makerSends.instrument.admin, [mkMakerSendingTransferLeg env.exchangeId env.exchange])])
-      [env.exchange.makerAccounts.sendingAccount])
+    [ mkExactAllocationSpecification env.settleBefore env.exchange.terms.makerSends.instrument.admin
+        env.exchange.makerAccounts.sendingAccount [mkMakerSendingTransferLeg env.exchangeId env.exchange] ]
   _ <- submit env.makerP $ createCmd TestSettleByTransferAndAllocation with
     exchange = env.exchange
     exchangeId = env.exchangeId
@@ -52,12 +50,11 @@ test_settleByTransferAndAllocation_completes = do
   -- the taker's receipt of what the maker sends.
   [(settleByTransferAndAllocationCid, settleByTransferAndAllocation)] <-
     query @TestSettleByTransferAndAllocation env.takerP
-  let makerTransferLegBatches = Map.fromList
-        [ ( settleByTransferAndAllocation.exchange.terms.makerSends.instrument.admin
-          , [mkMakerSendingTransferLeg settleByTransferAndAllocation.exchangeId settleByTransferAndAllocation.exchange] ) ]
   [takerReceiptCid] <- allocateSpecifications env.registries env.takerP settleByTransferAndAllocation.settlement
-    (mkExactAllocationSpecifications settleByTransferAndAllocation.settleBefore makerTransferLegBatches
-      [settleByTransferAndAllocation.exchange.takerAccounts.receivingAccount])
+    [ mkExactAllocationSpecification settleByTransferAndAllocation.settleBefore
+        settleByTransferAndAllocation.exchange.terms.makerSends.instrument.admin
+        settleByTransferAndAllocation.exchange.takerAccounts.receivingAccount
+        [mkMakerSendingTransferLeg settleByTransferAndAllocation.exchangeId settleByTransferAndAllocation.exchange] ]
   -- Taker's backend: prepares the choice.
   (settleArgument, settleDisclosures) <- TakerBackend.prepareSettleByTransferAndAllocation
     env.registries env.takerP settleByTransferAndAllocationCid
@@ -77,9 +74,8 @@ test_settleByTransferAndAllocation_transferLegMeta = do
         exchange.terms.makerSends.meta = reason "the euros"
         exchange.terms.takerSends.meta = reason "the payment"
   makerAllocations <- allocateSpecifications env.registries env.makerP env.settlement
-    (mkExactAllocationSpecifications env.settleBefore
-      (Map.fromList [(env.exchange.terms.makerSends.instrument.admin, [mkMakerSendingTransferLeg env.exchangeId env.exchange])])
-      [env.exchange.makerAccounts.sendingAccount])
+    [ mkExactAllocationSpecification env.settleBefore env.exchange.terms.makerSends.instrument.admin
+        env.exchange.makerAccounts.sendingAccount [mkMakerSendingTransferLeg env.exchangeId env.exchange] ]
   _ <- submit env.makerP $ createCmd TestSettleByTransferAndAllocation with
     exchange = env.exchange
     exchangeId = env.exchangeId
@@ -90,12 +86,11 @@ test_settleByTransferAndAllocation_transferLegMeta = do
   -- the taker's receipt of what the maker sends.
   [(settleByTransferAndAllocationCid, settleByTransferAndAllocation)] <-
     query @TestSettleByTransferAndAllocation env.takerP
-  let makerTransferLegBatches = Map.fromList
-        [ ( settleByTransferAndAllocation.exchange.terms.makerSends.instrument.admin
-          , [mkMakerSendingTransferLeg settleByTransferAndAllocation.exchangeId settleByTransferAndAllocation.exchange] ) ]
   [takerReceiptCid] <- allocateSpecifications env.registries env.takerP settleByTransferAndAllocation.settlement
-    (mkExactAllocationSpecifications settleByTransferAndAllocation.settleBefore makerTransferLegBatches
-      [settleByTransferAndAllocation.exchange.takerAccounts.receivingAccount])
+    [ mkExactAllocationSpecification settleByTransferAndAllocation.settleBefore
+        settleByTransferAndAllocation.exchange.terms.makerSends.instrument.admin
+        settleByTransferAndAllocation.exchange.takerAccounts.receivingAccount
+        [mkMakerSendingTransferLeg settleByTransferAndAllocation.exchangeId settleByTransferAndAllocation.exchange] ]
   -- Taker's backend: prepares the choice.
   (settleArgument, settleDisclosures) <- TakerBackend.prepareSettleByTransferAndAllocation
     env.registries env.takerP settleByTransferAndAllocationCid
@@ -116,9 +111,8 @@ test_settleByTransferAndAllocation_takerPaysWithCounterfeit : Script ()
 test_settleByTransferAndAllocation_takerPaysWithCounterfeit = do
   env <- setupExchangeEnv "transfer-allocation-counterfeit"
   makerAllocations <- allocateSpecifications env.registries env.makerP env.settlement
-    (mkExactAllocationSpecifications env.settleBefore
-      (Map.fromList [(env.exchange.terms.makerSends.instrument.admin, [mkMakerSendingTransferLeg env.exchangeId env.exchange])])
-      [env.exchange.makerAccounts.sendingAccount])
+    [ mkExactAllocationSpecification env.settleBefore env.exchange.terms.makerSends.instrument.admin
+        env.exchange.makerAccounts.sendingAccount [mkMakerSendingTransferLeg env.exchangeId env.exchange] ]
   _ <- submit env.makerP $ createCmd TestSettleByTransferAndAllocation with
     exchange = env.exchange
     exchangeId = env.exchangeId
@@ -129,12 +123,11 @@ test_settleByTransferAndAllocation_takerPaysWithCounterfeit = do
   -- the taker's receipt of what the maker sends.
   [(settleByTransferAndAllocationCid, settleByTransferAndAllocation)] <-
     query @TestSettleByTransferAndAllocation env.takerP
-  let makerTransferLegBatches = Map.fromList
-        [ ( settleByTransferAndAllocation.exchange.terms.makerSends.instrument.admin
-          , [mkMakerSendingTransferLeg settleByTransferAndAllocation.exchangeId settleByTransferAndAllocation.exchange] ) ]
   [takerReceiptCid] <- allocateSpecifications env.registries env.takerP settleByTransferAndAllocation.settlement
-    (mkExactAllocationSpecifications settleByTransferAndAllocation.settleBefore makerTransferLegBatches
-      [settleByTransferAndAllocation.exchange.takerAccounts.receivingAccount])
+    [ mkExactAllocationSpecification settleByTransferAndAllocation.settleBefore
+        settleByTransferAndAllocation.exchange.terms.makerSends.instrument.admin
+        settleByTransferAndAllocation.exchange.takerAccounts.receivingAccount
+        [mkMakerSendingTransferLeg settleByTransferAndAllocation.exchangeId settleByTransferAndAllocation.exchange] ]
   -- Taker's backend: prepares the choice.
   (settleArgument, settleDisclosures) <- TakerBackend.prepareSettleByTransferAndAllocation
     env.registries env.takerP settleByTransferAndAllocationCid
@@ -157,9 +150,8 @@ test_settleByTransferAndAllocation_afterSettleBefore : Script ()
 test_settleByTransferAndAllocation_afterSettleBefore = do
   env <- setupExchangeEnv "transfer-allocation-closed"
   makerAllocations <- allocateSpecifications env.registries env.makerP env.settlement
-    (mkExactAllocationSpecifications env.settleBefore
-      (Map.fromList [(env.exchange.terms.makerSends.instrument.admin, [mkMakerSendingTransferLeg env.exchangeId env.exchange])])
-      [env.exchange.makerAccounts.sendingAccount])
+    [ mkExactAllocationSpecification env.settleBefore env.exchange.terms.makerSends.instrument.admin
+        env.exchange.makerAccounts.sendingAccount [mkMakerSendingTransferLeg env.exchangeId env.exchange] ]
   _ <- submit env.makerP $ createCmd TestSettleByTransferAndAllocation with
     exchange = env.exchange
     exchangeId = env.exchangeId
@@ -170,12 +162,11 @@ test_settleByTransferAndAllocation_afterSettleBefore = do
   -- the taker's receipt of what the maker sends.
   [(settleByTransferAndAllocationCid, settleByTransferAndAllocation)] <-
     query @TestSettleByTransferAndAllocation env.takerP
-  let makerTransferLegBatches = Map.fromList
-        [ ( settleByTransferAndAllocation.exchange.terms.makerSends.instrument.admin
-          , [mkMakerSendingTransferLeg settleByTransferAndAllocation.exchangeId settleByTransferAndAllocation.exchange] ) ]
   [takerReceiptCid] <- allocateSpecifications env.registries env.takerP settleByTransferAndAllocation.settlement
-    (mkExactAllocationSpecifications settleByTransferAndAllocation.settleBefore makerTransferLegBatches
-      [settleByTransferAndAllocation.exchange.takerAccounts.receivingAccount])
+    [ mkExactAllocationSpecification settleByTransferAndAllocation.settleBefore
+        settleByTransferAndAllocation.exchange.terms.makerSends.instrument.admin
+        settleByTransferAndAllocation.exchange.takerAccounts.receivingAccount
+        [mkMakerSendingTransferLeg settleByTransferAndAllocation.exchangeId settleByTransferAndAllocation.exchange] ]
   -- Taker's backend: prepares the choice.
   (settleArgument, settleDisclosures) <- TakerBackend.prepareSettleByTransferAndAllocation
     env.registries env.takerP settleByTransferAndAllocationCid

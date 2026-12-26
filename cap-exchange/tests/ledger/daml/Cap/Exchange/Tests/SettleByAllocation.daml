@@ -19,8 +19,8 @@ import Splice.Testing.Utils
   , submitWithDisclosures', submitWithDisclosuresMustFail'' )
 
 import Cap.Exchange.Utils.Common.Allocations
-  ( mkExactAllocationSpecifications, mkMakerExactAllocationSpecifications, mkTakerExactAllocationSpecifications )
-import Cap.Exchange.Utils.Common.TransferLegs (mkMakerSendingTransferLegBatch, mkTakerSendingTransferLeg)
+  ( mkExactAllocationSpecification, mkMakerExactAllocationSpecifications, mkTakerExactAllocationSpecifications )
+import Cap.Exchange.Utils.Common.TransferLegs (mkMakerSendingTransferLeg, mkTakerSendingTransferLeg)
 import Cap.Exchange.Testing.Env
 import Cap.Exchange.Testing.Registry (requestCancelContexts, requestSettleBatchContext, requestWithdrawContexts)
 import Cap.Exchange.Testing.Templates.SettleByAllocation
@@ -242,10 +242,11 @@ test_settleByAllocation_missingAllocation = do
   -- Taker's app: finds the maker's contract. The taker's wallet allocates
   -- only the taker's receipt of what the maker sends.
   [(settleByAllocationCid, settleByAllocation)] <- query @TestSettleByAllocation env.takerP
-  let makerTransferLegBatches = mkMakerSendingTransferLegBatch settleByAllocation.exchangeId settleByAllocation.exchange
   [takerReceiptCid] <- allocateSpecifications env.registries env.takerP settleByAllocation.settlement
-    (mkExactAllocationSpecifications settleByAllocation.settleBefore makerTransferLegBatches
-      [settleByAllocation.exchange.takerAccounts.receivingAccount])
+    [ mkExactAllocationSpecification settleByAllocation.settleBefore
+        settleByAllocation.exchange.terms.makerSends.instrument.admin
+        settleByAllocation.exchange.takerAccounts.receivingAccount
+        [mkMakerSendingTransferLeg settleByAllocation.exchangeId settleByAllocation.exchange] ]
   -- Taker's backend: prepares the choice.
   (settleArgument, settleDisclosures) <- TakerBackend.prepareSettleByAllocation
     env.registries env.takerP settleByAllocationCid

@@ -15,7 +15,6 @@ module Cap.Auctions.Utils.Common.Bid
 
     -- * Fetching bids
   , fetchBids
-  , validateAuctionInfoNamesThisResolver
 
     -- * Checks among bids
   , validBidAccounts
@@ -34,9 +33,8 @@ import DA.Map (Map)
 import Splice.Api.Token.MetadataV1 (ExtraArgs (..), emptyChoiceContext, emptyMetadata)
 import qualified Splice.Api.Token.AllocationV2 as Alloc
 
-import Cap.Core.AuthenticIdV1 (AuthenticId)
-import Cap.Core.Checks (Check, ContractFilter, Contracts, Unmet, ignoreFailing, require, requireMet)
-import Cap.Core.Fetch (HasCheckedFetch (..), fetchChecked, validateInGroup)
+import Cap.Core.Checks (ContractFilter, Contracts, Unmet, ignoreFailing, require, requireMet)
+import Cap.Core.Fetch (HasCheckedFetch (..), fetchChecked, validateSignedByIdAuthorities)
 import Cap.Exchange.ExchangeV1 (Accounts (..), Exchange, ExchangeId)
 import Cap.Exchange.Utils.Common.Allocations (expectCancelAllocations)
 import Cap.Auctions.AuctionV1 (AuctionView (..), AuctionInfo (..))
@@ -79,43 +77,28 @@ cancelReplacedAllocations settlement cancelContexts formerAllocationCids newAllo
 -- Fetching bids
 ----------------
 
--- | Requires the auction's settlement to be bound to no contract but this
--- resolver. Then fetches the presented bids, and aborts if a bid is
--- presented twice or is for another auction: the resolver chose the bids,
--- so either is its error. Pass the resolver's own contract id and the
--- auction's info.
+-- | Fetches the presented bids, and aborts if a bid is: presented twice, is
+-- for another auction, or is not signed by the auction's authorities.
 --
--- An auction that is its own resolver passes nothing else: it is signed by
+-- An auction that is its own resolver needs no other check: it is signed by
 -- the authorities of its resolverId. A resolver that is a separate
--- contract runs validateAuctionInfoNamesThisResolver on itself first,
--- because only its contract shows who signs it.
+-- contract first requires that the auction names it, with validateInGroup
+-- (Cap.Core.Fetch) on auctionInfo.resolverId and itself. Otherwise it could
+-- close an auction of another resolver with the same authorities.
 fetchBids
-  : (HasFetch t, HasCheckedFetch t AuctionInfo)
-  => ContractId res -> AuctionInfo -> [ContractId t]
+  : (HasFetch t, HasSignatory t, HasCheckedFetch t AuctionInfo)
+  => AuctionInfo -> [ContractId t]
   -> Update (Contracts t)
-fetchBids self auctionInfo cids = do
-  requireMet (validateSettlementBoundToThisResolver self auctionInfo)
+fetchBids auctionInfo cids = do
   require "the presented bids are distinct" (unique cids)
   forA cids $ \cid -> do
     bid <- fetchChecked auctionInfo cid
+    requireMet (validateSignedByIdAuthorities auctionInfo.resolverId bid)
+    -- ^ Any template can implement the Bid interface, and the interface
+    -- cannot fix its signatories, so this check ensures that the authorities signed all Bids.
+    -- This is defense in depth: The alternative is a MUST in the interface 
+    -- (Cap.Auctions.BidV1), which nothing enforces.
     pure (cid, bid)
-
--- | Validates that the auction names this resolver: its resolverId is the
--- resolver's own id, and its settlement's cid, if given, is this contract.
--- A resolver that is a separate contract runs it on itself, with its own
--- contract id, before it fetches the bids.
-validateAuctionInfoNamesThisResolver
-  : HasCheckedFetch res AuthenticId => ContractId res -> AuctionInfo -> Check res
-validateAuctionInfoNamesThisResolver self auctionInfo resolver =
-  validateInGroup auctionInfo.resolverId resolver
-    <> validateSettlementBoundToThisResolver self auctionInfo
-
-validateSettlementBoundToThisResolver : ContractId res -> AuctionInfo -> Unmet
-validateSettlementBoundToThisResolver self auctionInfo =
-  [ "the auction's resolver is bound to another contract, " <> show cid
-  | Some cid <- [auctionInfo.settlement.cid]
-  , cid /= coerceContractId self
-  ]
 
 
 -- Checks among bids

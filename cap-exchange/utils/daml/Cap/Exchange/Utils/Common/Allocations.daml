@@ -43,7 +43,7 @@ module Cap.Exchange.Utils.Common.Allocations
     fetchAllocations
 
     -- * Make allocation specifications
-  , mkExactAllocationSpecifications
+  , mkExactAllocationSpecification
   , mkOpenAllocationSpecification
   , mkOpenReceiptAllocationSpecification
 
@@ -60,6 +60,7 @@ module Cap.Exchange.Utils.Common.Allocations
 import DA.List (dedup)
 import DA.Map (Map)
 import qualified DA.Map as Map
+import DA.Optional (fromOptional)
 import DA.TextMap (TextMap)
 import qualified DA.TextMap as TextMap
 
@@ -69,7 +70,7 @@ import Splice.Api.Token.HoldingV2 (Account)
 import Splice.TokenStandard.Utils (transferLegSidesWithAuthorizer)
 
 import Cap.Core.Checks (Unmet, requireMet)
-import Cap.Exchange.ExchangeV1 (Admin, Exchange (..), ExchangeId, TransferLegBatches)
+import Cap.Exchange.ExchangeV1 (Admin, Exchange (..), ExchangeId)
 import Cap.Exchange.Utils.Common.TransferLegs (mkTransferLegBatches)
 
 
@@ -89,31 +90,27 @@ fetchAllocations allocationCids =
 -- Make allocation specifications
 ---------------------------------
 
--- | The exact allocations of the accounts on the transfer legs: one per
--- admin and account with a side under that admin, stating exactly its
--- sides there, in the order of the accounts and then of the admins. An
--- account listed twice gets its allocations once, so pass both of a
--- party's accounts even when they are one: [sendingAccount, receivingAccount].
--- The same account under two admins gets one allocation under each.
-mkExactAllocationSpecifications : Time -> TransferLegBatches -> [Account] -> [Alloc.AllocationSpecification]
-mkExactAllocationSpecifications settleBefore transferLegBatches accounts =
-  [ Alloc.AllocationSpecification with
+-- | The exact allocation of the account under the admin, stating exactly
+-- the account's sides of the transfer legs. Pass transfer legs under that
+-- admin only: a transfer leg does not state its admin. Fails if the account
+-- has no side of them, as an exact allocation needs one.
+mkExactAllocationSpecification : Time -> Admin -> Account -> [Alloc.TransferLeg] -> Alloc.AllocationSpecification
+mkExactAllocationSpecification settleBefore admin authorizer transferLegs
+  | null transferLegSides = error ("the account " <> show authorizer <> " has no side of the transfer legs")
+  | otherwise = Alloc.AllocationSpecification with
       admin
-      authorizer = account
-      transferLegSides = sides
+      authorizer
+      transferLegSides
       settlementDeadline = Some settleBefore
       nextIterationFunding = None
       committed = True
       meta = emptyMetadata
-  | account <- dedup accounts
-  , (admin, adminTransferLegs) <- Map.toList transferLegBatches
-  , let sides =
-          [ side
-          | transferLeg <- adminTransferLegs
-          , (authorizer, side) <- transferLegSidesWithAuthorizer transferLeg, authorizer == account
-          ]
-  , not (null sides)
-  ]
+  where
+    transferLegSides =
+      [ side
+      | transferLeg <- transferLegs
+      , (sideAuthorizer, side) <- transferLegSidesWithAuthorizer transferLeg, sideAuthorizer == authorizer
+      ]
 
 -- | The open allocation of the account under the admin, reserving the
 -- funding, an amount per instrument id. For an open allocation that
@@ -142,27 +139,39 @@ mkOpenReceiptAllocationSpecification settleBefore admin authorizer =
 -- For a workflow whose exchange is fixed before the parties allocate, such
 -- as an OTC offer, and where a party settles both transfer legs by
 -- allocation. A workflow that settles only some transfer legs by
--- allocation passes those to mkExactAllocationSpecifications. An auction
+-- allocation passes those to mkExactAllocationSpecification. An auction
 -- allocates before the clearing fixes the exchange, so it makes open
 -- allocations instead.
 
 -- | The maker's exact allocations of its sides of both transfer legs of
--- the exchange, from its sending and receiving accounts
--- (mkExactAllocationSpecifications).
+-- the exchange (mkExactAllocationSpecification): what it sends, then its
+-- receipt. One allocation states both sides when they are of the same
+-- account under the same admin.
 mkMakerExactAllocationSpecifications : Time -> ExchangeId -> Exchange -> [Alloc.AllocationSpecification]
 mkMakerExactAllocationSpecifications settleBefore exchangeId exchange =
-  mkExactAllocationSpecifications settleBefore
-    (mkTransferLegBatches (Map.fromList [(exchangeId, exchange)]))
-    [exchange.makerAccounts.sendingAccount, exchange.makerAccounts.receivingAccount]
+  [ mkExactAllocationSpecification settleBefore admin account (fromOptional [] (Map.lookup admin transferLegBatches))
+  | (admin, account) <- dedup
+      [ (exchange.terms.makerSends.instrument.admin, exchange.makerAccounts.sendingAccount)
+      , (exchange.terms.takerSends.instrument.admin, exchange.makerAccounts.receivingAccount)
+      ]
+  ]
+  where
+    transferLegBatches = mkTransferLegBatches (Map.fromList [(exchangeId, exchange)])
 
 -- | The taker's exact allocations of its sides of both transfer legs of
--- the exchange, from its sending and receiving accounts
--- (mkExactAllocationSpecifications).
+-- the exchange (mkExactAllocationSpecification): what it sends, then its
+-- receipt. One allocation states both sides when they are of the same
+-- account under the same admin.
 mkTakerExactAllocationSpecifications : Time -> ExchangeId -> Exchange -> [Alloc.AllocationSpecification]
 mkTakerExactAllocationSpecifications settleBefore exchangeId exchange =
-  mkExactAllocationSpecifications settleBefore
-    (mkTransferLegBatches (Map.fromList [(exchangeId, exchange)]))
-    [exchange.takerAccounts.sendingAccount, exchange.takerAccounts.receivingAccount]
+  [ mkExactAllocationSpecification settleBefore admin account (fromOptional [] (Map.lookup admin transferLegBatches))
+  | (admin, account) <- dedup
+      [ (exchange.terms.takerSends.instrument.admin, exchange.takerAccounts.sendingAccount)
+      , (exchange.terms.makerSends.instrument.admin, exchange.takerAccounts.receivingAccount)
+      ]
+  ]
+  where
+    transferLegBatches = mkTransferLegBatches (Map.fromList [(exchangeId, exchange)])
 
 
 -- Withdrawing

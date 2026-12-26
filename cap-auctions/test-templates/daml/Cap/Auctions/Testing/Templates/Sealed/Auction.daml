@@ -72,7 +72,7 @@ template TestSealedAuction
         -- ^ The context to cancel each allocation that no exchange uses.
       controller Set.toList auctionInfo.resolverId.authorities
       do
-        (settled, cancelled, ignoredBids) <- closeSealedAuction self (view (toInterface @Auction this))
+        (settled, cancelled, ignoredBids) <- closeSealedAuction (view (toInterface @Auction this))
           bidCids settleBatchContexts cancelContexts
         pure TestSealedAuction_CloseResult with settled; cancelled; ignoredBids
 

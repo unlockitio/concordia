@@ -44,7 +44,7 @@ template MakerPrefundsTakerTransfersOtcOffer
     makerAllocations : [ContractId Alloc.Allocation]
     -- ^ The maker's allocation of its side of the transfer leg it sends.
     -- The taker's reject cancels it even when it is committed. For committed
-    -- allocations, see CIP-0112, section 4.3.6:
+    -- allocations, see CIP-0112:
     -- https://github.com/canton-foundation/cips/blob/main/cip-0112/cip-0112.md#436-committed-allocations-and-iterated-settlement
     settleBefore : Time
     -- ^ The settlement deadline of every allocation and the time before

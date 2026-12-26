@@ -42,7 +42,7 @@ to write the code are in [`DAML_STYLE.md`](DAML_STYLE.md).
 - Name an allocation that states no transfer leg sides and has iterated
   settlement enabled "open", and one that states its sides and settles
   once "exact": `mkOpenAllocationSpecification`,
-  `mkExactAllocationSpecifications`. The Token Standard has no name for
+  `mkExactAllocationSpecification`. The Token Standard has no name for
   either.
 - Name flags `enableXXX`, never `disableXXX`.
 - Name the library's own identifiers `XXXId`, never `XXXKey`. Use "key"

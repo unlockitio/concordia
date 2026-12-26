@@ -6,16 +6,12 @@
 -- both parties' balances at the end.
 module Cap.Examples.Exchange.OtcOffer.Demo where
 
-import qualified DA.Map as Map
 import Daml.Script
 
-import Splice.Api.Token.HoldingV2 (Account)
-import qualified Splice.Api.Token.AllocationV2 as Alloc
 import Splice.Testing.Utils (submitWithDisclosures')
 
-import Cap.Exchange.ExchangeV1
 import Cap.Exchange.Utils.Common.Allocations
-  ( mkExactAllocationSpecifications, mkMakerExactAllocationSpecifications, mkTakerExactAllocationSpecifications )
+  ( mkExactAllocationSpecification, mkMakerExactAllocationSpecifications, mkTakerExactAllocationSpecifications )
 import Cap.Exchange.Utils.Common.TransferLegs (mkMakerSendingTransferLeg)
 import Cap.Exchange.Testing.Env
 import Cap.Exchange.Testing.Wallet (allocateSpecifications)
@@ -49,21 +45,18 @@ makerPrefundsTakerTransfersOtcOffer = do
   env <- setupExchangeEnv "otc-maker-prefunds"
   let makerSendsAdminP = env.exchange.terms.makerSends.instrument.admin
       makerSendsTransferLeg = mkMakerSendingTransferLeg env.exchangeId env.exchange
-  makerAllocations <- allocateTransferLeg env env.makerP env.exchange.makerAccounts.sendingAccount makerSendsAdminP makerSendsTransferLeg
+  makerAllocations <- allocateSpecifications env.registries env.makerP env.settlement
+    [ mkExactAllocationSpecification env.settleBefore makerSendsAdminP
+        env.exchange.makerAccounts.sendingAccount [makerSendsTransferLeg] ]
   otcOfferCid <- submit env.makerP $ createCmd MakerPrefundsTakerTransfersOtcOffer with
     exchange = env.exchange
     settlement = env.settlement
     makerAllocations
     settleBefore = env.settleBefore
-  _ <- allocateTransferLeg env env.takerP env.exchange.takerAccounts.receivingAccount makerSendsAdminP makerSendsTransferLeg
+  -- The taker's receipt of what the maker sends.
+  _ <- allocateSpecifications env.registries env.takerP env.settlement
+    [ mkExactAllocationSpecification env.settleBefore makerSendsAdminP
+        env.exchange.takerAccounts.receivingAccount [makerSendsTransferLeg] ]
   (acceptArgument, acceptDisclosures) <- prepareMakerPrefundsTakerTransfersOtcOfferAccept env otcOfferCid
   submitWithDisclosures' env.takerP acceptDisclosures $ exerciseCmd otcOfferCid acceptArgument
   expectExchangeSettled env
-
-
--- The party's wallet allocates the account's side of one transfer leg.
-allocateTransferLeg
-  : ExchangeEnv -> Party -> Account -> Admin -> Alloc.TransferLeg -> Script [ContractId Alloc.Allocation]
-allocateTransferLeg env partyP account adminP transferLeg =
-  allocateSpecifications env.registries partyP env.settlement
-    (mkExactAllocationSpecifications env.settleBefore (Map.fromList [(adminP, [transferLeg])]) [account])

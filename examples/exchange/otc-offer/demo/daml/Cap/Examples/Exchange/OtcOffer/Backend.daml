@@ -30,7 +30,7 @@ import Cap.Exchange.Utils.Common.TransferLegs (mkTransferLegBatches, mkMakerSend
 
 import Cap.Exchange.Testing.Env (ExchangeEnv (..))
 import Cap.Exchange.Testing.Registry (requestSettleBatchContext, requestSettleBatchContexts, requestTransferContext)
-import Cap.Exchange.Testing.Backend.Allocations (listSettlementAllocations)
+import Cap.Exchange.Testing.Backend.Allocations (findAllocationsByInterface, listSettlementAllocations)
 
 import Cap.Examples.Exchange.OtcOffer.MakerPrefundsTakerTransfersOtcOffer
 import Cap.Examples.Exchange.OtcOffer.PrefundedOtcOffer
@@ -42,16 +42,22 @@ import Cap.Examples.Exchange.OtcOffer.PrefundedOtcOffer
 preparePrefundedOtcOfferAccept
   : ExchangeEnv -> ContractId PrefundedOtcOffer -> Script (PrefundedOtcOffer_Accept, Disclosures')
 preparePrefundedOtcOfferAccept env prefundedOtcOfferCid = do
+  -- Read the offer.
   Some prefundedOtcOffer <- queryContractId env.takerP prefundedOtcOfferCid
   let exchange = prefundedOtcOffer.exchange
+      transferLegBatches = mkTransferLegBatches (Map.fromList [(env.exchangeId, exchange)])
+  -- Look up the maker's allocations that the offer names.
+  makerAllocations <- findAllocationsByInterface env.takerP prefundedOtcOffer.makerAllocations
+  -- Find the taker's allocations of the settlement.
   settlementAllocations <- listSettlementAllocations env.takerP prefundedOtcOffer.settlement
-  let takerAllocationCids = allocationsOfAccounts exchange.takerAccounts settlementAllocations
-  let transferLegBatches = mkTransferLegBatches (Map.fromList [(env.exchangeId, exchange)])
+  let takerAllocations = allocationsOfAccounts exchange.takerAccounts settlementAllocations
+  -- Request a settle batch context from the registry of each admin.
   (settleBatchContexts, settleBatchContextDisclosures) <- requestSettleBatchContexts env.registries
     prefundedOtcOffer.settlement transferLegBatches
-    (mkFinalizedAllocationBatchesInLastIteration transferLegBatches (selectBatchAllocations transferLegBatches settlementAllocations))
+    (mkFinalizedAllocationBatchesInLastIteration transferLegBatches (selectBatchAllocations transferLegBatches (makerAllocations <> takerAllocations)))
+  -- Build the choice argument.
   let acceptChoiceArgument = PrefundedOtcOffer_Accept with
-        takerAllocations = takerAllocationCids
+        takerAllocations = map fst takerAllocations
         settleBatchContexts
   pure (acceptChoiceArgument, settleBatchContextDisclosures)
 
@@ -64,22 +70,28 @@ prepareMakerPrefundsTakerTransfersOtcOfferAccept
   : ExchangeEnv -> ContractId MakerPrefundsTakerTransfersOtcOffer
   -> Script (MakerPrefundsTakerTransfersOtcOffer_Accept, Disclosures')
 prepareMakerPrefundsTakerTransfersOtcOfferAccept env otcOfferCid = do
+  -- Read the offer.
   Some otcOffer <- queryContractId env.takerP otcOfferCid
   let exchange = otcOffer.exchange
+  -- Find the taker's receipt of the maker's transfer leg.
   settlementAllocations <- listSettlementAllocations env.takerP otcOffer.settlement
   takerReceiptCid <- case allocationsOfAccounts exchange.takerAccounts settlementAllocations of
-    [takerReceiptCid] -> pure takerReceiptCid
-    takerAllocationCids -> fail ("the taker has " <> show (length takerAllocationCids) <> " allocations of the settlement, not one receipt")
+    [(takerReceiptCid, _)] -> pure takerReceiptCid
+    takerAllocations -> fail ("the taker has " <> show (length takerAllocations) <> " allocations of the settlement, not one receipt")
+  -- List the taker's unlocked holdings of what it sends.
   takerInputHoldingCids <- listUnlockedHoldingCidsFor
     exchange.takerAccounts.sendingAccount env.takerP exchange.terms.takerSends.instrument
+  -- Request the transfer context of the taker's transfer leg.
   (takerTransferContext, takerTransferContextDisclosures) <- requestTransferContext env.registries
     [expectSameOwner exchange.takerAccounts, expectSameOwner exchange.makerAccounts]
     otcOffer.settleBefore exchange.terms.takerSends.instrument.admin
     takerInputHoldingCids (mkTakerSendingTransferLeg env.exchangeId exchange)
+  -- Request the settle batch context of the maker's transfer leg.
   (makerSettleBatchContext, makerSettleBatchContextDisclosures) <- requestSettleBatchContext env.registries
     otcOffer.settlement exchange.terms.makerSends.instrument.admin
     [mkMakerSendingTransferLeg env.exchangeId exchange]
-    (mkExactFinalizedAllocations exchange.terms.makerSends.instrument.admin settlementAllocations)
+    (map nonIteratedAllocation (otcOffer.makerAllocations <> [takerReceiptCid]))
+  -- Build the choice argument.
   let acceptChoiceArgument = MakerPrefundsTakerTransfersOtcOffer_Accept with
         takerInputHoldingCids
         takerTransferContext
@@ -91,19 +103,10 @@ prepareMakerPrefundsTakerTransfersOtcOfferAccept env otcOfferCid = do
 
 -- The allocations authorized by one of the accounts.
 allocationsOfAccounts
-  : Accounts -> [(ContractId Alloc.Allocation, Alloc.AllocationView)] -> [ContractId Alloc.Allocation]
+  : Accounts -> [(ContractId Alloc.Allocation, Alloc.AllocationView)]
+  -> [(ContractId Alloc.Allocation, Alloc.AllocationView)]
 allocationsOfAccounts accounts allocations =
-  [ allocationCid
+  [ (allocationCid, allocationView)
   | (allocationCid, allocationView) <- allocations
   , allocationView.allocation.authorizer `elem` [accounts.sendingAccount, accounts.receivingAccount]
-  ]
-
--- The exact allocations under the admin, finalized as the settlement
--- finalizes them: each settles with the sides it states.
-mkExactFinalizedAllocations
-  : Admin -> [(ContractId Alloc.Allocation, Alloc.AllocationView)] -> [Alloc.FinalizedAllocation]
-mkExactFinalizedAllocations admin allocations =
-  [ nonIteratedAllocation allocationCid
-  | (allocationCid, allocationView) <- allocations
-  , allocationView.allocation.admin == admin
   ]
