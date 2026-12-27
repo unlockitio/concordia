@@ -30,9 +30,9 @@ The lot goes to the best quotes first. Every quote is at or above the reserve pr
 | `SingleLotBid` | authorities, bidder | the `Bid` interface |
 
 - **The authorities** are `auctionInfo.resolverId.authorities`. They propose the auction, invite the bidders and close it. They are also the executors of `auctionInfo.settlement`.
-- **The auction proposal** carries the terms and the schedule. The principal accepts it with its accounts and its open allocations (`mkPrincipalSendAndReceiptAllocationSpecifications`), which must pass `validPrincipalSendAndReceiptAllocations`. The principal is the owner of `principalAccounts`, and `SingleLotAuction` stores no other party.
-- **The bid proposal** invites a list of bidders. Each accepts it with its accounts, its open allocations (`mkBidSendAndReceiptAllocationSpecifications`) and its quotes, and gets a `SingleLotBid` that only the bidder and the authorities see.
-- **Every change to a bid runs `validSealedBid`.** The bid runs it when the bidder accepts the proposal, sets its allocations and quotes. A bid without its receipt is refused. The close therefore runs only `ignoreConflictingBids`.
+- **The auction proposal** carries the terms and the schedule. The principal accepts it with its accounts and its open allocations (`mkPrincipalSendAndReceiptAllocationSpecifications`), which must pass `validPrincipalSendAndReceiptAllocations`. The principal is the owner of `principalAccounts`, and `SingleLotAuction` has no separate field for it.
+- **The bid proposal** invites a list of bidders. Each accepts it with its accounts, its open allocations (`mkBidSendAndReceiptAllocationSpecifications`) and its quotes, and gets a `SingleLotBid`. Until the close, only the bidder and the authorities see it.
+- **Every change to a bid runs `validSealedBid`.** The bid runs it when the bidder accepts the proposal, sets its allocations and quotes. A bid without its receipt is refused. The close does not run it again. It checks that the bids are distinct, belong to the auction and are signed by the authorities (`fetchBids`), and then runs `ignoreConflictingBids`.
 - **The close ignores conflicting bids.** A bid that uses one of the principal's accounts, or shares an account with another bid, is ignored. Its allocations stay locked until their settlement deadline, and `Bid_Expire` archives it once it expires.
 - **The close settles or aborts.** `defaultCloseSealedAuction` archives every kept bid with `Bid_Close`, settles one batch per admin with the allocations made before the close, and cancels the allocations that no exchange uses, the receipts of the losing bids included. The authorities pass a settle context for each admin and a cancel context for each allocation that no exchange uses ([considerations.md](../../../docs/archive/cap-auctions/considerations.md#choice-contexts-are-fetched-before-the-legs-exist)).
 
@@ -48,7 +48,8 @@ You do not take part in the close. If you win, the close settles your allocation
 
 - **Allocations are released by the close, by `Bid_Withdraw` while bidding is open, or at `settleBefore`.** `SingleLotAuction` has no expiry choice. If the authorities never close the auction, the committed allocations stay locked until `settleBefore`, and their owners then withdraw them.
 - **Each party allocates its receipt before it knows whether it wins.** A losing bid's receipt reserves nothing, and the close cancels it.
-- **The authorities see every bid.** The bids are sealed from the other bidders, not from the authorities.
+- **The authorities see every bid, and the principal sees the bids at the close.** The principal signs the auction, so it sees the whole close transaction, with every bid that the authorities present. The bids stay sealed from the other bidders.
+- **The authorities choose the bids that the close receives.** If they leave out a bid, the close does not detect it, and that bid cannot win. The order in which they pass the bids decides who gets a leftover amount step when quotes at the same price lose the same amount to rounding.
 
 ## Packages
 
@@ -76,6 +77,6 @@ dpm test --package-root examples/auctions/sealed-single-lot/demo
 
 ## Sequence
 
-![A sealed-bid auction: setup, bidding and the close, with the helper of cap-auctions-utils that each step calls](diagrams/sealed-bid.svg)
+![A sealed-bid auction: setup, bidding and the close, with the library helpers that the steps call](diagrams/sealed-bid.svg)
 
 The close runs in one transaction: if a batch fails, no exchange settles. The registry returns to each bidder what its exchange does not use: 6 USD to Alice, 14 USD to Bob and Carol's 16.5 USD.

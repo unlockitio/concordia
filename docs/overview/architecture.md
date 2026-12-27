@@ -28,9 +28,9 @@ The checks and the logic are in helper packages (`-utils`), which can be upgrade
 
 The interface alone does not enforce the rules. A client that exercises an interface choice relies on the template that implements it.
 
-### Modules follow the work of the developer who imports them
+### Helpers are split into modules by task
 
-Each `-v1` package has one module. The helper packages are split by what the developer writes:
+Each `-v1` package has one module. A helper package has one module for each task of the developer who uses it. The tasks differ in each part:
 
 | Part | Helper modules are split by | Example |
 | --- | --- | --- |

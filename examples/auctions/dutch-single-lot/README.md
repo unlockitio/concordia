@@ -13,12 +13,12 @@ A Token Standard V2 batch requires an allocation from the sender and from the re
 
 The bid choice `DutchAuction_Bid` transfers the payment from the holdings that the bidder passes to the principal's receiving account (`payBid`). The transfer has the bidder and the principal as actors, because the principal signs the auction, so the registry completes it in one step. The bid then settles the lot in one batch with the principal's open allocation and the bidder's receipt. A bid settles or aborts.
 
-The auction stores no party. The principal is the owner of `principalAccounts`, and the bidder is the owner of the `bidderAccounts` it passes.
+The auction has no separate field for the principal or the bidder. The principal is the owner of `principalAccounts`, and the bidder is the owner of the `bidderAccounts` it passes.
 
 
 ## Sequence
 
-![dutchSingleLotPayAsBid: the principal allocates the lot and accepts the proposal, then Alice and Bob each bid and settle in one transaction](diagrams/demo.svg)
+![dutchSingleLotPayAsBid: the operator proposes the auction, the principal allocates the lot and accepts, then Alice and Bob each create a receipt, and bid and settle in one transaction](diagrams/demo.svg)
 
 
 ## Packages
@@ -41,12 +41,12 @@ dpm build --all
 dpm test --package-root examples/auctions/dutch-single-lot/demo
 ```
 
-`dutchSingleLotPayAsBid` runs the sequence below: Alice bids 6 at 8 and Bob bids 4 at 7, which sells the lot. The library's Dutch auction helpers are tested in `cap-auctions/tests/ledger`, with a test auction of its own.
+`dutchSingleLotPayAsBid` runs the sequence above: Alice bids 6 at 8 and Bob bids 4 at 7, which sells the lot. The library's Dutch auction helpers are tested in `cap-auctions/tests/ledger`, with a test auction of its own.
 
 
 ## Limits
 
 - **Contention.** Every bid consumes the auction, so two bids on the same contract conflict.
-- **Visibility.** A bidder receives the auction as a disclosed contract and sees the principal's accounts, the clock and the supply of the lot that remains (`remainingLotSupply`).
+- **Visibility.** A bidder receives the auction, the principal's allocation of the lot and the holdings that the allocation locks as disclosed contracts. It sees the principal's accounts, the clock and the supply of the lot that remains (`remainingLotSupply`).
 - **Payment registry.** The payment must complete in the bid. A registry where the provider of the principal's receiving account must approve a transfer leaves it pending, and the bid aborts.
 - **Pay-as-bid only.** Each bid settles at its own price. A uniform price is known only after the last bid, so it needs sealed bids and a closing.

@@ -14,7 +14,7 @@ These pages assume that the reader knows what a Daml template, a contract and a 
 
 An app defines the templates of its workflow. Concordia gives it three things:
 
-- **Interfaces.** Concordia defines an interface only where code must work with a contract whose template it does not know. For example, a wallet written against the `Bid` interface can show the bids of any auction app whose bids implement it.
+- **Interfaces.** Concordia defines interfaces for some contracts, such as vote records, auctions and bids. If the template of an app implements one, wallets, services and other apps can read and use its contracts without knowing the template. For example, a wallet written against the `Bid` interface can show the bids of any auction app whose bids implement it.
 - **Helpers.** Functions that the choices of the app call to settle an exchange, apply a pricing rule, close a decision or execute its action.
 - **Testing tools.** Daml Script code that an app can use in its tests. It sets up a test ledger with tokens, and simulates what runs outside the ledger, such as wallets, app backends and the service that closes decisions. Concordia does not provide the services themselves yet.
 
@@ -22,7 +22,7 @@ If all the code that reads or exercises an app's contracts knows their templates
 
 ## What Concordia covers
 
-Concordia has five parts. An app uses only the parts it needs.
+Concordia currently has five parts. An app uses only the parts it needs.
 
 ### cap-core: shared types and helpers
 
