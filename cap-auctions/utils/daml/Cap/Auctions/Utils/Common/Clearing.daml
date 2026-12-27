@@ -40,6 +40,30 @@ import Cap.Auctions.AuctionV1 (AuctionTerms (..), Direction (..))
 import Cap.Auctions.BidV1 (Quote (..))
 import Cap.Auctions.Utils.Common.Exchanges (mkAuctionExchange)
 
+-- Names of the pricing rules
+-----------------------------
+-- A format looks up the rule that its AuctionInfo.mechanism names in the
+-- rules it supports, so that the rule that runs is the one the principal and
+-- the bidders agreed to.
+
+payAsBidName : Text
+payAsBidName = "cap-auctions/single-lot/pay-as-bid"
+
+uniformPriceName : Text
+uniformPriceName = "cap-auctions/single-lot/uniform-price"
+
+vickreyName : Text
+vickreyName = "cap-auctions/single-lot/vickrey"
+
+-- | The pricing rules that CAP provides, by the name an AuctionInfo uses to
+-- select one as its mechanism.
+capPricingRules : [(Text, PricingRule)]
+capPricingRules =
+  [ (payAsBidName, payAsBid)
+  , (uniformPriceName, uniformPrice)
+  , (vickreyName, vickrey)
+  ]
+
 
 -- Awarding
 -----------
@@ -147,31 +171,6 @@ vickrey terms quotesPerBid awards =
       [ (bidId, welfare (awardsWithout bidId) - (welfare awards - valueOf bidId))
       | bidId <- dedup (map fst awards)
       ]
-
-
--- Names of the pricing rules
------------------------------
--- A format looks up the rule that its AuctionInfo.mechanism names in the
--- rules it supports, so that the rule that runs is the one the principal and
--- the bidders agreed to.
-
-payAsBidName : Text
-payAsBidName = "cap-auctions/single-lot/pay-as-bid"
-
-uniformPriceName : Text
-uniformPriceName = "cap-auctions/single-lot/uniform-price"
-
-vickreyName : Text
-vickreyName = "cap-auctions/single-lot/vickrey"
-
--- | The pricing rules that CAP provides, by the name an AuctionInfo uses to
--- select one as its mechanism.
-capPricingRules : [(Text, PricingRule)]
-capPricingRules =
-  [ (payAsBidName, payAsBid)
-  , (uniformPriceName, uniformPrice)
-  , (vickreyName, vickrey)
-  ]
 
 
 -- Clearing

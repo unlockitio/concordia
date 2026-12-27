@@ -3,12 +3,12 @@
 -- | One member's DecOperator service: the reconciler, member automation and
 -- pending effects. It uses only what the service knows:
 -- DecOperatorRules and the library's templates, never the app's. The pending
--- effects run through Cap.Governance.Automation.
+-- effects run through Cap.Governance.Testing.Automation.
 --
 -- Topology is read and signed through the Admin API, which Daml Script cannot
--- reach. The caller passes the Topology model (Cap.DecOperator.Topology) from
+-- reach. The caller passes the Topology model (Cap.DecOperator.Testing.Topology) from
 -- one run to the next.
-module Cap.DecOperator.Service
+module Cap.DecOperator.Testing.Service
   ( DecOperatorService (..)
   , MemberAutomationRunResult (..)
   , submitOptionsFor
@@ -31,11 +31,11 @@ import Daml.Script
 
 import Cap.Core.AuthenticIdV1 (AuthenticId)
 import Cap.Core.Identity (Identity)
-import Cap.Governance.Automation (PendingEffectsRun (..), SubmissionFailure, lookupByAuthenticId, submissionFailureOf)
-import qualified Cap.Governance.Automation as Governance
+import Cap.Governance.Testing.Automation (PendingEffectsRun (..), SubmissionFailure, lookupByAuthenticId, submissionFailureOf)
+import qualified Cap.Governance.Testing.Automation as Governance
 
 import Cap.DecOperator.DecOperatorRulesV1
-import Cap.DecOperator.Topology
+import Cap.DecOperator.Testing.Topology
 
 
 -- | One member's service.

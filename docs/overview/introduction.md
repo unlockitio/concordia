@@ -16,7 +16,7 @@ An app defines the templates of its workflow. Concordia gives it three things:
 
 - **Interfaces.** Concordia defines an interface only where code must work with a contract whose template it does not know. For example, a wallet written against the `Bid` interface can show the bids of any auction app whose bids implement it.
 - **Helpers.** Functions that the choices of the app call to settle an exchange, apply a pricing rule, close a decision or execute its action.
-- **Automation models.** Example code of what an off-ledger service has to do, such as closing decisions. Concordia does not provide the services themselves yet.
+- **Testing tools.** Daml Script code that an app can use in its tests. It sets up a test ledger with tokens, and simulates what runs outside the ledger, such as wallets, app backends and the service that closes decisions. Concordia does not provide the services themselves yet.
 
 If all the code that reads or exercises an app's contracts knows their templates, a plain template that calls the helpers is enough.
 
@@ -32,7 +32,6 @@ The other parts are built on it. It provides:
 - **Checks.** A check returns the conditions that are not met. The choice then aborts, or ignores the input that failed. For example, a voter with two vote records does not block the decision for the others.
 - **Checked fetches.** They read a contract and verify that it is the one the choice expects.
 - **Time windows.** The period in which a step is allowed, such as voting.
-- **Fractions.** Exact thresholds, such as two thirds of the voters.
 
 ### cap-exchange: exchanges of two assets
 

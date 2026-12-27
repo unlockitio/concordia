@@ -19,7 +19,7 @@ in `Cap.Core.AuthenticIdV1`, `signatoriesId` and `fetchCheckedAny` in `Cap.Core.
 confirms or is a member, such as an institution. An acting party is a party that
 a mapping lists for an identity, and only those parties act for it. An identity
 with no name outside the ledger is the `partyToText` of its party, and the
-mapping lists that party. `HasActingParties`, `validPartyActingFor` and
+mapping lists that party. `validPartyActingFor` and
 `identitiesOfActingParty` in `Cap.Core.Identity`.
 
 **Mechanism** — the rule a resolver runs to turn ballots or bids into an
@@ -42,8 +42,7 @@ mechanism. `ResolutionInfo` in `Cap.Core.ResolutionV1`; `fetchGroup` and
 `requireResolvedBy` in `Cap.Core.Resolution`.
 
 **Execution terms** — who may execute or cancel an authorized execution, and
-when. `ExecutionTerms` in `Cap.Governance.ExecutionV1`. A settlement holds the
-same fields in `SettlementView` (`Cap.Auctions.SettlementV1`).
+when. `ExecutionTerms` in `Cap.Governance.ExecutionV1`.
 
 **Authority, admission** — `Set Party` is authority, every member signs;
 `[[Party]]` is admission, the caller must cover one listed group entirely.

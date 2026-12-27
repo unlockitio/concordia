@@ -141,6 +141,9 @@ test_bidReservesTheRemainderForTheNextBid = do
   checkUnlockedBalance env.principalP env.lotInstrumentId 90.0
   checkBalance env.aliceP env.lotInstrumentId 103.0
   checkBalance env.aliceP env.terms.payment 973.0
+  -- The result names Alice's change, which can pay her next bid.
+  aliceHoldingCids <- listUnlockedHoldingCidsFor (basicAccount env.aliceP) env.aliceP env.terms.payment
+  aliceResult.paymentResult.senderChangeCids === aliceHoldingCids
   listAllocationsV2 (basicAccount env.aliceP) env.aliceP >>= (=== [])
 
   -- Operator's backend: finds the auction of what remains. Bob's wallet

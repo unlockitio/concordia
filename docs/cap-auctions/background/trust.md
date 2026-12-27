@@ -104,5 +104,5 @@ that no longer wants to pay. Which gives a veto to every winner.
 The submitter of a choice passes each factory with its context. A context
 does not state its admin. The choice takes the admin from the auction's
 terms, and the factory of another admin rejects the call.
-[Trust and checks](../../cap-exchange/background/trust.md#the-admin-comes-from-the-exchange)
+[Trust and checks](../../cap-exchange/deep-dives/trust-and-checks.md#the-admin-comes-from-the-exchange)
 describes this and the package vetting it relies on.

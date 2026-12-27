@@ -214,7 +214,7 @@ test_validBidProposalAccept = do
     === ["the bidder " <> show bobParty <> " is not permitted to accept"]
   validBidProposalAccept (bidProposalView with bidderAccess = Public) (mkAccept bobParty (mkAccounts bobParty)) open === []
   validBidProposalAccept bidProposalView (mkAccept aliceParty (mkAccounts bobParty)) open
-    === ["the account " <> show (basicAccount bobParty) <> " is not owned by " <> show aliceParty]
+    === ["the accounts are not owned by " <> show aliceParty]
   validBidProposalAccept bidProposalView (mkAccept aliceParty (mkAccounts aliceParty)) auctionSchedule.biddingClosesAt
     === ["the bidding window closed at " <> show auctionSchedule.biddingClosesAt]
 
@@ -235,14 +235,14 @@ test_validAuctionProposalAccept = do
 -- Only the parties with BR_Close close a bid.
 test_validBidClose_actors : Script ()
 test_validBidClose_actors = do
-  let bidView = (view (toInterface @Bid (mkTestBid aliceParty))) with rights = Map.fromList [(BR_Close, [[authorityParty]])]
+  let bidView = (testBidView (mkTestBid aliceParty)) with rights = Map.fromList [(BR_Close, [[authorityParty]])]
   validBidClose bidView [authorityParty] === []
   assertMsg "a bidder closed its own bid" (validBidClose bidView [aliceParty] /= [])
 
 -- A bid expires at the settlement deadline.
 test_validBidExpiry : Script ()
 test_validBidExpiry = do
-  let bidView = view (toInterface @Bid (mkTestBid aliceParty))
+  let bidView = testBidView (mkTestBid aliceParty)
   validBidExpiry bidView auctionDeadline === []
   validBidExpiry bidView auctionSchedule.biddingClosesAt === ["the bid closes at " <> show auctionDeadline]
 

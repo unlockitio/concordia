@@ -9,7 +9,6 @@ import Daml.Script
 import Splice.Api.Token.MetadataV1 (AnyValue (..))
 
 import Cap.Core.Checks (Unmet, validateAll)
-import Cap.Core.FractionV1 (Fraction (..))
 import Cap.Governance.Utils
 import Cap.Governance.VoteV1 (Vote (..))
 
@@ -30,8 +29,8 @@ validCodec codec votes =
 
 -- The standard codecs decode exactly what they encode, and keep abstentions
 -- and absences as they are.
-standardCodecsRoundTripAndKeepAbstentions : Script ()
-standardCodecsRoundTripAndKeepAbstentions = do
+test_standardCodecsRoundTripAndKeepAbstentions : Script ()
+test_standardCodecsRoundTripAndKeepAbstentions = do
   validCodec textVoteCodec [Voted "yes", Abstained, Absent] === []
   validCodec decimalVoteCodec [Voted 0.25, Abstained, Absent] === []
   validCodec boolVoteCodec [Voted True, Voted False, Abstained, Absent] === []
@@ -40,8 +39,8 @@ standardCodecsRoundTripAndKeepAbstentions = do
   textVoteCodec.decode (Voted (AV_Decimal 0.5)) === None
 
 -- validCodec reports a codec that encodes an abstention as an option.
-validCodecReportsAnAbstentionEncodedAsAnOption : Script ()
-validCodecReportsAnAbstentionEncodedAsAnOption = do
+test_validCodec_abstentionEncodedAsAnOption : Script ()
+test_validCodec_abstentionEncodedAsAnOption = do
   let abstainAsText = VoteCodec with
         encode = \vote -> case vote of
           Abstained -> Voted (AV_Text "abstain")
@@ -54,8 +53,8 @@ validCodecReportsAnAbstentionEncodedAsAnOption = do
 ------------------  VOTE CHECKS  ------------------
 
 -- Both bounds are inclusive, and None leaves a side open.
-withinBoundsIsInclusiveAndOpenOnNone : Script ()
-withinBoundsIsInclusiveAndOpenOnNone = do
+test_validateIsWithinBounds : Script ()
+test_validateIsWithinBounds = do
   validateIsWithinBounds (Some 0.0) (Some 1.0) (Voted 0.0) === []
   validateIsWithinBounds (Some 0.0) (Some 1.0) (Voted 1.0) === []
   validateIsWithinBounds (Some 0.0) (Some 1.0) (Voted (-0.5)) === ["the value -0.5 is below the minimum 0.0"]
@@ -65,8 +64,8 @@ withinBoundsIsInclusiveAndOpenOnNone = do
 
 -- The value checks pass an abstention and an absence; validateNotAbstained
 -- refuses an abstention, and validateAll runs both checks.
-voteChecksPassAbstentionsUnlessRefused : Script ()
-voteChecksPassAbstentionsUnlessRefused = do
+test_voteChecksPassAbstentionsUnlessRefused : Script ()
+test_voteChecksPassAbstentionsUnlessRefused = do
   let yesOrNo = validateIsOneOf ["yes", "no"]
       noAbstention = validateAll [yesOrNo, validateNotAbstained]
   yesOrNo Abstained === []
@@ -80,14 +79,8 @@ voteChecksPassAbstentionsUnlessRefused = do
 
 -- The Byzantine quorum is the Splice threshold, ceiling ((n + f + 1) / 2)
 -- with f = floor ((n - 1) / 3).
-byzantineQuorumMatchesTheSpliceThreshold : Script ()
-byzantineQuorumMatchesTheSpliceThreshold = do
+test_byzantineQuorum : Script ()
+test_byzantineQuorum = do
   let voters = [1 .. 30]
       splice n = ceiling (intToDecimal (n + floor (intToDecimal (n - 1) / 3.0) + 1) / 2.0)
   map byzantineQuorum voters === map splice voters
-
-votersForShareRoundsUp : Script ()
-votersForShareRoundsUp = do
-  map (votersForShare (Fraction 1 2)) [1, 2, 3, 4] === [1, 1, 2, 2]
-  votersForShare (Fraction 0 1) 5 === 0
-  votersForShare (Fraction 1 1) 5 === 5

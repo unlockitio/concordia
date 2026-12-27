@@ -8,9 +8,10 @@
 -- The closing fetches the contracts under the right ids it trusts with
 -- fetchSummedWeights, fetchWeightsPerId or fetchWeightsOfContract, then
 -- passes the weights to expectFinalOutcome
--- (Cap.Governance.Utils.Close). The instances on the VotingRights interface
--- give weightsOf and actingPartiesFor for a contract fetched through the
--- interface.
+-- (Cap.Governance.Utils.Close). The instance on the VotingRights interface
+-- gives weightsOf for a contract fetched through the interface. A cast choice
+-- passes the actingParties of its view to validPartyActingFor
+-- (Cap.Core.Identity).
 module Cap.Governance.Utils.VotingRights
   ( -- * Weights
     HasWeights (..)
@@ -30,7 +31,6 @@ import qualified DA.Set as Set
 
 import Cap.Core.Checks (Unmet, requireMet)
 import Cap.Core.Fetch (HasCheckedFetch (..), fetchChecked)
-import Cap.Core.Identity (HasActingParties (..))
 import Cap.Governance.VotingRightsV1 (VotingRights)
 
 ------------------  THE VOTING RIGHTS INTERFACE  ------------------
@@ -38,15 +38,12 @@ import Cap.Governance.VotingRightsV1 (VotingRights)
 instance HasWeights VotingRights where
   weightsOf rights = (view rights).weights
 
-instance HasActingParties VotingRights where
-  actingPartiesFor rights = actingPartiesFor (view rights).actingParties
-
 
 ------------------  WEIGHTS  ------------------
--- Any template can carry weights: a contract registered for them, or a
+
+-- | Any template can carry weights: a contract registered for them, or a
 -- resolver contract with fixed weights. The weights of a decision give its
 -- voters: an identity without a weight is not a voter.
-
 class HasWeights t where
   weightsOf : t -> Map Text Decimal
 

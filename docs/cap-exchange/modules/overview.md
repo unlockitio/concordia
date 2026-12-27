@@ -4,7 +4,30 @@
 
 What each module of cap-exchange is for, and when a template uses it
 
-Each module's `-- |` comments document its functions and their arguments. This page gives the purpose of each module. Every function in `cap-exchange-utils` takes and returns types of `cap-exchange-v1`, of the Token Standard or of the standard library. `cap-exchange-utils` defines no data types. Function names follow [`NAMING.md`](../../NAMING.md).
+A **module** is one Daml source file. This page says what each module of cap-exchange is for. The modules of `cap-exchange-utils`, the helpers that a template calls, also get a page each:
+
+| Module | What it does | Page |
+|---|---|---|
+| `Accounts` | Finds the maker and the taker from their accounts, and checks the accounts | [Accounts](accounts.md) |
+| `TransferLegs` | Builds the two transfer legs of an exchange, and groups them by admin | Not written yet |
+| `Allocations` | Describes, fetches, withdraws and cancels allocations | Not written yet |
+| `Transfers` | Sends a transfer leg by transfer | Not written yet |
+| `Settlement` | Settles transfer legs by allocation | Not written yet |
+
+Their full names start with `Cap.Exchange.Utils.Common.`.
+
+## How the helpers work together
+
+A maker offers 10 bonds for 80 USD, and both parties lock what they send:
+
+1. **The parties allocate.** `Allocations` describes the allocations that the wallet of each party creates.
+2. **The maker creates the offer.** `Accounts` gives the template its signatory, the maker, and its observer, the taker.
+3. **The taker accepts.** `Allocations` fetches the allocations of both parties. `Settlement` settles them, and uses `TransferLegs` to build the transfer legs from the terms.
+4. **If the offer ends without a trade,** `Allocations` cancels or withdraws the maker's allocations.
+
+If the taker sends by transfer instead, `Transfers` sends the USD in step 3, and `Settlement` settles only the bonds. [Settle an exchange](../deep-dives/settling-an-exchange.md) describes both ways.
+
+`cap-exchange-utils` defines no data types. Its functions use the types of `cap-exchange-v1`, the Token Standard and the standard library. The checks return `Unmet` of cap-core, a list of messages. The `-- |` comments in the code document each function, and [`NAMING.md`](../../../NAMING.md) explains the names.
 
 ## cap-exchange-v1
 
@@ -15,22 +38,18 @@ The types of an exchange. Templates store them, and choices pass them to the hel
 - **`Exchange`** holds the terms and both parties' accounts. Its two transfer legs follow from it.
 - **`ExchangeTerms`** holds what the maker sends and what the taker sends, each a `Sending`: an instrument, an amount and the `meta` of the transfer leg. The registry's batch compares each allocation's transfer leg sides with the transfer legs, `meta` included, so the parties agree on `meta` with the terms.
 - **`Accounts`** holds the account a party sends from and the account it receives in.
-- **`TransferContext`** and **`SettleBatchContext`** hold a factory and the extra arguments to call it. They state no admin ([Trust and checks](background/trust.md#the-admin-comes-from-the-exchange)).
+- **`TransferContext`** and **`SettleBatchContext`** hold a factory and the extra arguments to call it. They state no admin ([Trust and checks](../deep-dives/trust-and-checks.md#the-admin-comes-from-the-exchange)).
 - **`TransferLegBatches`**, **`AllocationBatches`** and **`FinalizedAllocationBatches`** hold the transfer legs and allocations grouped by admin, one batch each.
 
 The terms and the accounts are separate types because a workflow can fix them at different times. An offer to any taker, a request for quote or an auction fixes the terms and the maker's accounts before the taker is known, and builds the `Exchange` when it is.
 
 ## cap-exchange-utils
 
-A template imports the modules its choices call.
+A template calls these helpers to settle an exchange and to withdraw or cancel its allocations. The functions that build allocation specifications are pure. An app uses them before the settlement, to state which allocations a wallet creates. A choice can also use them, to check the allocations it fetches.
 
 ### Cap.Exchange.Utils.Common.Accounts
 
-Takes the parties of an exchange from its accounts. A template uses it in its `signatory`, `observer` and `controller` clauses, so it stores no party field that could differ from the owner of an account.
-
-- `expectSameOwner` returns the owner of a party's accounts, and aborts unless both accounts have that owner.
-- `validateAreDistinctAccounts` checks that no account is in the accounts of two parties. A template calls it in its `ensure` clause.
-- `validateAccountsOwnedBy` checks that a party owns both accounts, so that it cannot put another party's accounts in a contract it creates.
+Finds the maker and the taker from the owners of their accounts, so that a template needs no field for them. Checks that the accounts of the parties are distinct, or that a party owns the accounts that it passes. [Accounts](accounts.md) describes each function and the decisions.
 
 ### Cap.Exchange.Utils.Common.TransferLegs
 
@@ -41,7 +60,7 @@ Builds the two transfer legs of an exchange from its `ExchangeId` (`mkMakerSendi
 Works with the allocations that a party makes in advance.
 
 - **Fetch.** `fetchAllocations` fetches allocations with their views, for the settlement helpers.
-- **Specify.** The `mk…Specification` functions build the allocation specifications that a wallet creates allocations from. They build exact allocations for known transfer legs, open allocations for transfer legs not known yet, and open receipts. [Settle an exchange](background/settlement.md#exact-and-open-allocations) describes the two kinds.
+- **Specify.** The `mk…Specification` functions build the allocation specifications that a wallet creates allocations from. They build exact allocations for known transfer legs, open allocations for transfer legs not known yet, and open receipts. [Settle an exchange](../deep-dives/settling-an-exchange.md#exact-and-open-allocations) describes the two kinds.
 - **End.** `expectWithdrawAllocations` withdraws a party's allocations. `expectCancelAllocations` cancels them as the executors, and aborts if one is for another settlement. `expectCancelNotSettledAllocations` cancels those that a settlement did not settle.
 
 No function creates an allocation inside a choice. A registry that needs several steps to create one leaves it pending, and the choice aborts. So every allocation, receipts included, exists before the choice that settles it.

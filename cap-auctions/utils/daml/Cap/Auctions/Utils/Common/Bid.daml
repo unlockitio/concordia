@@ -1,14 +1,14 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- | Bids at the close: fetching the presented bids, ignoring those whose
--- accounts conflict, clearing them, and closing each. The close aborts on
--- the checks that are its own error, and ignores the bids that fail the
--- others, so that no bidder can make the close abort.
+-- | Bids at the close: fetching the presented bids, clearing them and
+-- closing them. The class IsBid gives what the close reads of a bid and how
+-- it closes one. fetchBids aborts on the errors of the party that presents
+-- the bids. ignoreConflictingBids leaves out the bids whose accounts
+-- conflict, which would make the settlement abort. defaultCloseSealedAuction uses
+-- it, and it is optional in another close.
 module Cap.Auctions.Utils.Common.Bid
-  ( -- * A bid's view
-    bidAccounts
-  , bidQuotes
-  , bidAllocationCids
+  ( -- * Bids
+    IsBid (..)
 
     -- * Changing a bid's allocations
   , cancelReplacedAllocations
@@ -21,14 +21,14 @@ module Cap.Auctions.Utils.Common.Bid
   , distinctAccountsAmongBids
   , ignoreConflictingBids
 
-    -- * Clearing and closing
+    -- * Clearing
   , clearBids
-  , closeBid
   ) where
 
+import DA.Action (void)
 import DA.List (unique)
-
 import DA.Map (Map)
+import qualified DA.Set as Set
 
 import Splice.Api.Token.MetadataV1 (ExtraArgs (..), emptyChoiceContext, emptyMetadata)
 import qualified Splice.Api.Token.AllocationV2 as Alloc
@@ -43,20 +43,54 @@ import Cap.Auctions.BidV1
 import Cap.Auctions.Utils.Common.Clearing (PricingRule, clearQuotes)
 
 
--- A bid's view
----------------
+-- Bids
+-------
 
--- | The bid's accounts, from its Bid view.
-bidAccounts : HasToInterface t Bid => t -> Accounts
-bidAccounts bid = (view (toInterface @Bid bid)).accounts
+-- | What the auction's close reads of a bid, and how it closes the bid. The
+-- auction's close is the choice on the auction contract that runs
+-- defaultCloseSealedAuction. It closes each bid it keeps with closeBid, which exercises a
+-- choice on the bid contract, such as Bid_Close. The bid belongs to the
+-- auction that its HasCheckedFetch instance names.
+--
+-- The auction's close uses the terms and the schedule of the auction. If a bid
+-- stores a copy of them, to check its quotes and allocations, the copy MUST
+-- equal the auction's. The auction's close does not check this.
+--
+-- A template that implements the Bid interface needs only an empty instance
+-- and a HasCheckedFetch instance.
+-- the defaults read its Bid view and exercise Bid_Close. Other templates
+-- define every method.
+class HasCheckedFetch b AuctionInfo => IsBid b where
+  bidAccounts : b -> Accounts
+  default bidAccounts : HasToInterface b Bid => b -> Accounts
+  bidAccounts bid = (view (toInterface @Bid bid)).accounts
 
--- | The bid's quotes, from its Bid view.
-bidQuotes : HasToInterface t Bid => t -> [Quote]
-bidQuotes bid = (view (toInterface @Bid bid)).quotes
+  bidQuotes : b -> [Quote]
+  default bidQuotes : HasToInterface b Bid => b -> [Quote]
+  bidQuotes bid = (view (toInterface @Bid bid)).quotes
 
--- | The bid's allocations, from its Bid view.
-bidAllocationCids : HasToInterface t Bid => t -> [ContractId Alloc.Allocation]
-bidAllocationCids bid = (view (toInterface @Bid bid)).allocationCids
+  bidAllocationCids : b -> [ContractId Alloc.Allocation]
+  default bidAllocationCids : HasToInterface b Bid => b -> [ContractId Alloc.Allocation]
+  bidAllocationCids bid = (view (toInterface @Bid bid)).allocationCids
+
+  -- | Archives the bid, with the authority of the auction's authorities.
+  -- Implementations MUST exercise a choice on the bid that the authorities
+  -- control: the bidder signs the bid but does not authorize the auction's
+  -- close, so a direct archive fails.
+  closeBid : ContractId b -> b -> Update ()
+  default closeBid : HasToInterface b Bid => ContractId b -> b -> Update ()
+  closeBid bidCid bid =
+    void $ exercise (toInterfaceContractId @Bid bidCid) Bid_Close with
+      actors = Set.toList (view (toInterface @Bid bid)).auctionInfo.resolverId.authorities
+      extraArgs = ExtraArgs with context = emptyChoiceContext; meta = emptyMetadata
+
+
+-- | A bid belongs to the auction its view names, so that fetchBids aborts on
+-- a bid of another auction.
+instance HasCheckedFetch Bid AuctionInfo where
+  contractGroupId bid = (view bid).auctionInfo
+
+instance IsBid Bid
 
 
 -- Changing a bid's allocations
@@ -111,7 +145,7 @@ fetchBids auctionInfo cids = do
 -- its own bids conflict, and only its bids are ignored.
 
 -- | Requires the bid to use none of the principal's accounts.
-validBidAccounts : HasToInterface t Bid => Accounts -> t -> Unmet
+validBidAccounts : IsBid t => Accounts -> t -> Unmet
 validBidAccounts principalAccounts bid =
   [ "the account " <> show account <> " is the principal's"
   | let accounts = bidAccounts bid
@@ -121,7 +155,7 @@ validBidAccounts principalAccounts bid =
 
 -- | Requires no other bid to use one of the bid's accounts. Pass the bids
 -- still kept, with ignoreFailing.
-distinctAccountsAmongBids : HasToInterface t Bid => [t] -> t -> Unmet
+distinctAccountsAmongBids : IsBid t => [t] -> t -> Unmet
 distinctAccountsAmongBids bids bid =
   [ "the account " <> show account <> " is used by another bid"
   | let accounts = bidAccounts bid
@@ -133,35 +167,21 @@ distinctAccountsAmongBids bids bid =
 
 -- | Ignores the bids that use one of the principal's accounts or share an
 -- account with another bid. It fetches nothing.
-ignoreConflictingBids : HasToInterface t Bid => Accounts -> ContractFilter t
+ignoreConflictingBids : IsBid t => Accounts -> ContractFilter t
 ignoreConflictingBids principalAccounts =
   ignoreFailing [validBidAccounts principalAccounts] [distinctAccountsAmongBids]
 
 
--- Clearing and closing
------------------------
+-- Clearing
+-----------
 
 -- | Clears the auction's lot among the bids (clearQuotes), in the order
 -- that breaks ties, and returns the exchange of each bid awarded an amount,
 -- keyed by its ExchangeId. The auction's view gives the terms and the
 -- principal's accounts.
 clearBids
-  : HasToInterface t Bid
+  : IsBid t
   => PricingRule -> AuctionView -> Contracts t -> Map ExchangeId Exchange
 clearBids pricingRule auction bids =
   clearQuotes pricingRule auction.terms auction.principalAccounts
     [(bidAccounts bid, bidQuotes bid) | (_, bid) <- bids]
-
--- | Exercises Bid_Close as the actors, which archives the bid.
-closeBid : HasToInterface t Bid => [Party] -> ContractId t -> Update ()
-closeBid actors bidCid = do
-  _ <- exercise (toInterfaceContractId @Bid bidCid) Bid_Close with
-    actors
-    extraArgs = ExtraArgs with context = emptyChoiceContext; meta = emptyMetadata
-  pure ()
-
-
--- | A bid belongs to the auction its view names, so that fetchBids aborts on
--- a bid of another auction.
-instance HasCheckedFetch Bid AuctionInfo where
-  contractGroupId bid = (view bid).auctionInfo

@@ -8,14 +8,21 @@ A **package** is a set of Daml modules that are compiled together under one name
 
 ![The directories of the repository, with one row per part of the library and one column per kind of package](images/repository-map.svg)
 
-Each part of the library is a directory at the root of the repository. Each box inside it is one package.
+Each part of the library is a directory at the root of the repository. Each box inside it is a kind of package.
+
+## The kinds of package
+
+- **`utils`:** the helper functions that the choices of an app call.
+- **`templates`:** the templates that dec-operator provides, for example to request membership, and the helpers to execute the members' actions.
+- **`testing`:** models of what runs outside the ledger, and the setup of a test ledger. They are written in Daml Script, the language for tests and scripts that submit commands to a ledger. That of cap-governance closes decisions and runs pending effects. That of dec-operator is the service of one member. Those of cap-exchange and cap-auctions set up a ledger with token registries, and simulate the wallets and app backends.
+- **`test-templates`:** the templates through which the ledger tests of cap-exchange and cap-auctions call the helpers. Those of cap-governance are for the tests of an app.
+- **`tests/unit` and `tests/ledger`:** the tests. Unit tests check the helpers, and ledger tests check contracts on a test ledger. The ledger tests of cap-exchange and cap-auctions also use test token registries.
 
 ## Interfaces and types
 
 | Part | Package | Holds |
 | --- | --- | --- |
 | cap-core | `authentic-id/types` | `AuthenticId`, which names a contract by the parties that sign it and a name |
-| | `fraction/types` | `Fraction`, an exact fraction for thresholds |
 | cap-governance | `vote` | The vote record: one decision, its proposed actions and the votes cast on it |
 | | `voting` | The choices of a resolver to cast a vote and to close a decision |
 | | `voting-rights` | The contracts that state how much each vote weighs |
@@ -23,22 +30,12 @@ Each part of the library is a directory at the root of the repository. Each box 
 | | `confirmation` | Executing an action when enough confirmers state the same one, without a vote |
 | dec-operator | `rules` | The rules contract: the members and the configuration of a decentralized operator |
 | cap-exchange | `exchange` | The terms of an exchange and the accounts of the maker and the taker. It has types only, no interface. |
-| cap-auctions | `terms` | What the auction sells or buys, its schedule, and a bidder's quote. It has types only, no interface. |
-| | `auction` | The auction, and the proposal that the principal accepts to start it |
-| | `bid` | A bid, and the proposal that a bidder accepts to place it |
-
-## The other kinds of package
-
-- **`utils`:** the helper functions that the choices of an app call.
-- **`templates`:** the templates that dec-operator provides, for example to request membership, and the helpers to execute the members' actions.
-- **`automation`:** models of the services that run outside the ledger. They are written in Daml Script, the language for tests and scripts that submit commands to a ledger. That of cap-governance closes decisions and runs pending effects. That of dec-operator is the service of one member.
-- **`testing`:** the ledger that the tests run on, with token registries, and the simulated wallets and app backends.
-- **`test-templates`:** the templates through which the ledger tests call the helpers.
-- **`tests/unit` and `tests/ledger`:** the tests. Unit tests check the helpers, and ledger tests check contracts on a test ledger. The ledger tests of cap-exchange and cap-auctions also use test token registries.
+| cap-auctions | `auction` | The auction, and the proposal that the principal accepts to start it. It also has the types that auctions and bids share, such as what the auction sells or buys and its schedule. |
+| | `bid` | A bid with its quotes, and the proposal that a bidder accepts to place it. |
 
 ## From a directory to a package name
 
-A package name is the name of the part, the directory and a suffix for its kind. For example, `cap-governance/voting` is `cap-governance-voting-v1`, and `cap-auctions/utils` is `cap-auctions-utils`. Two cases differ: `cap-exchange/exchange` is `cap-exchange-v1`, and the `types` directories of cap-core are not in the name, so `cap-core/fraction/types` is `cap-core-fraction-v1`.
+A package name is the name of the part, the directory and a suffix for its kind. For example, `cap-governance/voting` is `cap-governance-voting-v1`, and `cap-auctions/utils` is `cap-auctions-utils`. Two cases differ: `cap-exchange/exchange` is `cap-exchange-v1`, and the `types` directory of cap-core is not in the name, so `cap-core/authentic-id/types` is `cap-core-authentic-id-v1`.
 
 `multi-package.yaml` lists every package in build order. [`NAMING.md`](../../NAMING.md#packages) lists the suffixes.
 

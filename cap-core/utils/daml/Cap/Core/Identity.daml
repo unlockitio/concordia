@@ -6,7 +6,6 @@
 -- party.
 module Cap.Core.Identity
   ( Identity
-  , HasActingParties (..)
   , identitiesOfActingParty
 
     -- * Checks
@@ -15,7 +14,6 @@ module Cap.Core.Identity
 
 import DA.Map (Map)
 import qualified DA.Map as Map
-import DA.Optional (fromOptional)
 import DA.Set (Set)
 import qualified DA.Set as Set
 
@@ -26,15 +24,6 @@ import Cap.Core.Checks (Check)
 
 -- | Identify participants by text. 
 type Identity = Text
-
--- | The parties that may act for an identity, empty when there are none.
-class HasActingParties t where
-  actingPartiesFor : t -> Identity -> Set Party
-
--- | A mapping held outside a contract, such as an applicant's acting parties
--- before it is admitted.
-instance HasActingParties (Map Identity (Set Party)) where
-  actingPartiesFor mapping identity = fromOptional Set.empty (Map.lookup identity mapping)
 
 -- | The identities that the party may act for. A party MAY act for several
 -- identities.
@@ -48,9 +37,10 @@ identitiesOfActingParty mapping party = Set.fromList
 
 ------------------  CHECK IDENTITIES  ------------------
 
--- | Validates that the mapping lists the party for the identity.
-validPartyActingFor : HasActingParties p => p -> Identity -> Check Party
-validPartyActingFor p identity party =
+-- | Validates that the mapping lists the party for the identity. No party acts
+-- for an identity that is not in the mapping.
+validPartyActingFor : Map Identity (Set Party) -> Identity -> Check Party
+validPartyActingFor mapping identity party =
   [ "the party " <> show party <> " does not act for the identity " <> show identity
-  | not (party `Set.member` actingPartiesFor p identity)
+  | not (optional False (Set.member party) (Map.lookup identity mapping))
   ]

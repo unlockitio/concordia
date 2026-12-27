@@ -12,7 +12,6 @@ import Daml.Script
 import Splice.Api.Token.MetadataV1 (emptyMetadata)
 
 import Cap.Core.AuthenticIdV1 (AuthenticId (..))
-import Cap.Core.FractionV1 (Fraction (..))
 import Cap.DecOperator.DecOperatorRulesV1
 
 
@@ -86,9 +85,9 @@ rulesView ps enableReadmission = DecOperatorRulesView with
 validDecOperatorConfig : DecOperatorConfig
 validDecOperatorConfig = DecOperatorConfig with
   thresholds = ThresholdConfig with
-    vote = Fraction 2 3
-    confirmation = Fraction 2 3
-    namespace = Fraction 2 3
+    vote = Threshold 2 3
+    confirmation = Threshold 2 3
+    namespace = Threshold 2 3
   voting = VotingConfig with voteTimeout = days 7; castCooldown = days 1; maxActions = 3
   onboarding = OnboardingConfig with
     freezeTimeout = days 1

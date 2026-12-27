@@ -12,7 +12,6 @@ import qualified DA.Map as Map
 import qualified DA.Set as Set
 import Daml.Script
 
-import Cap.Core.FractionV1 (Fraction (..))
 import Cap.Governance.ExecutionV1
 
 import Cap.DecOperator.DecOperatorRulesV1
@@ -101,7 +100,7 @@ thresholdIsReadAtClose = do
   recordCid <- cast env env.rA "a" recordCid yes
   recordCid <- cast env env.rB "b" recordCid yes
 
-  result <- decide env (GA_DecOperator (DOA_SetConfig (mkConfig (Fraction 3 4))))
+  result <- decide env (GA_DecOperator (DOA_SetConfig (mkConfig (Threshold 3 4))))
   expectAccepted result
 
   closeMustFail env env.rC recordCid

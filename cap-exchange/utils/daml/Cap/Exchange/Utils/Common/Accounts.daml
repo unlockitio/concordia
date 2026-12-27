@@ -18,7 +18,6 @@
 module Cap.Exchange.Utils.Common.Accounts
   ( accountsList
   , expectSameOwner
-  , validateAccountsOwnedBy
   , validateAreDistinctAccounts
   ) where
 
@@ -44,15 +43,6 @@ expectSameOwner accounts = case (accounts.sendingAccount.owner, accounts.receivi
     ( "the accounts " <> show accounts.sendingAccount <> " and " <> show accounts.receivingAccount
         <> " do not have the same owner"
     )
-
--- | Requires the party to own both accounts, so that no party puts another
--- party's accounts in a contract it creates.
-validateAccountsOwnedBy : Party -> Accounts -> Unmet
-validateAccountsOwnedBy party accounts =
-  [ "the account " <> show account <> " is not owned by " <> show party
-  | account <- accountsList accounts
-  , account.owner /= Some party
-  ]
 
 -- | Requires no account to be in the accounts of more than one party. A
 -- party that sends from and receives into one account uses it once.

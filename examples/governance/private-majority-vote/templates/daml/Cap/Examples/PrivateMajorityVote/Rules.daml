@@ -14,7 +14,6 @@ module Cap.Examples.PrivateMajorityVote.Rules where
 
 import DA.Map (Map)
 import qualified DA.Map as Map
-import DA.Optional (fromOptional)
 import DA.Set (Set)
 import qualified DA.Set as Set
 import DA.Time (RelTime, addRelTime, seconds)
@@ -24,7 +23,7 @@ import Splice.Api.Token.MetadataV1 (AnyContractId, Metadata, emptyMetadata)
 import Cap.Core.AuthenticIdV1 (AuthenticId (..))
 import Cap.Core.Checks (Check, requireMet)
 import Cap.Core.Fetch (HasCheckedFetch (..))
-import Cap.Core.Identity (HasActingParties (..), Identity, validPartyActingFor)
+import Cap.Core.Identity (Identity, validPartyActingFor)
 import Cap.Governance.ExecutionV1
 import Cap.Governance.Utils
   ( HasActionId (..)
@@ -110,7 +109,7 @@ template MajorityRules
       do
         now <- getTime
         requireMet
-          (validPartyActingFor this requester actor
+          (validPartyActingFor (fmap (.parties) voters) requester actor
             <> validateReasonWithinLength maxTextLength reason)
         action <- fetchExternalAction (validateIsExecutableBy resolverId) actionCid
         let actions = [(actionIdOf action, actionCid)]
@@ -164,10 +163,6 @@ instance HasCheckedFetch MajorityRules AuthenticId where
 
 instance HasWeights MajorityRules where
   weightsOf rules = fmap (.weight) rules.voters
-
-instance HasActingParties MajorityRules where
-  actingPartiesFor rules identity =
-    fromOptional Set.empty ((.parties) <$> Map.lookup identity rules.voters)
 
 
 ------------------  CHECKS  ------------------
@@ -231,7 +226,7 @@ castMajorityVote rules arg = do
   requireMet
     (validateIsMajorityDecision record.decision
       <> validateIsVoterOfShard arg.identity record
-      <> validPartyActingFor rules arg.identity arg.actor
+      <> validPartyActingFor (fmap (.parties) rules.voters) arg.identity arg.actor
       <> validCast majorityMechanism arg.vote
       <> optional [] (validateReasonWithinLength rules.maxTextLength) arg.reason)
   let newVote = case arg.vote of

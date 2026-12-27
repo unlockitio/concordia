@@ -81,8 +81,8 @@ setupRecordResolver ns = do
   pure (authorityP, resolver)
 
 -- The first record names the decision.
-fetchVoteRecordsReturnsTheDecisionAndTheRecords : Script ()
-fetchVoteRecordsReturnsTheDecisionAndTheRecords = do
+test_fetchVoteRecords_decisionAndRecords : Script ()
+test_fetchVoteRecords_decisionAndRecords = do
   (authorityP, resolver) <- setupRecordResolver "records-ok"
   let decision = mkDecisionInfo authorityP "d"
   a <- submit authorityP (createCmd (boolVotesRecord authorityP [("alice", Voted True)]))
@@ -90,8 +90,8 @@ fetchVoteRecordsReturnsTheDecisionAndTheRecords = do
   result <- submit authorityP (exerciseCmd resolver FetchRecords with cids = [a, b])
   result === (decision, [a, b])
 
-fetchVoteRecordsKeepsAVoterOnTwoRecords : Script ()
-fetchVoteRecordsKeepsAVoterOnTwoRecords = do
+test_fetchVoteRecords_voterOnTwoRecords : Script ()
+test_fetchVoteRecords_voterOnTwoRecords = do
   (authorityP, resolver) <- setupRecordResolver "records-twice"
   let decision = mkDecisionInfo authorityP "d"
   a <- submit authorityP (createCmd (boolVotesRecord authorityP [("alice", Voted True)]))
@@ -99,23 +99,23 @@ fetchVoteRecordsKeepsAVoterOnTwoRecords = do
   result <- submit authorityP (exerciseCmd resolver FetchRecords with cids = [a, b])
   result === (decision, [a, b])
 
-fetchVoteRecordsRefusesADuplicate : Script ()
-fetchVoteRecordsRefusesADuplicate = do
+test_fetchVoteRecords_duplicate : Script ()
+test_fetchVoteRecords_duplicate = do
   (authorityP, resolver) <- setupRecordResolver "records-duplicate"
   a <- submit authorityP (createCmd (boolVotesRecord authorityP [("alice", Voted True)]))
   submitMustFailContaining "the presented vote records are distinct" authorityP $
     exerciseCmd resolver FetchRecords with cids = [a, a]
 
-fetchVoteRecordsRefusesRecordsOfTwoDecisions : Script ()
-fetchVoteRecordsRefusesRecordsOfTwoDecisions = do
+test_fetchVoteRecords_twoDecisions : Script ()
+test_fetchVoteRecords_twoDecisions = do
   (authorityP, resolver) <- setupRecordResolver "records-other"
   a <- submit authorityP (createCmd (boolVotesRecord authorityP [("alice", Voted True)]))
   b <- submit authorityP (createCmd ((boolVotesRecord authorityP [("bob", Voted True)]) with decision = mkDecisionInfo authorityP "e"))
   submitMustFailContaining "Contract group identifier mismatch" authorityP $
     exerciseCmd resolver FetchRecords with cids = [a, b]
 
-fetchVoteRecordsRefusesADecisionOfAnotherResolver : Script ()
-fetchVoteRecordsRefusesADecisionOfAnotherResolver = do
+test_fetchVoteRecords_anotherResolver : Script ()
+test_fetchVoteRecords_anotherResolver = do
   (authorityP, resolver) <- setupRecordResolver "records-resolver"
   let decision = (mkDecisionInfo authorityP "d") with resolverId = mkAuthenticId authorityP "other"
   a <- submit authorityP (createCmd ((boolVotesRecord authorityP [("alice", Voted True)]) with decision))
@@ -125,8 +125,8 @@ fetchVoteRecordsRefusesADecisionOfAnotherResolver = do
 
 ------------------  STORED ACTIONS  ------------------
 
-expectSingleActionNeedsExactlyOneAction : Script ()
-expectSingleActionNeedsExactlyOneAction = do
+test_expectSingleAction : Script ()
+test_expectSingleAction = do
   authorityP <- allocateParty "single-action"
   let one = actionsRecord authorityP (withActionIds [SetFee 0.01])
       notOne records = evaluationMustFailContaining "actions" \() -> expectSingleAction @TestVoteRecord @FeeAction records
@@ -137,8 +137,8 @@ expectSingleActionNeedsExactlyOneAction = do
   notOne [one, actionsRecord authorityP (withActionIds [SetFee 0.05])]
 
 -- Two records that store different actions under the same id disagree.
-expectSameActionsComparesTheStoredActions : Script ()
-expectSameActionsComparesTheStoredActions = do
+test_expectSameActions : Script ()
+test_expectSameActions = do
   authorityP <- allocateParty "same-actions"
   let stored = withActionIds [SetFee 0.01]
       sameId = actionsRecord authorityP [(show (SetFee 0.01), SetFee 0.05)]
@@ -155,8 +155,8 @@ expectSameActionsComparesTheStoredActions = do
 -- A vote that does not decode fails as such, without the value check; a vote
 -- that decodes fails only the value check; an abstention passes. The votes
 -- that pass are returned with the problems.
-decodeVotesReportsEachFailureOnce : Script ()
-decodeVotesReportsEachFailureOnce = do
+test_decodeVotes_eachFailureOnce : Script ()
+test_decodeVotes_eachFailureOnce = do
   authorityP <- allocateParty "decode-failures"
   let (yes, maybe, wrongKind, abstains) =
         ("yes", "maybe", "kind", "abstains")
@@ -175,8 +175,8 @@ decodeVotesReportsEachFailureOnce = do
 
 -- The votes of every record, decoded once, one per voter. A voter on two
 -- records is left out.
-decodeVotesDecodesEveryRecordAndRefusesAVoterTwice : Script ()
-decodeVotesDecodesEveryRecordAndRefusesAVoterTwice = do
+test_decodeVotes_voterOnTwoRecords : Script ()
+test_decodeVotes_voterOnTwoRecords = do
   authorityP <- allocateParty "decode-twice"
   let (alice, bob) = ("alice", "bob")
       first = votesRecord authorityP $ Map.fromList [(alice, Voted (AV_Text "yes"))]
@@ -201,8 +201,8 @@ decodeVotesDecodesEveryRecordAndRefusesAVoterTwice = do
 -- Every voter gets its weight and its vote, Absent when it has no vote. A
 -- vote from an identity with no weight is left out. A voter with no vote and
 -- an identity with no weight are not counted, each with its reason.
-finalVotesGivesEveryVoterItsWeightAndVote : Script ()
-finalVotesGivesEveryVoterItsWeightAndVote = do
+test_finalVotes : Script ()
+test_finalVotes = do
   let (yes, abstains, silent, outside) =
         ("yes", "abstains", "silent", "outside")
       weights = Map.fromList [(yes, 2.0), (abstains, 1.0), (silent, 3.0)]
@@ -221,8 +221,8 @@ finalVotesGivesEveryVoterItsWeightAndVote = do
 
 ------------------  FINAL OUTCOME  ------------------
 
-expectFinalOutcomeFailsWhilePending : Script ()
-expectFinalOutcomeFailsWhilePending = do
+test_expectFinalOutcome_pending : Script ()
+test_expectFinalOutcome_pending = do
   authorityP <- allocateParty "pending"
   let weights = Map.fromList [("member", 1.0)]
   evaluationMustFailContaining "the state is pending" \() ->
@@ -230,8 +230,8 @@ expectFinalOutcomeFailsWhilePending = do
 
 -- A mechanism that returns Pending from voteBefore breaks the rule of
 -- DecisionSchedule, and the failure names it.
-expectFinalOutcomeNamesAMechanismPendingAfterVoteBefore : Script ()
-expectFinalOutcomeNamesAMechanismPendingAfterVoteBefore = do
+test_expectFinalOutcome_pendingAfterVoteBefore : Script ()
+test_expectFinalOutcome_pendingAfterVoteBefore = do
   authorityP <- allocateParty "overdue"
   let weights = Map.fromList [("member", 1.0)]
   evaluationMustFailContaining "the mechanism always-pending returns Pending after voteBefore" \() ->
@@ -242,8 +242,8 @@ expectFinalOutcomeNamesAMechanismPendingAfterVoteBefore = do
 -- The mechanism receives the weight and the vote of every voter: a voter
 -- with no vote is Absent, and the vote of an identity with no weight is left
 -- out. The result reports both, each with its reason.
-expectFinalOutcomeGivesTheMechanismEveryVoterAndNoOtherIdentity : Script ()
-expectFinalOutcomeGivesTheMechanismEveryVoterAndNoOtherIdentity = do
+test_expectFinalOutcome_everyVoterAndNoOtherIdentity : Script ()
+test_expectFinalOutcome_everyVoterAndNoOtherIdentity = do
   authorityP <- allocateParty "outcome-voters"
   let silent = "silent"
       weights = Map.fromList [("member", 1.0), (silent, 2.0)]
@@ -258,8 +258,8 @@ expectFinalOutcomeGivesTheMechanismEveryVoterAndNoOtherIdentity = do
 
 -- A voter whose vote does not decode is Absent, and keeps the reason of
 -- decodeVotes rather than the reason that it has no vote.
-expectFinalOutcomeKeepsTheDecodeReason : Script ()
-expectFinalOutcomeKeepsTheDecodeReason = do
+test_expectFinalOutcome_decodeReason : Script ()
+test_expectFinalOutcome_decodeReason = do
   authorityP <- allocateParty "outcome-decode"
   let record = votesRecord authorityP (Map.fromList [("member", Voted (AV_Text "yes"))])
   expectFinalOutcome echoVotesMechanism t0 (scheduleWith None) (Map.fromList [("member", 1.0)]) [record]
@@ -267,7 +267,7 @@ expectFinalOutcomeKeepsTheDecodeReason = do
         , Map.fromList [("member", ["the vote of " <> show "member" <> " does not decode with the mechanism's codec"])]
         )
 
-mapARunsOnTheAcceptedOutcomeOnly : Script ()
-mapARunsOnTheAcceptedOutcomeOnly = do
+test_mapARunsOnTheAcceptedOutcomeOnly : Script ()
+test_mapARunsOnTheAcceptedOutcomeOnly = do
   Traversable.mapA (\() -> Some "executed") (DO_Accepted ()) === Some (DO_Accepted "executed")
   Traversable.mapA (\() -> (None : Optional Text)) DO_Rejected === Some DO_Rejected

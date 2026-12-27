@@ -5,7 +5,7 @@
 An auction ends in exchanges, and each exchange moves two assets: the lot
 and the payment. cap-auctions settles each one as a cap-exchange `Exchange`
 between the principal, as the maker, and the winner, as the taker.
-[Settle an exchange](../../cap-exchange/background/settlement.md) describes the ways to
+[Settlement in the Token Standard](../../cap-exchange/background/settlement.md) describes the ways to
 authorize a transfer leg side, and what each registry returns. This page
 applies them to the auction formats. The terms are defined in
 [overview.md](../overview.md#11-terms).
@@ -225,11 +225,11 @@ The helpers enforce the rules of sections 2 and 3:
   registry aborts unless the allocations cover the transfer legs exactly.
   `expectCancelNotSettledAllocations` then cancels the allocations that it
   did not settle.
-- `DutchAuction_Bid` settles the lot of one bid in a batch it builds
-  with `mkFinalizedAllocationBatchesReservingRemainder`, `mkFinalizedAllocationBatchesInLastIteration` and `settleBatches`. The bidder's receipt settles in
-  its last iteration. The principal's allocation continues in a next iteration
-  that reserves the remainder, unless the bid sells what remains. `expectNextIterationAllocationCids` turns
-  the principal's results into the allocations of the next bid.
+- `settleDutchLot` settles the lot of one bid in one batch. The bidder's
+  receipt settles in its last iteration. The principal's allocation continues
+  in a next iteration that reserves the remainder, unless the bid sells what
+  remains. The function returns the principal's allocations for the next bid,
+  or `None` when the lot is sold.
 
 ### 4.3. Two compositions
 
@@ -242,7 +242,7 @@ The helpers enforce the rules of sections 2 and 3:
 2. At the close, fetch the bids and ignore the conflicting ones
    (`fetchBids`, `ignoreConflictingBids`).
 3. Award the lot and turn the awards into exchanges (`clearBids`).
-4. Archive each kept bid (`closeBid`).
+4. Close each kept bid (`closeBid`).
 5. Settle every exchange (`settleExchanges`).
 6. Cancel the allocations that were not settled
    (`expectCancelNotSettledAllocations`).
@@ -256,10 +256,10 @@ The helpers enforce the rules of sections 2 and 3:
    (`payBid`).
 3. Settle the lot with the principal's allocation iterated and the
    bidder's receipt, created before the bid, in its last iteration
-   (`mkFinalizedAllocationBatchesReservingRemainder`, `mkFinalizedAllocationBatchesInLastIteration`, `settleBatches`).
+   (`settleDutchLot`).
    The bid does not check the receipt itself: the batch settles in the
    same transaction, and the registry aborts it unless the receipt
    authorizes the bidder's receiver side.
-5. Unless the lot is sold, take the principal's next allocations
-   (`expectNextIterationAllocationCids`) and create the auction again with
-   the supply that remains.
+4. Unless the lot is sold, create the auction again with the principal's
+   next allocations, which `settleDutchLot` returns, and the supply that
+   remains.

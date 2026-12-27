@@ -21,7 +21,6 @@ module Cap.Governance.Utils.Mechanism
   , validateIsWithinBounds
 
     -- * Thresholds
-  , votersForShare
   , byzantineQuorum
   ) where
 
@@ -32,7 +31,6 @@ import Splice.Api.Token.MetadataV1 (AnyValue)
 
 import Cap.Core.AnyValue (IsAnyValue (..))
 import Cap.Core.Checks (Check)
-import Cap.Core.FractionV1 (Fraction (..))
 import Cap.Governance.VoteV1 (DecisionOutcome, DecisionSchedule, Vote (..))
 
 
@@ -139,19 +137,10 @@ validateIsWithinBounds minimum maximum = validateVoted $ \value ->
 
 
 ------------------  THRESHOLDS  ------------------
--- How many voters a mechanism requires. A threshold stored in a contract is a
--- Fraction (Cap.Core.FractionV1) of the voters, checked with
--- validateIsInUnitInterval when the contract is created.
+-- How many voters a mechanism requires.
 
--- | The fewest of the voters that make at least the fraction of them,
--- including every voter with a weight, whether or not they voted. The
--- fraction MUST pass validateIsInUnitInterval.
-votersForShare : Fraction -> Int -> Int
-votersForShare f voters =
-  (f.numerator * voters + f.denominator - 1) / f.denominator
-
--- | Two thirds of the voters. ceiling ((n + f + 1) / 2) with
--- f = floor ((n - 1) / 3) faulty voters. It tolerates f faulty voters, and f
+-- | Two thirds of the voters, rounded up. Equal to ceiling ((n + f + 1) / 2)
+-- with f = floor ((n - 1) / 3) faulty voters. It tolerates f faulty voters, and f
 -- voters who do not vote cannot block a decision.
 byzantineQuorum : Int -> Int
-byzantineQuorum = votersForShare (Fraction 2 3)
+byzantineQuorum voters = (2 * voters + 2) / 3

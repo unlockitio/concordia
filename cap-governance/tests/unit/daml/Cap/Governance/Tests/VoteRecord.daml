@@ -90,25 +90,25 @@ setup ns = do
 
 ------------------  NATIVE ACTIONS  ------------------
 
-showActionIdTellsApartEveryField : Script ()
-showActionIdTellsApartEveryField = do
+test_showActionId : Script ()
+test_showActionId = do
   actionIdOf (SetFee 0.01) === actionIdOf (SetFee 0.01)
   actionIdOf (SetFee 0.01) =/= actionIdOf (SetFee 0.05)
   actionIdOf (SetFee 0.01) =/= actionIdOf (SetCooldown 1)
 
-withActionIdsPairsEachActionWithItsId : Script ()
-withActionIdsPairsEachActionWithItsId = do
+test_withActionIds : Script ()
+test_withActionIds = do
   withActionIds [SetFee 0.01, SetCooldown 1]
     === [(show (SetFee 0.01), SetFee 0.01), (show (SetCooldown 1), SetCooldown 1)]
 
-validDistinctActionIdsReportsARepeatedId : Script ()
-validDistinctActionIdsReportsARepeatedId = do
+test_validateAreDistinctActionIds : Script ()
+test_validateAreDistinctActionIds = do
   validateAreDistinctActionIds ["remove alice", "remove bob"] === []
   validateAreDistinctActionIds ["remove alice", "remove bob", "remove alice"]
     === ["the action id \"remove alice\" appears more than once"]
 
-actionIdsOfKeepsTheStoredOrder : Script ()
-actionIdsOfKeepsTheStoredOrder = do
+test_actionIdsOf : Script ()
+test_actionIdsOf = do
   authorityP <- allocateParty "stored-order"
   let record = actionsRecord authorityP (withActionIds [SetFee 0.05, SetFee 0.01])
   actionIdsOf record === [show (SetFee 0.05), show (SetFee 0.01)]
@@ -116,8 +116,8 @@ actionIdsOfKeepsTheStoredOrder = do
 
 ------------------  EXTERNAL ACTIONS  ------------------
 
-fetchExternalActionGivesTheIdOfTheView : Script ()
-fetchExternalActionGivesTheIdOfTheView = do
+test_fetchExternalAction_idOfTheView : Script ()
+test_fetchExternalAction_idOfTheView = do
   authorityP <- allocateParty "governance"
   first <- toInterfaceContractId @ExternalAction <$> submit authorityP (createCmd TestAction with signerP = authorityP; actionId = "remove alice")
   second <- toInterfaceContractId @ExternalAction <$> submit authorityP (createCmd TestAction with signerP = authorityP; actionId = "remove bob")
@@ -125,8 +125,8 @@ fetchExternalActionGivesTheIdOfTheView = do
   pairs <- submit authorityP (exerciseCmd fetcher VoteRecordProbe_FetchExternalActions with trustedAuthorityP = authorityP; cids = [first, second])
   pairs === [("remove alice", first), ("remove bob", second)]
 
-fetchExternalActionRequiresTheTrustCheck : Script ()
-fetchExternalActionRequiresTheTrustCheck = do
+test_fetchExternalAction_trustCheck : Script ()
+test_fetchExternalAction_trustCheck = do
   signerP <- allocateParty "signer"
   authorityP <- allocateParty "authority"
   cid <- toInterfaceContractId @ExternalAction <$> submit signerP (createCmd TestAction with signerP; actionId = "remove alice")
@@ -139,8 +139,8 @@ fetchExternalActionRequiresTheTrustCheck = do
 -- Only targets the action left fully open are read: a target whose reader
 -- returns no state stays open, and a target the action fixed is not read, so
 -- it need not be presented.
-takeStateSnapshotsWithReadsOnlyTheOpenTargets : Script ()
-takeStateSnapshotsWithReadsOnlyTheOpenTargets = do
+test_takeStateSnapshotsWith : Script ()
+test_takeStateSnapshotsWith = do
   env <- setup "snapshot-states"
   read <- createTargetCmd env.authorityP "read" 5
   unread <- createTargetCmd env.authorityP "unread" (-1)
@@ -159,8 +159,8 @@ takeStateSnapshotsWithReadsOnlyTheOpenTargets = do
 -- A contract is recorded for every target whose contract the action left
 -- open, including one whose state it fixed; a target whose contract it fixed
 -- is not read, so it need not be presented.
-takeCidSnapshotsWithRecordsOnlyTheOpenContracts : Script ()
-takeCidSnapshotsWithRecordsOnlyTheOpenContracts = do
+test_takeCidSnapshotsWith : Script ()
+test_takeCidSnapshotsWith = do
   env <- setup "snapshot-cids"
   openCid <- createTargetCmd env.authorityP "open" 1
   stateFixed <- createTargetCmd env.authorityP "state-fixed" 2
@@ -183,8 +183,8 @@ takeCidSnapshotsWithRecordsOnlyTheOpenContracts = do
 
 ------------------  REASONS  ------------------
 
-validateReasonWithinLengthLimitsTheUrlAndTheBody : Script ()
-validateReasonWithinLengthLimitsTheUrlAndTheBody = do
+test_validateReasonWithinLength : Script ()
+test_validateReasonWithinLength = do
   validateReasonWithinLength 3 (Reason with url = "abc"; body = "") === []
   validateReasonWithinLength 3 (Reason with url = "abcd"; body = "abcd")
     === [ "the url of the reason is longer than 3 characters"

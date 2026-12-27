@@ -101,8 +101,10 @@ sealedSingleLotUniformPrice = do
   -- and to cancel. The registries disclose the holdings that the
   -- allocations lock, which the operator does not see.
   Some auctionView <- queryInterfaceContractId @Auction operatorP accepted.auctionCid
-  closeContexts <- requestSealedCloseContexts env.registries operatorP auctionView
-    (map (toInterfaceContractId . fst) bids)
+  bidContracts <- forA bids $ \(bidCid, _) -> do
+    Some bid <- queryContractId operatorP bidCid
+    pure bid
+  closeContexts <- requestSealedCloseContexts env.registries operatorP auctionView bidContracts
   result <- submit (actAs operatorP <> discloseMany' closeContexts.disclosures) $
     exerciseCmd auction SingleLotAuction_Close with
       bidCids = map fst bids

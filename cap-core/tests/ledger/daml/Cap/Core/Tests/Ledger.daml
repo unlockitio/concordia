@@ -87,8 +87,8 @@ setupProbe ns = do
   pure (owner, probe)
 
 
-fetchCheckedAnyAcceptsTheIdTheContractCarries : Script ()
-fetchCheckedAnyAcceptsTheIdTheContractCarries = do
+test_fetchCheckedAny_sameId : Script ()
+test_fetchCheckedAny_sameId = do
   (owner, probe) <- setupProbe "checked-ok"
   signed <- submit owner $ createCmd SignedTarget with signer = owner; readers = []
   result <- submit owner $ exerciseCmd probe Probe_FetchCheckedAny with
@@ -96,8 +96,8 @@ fetchCheckedAnyAcceptsTheIdTheContractCarries = do
     cid = coerceContractId signed
   result === signed
 
-fetchCheckedAnyRefusesAnotherId : Script ()
-fetchCheckedAnyRefusesAnotherId = do
+test_fetchCheckedAny_anotherId : Script ()
+test_fetchCheckedAny_anotherId = do
   (owner, probe) <- setupProbe "checked-id"
   signed <- submit owner $ createCmd SignedTarget with signer = owner; readers = []
   submitMustFailContaining "Contract group identifier mismatch" owner $
@@ -105,8 +105,8 @@ fetchCheckedAnyRefusesAnotherId = do
       id = AuthenticId with authorities = Set.singleton owner; name = "other"
       cid = coerceContractId signed
 
-fetchCheckedAnyRefusesAnotherSigner : Script ()
-fetchCheckedAnyRefusesAnotherSigner = do
+test_fetchCheckedAny_anotherSigner : Script ()
+test_fetchCheckedAny_anotherSigner = do
   (owner, probe) <- setupProbe "checked-signer"
   other <- allocateParty "checked-signer-other"
   signed <- submit other $ createCmd SignedTarget with signer = other; readers = [owner]
@@ -115,13 +115,13 @@ fetchCheckedAnyRefusesAnotherSigner = do
       id = AuthenticId with authorities = Set.singleton owner; name = "signed"
       cid = coerceContractId signed
 
-validateInGroupAcceptsTheContractsId : Script ()
-validateInGroupAcceptsTheContractsId = do
+test_validateInGroup_sameId : Script ()
+test_validateInGroup_sameId = do
   (owner, probe) <- setupProbe "has-id"
   submit owner $ exerciseCmd probe Probe_ValidateInGroup with id = resolverId owner
 
-validateInGroupRefusesAnotherId : Script ()
-validateInGroupRefusesAnotherId = do
+test_validateInGroup_anotherId : Script ()
+test_validateInGroup_anotherId = do
   (owner, probe) <- setupProbe "has-id-other"
   other <- allocateParty "has-id-other-party"
   submitMustFailContaining ("Contract group identifier mismatch: expected AuthenticId {authorities = Set [" <> show other <> "]") owner $
@@ -129,8 +129,8 @@ validateInGroupRefusesAnotherId = do
 
 -- requireOpen reads the ledger time: opensAt is in the window, closesAt is
 -- not, and a None bound does not limit it.
-requireOpenChecksTheLedgerTime : Script ()
-requireOpenChecksTheLedgerTime = do
+test_requireOpen : Script ()
+test_requireOpen = do
   (owner, probe) <- setupProbe "window"
   setTime t0
   submit owner $ exerciseCmd probe Probe_RequireOpen with opensAt = Some t0; closesAt = None
@@ -143,8 +143,8 @@ requireOpenChecksTheLedgerTime = do
 
 -- requireClosed reads the ledger time: a contract expires at expiresAt, and
 -- never without one.
-requireClosedChecksTheLedgerTime : Script ()
-requireClosedChecksTheLedgerTime = do
+test_requireClosed : Script ()
+test_requireClosed = do
   (owner, probe) <- setupProbe "expiry"
   setTime t0
   submit owner $ exerciseCmd probe Probe_RequireClosed with expiresAt = Some t0
@@ -154,8 +154,8 @@ requireClosedChecksTheLedgerTime = do
     exerciseCmd probe Probe_RequireClosed with expiresAt = None
 
 -- The id's authorities must sign; other signatories are allowed.
-validateSignedByIdAuthoritiesNeedsEveryAuthority : Script ()
-validateSignedByIdAuthoritiesNeedsEveryAuthority = do
+test_validateSignedByIdAuthorities : Script ()
+test_validateSignedByIdAuthorities = do
   owner <- allocateParty "id-owner"
   other <- allocateParty "id-other"
   let contract = OwnerSigned with owner
@@ -166,8 +166,8 @@ validateSignedByIdAuthoritiesNeedsEveryAuthority = do
 
 -- A custodian acts for two funds, and an identity named after a party has
 -- that party as an acting party only when the mapping lists it.
-identitiesOfActingPartyFindsEveryIdentity : Script ()
-identitiesOfActingPartyFindsEveryIdentity = do
+test_identitiesOfActingParty : Script ()
+test_identitiesOfActingParty = do
   custodian <- allocateParty "identities-custodian"
   alice <- allocateParty "identities-alice"
   bob <- allocateParty "identities-bob"

@@ -2,8 +2,8 @@
 
 -- | End-to-end flows of the name registry. Registrars request and vote
 -- through their clients, the app backend closes and executes the decisions
--- (Cap.Governance.Automation.runClosings), and the DecOperator services activate
--- members and execute pending effects (Cap.DecOperator.Service). No flow
+-- (Cap.Governance.Testing.Automation.runClosings), and the DecOperator services activate
+-- members and execute pending effects (Cap.DecOperator.Testing.Service). No flow
 -- exercises a closing, an activation or a pending effect directly.
 module Cap.Examples.NameRegistry.E2E.Flows where
 
@@ -29,13 +29,13 @@ import Splice.Testing.TokenStandard.WalletClientV2 (checkBalance, listHoldings)
 import Cap.Exchange.ExchangeV1 (TransferContext (..))
 import Cap.Auctions.AuctionV1 (PriceClock (..))
 import Cap.Governance.ExecutionV1 (PendingEffect)
-import Cap.Governance.Automation (ClosingsRun (..), SubmissionFailure (..), defaultContext, runClosings)
+import Cap.Governance.Testing.Automation (ClosingsRun (..), SubmissionFailure (..), defaultContext, runClosings)
 import Cap.Governance.VoteV1 (DecisionInfo, DecisionOutcome (..), DecisionResult (..))
 
 import Cap.DecOperator.DecOperatorRulesV1
 import Cap.DecOperator.MemberState (MemberState (..), MemberState_SetBeneficiaries (..))
-import Cap.DecOperator.Service (DecOperatorService, MemberAutomationRunResult (..), reconcile, reconcileUntilStable, runMemberAutomationIfActive)
-import Cap.DecOperator.Topology
+import Cap.DecOperator.Testing.Service (DecOperatorService, MemberAutomationRunResult (..), reconcile, reconcileUntilStable, runMemberAutomationIfActive)
+import Cap.DecOperator.Testing.Topology
 
 import Cap.Examples.NameRegistry.NameAuction (NameAuction (..), NameAuction_Claim (..))
 import Cap.Examples.NameRegistry.NameRecord (NameRecord (..))

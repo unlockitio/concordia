@@ -27,7 +27,7 @@ import Cap.Exchange.Utils.Common.TransferLegs (mkTransferLegBatches)
 import Cap.Exchange.Testing.Registry (requestCancelContexts, requestSettleBatchContexts)
 import Cap.Exchange.Testing.Backend.Allocations (findAllocationsByInterface)
 import Cap.Auctions.AuctionV1 (AuctionView (..))
-import Cap.Auctions.BidV1 (Bid)
+import Cap.Auctions.Utils.Common.Bid (IsBid (..))
 import Cap.Auctions.Utils.Common.Clearing (capPricingRules, clearQuotes)
 
 
@@ -40,23 +40,19 @@ data SealedCloseContexts = SealedCloseContexts
     -- ^ One per allocation that the close does not settle.
     disclosures : Disclosures'
 
--- | Clears the bids as the close does (closeSealedAuction), and requests
+-- | Clears the bids as the close does (defaultCloseSealedAuction), and requests
 -- the context of each batch and of each allocation that no exchange uses.
--- Pass the bids in the order that the close takes them.
+-- Pass the bids that the operator queried, in the order that the close takes
+-- them.
 requestSealedCloseContexts
-  : MultiRegistry -> Party -> AuctionView -> [ContractId Bid] -> Script SealedCloseContexts
-requestSealedCloseContexts registries operatorP auction bidCids = do
-  bids <- forA bidCids $ \bidCid -> do
-    optionalBid <- queryInterfaceContractId @Bid operatorP bidCid
-    case optionalBid of
-      Some bid -> pure bid
-      None -> fail (show operatorP <> " does not see bid " <> show bidCid)
-  let closeAllocationCids = auction.principalAllocationCids <> concatMap (.allocationCids) bids
+  : IsBid b => MultiRegistry -> Party -> AuctionView -> [b] -> Script SealedCloseContexts
+requestSealedCloseContexts registries operatorP auction bids = do
+  let closeAllocationCids = auction.principalAllocationCids <> concatMap bidAllocationCids bids
   closeAllocations <- findAllocationsByInterface operatorP closeAllocationCids
   let pricingRule = fromSomeNote ("the mechanism " <> auction.auctionInfo.mechanism <> " is not supported")
         (lookup auction.auctionInfo.mechanism capPricingRules)
       exchanges = clearQuotes pricingRule auction.terms auction.principalAccounts
-        [(bid.accounts, bid.quotes) | bid <- bids]
+        [(bidAccounts bid, bidQuotes bid) | bid <- bids]
       transferLegBatches = mkTransferLegBatches exchanges
       finalizedAllocationBatches = mkFinalizedAllocationBatchesInLastIteration transferLegBatches
         (selectBatchAllocations transferLegBatches closeAllocations)

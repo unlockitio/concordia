@@ -15,8 +15,8 @@ import Cap.Governance.VoteV1 (Vote (..))
 
 ------------------  TESTS  ------------------
 
-validCastChecksTheVoteKind : Script ()
-validCastChecksTheVoteKind = do
+test_validCast : Script ()
+test_validCast = do
   validCast spliceByzantineQuorum (Voted (AV_Bool True)) === []
   validCast spliceByzantineQuorum Abstained === []
   validCast spliceByzantineQuorum (Voted (AV_Text "yes"))

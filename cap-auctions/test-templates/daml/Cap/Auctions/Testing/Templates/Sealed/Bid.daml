@@ -136,3 +136,6 @@ template TestSealedBid
 -- of another auction.
 instance HasCheckedFetch TestSealedBid AuctionInfo where
   contractGroupId bid = bid.auctionInfo
+
+-- | The close reads and closes the bid through its Bid interface.
+instance IsBid TestSealedBid

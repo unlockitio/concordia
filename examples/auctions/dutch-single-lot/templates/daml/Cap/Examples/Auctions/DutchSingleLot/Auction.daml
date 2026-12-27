@@ -20,12 +20,12 @@ module Cap.Examples.Auctions.DutchSingleLot.Auction
   ) where
 
 import DA.Map (Map)
-import qualified DA.Map as Map
 import qualified DA.Set as Set
 
 import Splice.Api.Token.MetadataV1 (ExtraArgs (..), emptyMetadata)
 import qualified Splice.Api.Token.AllocationV2 as Alloc
 import Splice.Api.Token.HoldingV2 (Holding)
+import qualified Splice.Api.Token.TransferInstructionV2 as TI
 
 import Cap.Core.Authorization (validActors)
 import Cap.Core.Checks (requireMet)
@@ -93,38 +93,20 @@ template DutchAuction
       do
         now <- getTime
         requireMet (validateIsOpen "the bidding window" (phaseAt now (biddingWindow schedule)))
-        let auction = view (toInterface @Auction this)
+        let auctionView = view (toInterface @Auction this)
             price = dutchClockPrice terms.direction terms.reservePrice clock schedule.biddingOpensAt now
             bid = Quote with price; amount
-            nextRemainingLotSupply = remainingLotSupply - amount
-            exchange = mkDutchAuctionExchange auction bidderAccounts bid
-        requireMet (validDutchBid auction remainingLotSupply bidderAccounts bid)
-        bidderReceiptAllocation <- fetchAllocations [bidderReceiptAllocationCid]
-        _ <- payBid auction paymentTransferContext bidderHoldingCids exchange
-        -- The lot settles in one batch of the lot's admin, with the
-        -- principal's open allocation, which reserves the remainder for a next
-        -- iteration unless the bid sells what remains, and the bidder's
-        -- receipt, which ends.
-        principalLotAllocations <- fetchAllocations principalAllocationCids
-        let lotTransferLegsBatch = mkMakerSendingTransferLegBatch "bid" exchange
-            lotSettleBatchContexts = Map.fromList [(exchange.terms.makerSends.instrument.admin, lotSettleBatchContext)]
-            principalAllocationBatches = selectBatchAllocations lotTransferLegsBatch principalLotAllocations
-            receiptAllocationBatches = selectBatchAllocations lotTransferLegsBatch bidderReceiptAllocation
-        auctionCid <- if nextRemainingLotSupply > 0.0
-          then do
-            lotSettled <- settleBatches auctionInfo.settlement lotSettleBatchContexts lotTransferLegsBatch $
-              Map.unionWith (<>)
-                (mkFinalizedAllocationBatchesReservingRemainder lotTransferLegsBatch principalAllocationBatches)
-                (mkFinalizedAllocationBatchesInLastIteration lotTransferLegsBatch receiptAllocationBatches)
-            nextLotAllocationCids <- expectNextIterationAllocationCids principalAllocationCids lotSettled
-            Some <$> create this with
-              principalAllocationCids = nextLotAllocationCids
-              remainingLotSupply = nextRemainingLotSupply
-          else do
-            _ <- settleTransferLegsInLastIteration auctionInfo.settlement lotSettleBatchContexts lotTransferLegsBatch
-              (Map.unionWith (<>) principalAllocationBatches receiptAllocationBatches)
-            pure None
-        pure DutchAuction_BidResult with price; auctionCid
+            exchange = mkDutchAuctionExchange auctionView bidderAccounts bid
+        requireMet (validDutchBid auctionView remainingLotSupply bidderAccounts bid)
+        paymentResult <- payBid auctionView paymentTransferContext bidderHoldingCids exchange
+        nextLotAllocationCids <- settleDutchLot auctionView remainingLotSupply lotSettleBatchContext
+          bidderReceiptAllocationCid exchange
+        auctionCid <- case nextLotAllocationCids of
+          None -> pure None
+          Some allocationCids -> Some <$> create this with
+            principalAllocationCids = allocationCids
+            remainingLotSupply = remainingLotSupply - amount
+        pure DutchAuction_BidResult with price; auctionCid; paymentResult
 
     -- | Once bidding has closed, cancels the principal's allocations, which
     -- returns the unsold lot. The principal or the authorities expire it, so
@@ -149,6 +131,9 @@ data DutchAuction_BidResult = DutchAuction_BidResult
     price : Decimal
     auctionCid : Optional (ContractId DutchAuction)
     -- ^ The auction with what remains. None once the lot is sold.
+    paymentResult : TI.TransferInstructionResult
+    -- ^ The result of the transfer of the payment. Its senderChangeCids are
+    -- the bidder's change, which can pay the bidder's next bid.
   deriving (Eq, Show)
 
 data DutchAuction_ExpireResult = DutchAuction_ExpireResult

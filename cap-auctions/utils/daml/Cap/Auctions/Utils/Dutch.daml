@@ -18,7 +18,7 @@
 -- * A bid is an exchange between the principal and the bidder
 --   (mkDutchAuctionExchange). The bid transfers the payment from the bidder's
 --   holdings to the principal (payBid), and settles the lot, the transfer
---   leg "bid/maker", in one batch of the lot's admin (settleBatches)
+--   leg "bid/maker", in one batch of the lot's admin (settleDutchLot)
 --   with the principal's open allocation and the bidder's receipt. The
 --   receipt settles in its last iteration
 --   (mkFinalizedAllocationBatchesInLastIteration). The principal's allocation
@@ -53,6 +53,7 @@ module Cap.Auctions.Utils.Dutch
   , validDutchBid
   , mkDutchAuctionExchange
   , payBid
+  , settleDutchLot
   , mkMakerSendingTransferLeg
   , mkMakerSendingTransferLegBatch
   , mkFinalizedAllocationBatchesReservingRemainder
@@ -66,6 +67,7 @@ module Cap.Auctions.Utils.Dutch
   , expectCancelAllocations
   ) where
 
+import qualified DA.Map as Map
 import qualified DA.Set as Set
 import qualified DA.TextMap as TextMap
 import DA.Time (subTime)
@@ -76,7 +78,7 @@ import qualified Splice.Api.Token.TransferInstructionV2 as TI
 
 import Cap.Core.Checks (Unmet)
 import Cap.Core.Time (phaseAt, validateIsOpen)
-import Cap.Exchange.ExchangeV1 (Accounts (..), Exchange (..), TransferContext)
+import Cap.Exchange.ExchangeV1 (Accounts (..), Exchange (..), SettleBatchContext, TransferContext)
 import Cap.Exchange.Utils.Common.Accounts (expectSameOwner)
 import Cap.Exchange.Utils.Common.Allocations
   (expectCancelAllocations, fetchAllocations, mkOpenAllocationSpecification, mkOpenReceiptAllocationSpecification)
@@ -183,8 +185,7 @@ mkDutchAuctionExchange auction bidderAccounts bid =
 -- | Transfers the bid's payment from the bidder's sending account to
 -- the principal's receiving account, funded from the bidder's holdings,
 -- with the bidder and the principal as actors, and aborts unless the
--- transfer completes
--- (sendTakerLegNowAndExpectCompleted). The
+-- transfer completes (sendTakerLegNowAndExpectCompleted). The
 -- payment's admin comes from the exchange, so a transfer factory of another
 -- admin, which the bidder can supply, rejects the transfer. Needs the
 -- bidder's and the principal's authority: the bid has both, because the
@@ -196,6 +197,42 @@ payBid auction paymentTransferContext bidderHoldingCids exchange =
   sendTakerLegNowAndExpectCompleted auction.schedule.settleBefore paymentTransferContext
     bidderHoldingCids "bid" exchange
 
+-- | Settles the lot of a bid in one batch of the lot's admin, with the
+-- principal's open allocation and the bidder's open receipt, which ends.
+--
+-- Returns the principal's allocations for the next bid, which reserve what
+-- the bid did not take, or None if the bid takes all that remains. Check the
+-- bid first (validDutchBid): this does not check the amount.
+settleDutchLot
+  : AuctionView
+  -> Decimal
+  -- ^ How much of the lot remained before the bid.
+  -> SettleBatchContext
+  -- ^ The settle batch context of the lot's admin.
+  -> ContractId Alloc.Allocation
+  -- ^ The bidder's open receipt of the lot.
+  -> Exchange
+  -> Update (Optional [ContractId Alloc.Allocation])
+settleDutchLot auction remainingLotSupply lotSettleBatchContext bidderReceiptAllocationCid exchange = do
+  principalAllocations <- fetchAllocations auction.principalAllocationCids
+  bidderReceiptAllocation <- fetchAllocations [bidderReceiptAllocationCid]
+  let settlement = auction.auctionInfo.settlement
+      lot = exchange.terms.makerSends
+      transferLegsBatch = mkMakerSendingTransferLegBatch "bid" exchange
+      settleBatchContexts = Map.fromList [(lot.instrument.admin, lotSettleBatchContext)]
+      principalBatches = selectBatchAllocations transferLegsBatch principalAllocations
+      receiptBatches = selectBatchAllocations transferLegsBatch bidderReceiptAllocation
+  if lot.amount < remainingLotSupply
+    then do
+      settled <- settleBatches settlement settleBatchContexts transferLegsBatch $
+        Map.unionWith (<>)
+          (mkFinalizedAllocationBatchesReservingRemainder transferLegsBatch principalBatches)
+          (mkFinalizedAllocationBatchesInLastIteration transferLegsBatch receiptBatches)
+      Some <$> expectNextIterationAllocationCids auction.principalAllocationCids settled
+    else do
+      _ <- settleTransferLegsInLastIteration settlement settleBatchContexts transferLegsBatch
+        (Map.unionWith (<>) principalBatches receiptBatches)
+      pure None
 
 -- | The allocation of the next iteration of each allocation, in the same
 -- order, from the results of the settlement. Aborts unless each continued.

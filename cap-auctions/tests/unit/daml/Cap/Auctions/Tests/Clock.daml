@@ -83,20 +83,20 @@ test_validDutchClock_eachCondition = do
 -------------------------------------
 
 -- A clock that is still above the reserve just before closing is reported.
-test_dutchClockReachesReserveBy_slowClock : Script ()
-test_dutchClockReachesReserveBy_slowClock = do
+test_validDutchClockDeadline_slowClock : Script ()
+test_validDutchClockDeadline_slowClock = do
   validDutchClockDeadline Forward 5.0 (clock 10.0 1.0) (hours 2)
     === ["the clock does not reach the reserve price within " <> show (hours 2)]
 
 -- A clock that reaches the reserve only at closing, when no one can quote, is reported.
-test_dutchClockReachesReserveBy_reserveOnlyAtClose : Script ()
-test_dutchClockReachesReserveBy_reserveOnlyAtClose = do
+test_validDutchClockDeadline_reserveOnlyAtClose : Script ()
+test_validDutchClockDeadline_reserveOnlyAtClose = do
   validDutchClockDeadline Forward 5.0 (clock 7.0 1.0) (hours 2)
     === ["the clock does not reach the reserve price within " <> show (hours 2)]
 
 -- A clock that reaches the reserve before closing passes in both directions.
-test_dutchClockReachesReserveBy_reserveBeforeClose : Script ()
-test_dutchClockReachesReserveBy_reserveBeforeClose = do
+test_validDutchClockDeadline_reserveBeforeClose : Script ()
+test_validDutchClockDeadline_reserveBeforeClose = do
   validDutchClockDeadline Forward 5.0 (clock 7.0 1.0) (microseconds 7200000001) === []
   validDutchClockDeadline Reverse 5.0 (clock 3.0 1.0) (microseconds 7200000001) === []
 
@@ -137,8 +137,8 @@ test_validEnglishClock_startShortOfReserve = do
 -----------------------------
 
 -- Each quote that is not at the clock price is reported.
-test_quotesAtClockPrice_eachOffPriceQuote : Script ()
-test_quotesAtClockPrice_eachOffPriceQuote = do
+test_validQuotesAtClockPrice_eachOffPriceQuote : Script ()
+test_validQuotesAtClockPrice_eachOffPriceQuote = do
   validQuotesAtClockPrice 7.0
     [ (Quote with price = 7.0; amount = 1.0)
     , (Quote with price = 7.0; amount = 2.0)
@@ -157,8 +157,8 @@ test_quotesAtClockPrice_eachOffPriceQuote = do
 -------------------------
 
 -- Adding quotes after the existing ones is accepted.
-test_quotesAppended_appendOnly : Script ()
-test_quotesAppended_appendOnly = do
+test_validQuoteAppend_appendOnly : Script ()
+test_validQuoteAppend_appendOnly = do
   validQuoteAppend [(Quote with price = 9.0; amount = 1.0)]
     [ (Quote with price = 9.0; amount = 1.0)
     , (Quote with price = 8.0; amount = 2.0)
@@ -171,8 +171,8 @@ test_quotesAppended_appendOnly = do
     === []
 
 -- Changing, reordering or removing an existing quote is reported.
-test_quotesAppended_changedQuotes : Script ()
-test_quotesAppended_changedQuotes = do
+test_validQuoteAppend_changedQuotes : Script ()
+test_validQuoteAppend_changedQuotes = do
   let old =
         [ (Quote with price = 9.0; amount = 1.0)
         , (Quote with price = 8.0; amount = 2.0)

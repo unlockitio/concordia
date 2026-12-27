@@ -2,7 +2,6 @@
 
 packages:
 - ./cap-core/authentic-id/types
-- ./cap-core/fraction/types
 - ./cap-core/utils
 - ./cap-core/tests/unit
 - ./cap-core/tests/ledger
@@ -12,13 +11,13 @@ packages:
 - ./cap-governance/confirmation
 - ./cap-governance/voting-rights
 - ./cap-governance/utils
-- ./cap-governance/automation
+- ./cap-governance/testing
 - ./cap-governance/test-templates
 - ./cap-governance/tests/unit
 - ./dec-operator/rules
 - ./dec-operator/templates
 - ./dec-operator/tests/unit
-- ./dec-operator/automation
+- ./dec-operator/testing
 - ./cap-exchange/exchange
 - ./cap-exchange/utils
 - ./cap-exchange/test-templates

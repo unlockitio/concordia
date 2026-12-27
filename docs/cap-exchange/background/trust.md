@@ -1,55 +1,48 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-# Trust and checks
+# Trust in token registries
 
-What the token registries check when an exchange settles, what cap-exchange checks, and why a context states no admin
+What a token registry checks when tokens move, and how a participant decides which registry code it runs
 
-cap-exchange checks only what no registry can check. It leaves to the registries every check that the Token Standard requires of them. Checking these again would repeat the registry's rules, drift from them as the standard changes, and add no protection: when the registry aborts, the transaction aborts with it.
+A **registry** is the app that administers a token. It gives other apps a **factory**, a contract with the choices that move the token. The **admin** is the party that represents the registry. [Settlement in the Token Standard](settlement.md) describes allocations, transfers and batches.
 
-## What the registries check
+## What a registry checks
 
-- **Allocations.** `SettlementFactory_SettleBatch` must check that each allocation is for the settlement and that the allocations cover exactly the transfer legs, sends and receipts. A missing allocation, an allocation for other amounts or another settlement, an extra allocation, or an allocation passed twice aborts the batch ("missing authorizations", "superfluous authorizations").
-- **The admin of what moves.** A transfer factory must reject an instrument of another admin, and an allocation factory an allocation of another admin. A settlement factory settles only allocations of its admin. Splice's default implementation rejects any other ("allocation.admin").
-- **Deadlines and holdings.** An allocation past its settlement deadline does not settle, and a transfer past its `executeBefore` does not execute. A transfer spends only holdings its sender owns, of the instrument and amount it moves ("inputHolding.instrumentId").
-- **Amounts.** A registry decides which amounts it moves. Splice's Amulet rejects an amount that is not positive ("Amount is positive"). The Token Standard interfaces do not require this, and the test registries accept an amount of zero.
-- **Who may act.** Each factory checks the actors of its choice against the accounts and the settlement's executors.
-- **Identifiers.** The Token Standard limits a settlement id to 255 characters. A registry that enforces the limit rejects the allocations of a longer id. TestTokenV2 and the `splice-amulet` 0.1.25 in `cap-exchange/testing/lib` do not enforce it.
+The Token Standard V2 states what every registry must check:
 
-cap-exchange does not check the terms. Both parties sign them, so terms that look wrong harm neither party, and a registry rejects an amount it does not move.
+| When | The registry must check |
+|---|---|
+| A batch settles (`SettlementFactory_SettleBatch`) | Each allocation is for this settlement. Together, the allocations authorize the sending and the receipt of every transfer leg, and nothing else |
+| An allocation settles | Its settlement deadline, if it has one, has not passed |
+| A transfer starts (`TransferFactory_Transfer`) | The factory has the same admin as the instrument. The sender owns the holdings, and they are of that instrument. `executeBefore` has not passed |
+| An allocation is created (`AllocationFactory_Allocate`) | The factory has the same admin as the allocation |
+| Any of these choices | The parties that act are allowed to |
 
-## What cap-exchange checks
+If a check fails, the whole transaction aborts and nothing moves.
 
-- **Who the parties are.** A template takes the maker and the taker from the owners of the accounts. `expectSameOwner` aborts unless a party's sending and receiving accounts have one owner, and `validateAreDistinctAccounts` checks that no account is in the accounts of both parties.
+Splice has a default implementation of the batch, which Canton Coin uses. It also rejects:
 
-A template that needs more checks makes them itself. For example, an auction that clears many bids ignores a bid with a wrong allocation instead of letting the registry abort the whole batch. A template can also check to give error messages that name the party and the allocation at fault.
+- an allocation of another admin,
+- a transfer leg side that two allocations of the same account authorize, such as when an allocation is passed twice,
+- an amount that is not positive.
 
-What only matters while an offer is open, such as whether the maker's allocations are committed and until when, the taker's client checks before it accepts.
+The Token Standard does not require amounts to be positive. It limits settlement ids and transfer leg ids to 255 characters, but not every registry checks this.
 
-## The admin comes from the exchange
+## Which registry code runs
 
-Every factory and context in a choice comes from the submitter, and no contract stores one. A choice cannot read a factory's signatories, so it cannot tell which registry a factory belongs to. For example, the taker could pass the factory of a registry it runs, which holds an instrument with the id `USD`. Two things make sure that the right registry moves the assets:
+The party that submits a transaction chooses the factory. A choice has no reliable way to check whose factory it received:
 
-- **Package vetting.** A party whose authority a factory uses witnesses the factory's choice, so its participant node runs only factories of packages it has vetted. A party vets only factories that their admin signs. In an OTC offer, the maker signs the offer, so it witnesses the whole acceptance.
-- **The admin from the terms.** A `TransferContext` and a `SettleBatchContext` state no admin. The helpers take the admin from the instruments in the exchange, and the factory of another admin rejects the call.
+- **It cannot fetch the factory.** A fetch needs the authority of a stakeholder of the contract. The factory of Canton Coin has one signatory, the admin, and no observer.
+- **It can ask the factory for its admin**, with a choice such as `TransferFactory_PublicFetch`. The answer comes from the code of the factory, so it is only as reliable as that code.
 
-| Step | Where the admin comes from | What a factory of another admin does |
-|---|---|---|
-| `sendTakerLegNowAndExpectCompleted` | `exchange.terms.takerSends.instrument` | Rejects the transfer. The Token Standard requires the admin of the instrument to match the admin of the factory |
-| `settleExchanges`, `settleTransferLegsInLastIteration`, `settleBatches` | The keys of the transfer leg batches | Rejects the allocations, which are of the exchange's admin ("allocation.admin" in Splice's default implementation) |
+The checks in the table above are also part of the code of the factory. A factory with wrong code could skip them, and it runs with the authority of the parties that act.
 
-The contexts of several batches come as a `Map Admin SettleBatchContext`. The submitter writes the keys, and the helpers use them only to find the context of each batch.
+**Package vetting** prevents this. A participant node declares the packages that it agrees to run ([Package vetting](https://docs.canton.network/overview/reference/topology#package-vetting)). Every participant that is informed about a transaction must have vetted the packages that it uses, or the transaction is rejected. A party that signs a contract is informed about each choice on that contract and everything the choice does. So a factory runs under that choice only if the participant of the signatory has vetted its package.
 
-A template makes no check of its own. **It must build the transfer leg batches from the exchange**, with `mkTransferLegBatches` or `mkMakerSendingTransferLegBatch`, and never from the keys of the contexts. `settleExchanges` builds them for you. A template that calls `settleBatch` directly passes the transfer legs and the allocations of one admin of the exchange.
-
-The tests `test_settleByTransferAndAllocation_takerPaysWithCounterfeit` and `test_settleByAllocation_counterfeitSettlementFactory` in `cap-exchange/tests/ledger` show a registry rejecting each attack.
-
-A receipt under another admin is not in the batch of its transfer leg's admin, so the batch aborts ("missing authorizations").
+Vetting is per package, not per admin. It does not stop someone from running their own registry with a package that everyone has vetted.
 
 ## Accounts
 
-Each party's sending and receiving accounts have one owner, who is that party and who sends and receives, as Splice's holdings do (`regularAccountOwner`). In Splice's model, an account without an owner is a special account of the instrument admin, so it cannot be a party's account. An account's provider approves outside the exchange, as the registry's account configuration requires. cap-exchange does not support a provider that must co-sign each transfer: that provider would have to be a stakeholder of the template.
+An **account** has an owner, and can have a **provider**, such as a custodian. An account without an owner is a special account of the admin, for example the source of a mint.
 
-## Next steps
-
-- [Trust in the executors](../../cap-auctions/background/trust.md): what an allocation lets the executors of a settlement do, and how to reduce that trust.
-- [Settle an exchange](settlement.md): the ways to authorize each transfer leg side.
+A registry decides what a provider must approve. If the provider must approve a movement and has not done so, the registry leaves the allocation or the transfer pending.

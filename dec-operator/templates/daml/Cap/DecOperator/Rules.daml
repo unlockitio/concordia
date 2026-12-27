@@ -36,8 +36,7 @@ import DA.Time (seconds)
 import Cap.Core.AuthenticIdV1 (AuthenticId)
 import Cap.Core.Checks (Check, requireMet)
 import Cap.Core.Fetch (HasCheckedFetch (..), fetchChecked, validateSignedByIdAuthorities)
-import Cap.Core.FractionV1 (Fraction (..), validateIsInUnitInterval)
-import Cap.Core.Identity (HasActingParties (..), Identity, identitiesOfActingParty, validPartyActingFor)
+import Cap.Core.Identity (Identity, identitiesOfActingParty, validPartyActingFor)
 
 import Cap.DecOperator.DecOperatorRulesV1
 
@@ -47,10 +46,6 @@ import Cap.DecOperator.DecOperatorRulesV1
 -- | The rules contract is named by its `decOperatorRulesId`.
 instance HasCheckedFetch DecOperatorRules AuthenticId where
   contractGroupId rules = (view rules).decOperatorRulesId
-
--- | The acting parties of the Admitted and Active members.
-instance HasActingParties DecOperatorRulesView where
-  actingPartiesFor rules identity = optional Set.empty (.actingParties) (Map.lookup identity rules.members)
 
 -- | Fetches the rules contract and returns its view. Fails unless the view
 -- has this `decOperatorRulesId` and the id's authorities sign the contract.
@@ -87,7 +82,7 @@ validateIsAdmittedMember rules identity = case Map.lookup identity rules.members
 -- | Validates that the party is an acting party of the member, in any status.
 validateIsPartyOfMember : DecOperatorRulesView -> Identity -> Check Party
 validateIsPartyOfMember rules identity party = case validateIsMember rules identity of
-  [] -> validPartyActingFor rules identity party
+  [] -> validPartyActingFor (fmap (.actingParties) rules.members) identity party
   unmet -> unmet
 
 -- | Validates that the party is an acting party of the member, and that the
@@ -177,34 +172,35 @@ validConfig config =
 ------------------  STEPS  ------------------
 
 -- | Validates the conditions in the documentation of `ThresholdConfig`:
--- every fraction is valid and in the unit interval, `vote` is above 1/2, and
+-- every threshold is above 0 and at most 1, `vote` is above 1/2, and
 -- `confirmation` and `namespace` are at least `vote`. The comparisons run
--- only once every fraction is in the unit interval.
+-- only once every threshold is in range.
 validThresholdConfig : Check ThresholdConfig
-validThresholdConfig thresholds = case inUnitInterval of
+validThresholdConfig thresholds = case outOfRange of
   [] ->
-    [ "the vote threshold " <> show thresholds.vote <> " is not above 1/2"
-    | thresholds.vote <= Fraction 1 2
+    [ "the vote threshold " <> showThreshold thresholds.vote <> " is not above 1/2"
+    | not (Threshold 1 2 `isBelow` thresholds.vote)
     ]
-      <> [ "the confirmation threshold " <> show thresholds.confirmation
-             <> " is below the vote threshold " <> show thresholds.vote
-         | thresholds.confirmation < thresholds.vote
-         ]
-      <> [ "the namespace threshold " <> show thresholds.namespace
-             <> " is below the vote threshold " <> show thresholds.vote
-         | thresholds.namespace < thresholds.vote
+      <> [ "the " <> name <> " threshold " <> showThreshold threshold
+             <> " is below the vote threshold " <> showThreshold thresholds.vote
+         | (name, threshold) <- topologyThresholds
+         , threshold `isBelow` thresholds.vote
          ]
   unmet -> unmet
   where
-    inUnitInterval =
-      [ "the " <> name <> " threshold: " <> unmet
-      | (name, fraction) <-
-          [ ("vote", thresholds.vote)
-          , ("confirmation", thresholds.confirmation)
-          , ("namespace", thresholds.namespace)
-          ]
-      , unmet <- validateIsInUnitInterval fraction
+    topologyThresholds = [("confirmation", thresholds.confirmation), ("namespace", thresholds.namespace)]
+    outOfRange =
+      [ "the " <> name <> " threshold " <> showThreshold threshold <> " is not above 0 and at most 1"
+      | (name, threshold) <- ("vote", thresholds.vote) :: topologyThresholds
+      , threshold.numerator <= 0 || threshold.numerator > threshold.denominator
       ]
+
+-- | Whether a is a smaller share than b. Both denominators MUST be positive.
+isBelow : Threshold -> Threshold -> Bool
+isBelow a b = a.numerator * b.denominator < b.numerator * a.denominator
+
+showThreshold : Threshold -> Text
+showThreshold threshold = show threshold.numerator <> "/" <> show threshold.denominator
 
 -- | Validates that no two of the nodes share a participant ID or a namespace
 -- key. The library requires it of the members: the topology lists each

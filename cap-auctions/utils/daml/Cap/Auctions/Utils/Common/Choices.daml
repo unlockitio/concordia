@@ -25,7 +25,7 @@ module Cap.Auctions.Utils.Common.Choices
 import Cap.Core.Authorization (validateActorsForRights)
 import Cap.Core.Checks (Unmet)
 import Cap.Core.Time (phaseAt, validateIsClosed, validateIsOpen)
-import Cap.Exchange.Utils.Common.Accounts (validateAccountsOwnedBy)
+import Cap.Exchange.Utils.Common.Accounts (expectSameOwner)
 import Cap.Auctions.AuctionV1
 import Cap.Auctions.BidV1
 import Cap.Auctions.Utils.Common.Terms (biddingWindow, validAuctionInfo, validAuctionSchedule, validAuctionTerms, windowBefore)
@@ -41,7 +41,7 @@ validAuctionProposalAccept : AuctionProposalView -> AuctionProposal_Accept -> Un
 validAuctionProposalAccept proposal arg =
   validateActorsForRights proposal.rights APR_Accept arg.actors
     <> [ "no actor owns the principal's accounts"
-       | all (\actor -> not (null (validateAccountsOwnedBy actor arg.principalAccounts))) arg.actors
+       | expectSameOwner arg.principalAccounts `notElem` arg.actors
        ]
     <> validAuctionInfo proposal.auctionInfo
     <> validAuctionTerms proposal.terms
@@ -67,7 +67,9 @@ validBidProposalAccept proposal arg now =
   | Permissioned bidders <- [proposal.bidderAccess]
   , arg.actor `notElem` bidders
   ]
-    <> validateAccountsOwnedBy arg.actor arg.accounts
+    <> [ "the accounts are not owned by " <> show arg.actor
+       | expectSameOwner arg.accounts /= arg.actor
+       ]
     <> validateIsOpen "the bidding window" (phaseAt now (biddingWindow proposal.schedule))
 
 -- | For BidProposal_Withdraw.

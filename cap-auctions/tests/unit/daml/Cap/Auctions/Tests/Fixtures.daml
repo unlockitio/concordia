@@ -17,9 +17,11 @@ import qualified Splice.Api.Token.AllocationV2 as Alloc
 import Splice.TokenStandard.Utils (basicAccount)
 
 import Cap.Core.AuthenticIdV1 (AuthenticId (..))
+import Cap.Core.Fetch (HasCheckedFetch (..))
 import Cap.Exchange.ExchangeV1 (Accounts (..))
 import Cap.Auctions.AuctionV1
 import Cap.Auctions.BidV1
+import Cap.Auctions.Utils.Common.Bid (IsBid (..))
 
 
 -- | The supply, amount step and reserve price of a test case, which
@@ -38,8 +40,8 @@ mkTerms direction lotTerms = auctionTerms with
   amountStep = lotTerms.amountStep
   reservePrice = lotTerms.reservePrice
 
--- A bid used as data only: the unit tests read its view.
-template TestBid
+-- A bid used as data only.
+data TestBid = TestBid
   with
     bidder : Party
     auctionInfo : AuctionInfo
@@ -47,20 +49,28 @@ template TestBid
     schedule : AuctionSchedule
     accounts : Accounts
     quotes : [Quote]
-  where
-    signatory bidder
+  deriving (Eq, Show)
 
-    interface instance Bid for TestBid where
-      view = BidView with
-        auctionInfo; terms; schedule; accounts; quotes
-        allocationCids = []
-        rights = Map.empty
-        meta = emptyMetadata
-      bid_setAllocationsImpl _ _ = abort "not used in unit tests"
-      bid_quoteImpl _ _ = abort "not used in unit tests"
-      bid_withdrawImpl _ _ = abort "not used in unit tests"
-      bid_closeImpl _ _ = abort "not used in unit tests"
-      bid_expireImpl _ _ = abort "not used in unit tests"
+instance HasCheckedFetch TestBid AuctionInfo where
+  contractGroupId bid = bid.auctionInfo
+
+instance IsBid TestBid where
+  bidAccounts bid = bid.accounts
+  bidQuotes bid = bid.quotes
+  bidAllocationCids _ = []
+  closeBid _ _ = abort "not used in unit tests"
+
+-- The Bid view of the test bid, for the checks of the Bid choices.
+testBidView : TestBid -> BidView
+testBidView bid = BidView with
+  auctionInfo = bid.auctionInfo
+  terms = bid.terms
+  schedule = bid.schedule
+  accounts = bid.accounts
+  allocationCids = []
+  quotes = bid.quotes
+  rights = Map.empty
+  meta = emptyMetadata
 
 -- The test bid of the bidder, quoting 4 at 6 from its basic account.
 mkTestBid : Party -> TestBid

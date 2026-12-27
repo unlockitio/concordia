@@ -53,8 +53,8 @@ weightsCmd ps harness states = exerciseCmd harness PayoutHarness_Weights with
 
 -- The fixtures' rules have one Active member, alice, at admission 0, and
 -- the Admitted member bank. alice's payoutWeight is 2.5.
-fetchesTheStateOfEveryActiveMember : Script ()
-fetchesTheStateOfEveryActiveMember = do
+test_fetchActiveMemberStates : Script ()
+test_fetchActiveMemberStates = do
   ps <- allocate "unit-payouts"
   harness <- submit ps.operator $ createCmd PayoutHarness with operator = ps.operator
   let alice = partyToText ps.alice
@@ -78,8 +78,8 @@ fetchesTheStateOfEveryActiveMember = do
 
 -- A member without beneficiaries is left out, and a party that two members
 -- name gets the sum of its weights.
-beneficiaryWeightsSumsAndSkips : Script ()
-beneficiaryWeightsSumsAndSkips = do
+test_beneficiaryWeights : Script ()
+test_beneficiaryWeights = do
   ps <- allocate "unit-weights"
   let rules = rulesView ps False
       Some aliceMember = Map.lookup (partyToText ps.alice) rules.members

@@ -16,7 +16,7 @@ import Splice.Api.Token.MetadataV1 (emptyMetadata)
 import Cap.Core.AuthenticIdV1 (AuthenticId (..))
 import Cap.Core.Checks (Check, require, requireMet, validateAreDistinct)
 import Cap.Core.Fetch (HasCheckedFetch (..), fetchChecked, fetchCheckedAny)
-import Cap.Core.Identity (HasActingParties (..), Identity, validPartyActingFor)
+import Cap.Core.Identity (Identity)
 import Cap.Governance.ExecutionV1
 
 import Cap.DecOperator.DecOperatorRulesV1
@@ -39,6 +39,8 @@ template MemberState
     -- ^ The member's identity.
     actingParties : Set Party
     -- ^ The member's acting parties at admission. They observe the contract.
+    -- No action changes them during an admission, so they match the rules
+    -- contract.
     admissionNumber : Int
     -- ^ The admission this contract belongs to: the member's `admissionNumber` in
     -- the rules contract.
@@ -58,7 +60,8 @@ template MemberState
         newBeneficiaries : [(Party, Decimal)]
       controller actor
       do
-        requireMet (validPartyActingFor this member actor <> validBeneficiaries newBeneficiaries)
+        require "the actor is an acting party of the member" (actor `Set.member` actingParties)
+        requireMet (validBeneficiaries newBeneficiaries)
         create this with beneficiaries = Some newBeneficiaries
 
     interface instance Target for MemberState where
@@ -66,13 +69,6 @@ template MemberState
         id = memberStateId decOperatorRulesId member admissionNumber
         meta = emptyMetadata
 
-
--- | The member's acting parties at admission. No action changes them during
--- an admission, so they match the rules contract.
-instance HasActingParties MemberState where
-  actingPartiesFor state identity
-    | identity == state.member = state.actingParties
-    | otherwise = Set.empty
 
 -- | A `MemberState` is named by its memberStateId. The id's authorities are
 -- its signatories, so a contract with the id is signed by them.

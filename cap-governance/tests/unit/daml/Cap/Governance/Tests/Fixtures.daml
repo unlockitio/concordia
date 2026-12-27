@@ -134,7 +134,7 @@ instance IsVoteRecord TestVoteRecord where
   scheduleOf _ = scheduleWith None
   timingOf _ = ET_Atomic
   snapshotsOf _ = Map.empty
-  consume _ _ = pure ()
+  consumeVoteRecord _ _ = pure ()
 
 instance HasVoteActions TestVoteRecord FeeAction where
   actionsOf = (.actions)

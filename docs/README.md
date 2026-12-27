@@ -24,9 +24,9 @@ Each part of the library has a folder with the same name. A folder can have:
 
 - **`overview.md`:** what the part is for, its terms and its limits.
 - **`architecture.md`:** how the part is built and its design decisions.
-- **`modules.md`:** what each module is for and when to import it.
+- **`modules.md`:** what each module is for and when to import it. cap-exchange has a `modules/` folder instead, with an overview and one page per module of helpers.
 - **`background/`:** what a reader needs to know about Daml, Canton or the Token Standard before reading about the part. Some of these pages still describe Concordia too.
-- **`deep-dives/`:** how one type or flow of the part works, why it is this way, and what a reader can rely on. None is written yet.
+- **`deep-dives/`:** how one type or flow of the part works, why it is this way, and what a reader can rely on.
 - **`guides/`:** the steps of one task.
 
 A page that is not written yet has a placeholder, which says so.
@@ -59,12 +59,16 @@ A page that is not written yet has a placeholder, which says so.
 |  | [Implement the rules contract](dec-operator/guides/implement-the-rules.md) (not written yet) | The steps to write the rules contract of an operator and start it |
 | `cap-exchange` | [Overview](cap-exchange/overview.md) | What cap-exchange is for, its terms, and what it leaves to the app |
 |  | [Architecture](cap-exchange/architecture.md) (not written yet) | How cap-exchange is built, and its design decisions |
-|  | [Modules](cap-exchange/modules.md) | What each module is for |
-|  | [Settle an exchange](cap-exchange/background/settlement.md) | The ways to authorize and settle the two transfer legs |
-|  | [Trust and checks](cap-exchange/background/trust.md) | What the registries check and what cap-exchange checks |
+|  | [Modules](cap-exchange/modules/overview.md) | What each module is for, and how the helpers work together |
+|  | [Accounts](cap-exchange/modules/accounts.md) | How a template finds the parties of an exchange, and checks their accounts |
+|  | [Settlement in the Token Standard](cap-exchange/background/settlement.md) | How allocations and transfers move tokens, and what the registries return |
+|  | [Trust in token registries](cap-exchange/background/trust.md) | What a registry checks, and how a participant decides which registry code it runs |
+|  | [Settle an exchange](cap-exchange/deep-dives/settling-an-exchange.md) | How the acceptance of an offer settles both transfer legs, and why the maker allocates in advance |
+|  | [Trust and checks](cap-exchange/deep-dives/trust-and-checks.md) | What cap-exchange checks, and why a context states no admin |
 | `cap-auctions` | [Overview](cap-auctions/overview.md) | Auctions that settle with the Token Standard V2, and their terms |
 |  | [Architecture](cap-auctions/architecture.md) (not written yet) | How cap-auctions is built, and its design decisions |
-|  | [Modules](cap-auctions/modules.md) (not written yet) | What each module of cap-auctions is for, and when to import it |
+|  | [Modules](cap-auctions/modules/overview.md) | What each module is for, and how the helpers work together |
+|  | [Bid](cap-auctions/modules/bid.md) | How the close of an auction fetches, clears and closes the bids |
 |  | [Settling auction exchanges](cap-auctions/background/settlement.md) | How an auction settles its exchanges at the close or at a claim |
 |  | [Trust in the executors](cap-auctions/background/trust.md) | What an allocation lets the executors do, and how to reduce that trust |
 |  | [Build an auction format](cap-auctions/guides/build-a-format.md) (not written yet) | The steps to write an auction with the helpers of cap-auctions |

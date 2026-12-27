@@ -14,8 +14,8 @@ import Cap.Governance.Tests.Fixtures (closes, scheduleWith)
 
 ------------------  TESTS  ------------------
 
-validScheduleRefusesAQuorumDeadlineAfterVoteBefore : Script ()
-validScheduleRefusesAQuorumDeadlineAfterVoteBefore = do
+test_validSchedule : Script ()
+test_validSchedule = do
   validSchedule (scheduleWith None) === []
   validSchedule (scheduleWith (Some closes)) === []
   validSchedule (scheduleWith (Some (addRelTime closes (days 1))))

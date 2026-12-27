@@ -90,7 +90,7 @@ Party topology and the activation read only the rules contract and topology, nev
 
 **The node confirms before the member votes.** Only the namespace owners can raise Observation permission, so the members decide when the node confirms. They promote it before activation, so an Active member's node always confirms and its key always owns the namespace.
 
-**Thresholds count topology.** Each threshold is a fraction of the confirming hosts or of the namespace owners, changed in the transaction that adds one. A node that does not confirm never makes the threshold unreachable, which Canton would reject (`TOPOLOGY_CONFIRMING_THRESHOLD_CANNOT_BE_REACHED`).
+**Thresholds count topology.** Each threshold is a share of the confirming hosts or of the namespace owners, changed in the transaction that adds one. A node that does not confirm never makes the threshold unreachable, which Canton would reject (`TOPOLOGY_CONFIRMING_THRESHOLD_CANNOT_BE_REACHED`).
 
 **Another member activates.** The applicant gains votes and payouts from activating early, and every member's service can check topology.
 

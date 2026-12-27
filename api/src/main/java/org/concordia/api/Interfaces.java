@@ -14,12 +14,12 @@ public final class Interfaces {
     public record VoteRecord(JsonNode decision, String requester, Reason reason, List<String> actionIds, JsonNode schedule, JsonNode timing, JsonNode votes, JsonNode targets, List<String> consumers, JsonNode meta) {}
     public record VotingRights(String idName, JsonNode weights, JsonNode actingParties, String validUntil, JsonNode meta) {}
     public record ActionConfirmation(JsonNode resolverId, String confirmer, String action, String expiresAt, JsonNode targets, JsonNode meta) {}
-    public record ActionConfirmationRules(JsonNode resolverId, JsonNode threshold, JsonNode confirmationTimeout, JsonNode meta) {}
+    public record ActionConfirmationRules(JsonNode resolverId, JsonNode requiredConfirmations, JsonNode confirmationTimeout, JsonNode meta) {}
     public record Reason(String url, String body) {}
-    public record BidProposal(JsonNode authorities, JsonNode auctionInfo, JsonNode terms, JsonNode rights, JsonNode meta) {}
-    public record Bid(JsonNode auctionInfo, JsonNode terms, JsonNode schedule, JsonNode allocations, JsonNode quotes, JsonNode rights, JsonNode meta) {}
-    public record Settlement(JsonNode authorities, JsonNode auctionInfo, JsonNode settlers, JsonNode cancellers, String opensAt, String cancelAfter, String expiresAt, JsonNode batches, JsonNode allocations, JsonNode meta) {}
-    public record TradeProposal(JsonNode auctionInfo, JsonNode terms, JsonNode schedule, String acceptBefore, JsonNode rights, JsonNode meta) {}
+    public record AuctionProposal(JsonNode auctionInfo, JsonNode terms, JsonNode schedule, JsonNode clock, JsonNode rights, JsonNode meta) {}
+    public record Auction(JsonNode auctionInfo, JsonNode terms, JsonNode schedule, JsonNode clock, JsonNode principalAccounts, List<String> principalAllocationCids, JsonNode meta) {}
+    public record BidProposal(JsonNode auctionInfo, JsonNode terms, JsonNode schedule, JsonNode bidderAccess, JsonNode rights, JsonNode meta) {}
+    public record Bid(JsonNode auctionInfo, JsonNode terms, JsonNode schedule, JsonNode accounts, List<String> allocationCids, JsonNode quotes, JsonNode rights, JsonNode meta) {}
     public record Contract(String contractId, Object view) {}
     public record Page(List<Contract> items, String snapshot, String nextCursor) {}
 
@@ -33,10 +33,10 @@ public final class Interfaces {
         VOTING_RIGHTS("governance", "voting-rights", "cap-governance-voting-rights-v1:Cap.Governance.VotingRightsV1:VotingRights", VotingRights.class),
         ACTION_CONFIRMATION("governance", "action-confirmations", "cap-governance-confirmation-v1:Cap.Governance.ConfirmationV1:ActionConfirmation", ActionConfirmation.class),
         ACTION_CONFIRMATION_RULES("governance", "action-confirmation-rules", "cap-governance-confirmation-v1:Cap.Governance.ConfirmationV1:ActionConfirmationRules", ActionConfirmationRules.class),
+        AUCTION_PROPOSAL("auctions", "auction-proposals", "cap-auctions-auction-v1:Cap.Auctions.AuctionV1:AuctionProposal", AuctionProposal.class),
+        AUCTION("auctions", "auctions", "cap-auctions-auction-v1:Cap.Auctions.AuctionV1:Auction", Auction.class),
         BID_PROPOSAL("auctions", "bid-proposals", "cap-auctions-bid-v1:Cap.Auctions.BidV1:BidProposal", BidProposal.class),
-        BID("auctions", "bids", "cap-auctions-bid-v1:Cap.Auctions.BidV1:Bid", Bid.class),
-        SETTLEMENT("auctions", "settlements", "cap-auctions-settlement-v1:Cap.Auctions.SettlementV1:Settlement", Settlement.class),
-        TRADE_PROPOSAL("auctions", "trade-proposals", "cap-auctions-trade-proposal-v1:Cap.Auctions.TradeProposalV1:TradeProposal", TradeProposal.class);
+        BID("auctions", "bids", "cap-auctions-bid-v1:Cap.Auctions.BidV1:Bid", Bid.class);
         public final String domain;
         public final String collection;
         public final String selector;

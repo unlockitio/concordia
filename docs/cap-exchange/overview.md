@@ -4,18 +4,38 @@
 
 Types and helpers to settle an exchange between two parties on the Canton Token Standard V2
 
-cap-exchange settles an **exchange**: two transfer legs between two parties, the **maker** and the **taker**, that settle in one transaction. On each transfer leg, one party sends an amount of an instrument to the other. Either both transfer legs settle or neither does. The maker proposes the terms of the exchange, and the taker accepts them. The Token Standard defines transfer legs, allocations, transfers and settlement batches. cap-exchange defines the types of an exchange, and the helpers that a choice calls to settle one with these Token Standard steps.
+cap-exchange settles an **exchange** between two parties each send tokens to the other, in one transaction. The **maker** proposes the terms, and the **taker** accepts them. For example, a maker offers 10 bonds for 80 USD. This exchange has two **transfer legs**: 10 bonds from the maker to the taker, and 80 USD from the taker to the maker.
 
-Each party sends its transfer leg by allocation or by transfer. Only the party that submits the settling choice sends by transfer. A transfer of the other party's holdings is an [antipattern](background/settlement.md#antipattern-the-submitter-spends-the-other-partys-holdings). That gives two flows. The OTC offer example, [`examples/exchange/otc-offer`](../../examples/exchange/otc-offer/README.md), has one template per flow. In each, the maker offers and the taker's acceptance settles both transfer legs in one transaction.
+The tokens follow the Canton Token Standard V2, which records the tokens of a party in contracts called **holdings**. The Token Standard defines how to lock and transfer holdings. cap-exchange adds types that describe an exchange, and helpers that an app calls to settle or cancel it.
 
-- **Both parties allocate** (`PrefundedOtcOffer`). The maker allocates its sides of both transfer legs before the offer template is created, and the taker allocates its sides before it accepts. What each party sends is locked. The acceptance settles the allocations in one batch per admin.
-- **The maker allocates and the taker transfers** (`MakerPrefundsTakerTransfersOtcOffer`). The maker allocates its side of the transfer leg it sends, so what it sends is locked, and the taker makes a receipt for that transfer leg. The acceptance transfers what the taker sends and settles the maker's allocation. A claim in a Dutch auction settles this way.
+To make an offer, the maker creates a contract with the terms. The taker accepts it by exercising a choice, which is an action that the contract defines. This choice is the **acceptance**, and it settles both transfer legs. Each party sends its tokens in one of two ways:
 
-[Settle an exchange](background/settlement.md) describes each step and what the registries return.
+- **By allocation.** Before the acceptance, the party creates an **allocation**, a Token Standard contract that locks the holdings it sends. The acceptance settles the allocation, and the other party receives the tokens.
+- **By transfer.** The acceptance transfers the party's holdings directly. Nothing locks them in advance.
+
+In an exchange, the maker should have its holdings locked before the taker accepts. The maker's transfer leg is thus settled by allocation. If the holdings are not locked, the maker can spend them before the taker accepts, and the acceptance aborts. For more reasons not to transfer the maker's holdings in the acceptance, see [Settlement antipattern](deep-dives/settling-an-exchange.md#antipattern-the-acceptance-spends-the-makers-holdings).
+
+The taker does not have to lock its holdings, because it decides when to accept and can pay at that moment. So the exchange of 10 bonds for 80 USD can settle in two ways:
+
+- **Both parties lock what they send.** The maker locks the 10 bonds by allocation and creates the offer. The taker locks the 80 USD by allocation and then accepts. The acceptance settles the allocations: the taker receives the bonds and the maker receives the USD.
+- **Only the maker locks what it sends.** The maker locks the 10 bonds by allocation and creates the offer. The taker creates an allocation to receive the bonds, and then accepts. The acceptance transfers the 80 USD from the taker's holdings to the maker and settles the allocations of the bonds.
+
+The [OTC offer example](../../examples/exchange/otc-offer/README.md) has one template for each way: `PrefundedOtcOffer` for the first and `MakerPrefundsTakerTransfersOtcOffer` for the second.
+
+[Settle an exchange](deep-dives/settling-an-exchange.md) describes each step.
+
+## Terms
+
+- **Instrument.** A kind of token, such as USD. An `InstrumentId` identifies it by its admin and an id.
+- **Registry and admin.** The registry is the app that administers an instrument. The admin is the party that represents the registry (`InstrumentId.admin`).
+- **Batch.** Transfer legs of one admin that settle together by allocation. If both parties lock what they send, and the bonds and the USD have different admins, the acceptance settles two batches.
+- **Factory.** A contract of a registry that a choice calls to transfer holdings (`TransferFactory`) or to settle a batch (`SettlementFactory`).
+- **Context.** A factory and the extra arguments to call it, which the submitter of a choice passes (`TransferContext`, `SettleBatchContext`). 
+- **Exchange id.** The `ExchangeId` names an exchange among the exchanges that settle together. Its transfer legs are `"<exchangeId>/maker"` and `"<exchangeId>/taker"`.
 
 ## What cap-exchange gives and what it leaves to the app
 
-- **Types.** `Exchange`, `ExchangeTerms`, `Sending`, `Accounts` and the registry contexts, in `cap-exchange-v1`.
+- **Types.** `Exchange`, `ExchangeTerms`, `Sending`, `Accounts` and the contexts, in `cap-exchange-v1`.
 - **Helpers.** Functions to build the transfer legs, fetch and cancel allocations, transfer, and settle batches, in `cap-exchange-utils`.
 - **No interfaces.** Each way to settle needs different choice arguments, and the app decides who accepts, when, and what else the choice does. The app defines the templates, such as an offer, and their choices call the helpers. To ask a party's wallet for allocations, a template of the app creates a contract of its own that implements the Token Standard `AllocationRequest` interface.
 
@@ -26,13 +46,6 @@ Each party sends its transfer leg by allocation or by transfer. Only the party t
 | `cap-exchange-test-templates` | `test-templates` | The templates that the ledger tests call the helpers through. Not for production |
 | `cap-exchange-testing` | `testing` | The test environment, with the Splice test registries and their DARs in `testing/lib` |
 
-## Terms
-
-- **Transfer leg.** One movement of an amount of an instrument from one account to another (Token Standard `TransferLeg`). An exchange has two: the maker's transfer leg moves what the maker sends, and the taker's moves what the taker sends.
-- **Exchange id.** The `ExchangeId` names an exchange among the exchanges that settle together. Its transfer legs are `"<exchangeId>/maker"` and `"<exchangeId>/taker"`.
-- **Admin.** The party whose registry holds an instrument (`InstrumentId.admin`). Each transfer leg settles under the admin of its instrument.
-- **Context.** A registry's factory and the extra arguments to call it, which the submitter of a choice passes (`TransferContext`, `SettleBatchContext`). A context does not state its admin, which comes from the instruments of the exchange.
-
 ## Limits
 
 - **Regular accounts only.** Each party's accounts have one owner, who is that party.
@@ -41,7 +54,9 @@ Each party sends its transfer leg by allocation or by transfer. Only the party t
 
 ## Next steps
 
-- [Settle an exchange](background/settlement.md): the ways to authorize each transfer leg side, the two example templates, and the antipattern to avoid.
-- [Trust and checks](background/trust.md): what the registries check, what cap-exchange checks, and why a context states no admin.
-- [Modules](modules.md): what each module of cap-exchange is for.
+- [Settlement in the Token Standard](background/settlement.md): how allocations and transfers move tokens, and what the registries return.
+- [Settle an exchange](deep-dives/settling-an-exchange.md): each step of the two ways, and the antipattern to avoid.
+- [Trust in token registries](background/trust.md): what a registry checks, and how a participant decides which registry code it runs.
+- [Trust and checks](deep-dives/trust-and-checks.md): what cap-exchange checks, and why a context states no admin.
+- [Modules](modules/overview.md): what each module of cap-exchange is for.
 - [`examples/exchange/otc-offer`](../../examples/exchange/otc-offer/README.md): one OTC offer template per way to settle.

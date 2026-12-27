@@ -13,7 +13,6 @@ import DA.Time (RelTime)
 import Splice.Api.Token.MetadataV1
 
 import Cap.Core.AuthenticIdV1 (AuthenticId)
-import Cap.Core.FractionV1 (Fraction)
 import Cap.Governance.ExecutionV1 (ActionId, Snapshot)
 
 
@@ -53,10 +52,10 @@ data ActionConfirmationRulesView = ActionConfirmationRulesView
     -- executes. Its authorities sign the contract. A client checks that they
     -- are among the signatories, because a view states what the contract
     -- claims.
-    threshold : Fraction
-    -- ^ The fraction of the eligible confirmers whose live action
-    -- confirmations an action needs. The implementation defines the eligible
-    -- confirmers.
+    requiredConfirmations : Int
+    -- ^ How many eligible confirmers must confirm an action, each with a live
+    -- action confirmation. The implementation defines the eligible confirmers
+    -- and computes the number from their current count.
     confirmationTimeout : RelTime
     -- ^ An action confirmation expires this long after its creation.
     meta : Metadata
@@ -79,11 +78,11 @@ interface ActionConfirmationRules where
   -- | Implementations MUST fetch each action confirmation as the app's own
   -- template, and require that the confirmations hold the same typed action,
   -- that their confirmers are distinct and eligible, that none has expired,
-  -- and that they reach the threshold. They archive the confirmations and
-  -- execute the action in the same transaction.
+  -- and that there are at least requiredConfirmations. They archive the
+  -- confirmations and execute the action in the same transaction.
   --
   -- The execution archives only the presented confirmations. An executor
-  -- that presents only as many as the threshold needs leaves the others
+  -- that presents only requiredConfirmations of them leaves the others
   -- active, and they count towards a second execution of the same action. To
   -- protect against this, a confirmed action SHOULD snapshot the contract id
   -- of a target that it archives or re-creates, and implementations SHOULD

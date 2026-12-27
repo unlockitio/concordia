@@ -9,6 +9,8 @@ import DA.Assert ((===))
 import DA.Foldable (forA_)
 import Daml.Script
 
+import Splice.Api.Token.MetadataV1 (emptyMetadata)
+import qualified Splice.Api.Token.AllocationV2 as Alloc
 import Splice.TokenStandard.Utils (basicAccount)
 import Splice.Testing.Utils
   ( Disclosures', emptyExtraArgs, expectMessageContains, submitMustFail''
@@ -26,7 +28,8 @@ import Cap.Auctions.Testing.Backend.Sealed
 import Cap.Auctions.Testing.Env
 import Cap.Auctions.Testing.Templates.Sealed.Auction (TestSealedAuction, TestSealedAuction_Close (..))
 import Cap.Auctions.Testing.Templates.Sealed.AuctionProposal (TestSealedAuctionProposal (..))
-import Cap.Auctions.Testing.Templates.Sealed.Bid (TestSealedBid)
+import Cap.Auctions.Testing.Templates.Sealed.Bid (TestSealedBid (..))
+import Cap.Auctions.Testing.Templates.Sealed.Plain
 
 
 -- | SETUP: the proposal of a sealed auction.
@@ -77,7 +80,7 @@ prepareClose registries operatorP auctionCid = do
   bids <- queryFilter @TestSealedBid operatorP (\bid -> bid.auctionInfo == auction.auctionInfo)
   let bidCids = map fst bids
   closeContexts <- requestSealedCloseContexts registries operatorP (view (toInterface @Auction auction))
-    (map toInterfaceContractId bidCids)
+    (map snd bids)
   let closeArgument = TestSealedAuction_Close with
         bidCids
         settleBatchContexts = closeContexts.settleBatchContexts
@@ -273,3 +276,95 @@ test_closeAfterBiddingCloses = do
   checkBalance env.principalP env.usdInstrumentId 1054.0
   checkBalance env.carolP env.lotInstrumentId 106.0
   checkUnlockedBalance env.carolP env.usdInstrumentId 970.0
+
+
+-- | SETUP: a TestPlainAuction with the principal's allocations.
+setupPlainAuction : Text -> Script (AuctionEnv, ContractId TestPlainAuction, AuctionView)
+setupPlainAuction name = do
+  env <- setupAuctionEnv name
+  let principalAccounts = mkAccounts env.principalP
+  principalAllocationCids <- allocateSpecifications env.registries env.principalP env.auctionInfo.settlement
+    (mkPrincipalSendAndReceiptAllocationSpecifications env.terms env.schedule principalAccounts)
+  let auction = AuctionView with
+        auctionInfo = env.auctionInfo
+        terms = env.terms
+        schedule = env.schedule
+        clock = None
+        principalAccounts
+        principalAllocationCids
+        meta = emptyMetadata
+  auctionCid <- submit (actAs [env.authorityP, env.principalP]) $ createCmd TestPlainAuction with auction
+  pure (env, auctionCid, auction)
+
+-- | The bidder's wallet allocates for the quote.
+allocateForQuote : AuctionEnv -> Party -> Quote -> Script [ContractId Alloc.Allocation]
+allocateForQuote env bidderP quote =
+  allocateSpecifications env.registries bidderP env.auctionInfo.settlement
+    (mkBidSendAndReceiptAllocationSpecifications env.terms env.schedule (mkAccounts bidderP) [quote])
+
+-- | With a supply of 10, Alice is awarded 4 at 6 and Carol 6 at 5.
+aliceAndCarolQuotes : AuctionEnv -> [(Party, Quote)]
+aliceAndCarolQuotes env =
+  [(env.aliceP, Quote with price = 6.0; amount = 4.0), (env.carolP, Quote with price = 5.0; amount = 10.0)]
+
+checkAliceAndCarolSettled : AuctionEnv -> Script ()
+checkAliceAndCarolSettled env = do
+  checkBalance env.principalP env.usdInstrumentId 1054.0
+  checkBalance env.aliceP env.lotInstrumentId 104.0
+  checkBalance env.carolP env.lotInstrumentId 106.0
+  checkUnlockedBalance env.carolP env.usdInstrumentId 970.0
+
+-- | The close reads and closes bids whose template does not implement the
+-- Bid interface, through their IsBid instance.
+test_closeBidsWithoutInterface : Script ()
+test_closeBidsWithoutInterface = do
+  (env, auctionCid, auction) <- setupPlainAuction "sealed-plain"
+  bids <- forA (aliceAndCarolQuotes env) $ \(bidderP, quote) -> do
+    allocationCids <- allocateForQuote env bidderP quote
+    let bid = TestPlainBid with
+          auctionInfo = env.auctionInfo
+          accounts = mkAccounts bidderP
+          allocationCids
+          quotes = [quote]
+    bidCid <- submit (actAs [env.authorityP, bidderP]) $ createCmd bid
+    pure (bidCid, bid)
+  setTime env.schedule.biddingClosesAt
+  closeContexts <- requestSealedCloseContexts env.registries env.authorityP auction (map snd bids)
+  result <- submitWithDisclosures' env.authorityP closeContexts.disclosures $
+    exerciseCmd auctionCid TestPlainAuction_Close with
+      bidCids = map fst bids
+      settleBatchContexts = closeContexts.settleBatchContexts
+      cancelContexts = closeContexts.cancelContexts
+  length result.settled === 6
+  checkAliceAndCarolSettled env
+  remainingBids <- query @TestPlainBid env.authorityP
+  remainingBids === []
+
+-- | The close takes bids as contract ids of the Bid interface, so it does not
+-- depend on their template.
+test_closeBidsByInterface : Script ()
+test_closeBidsByInterface = do
+  (env, auctionCid, auction) <- setupPlainAuction "sealed-interface"
+  bids <- forA (aliceAndCarolQuotes env) $ \(bidderP, quote) -> do
+    allocationCids <- allocateForQuote env bidderP quote
+    let bid = TestSealedBid with
+          bidder = bidderP
+          auctionInfo = env.auctionInfo
+          terms = env.terms
+          schedule = env.schedule
+          accounts = mkAccounts bidderP
+          allocationCids
+          quotes = [quote]
+    bidCid <- submit (actAs [env.authorityP, bidderP]) $ createCmd bid
+    pure (toInterfaceContractId @Bid bidCid, toInterface @Bid bid)
+  setTime env.schedule.biddingClosesAt
+  closeContexts <- requestSealedCloseContexts env.registries env.authorityP auction (map snd bids)
+  result <- submitWithDisclosures' env.authorityP closeContexts.disclosures $
+    exerciseCmd auctionCid TestPlainAuction_CloseByInterface with
+      bidCids = map fst bids
+      settleBatchContexts = closeContexts.settleBatchContexts
+      cancelContexts = closeContexts.cancelContexts
+  length result.settled === 6
+  checkAliceAndCarolSettled env
+  remainingBids <- query @TestSealedBid env.authorityP
+  remainingBids === []

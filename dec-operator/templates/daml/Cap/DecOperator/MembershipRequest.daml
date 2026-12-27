@@ -11,8 +11,8 @@ import DA.Set (Set)
 import qualified DA.Set as Set
 
 import Cap.Core.AuthenticIdV1 (AuthenticId)
-import Cap.Core.Checks (Check, requireMet)
-import Cap.Core.Identity (HasActingParties (..), Identity, validPartyActingFor)
+import Cap.Core.Checks (Check, require)
+import Cap.Core.Identity (Identity)
 
 import Cap.DecOperator.DecOperatorRulesV1 (AddMember (..), ParticipantNode)
 
@@ -40,18 +40,12 @@ template MembershipRequest
         actor : Party
         -- ^ An acting party of the requester.
       controller actor
-      do requireMet (validPartyActingFor this requester actor)
+      do require "the actor is an acting party of the requester" (actor `Set.member` actingParties)
 
     -- | Consumed by the admission, with the authority of the decentralized party.
     choice MembershipRequest_Admit : ()
       controller decOperatorRulesId.authorities
       do pure ()
-
--- | The requester's acting parties.
-instance HasActingParties MembershipRequest where
-  actingPartiesFor request identity
-    | identity == request.requester = request.actingParties
-    | otherwise = Set.empty
 
 -- | Validates that the membership request is for the operator and states what the
 -- vote admits: the requester, its acting parties and its participant node.

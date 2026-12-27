@@ -49,8 +49,8 @@ template VotingRightsProbe
 
 -- An identity named by several contracts gets the sum of their weights; a
 -- contract that names it with no weight adds nothing.
-fetchSummedWeightsSumsTheWeights : Script ()
-fetchSummedWeightsSumsTheWeights = do
+test_fetchSummedWeights : Script ()
+test_fetchSummedWeights = do
   authorityP <- allocateParty "weights-sum-authority"
   probe <- submit authorityP $ createCmd VotingRightsProbe with authorityP
   let sourceCmd tag weights = submit authorityP $ createCmd WeightsSource with authorityP; tag; weights = Map.fromList weights

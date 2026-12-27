@@ -15,7 +15,7 @@ import qualified DA.Set as Set
 import Splice.Api.Token.MetadataV1 (emptyMetadata)
 
 import Cap.Core.Checks (requireMet)
-import Cap.Exchange.Utils.Common.Accounts (validateAccountsOwnedBy)
+import Cap.Exchange.Utils.Common.Accounts (expectSameOwner)
 import Cap.Auctions.AuctionV1
 import Cap.Auctions.Utils.Dutch
 
@@ -53,7 +53,9 @@ template TestDutchAuctionProposal
         now <- getTime
         requireMet
           ( validAuctionProposalAccept (view (toInterface @AuctionProposal this)) arg
-              <> validateAccountsOwnedBy principal arg.principalAccounts
+              <> [ "the principal's accounts are not owned by " <> show principal
+                 | expectSameOwner arg.principalAccounts /= principal
+                 ]
               <> validateAcceptedBeforeBiddingOpens schedule now )
         principalAllocations <- fetchAllocations arg.principalAllocationCids
         requireMet (validPrincipalSendAllocation auctionInfo terms schedule arg.principalAccounts principalAllocations)

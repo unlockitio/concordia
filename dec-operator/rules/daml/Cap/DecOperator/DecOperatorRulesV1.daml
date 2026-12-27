@@ -20,7 +20,6 @@ import Splice.Api.Token.MetadataV1
 
 import Cap.Core.AuthenticIdV1 (AuthenticId)
 
-import Cap.Core.FractionV1 (Fraction)
 import Cap.Governance.VotingV1 (Voting)
 
 
@@ -124,26 +123,40 @@ data OnboardingConfig = OnboardingConfig
 
 ------------------  THRESHOLDS  ------------------
 
--- | Fractions from which the thresholds are computed, each rounded up with
--- votersForShare. The reconcilers recompute the two topology
--- thresholds in each topology transaction that adds or removes a hosting
--- participant or an owner.
+-- | A share of a count, such as two thirds of the Active members. Valid when
+-- 0 < numerator <= denominator.
+data Threshold = Threshold
+  with
+    numerator : Int
+    denominator : Int
+  deriving (Eq, Show)
+
+-- | How many of the count meet the threshold: its share of the count, rounded
+-- up, and at least 1. The app and every reconciler MUST compute the same
+-- number, so the function is frozen with the type.
+requiredCount : Threshold -> Int -> Int
+requiredCount threshold count =
+  max 1 ((threshold.numerator * count + threshold.denominator - 1) / threshold.denominator)
+
+-- | The thresholds of the operator, each applied with requiredCount. The
+-- reconcilers recompute the two topology thresholds in each topology
+-- transaction that adds or removes a hosting participant or an owner.
 --
 -- A decentralized party is as protected as its lowest threshold. The library
 -- therefore rejects a configuration, at bootstrap and in `DOA_SetConfig`,
 -- unless:
 --
--- * every fraction is positive and at most 1;
+-- * every threshold is positive and at most 1;
 -- * `vote` is above 1/2, so two passing votes share a member;
 -- * `confirmation` and `namespace` are at least `vote`.
 data ThresholdConfig = ThresholdConfig
   with
-    vote : Fraction
+    vote : Threshold
     -- ^ Of the Active members: the votes an action needs.
-    confirmation : Fraction
+    confirmation : Threshold
     -- ^ Of the hosting participants with Confirmation permission: the
     -- confirmation threshold in PartyToParticipant.
-    namespace : Fraction
+    namespace : Threshold
     -- ^ Of the owners: the threshold in DecentralizedNamespaceDefinition,
     -- the owner signatures each topology transaction of the party needs.
   deriving (Eq, Show)

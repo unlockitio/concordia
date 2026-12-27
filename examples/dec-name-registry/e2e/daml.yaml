@@ -33,7 +33,6 @@ data-dependencies:
 - ../../../cap-exchange/utils/.daml/dist/cap-exchange-utils-0.1.0.dar
 - ../../../cap-auctions/utils/.daml/dist/cap-auctions-utils-0.1.0.dar
 - ../../../cap-core/authentic-id/types/.daml/dist/cap-core-authentic-id-v1-0.1.0.dar
-- ../../../cap-core/fraction/types/.daml/dist/cap-core-fraction-v1-0.1.0.dar
 - ../../../cap-core/utils/.daml/dist/cap-core-utils-0.1.0.dar
 - ../../../cap-governance/execution/.daml/dist/cap-governance-execution-v1-0.1.0.dar
 - ../../../cap-governance/vote/.daml/dist/cap-governance-vote-v1-0.1.0.dar
@@ -42,8 +41,8 @@ data-dependencies:
 - ../../../cap-governance/utils/.daml/dist/cap-governance-utils-0.1.0.dar
 - ../../../dec-operator/rules/.daml/dist/dec-operator-rules-v1-0.1.0.dar
 - ../../../dec-operator/templates/.daml/dist/dec-operator-templates-0.1.0.dar
-- ../../../cap-governance/automation/.daml/dist/cap-governance-automation-0.1.0.dar
-- ../../../dec-operator/automation/.daml/dist/dec-operator-automation-0.1.0.dar
+- ../../../cap-governance/testing/.daml/dist/cap-governance-testing-0.1.0.dar
+- ../../../dec-operator/testing/.daml/dist/dec-operator-testing-0.1.0.dar
 - ../names/.daml/dist/cap-example-name-registry-names-0.1.0.dar
 - ../auction/.daml/dist/cap-example-name-registry-auction-0.1.0.dar
 - ../governance/.daml/dist/cap-example-name-registry-governance-0.1.0.dar

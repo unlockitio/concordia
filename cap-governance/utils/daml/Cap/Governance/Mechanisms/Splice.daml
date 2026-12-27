@@ -1,8 +1,8 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- | The vote of the Splice DSO, with a threshold that the resolver sets as a
--- share of the voters. Each voter approves (True) or rejects (False) an
--- action with fixed parameters. Abstained and Absent do not count as votes.
+-- | The vote of the Splice DSO, with a threshold that the resolver sets. Each
+-- voter approves (True) or rejects (False) an action with fixed parameters.
+-- Abstained and Absent do not count as votes.
 -- spliceByzantineQuorum has the threshold of 2/3.
 --
 -- A Splice VoteRequest maps to a schedule as follows. Without
@@ -13,7 +13,6 @@
 -- closes the decision.
 module Cap.Governance.Mechanisms.Splice
   ( spliceMechanismName
-  , spliceMechanism
   , spliceByzantineQuorum
 
     -- * Steps
@@ -24,22 +23,14 @@ import qualified DA.Map as Map
 
 import DA.Map (Map)
 
-import Cap.Core.FractionV1 (Fraction)
 import Cap.Core.Time (isClosed, phaseAt)
 import Cap.Governance.VoteV1 (DecisionOutcome (..), DecisionSchedule (..), Vote (..))
 import Cap.Governance.Utils.Schedule (quorumWindow, votingWindow)
-import Cap.Governance.Utils.Mechanism (DecisionState (..), VoteMechanism (..), boolVoteCodec, byzantineQuorum, votersForShare)
+import Cap.Governance.Utils.Mechanism (DecisionState (..), VoteMechanism (..), boolVoteCodec, byzantineQuorum)
 
 
 spliceMechanismName : Text
 spliceMechanismName = "splice-vote"
-
--- | spliceWithThreshold with the share of the voters as the threshold: with
--- n voters, votersForShare share n. The share MUST pass validateIsInUnitInterval.
--- It SHOULD be above 1/2: at 1/2 or below, the approvals and the rejections
--- can both reach the threshold, and the rejections are checked first.
-spliceMechanism : Fraction -> VoteMechanism Bool ()
-spliceMechanism share = spliceWithThreshold (votersForShare share)
 
 -- | spliceWithThreshold with the threshold of the Splice DSO: with n voters,
 -- byzantineQuorum n, two thirds of the voters.
@@ -49,7 +40,9 @@ spliceByzantineQuorum = spliceWithThreshold byzantineQuorum
 -- | Evaluates as DsoRules_CloseVoteRequest closes. The threshold maps the
 -- number of voters, every identity with a weight whether or not it voted, to
 -- the approvals a decision needs to be accepted. It needs as many rejections
--- to be rejected.
+-- to be rejected. The threshold SHOULD be above half of the voters: otherwise
+-- the approvals and the rejections can both reach it, and the rejections are
+-- checked first.
 --
 -- Without quorumBefore: DO_Rejected once the rejections reach the
 -- threshold, DO_Accepted once the approvals do, DO_Expired at voteBefore,

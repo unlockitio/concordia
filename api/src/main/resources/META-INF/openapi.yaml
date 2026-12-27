@@ -662,6 +662,152 @@
         }
       }
     },
+    "/v1/auctions/auction-proposals": {
+      "get": {
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Active interface state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "PQS unavailable or snapshot pruned"
+          },
+          "400": {
+            "description": "Invalid pagination or context"
+          }
+        }
+      }
+    },
+    "/v1/auctions/auction-proposals/{contractId}": {
+      "get": {
+        "parameters": [
+          {
+            "name": "contractId",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Active interface state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AUCTION_PROPOSALContract"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "PQS unavailable or snapshot pruned"
+          },
+          "404": {
+            "description": "Contract or facet unavailable"
+          }
+        }
+      }
+    },
+    "/v1/auctions/auctions": {
+      "get": {
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Active interface state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "PQS unavailable or snapshot pruned"
+          },
+          "400": {
+            "description": "Invalid pagination or context"
+          }
+        }
+      }
+    },
+    "/v1/auctions/auctions/{contractId}": {
+      "get": {
+        "parameters": [
+          {
+            "name": "contractId",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Active interface state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AUCTIONContract"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "PQS unavailable or snapshot pruned"
+          },
+          "404": {
+            "description": "Contract or facet unavailable"
+          }
+        }
+      }
+    },
     "/v1/auctions/bid-proposals": {
       "get": {
         "parameters": [
@@ -795,152 +941,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/BIDContract"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "PQS unavailable or snapshot pruned"
-          },
-          "404": {
-            "description": "Contract or facet unavailable"
-          }
-        }
-      }
-    },
-    "/v1/auctions/settlements": {
-      "get": {
-        "parameters": [
-          {
-            "name": "limit",
-            "in": "query",
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 100,
-              "default": 20
-            }
-          },
-          {
-            "name": "cursor",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Active interface state",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Page"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "PQS unavailable or snapshot pruned"
-          },
-          "400": {
-            "description": "Invalid pagination or context"
-          }
-        }
-      }
-    },
-    "/v1/auctions/settlements/{contractId}": {
-      "get": {
-        "parameters": [
-          {
-            "name": "contractId",
-            "in": "path",
-            "schema": {
-              "type": "string"
-            },
-            "required": true
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Active interface state",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SETTLEMENTContract"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "PQS unavailable or snapshot pruned"
-          },
-          "404": {
-            "description": "Contract or facet unavailable"
-          }
-        }
-      }
-    },
-    "/v1/auctions/trade-proposals": {
-      "get": {
-        "parameters": [
-          {
-            "name": "limit",
-            "in": "query",
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 100,
-              "default": 20
-            }
-          },
-          {
-            "name": "cursor",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Active interface state",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Page"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "PQS unavailable or snapshot pruned"
-          },
-          "400": {
-            "description": "Invalid pagination or context"
-          }
-        }
-      }
-    },
-    "/v1/auctions/trade-proposals/{contractId}": {
-      "get": {
-        "parameters": [
-          {
-            "name": "contractId",
-            "in": "path",
-            "schema": {
-              "type": "string"
-            },
-            "required": true
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Active interface state",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TRADE_PROPOSALContract"
                 }
               }
             }
@@ -1303,13 +1303,13 @@
         "type": "object",
         "properties": {
           "resolverId": {},
-          "threshold": {},
+          "requiredConfirmations": {},
           "confirmationTimeout": {},
           "meta": {}
         },
         "required": [
           "resolverId",
-          "threshold",
+          "requiredConfirmations",
           "confirmationTimeout",
           "meta"
         ]
@@ -1329,19 +1329,96 @@
           }
         }
       },
-      "BID_PROPOSALView": {
+      "AUCTION_PROPOSALView": {
         "type": "object",
         "properties": {
-          "authorities": {},
           "auctionInfo": {},
           "terms": {},
+          "schedule": {},
+          "clock": {},
           "rights": {},
           "meta": {}
         },
         "required": [
-          "authorities",
           "auctionInfo",
           "terms",
+          "schedule",
+          "clock",
+          "rights",
+          "meta"
+        ]
+      },
+      "AUCTION_PROPOSALContract": {
+        "type": "object",
+        "required": [
+          "contractId",
+          "view"
+        ],
+        "properties": {
+          "contractId": {
+            "type": "string"
+          },
+          "view": {
+            "$ref": "#/components/schemas/AUCTION_PROPOSALView"
+          }
+        }
+      },
+      "AUCTIONView": {
+        "type": "object",
+        "properties": {
+          "auctionInfo": {},
+          "terms": {},
+          "schedule": {},
+          "clock": {},
+          "principalAccounts": {},
+          "principalAllocationCids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "meta": {}
+        },
+        "required": [
+          "auctionInfo",
+          "terms",
+          "schedule",
+          "clock",
+          "principalAccounts",
+          "principalAllocationCids",
+          "meta"
+        ]
+      },
+      "AUCTIONContract": {
+        "type": "object",
+        "required": [
+          "contractId",
+          "view"
+        ],
+        "properties": {
+          "contractId": {
+            "type": "string"
+          },
+          "view": {
+            "$ref": "#/components/schemas/AUCTIONView"
+          }
+        }
+      },
+      "BID_PROPOSALView": {
+        "type": "object",
+        "properties": {
+          "auctionInfo": {},
+          "terms": {},
+          "schedule": {},
+          "bidderAccess": {},
+          "rights": {},
+          "meta": {}
+        },
+        "required": [
+          "auctionInfo",
+          "terms",
+          "schedule",
+          "bidderAccess",
           "rights",
           "meta"
         ]
@@ -1367,7 +1444,13 @@
           "auctionInfo": {},
           "terms": {},
           "schedule": {},
-          "allocations": {},
+          "accounts": {},
+          "allocationCids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "quotes": {},
           "rights": {},
           "meta": {}
@@ -1376,7 +1459,8 @@
           "auctionInfo",
           "terms",
           "schedule",
-          "allocations",
+          "accounts",
+          "allocationCids",
           "quotes",
           "rights",
           "meta"
@@ -1394,91 +1478,6 @@
           },
           "view": {
             "$ref": "#/components/schemas/BIDView"
-          }
-        }
-      },
-      "SETTLEMENTView": {
-        "type": "object",
-        "properties": {
-          "authorities": {},
-          "auctionInfo": {},
-          "settlers": {},
-          "cancellers": {},
-          "opensAt": {
-            "type": "string"
-          },
-          "cancelAfter": {
-            "type": "string"
-          },
-          "expiresAt": {
-            "type": "string",
-            "nullable": true
-          },
-          "batches": {},
-          "allocations": {},
-          "meta": {}
-        },
-        "required": [
-          "authorities",
-          "auctionInfo",
-          "settlers",
-          "cancellers",
-          "opensAt",
-          "cancelAfter",
-          "expiresAt",
-          "batches",
-          "allocations",
-          "meta"
-        ]
-      },
-      "SETTLEMENTContract": {
-        "type": "object",
-        "required": [
-          "contractId",
-          "view"
-        ],
-        "properties": {
-          "contractId": {
-            "type": "string"
-          },
-          "view": {
-            "$ref": "#/components/schemas/SETTLEMENTView"
-          }
-        }
-      },
-      "TRADE_PROPOSALView": {
-        "type": "object",
-        "properties": {
-          "auctionInfo": {},
-          "terms": {},
-          "schedule": {},
-          "acceptBefore": {
-            "type": "string"
-          },
-          "rights": {},
-          "meta": {}
-        },
-        "required": [
-          "auctionInfo",
-          "terms",
-          "schedule",
-          "acceptBefore",
-          "rights",
-          "meta"
-        ]
-      },
-      "TRADE_PROPOSALContract": {
-        "type": "object",
-        "required": [
-          "contractId",
-          "view"
-        ],
-        "properties": {
-          "contractId": {
-            "type": "string"
-          },
-          "view": {
-            "$ref": "#/components/schemas/TRADE_PROPOSALView"
           }
         }
       },
@@ -1522,16 +1521,16 @@
                   "$ref": "#/components/schemas/ACTION_CONFIRMATION_RULESContract"
                 },
                 {
+                  "$ref": "#/components/schemas/AUCTION_PROPOSALContract"
+                },
+                {
+                  "$ref": "#/components/schemas/AUCTIONContract"
+                },
+                {
                   "$ref": "#/components/schemas/BID_PROPOSALContract"
                 },
                 {
                   "$ref": "#/components/schemas/BIDContract"
-                },
-                {
-                  "$ref": "#/components/schemas/SETTLEMENTContract"
-                },
-                {
-                  "$ref": "#/components/schemas/TRADE_PROPOSALContract"
                 }
               ]
             }

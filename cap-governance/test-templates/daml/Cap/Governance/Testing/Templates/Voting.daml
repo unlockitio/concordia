@@ -36,10 +36,9 @@ import Splice.Api.Token.MetadataV1 (AnyContractId, ExtraArgs, emptyMetadata)
 import Cap.Core.AuthenticIdV1 (AuthenticId (..))
 import Cap.Core.Checks (require, requireMet)
 import Cap.Core.Fetch (HasCheckedFetch (..), validateSignedByIdAuthorities)
-import Cap.Core.FractionV1 (Fraction)
 import Cap.Core.Identity (Identity, validPartyActingFor)
 import Cap.Governance.ExecutionV1
-import Cap.Governance.Mechanisms.Splice (spliceMechanism, spliceMechanismName)
+import Cap.Governance.Mechanisms.Splice (spliceByzantineQuorum, spliceMechanismName)
 import Cap.Governance.Utils
   ( HasActionId (..)
   , HasVoteActions (..)
@@ -83,9 +82,6 @@ template TestVoting
   with
     resolverId : AuthenticId
     voters : Map Identity Voter
-    share : Fraction
-    -- ^ The share of the voters that accepts or rejects a decision
-    -- (spliceMechanism).
   where
     signatory resolverId.authorities
     observer votersObservers voters
@@ -163,7 +159,7 @@ castVote voting arg = do
   record <- fetchVoteRecordForCast voting recordCid
   requireMet
     (validPartyActingFor (actingPartiesOf voting.voters) arg.identity arg.actor
-      <> validCast (spliceMechanism voting.share) arg.vote)
+      <> validCast spliceByzantineQuorum arg.vote)
   let votes = case arg.vote of
         Absent -> Map.delete arg.identity record.votes
         vote -> Map.insert arg.identity
@@ -187,7 +183,7 @@ closeDecision voting arg = do
       snapshots = expectSameSnapshots records
       weights = fmap (.weight) voting.voters
       (outcome, notCountedVoters) =
-        expectFinalOutcome (spliceMechanism voting.share) now (expectSameSchedule records) weights records
+        expectFinalOutcome spliceByzantineQuorum now (expectSameSchedule records) weights records
   consumeVoteRecords presented
   output <- case outcome of
     DO_Accepted () -> Some <$> case expectSameExecutionTiming records of
@@ -252,12 +248,7 @@ template TestVoteRecord
 instance HasCheckedFetch TestVoteRecord DecisionInfo where
   contractGroupId record = record.decision
 
-instance IsVoteRecord TestVoteRecord where
-  votesOf record = fmap (.vote) record.votes
-  scheduleOf record = record.schedule
-  timingOf record = record.timing
-  snapshotsOf record = record.snapshots
-  consume cid _ = archive cid
+instance IsVoteRecord TestVoteRecord
 
 instance HasVoteActions TestVoteRecord TestGovernanceAction where
   actionsOf record = record.actions

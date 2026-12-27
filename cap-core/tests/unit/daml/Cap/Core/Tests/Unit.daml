@@ -4,7 +4,6 @@ module Cap.Core.Tests.Unit where
 
 import DA.Assert ((===))
 import DA.Date (Month (..), date)
-import DA.Map (Map)
 import qualified DA.Map as Map
 import qualified DA.Set as Set
 import qualified DA.TextMap as TextMap
@@ -23,58 +22,39 @@ import Cap.Core.Time
 t0 : Time
 t0 = time (date 2026 Jan 1) 0 0 0
 
-validActorsAcceptsACoveredGroup : Script ()
-validActorsAcceptsACoveredGroup = do
+test_validActors_coveredGroup : Script ()
+test_validActors_coveredGroup = do
   alice <- allocateParty "unit-admit-alice"
   bob <- allocateParty "unit-admit-bob"
   validActors "act" [[alice]] [alice] === []
   validActors "act" [[alice, bob]] [alice, bob] === []
   validActors "act" [[alice], [bob]] [bob] === []
 
-validActorsRefusesAPartialGroup : Script ()
-validActorsRefusesAPartialGroup = do
+test_validActors_partialGroup : Script ()
+test_validActors_partialGroup = do
   alice <- allocateParty "unit-partial-alice"
   bob <- allocateParty "unit-partial-bob"
   validActors "act" [[alice, bob]] [alice] === ["the actors " <> show [alice] <> " are not entitled to act"]
   validActors "act" [[bob]] [alice] === ["the actors " <> show [alice] <> " are not entitled to act"]
 
-validActorsIgnoresEmptyGroups : Script ()
-validActorsIgnoresEmptyGroups = do
+test_validActors_emptyGroups : Script ()
+test_validActors_emptyGroups = do
   alice <- allocateParty "unit-empty-alice"
   bob <- allocateParty "unit-empty-bob"
   null (validActors "act" [] [alice]) === False
   null (validActors "act" [[]] [alice]) === False
   validActors "act" [[], [bob]] [bob] === []
 
--- | A fixed acting-party mapping, for the tests below.
-newtype ActingParties = ActingParties (Map Text (Set.Set Party))
-
-instance HasActingParties ActingParties where
-  actingPartiesFor (ActingParties m) = actingPartiesFor m
-
 -- | Only the mapping decides who acts: an identity named after a party has no
 -- acting party unless the mapping lists one.
-actingPartiesForReadsOnlyTheMapping : Script ()
-actingPartiesForReadsOnlyTheMapping = do
-  alice <- allocateParty "unit-acting-alice"
-  bob <- allocateParty "unit-acting-bob"
-  carol <- allocateParty "unit-acting-carol"
-  let mapping = ActingParties (Map.fromList
-        [ ("org-a", Set.fromList [alice, bob])
-        , (partyToText carol, Set.fromList [bob, carol]) ])
-  actingPartiesFor mapping "org-a" === Set.fromList [alice, bob]
-  actingPartiesFor mapping "org-b" === Set.empty
-  actingPartiesFor mapping (partyToText carol) === Set.fromList [bob, carol]
-  actingPartiesFor mapping (partyToText alice) === Set.empty
-
-validPartyActingForNeedsThePartyInTheMapping : Script ()
-validPartyActingForNeedsThePartyInTheMapping = do
+test_validPartyActingFor_onlyTheMapping : Script ()
+test_validPartyActingFor_onlyTheMapping = do
   alice <- allocateParty "unit-acts-for-alice"
   bob <- allocateParty "unit-acts-for-bob"
   carol <- allocateParty "unit-acts-for-carol"
-  let mapping = ActingParties (Map.fromList
+  let mapping = Map.fromList
         [ ("org-a", Set.singleton alice)
-        , (partyToText carol, Set.singleton bob) ])
+        , (partyToText carol, Set.singleton bob) ]
       unmet party identity = ["the party " <> show party <> " does not act for the identity " <> show identity]
   validPartyActingFor mapping "org-a" alice === []
   validPartyActingFor mapping (partyToText carol) bob === []
@@ -82,8 +62,8 @@ validPartyActingForNeedsThePartyInTheMapping = do
   validPartyActingFor mapping (partyToText carol) carol === unmet carol (partyToText carol)
   validPartyActingFor mapping (partyToText alice) alice === unmet alice (partyToText alice)
 
-validateActorsForRightsLooksUpTheRight : Script ()
-validateActorsForRightsLooksUpTheRight = do
+test_validateActorsForRights : Script ()
+test_validateActorsForRights = do
   alice <- allocateParty "unit-entitled-alice"
   bob <- allocateParty "unit-entitled-bob"
   let actions = Map.fromList [("execute", [[alice]])]
@@ -91,8 +71,8 @@ validateActorsForRightsLooksUpTheRight = do
   validateActorsForRights actions "execute" [bob] === ["the actors " <> show [bob] <> " are not entitled to \"execute\""]
   validateActorsForRights actions "cancel" [alice] === ["the actors " <> show [alice] <> " are not entitled to \"cancel\""]
 
-phaseAtHasAnInclusiveFloorAndAnExclusiveCeiling : Script ()
-phaseAtHasAnInclusiveFloorAndAnExclusiveCeiling = do
+test_phaseAt_inclusiveOpenAndExclusiveClose : Script ()
+test_phaseAt_inclusiveOpenAndExclusiveClose = do
   let t1 = addRelTime t0 (days 1)
       window = Window with opensAt = Some t0; closesAt = Some t1
   phaseAt t0 window === WP_Open (Some t1)
@@ -103,8 +83,8 @@ phaseAtHasAnInclusiveFloorAndAnExclusiveCeiling = do
 
 -- A deadline is a window without opensAt, an earliest time one without
 -- closesAt, and an expiry is the deadline window closed.
-windowChecksCoverDeadlinesAndExpiries : Script ()
-windowChecksCoverDeadlinesAndExpiries = do
+test_windowChecksCoverDeadlinesAndExpiries : Script ()
+test_windowChecksCoverDeadlinesAndExpiries = do
   let t1 = addRelTime t0 (days 1)
       deadline = Window with opensAt = None; closesAt = Some t1
       earliest = Window with opensAt = Some t1; closesAt = None
@@ -119,8 +99,8 @@ windowChecksCoverDeadlinesAndExpiries = do
   isOpen (phaseAt t0 deadline) === True
   isClosed (phaseAt t1 deadline) === True
 
-validWindowRefusesAnEmptyWindow : Script ()
-validWindowRefusesAnEmptyWindow = do
+test_validWindow_emptyWindow : Script ()
+test_validWindow_emptyWindow = do
   let t1 = addRelTime t0 (days 1)
   validWindow "w" (Window with opensAt = Some t0; closesAt = Some t1) === []
   validWindow "w" (Window with opensAt = Some t0; closesAt = None) === []
@@ -129,20 +109,20 @@ validWindowRefusesAnEmptyWindow = do
   validWindow "w" (Window with opensAt = Some t0; closesAt = Some t0)
     === ["w closes at " <> show t0 <> ", at or before it opens at " <> show t0]
 
-singleNeedsExactlyOneElement : Script ()
-singleNeedsExactlyOneElement = do
+test_singleOptional : Script ()
+test_singleOptional = do
   singleOptional ([] : [Int]) === None
   singleOptional [1 : Int] === Some 1
   singleOptional [1, 2 : Int] === None
 
-sameOptionalNeedsANonEmptyListOfEqualValues : Script ()
-sameOptionalNeedsANonEmptyListOfEqualValues = do
+test_sameOptional : Script ()
+test_sameOptional = do
   sameOptional ([] : [Int]) === None
   sameOptional [1, 1 : Int] === Some 1
   sameOptional [1, 2 : Int] === None
 
-isAnyValueRoundTrips : Script ()
-isAnyValueRoundTrips = do
+test_fromAnyValue_roundTrip : Script ()
+test_fromAnyValue_roundTrip = do
   alice <- allocateParty "unit-values-alice"
   let texts = TextMap.fromList [("a", 1.0 : Decimal)]
   fromAnyValue (toAnyValue (3 : Int)) === Some (3 : Int)
@@ -157,8 +137,8 @@ isAnyValueRoundTrips = do
   fromAnyValue (toAnyValue texts) === Some texts
   fromAnyValue (AV_Int 1) === Some (AV_Int 1)
 
-isAnyValueRefusesAnotherKind : Script ()
-isAnyValueRefusesAnotherKind = do
+test_fromAnyValue_anotherKind : Script ()
+test_fromAnyValue_anotherKind = do
   (fromAnyValue (AV_Text "x") : Optional Int) === None
   (fromAnyValue (AV_Int 1) : Optional Text) === None
   (fromAnyValue (AV_List [AV_Int 1, AV_Text "x"]) : Optional [Int]) === None

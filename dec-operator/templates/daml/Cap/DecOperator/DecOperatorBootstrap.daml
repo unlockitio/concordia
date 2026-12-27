@@ -15,7 +15,7 @@ import qualified DA.Set as Set
 
 import Cap.Core.AuthenticIdV1 (AuthenticId)
 import Cap.Core.Checks (requireMet)
-import Cap.Core.Identity (HasActingParties (..), Identity, identitiesOfActingParty, validPartyActingFor)
+import Cap.Core.Identity (Identity, identitiesOfActingParty, validPartyActingFor)
 
 import Cap.DecOperator.DecOperatorRulesV1
 
@@ -52,7 +52,7 @@ template DecOperatorBootstrap
         && all (\m -> m.status == Active) (Map.values members)
         && null (validMembers members)
         && null (validConfig config)
-        && all (\(identity, signer) -> null (validPartyActingFor this identity signer)) (Map.toList signers)
+        && all (\(identity, signer) -> null (validPartyActingFor (fmap (.actingParties) members) identity signer)) (Map.toList signers)
 
     choice DecOperatorBootstrap_Sign : ContractId DecOperatorBootstrap
       with
@@ -64,7 +64,7 @@ template DecOperatorBootstrap
       controller signer
       do
         requireMet
-          (validPartyActingFor this member signer
+          (validPartyActingFor (fmap (.actingParties) members) member signer
             <> [show member <> " has already signed" | Map.member member signers])
         create this with signers = Map.insert member signer signers
 
@@ -100,10 +100,6 @@ template DecOperatorBootstrap
           pure (identity, cid)
         pure DecOperatorBootstrap_CompleteResult with
           decOperatorRulesId; synchronizerId; members = admitted; config; memberStates
-
--- | The acting parties of the members.
-instance HasActingParties DecOperatorBootstrap where
-  actingPartiesFor bootstrap identity = optional Set.empty (.actingParties) (Map.lookup identity bootstrap.members)
 
 -- | What the members agreed on, to create the first rules contract from.
 data DecOperatorBootstrap_CompleteResult = DecOperatorBootstrap_CompleteResult

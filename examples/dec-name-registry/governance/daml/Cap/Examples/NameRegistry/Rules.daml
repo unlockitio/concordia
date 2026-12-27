@@ -28,11 +28,12 @@ import Cap.Core.Time (Window (..), requireOpen)
 import Cap.Auctions.AuctionV1 (Direction (..), PriceClock (..))
 import Cap.Auctions.Utils.Common.Clock (validDutchClockDeadline)
 import Cap.Governance.ExecutionV1 (ActionId, ExecutionTiming (..))
-import Cap.Governance.Mechanisms.Splice (spliceMechanism, spliceMechanismName)
+import Cap.Governance.Mechanisms.Splice (spliceMechanismName, spliceWithThreshold)
 import Cap.Governance.Utils
   ( HasActionId (..)
   , HasVoteActions (..)
   , IsVoteRecord (..)
+  , VoteMechanism
   , consumeVoteRecords
   , expectFinalOutcome
   , expectSingleAction
@@ -224,6 +225,10 @@ withRulesView view rules = rules with
   meta = view.meta
 
 
+-- | The Splice vote with the vote threshold of the rules contract.
+votingMechanism : NamingRules -> VoteMechanism Bool ()
+votingMechanism rules = spliceWithThreshold (requiredCount rules.config.thresholds.vote)
+
 castVote : NamingRules -> Voting_CastVote -> Update Voting_CastVoteResult
 castVote rules arg = do
   now <- getTime
@@ -232,7 +237,7 @@ castVote rules arg = do
   record <- fetchVoteRecordForCast rules recordCid
   requireMet
     (validateIsPartyOfActiveMember rulesView arg.identity arg.actor
-      <> validCast (spliceMechanism rules.config.thresholds.vote) arg.vote
+      <> validCast (votingMechanism rules) arg.vote
       <> optional [] (validateReasonWithinLength rules.config.maxTextLength) arg.reason)
   whenSome (Map.lookup arg.identity record.votes) \previous ->
     requireOpen ("the next cast of " <> show arg.identity) Window with
@@ -259,7 +264,7 @@ closeDecision rules self arg = do
   let records = map snd presented
   let (actionId, action) = expectSingleAction records
   let (outcome, notCountedVoters) =
-        expectFinalOutcome (spliceMechanism rules.config.thresholds.vote) now (expectSameSchedule records) (activeMemberVotingWeights rulesView) records
+        expectFinalOutcome (votingMechanism rules) now (expectSameSchedule records) (activeMemberVotingWeights rulesView) records
   let accepted = AcceptedAction with
         actionId
         actionInput = None
@@ -427,12 +432,7 @@ instance HasCheckedFetch NamingVoteRecord DecisionInfo where
 -- | Every record executes its action in the transaction that closes the
 -- decision, and snapshots no target. The close archives it with the
 -- authority of the decentralized party.
-instance IsVoteRecord NamingVoteRecord where
-  votesOf record = fmap (.vote) record.votes
-  scheduleOf record = record.schedule
-  timingOf _ = ET_Atomic
-  snapshotsOf _ = Map.empty
-  consume cid _ = archive cid
+instance IsVoteRecord NamingVoteRecord
 
 instance HasVoteActions NamingVoteRecord GovernanceAction where
   actionsOf record = record.actions

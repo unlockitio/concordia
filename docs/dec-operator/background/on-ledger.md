@@ -46,7 +46,7 @@ The `DecOperatorRules` view holds:
 | `formerMembers` | The acting parties, participant node and last admission number of each removed member. A readmission takes the next number. While `enableReadmission` is off, admission rejects the removed member's identity, participant node and namespace key. |
 | `config` | `thresholds` (vote, confirmation, namespace), `voting`, `onboarding`, `maxTextLength`, `packages`, `meta` |
 
-Each threshold is a `Fraction`, rounded up: `vote` of the Active members, `confirmation` of the confirming hosts, and `namespace` of the namespace owners. Admitted members do not vote. The library rejects a configuration unless every fraction is at most 1 and in lowest terms, `vote` is above 1/2, and `confirmation` and `namespace` are at least `vote`. The default is 2/3 for all three. `validConfig` in `Cap.DecOperator.Rules` runs these checks, and `DecOperatorBootstrap` runs it at bootstrap.
+Each threshold is a `Threshold`, a share such as 2/3 that `requiredCount` applies to a count and rounds up: `vote` of the Active members, `confirmation` of the confirming hosts, and `namespace` of the namespace owners. Admitted members do not vote. The library rejects a configuration unless every threshold is above 0 and at most 1, `vote` is above 1/2, and `confirmation` and `namespace` are at least `vote`. The default is 2/3 for all three. `validConfig` in `Cap.DecOperator.Rules` runs these checks, and `DecOperatorBootstrap` runs it at bootstrap.
 
 Choices of `DecOperatorRules` and `Voting`:
 
@@ -103,7 +103,7 @@ The interface has no choices. The rules contract executes and expires confirmati
 
 ### ActionConfirmationRules
 
-An interface from `cap-governance-confirmation-v1` that the rules contract implements, so confirmations are counted against the member list of the same contract. Its view holds `threshold`, the fraction of Active members whose live confirmations an action needs, and `confirmationTimeout`.
+An interface from `cap-governance-confirmation-v1` that a rules template can implement, so confirmations are counted against the member list of the same contract. No template in the library or its examples implements it yet. Its view holds `requiredConfirmations`, the number of confirmers that an action needs, and `confirmationTimeout`.
 
 | Choice | Effect |
 | --- | --- |

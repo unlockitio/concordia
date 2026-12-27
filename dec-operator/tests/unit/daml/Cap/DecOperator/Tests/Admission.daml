@@ -57,8 +57,8 @@ addMemberFor requestCid request = AddMember with
 
 ------------------  THE CHECK  ------------------
 
-validMembershipRequestChecksEveryField : Script ()
-validMembershipRequestChecksEveryField = do
+test_validMembershipRequest : Script ()
+test_validMembershipRequest = do
   ps <- allocate "unit-request-check"
   let request = fundRequest ps
       rulesId = mkDecOperatorRulesId ps.operator
@@ -79,8 +79,8 @@ validMembershipRequestChecksEveryField = do
 
 -- A request for another node, and a withdrawn request, fail. A matching
 -- request admits the applicant and is archived.
-admissionNeedsAMatchingMembershipRequest : Script ()
-admissionNeedsAMatchingMembershipRequest = do
+test_admissionNeedsAMatchingMembershipRequest : Script ()
+test_admissionNeedsAMatchingMembershipRequest = do
   ps <- allocate "unit-admission"
   let rules = rulesView ps False
       request = fundRequest ps

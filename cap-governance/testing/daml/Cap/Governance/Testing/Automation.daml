@@ -5,7 +5,7 @@
 -- not query an app's template. What the views do not give, the app supplies in
 -- its AppContext. How much an app overrides defaultContext shows how general
 -- the interfaces are.
-module Cap.Governance.Automation
+module Cap.Governance.Testing.Automation
   ( -- * Context
     AppContext (..)
   , ServiceParties (..)

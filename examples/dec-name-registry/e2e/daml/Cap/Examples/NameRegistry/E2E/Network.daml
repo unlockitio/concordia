@@ -3,12 +3,12 @@
 -- | The network of the end-to-end flows, with Daml Script models of the
 -- off-ledger components:
 --
--- * each registrar's DecOperator service (Cap.DecOperator.Service): its
+-- * each registrar's DecOperator service (Cap.DecOperator.Testing.Service): its
 --   reconciler makes the topology of the decentralized party follow the
 --   members, and its member automation activates Admitted members and executes
 --   the pending effects of the rules contract. It reads only DecOperatorRules,
 --   the library's templates and the topology;
--- * the app backend of the name registry (Cap.Governance.Automation): it closes
+-- * the app backend of the name registry (Cap.Governance.Testing.Automation): it closes
 --   the decisions of NamingRules. It supplies the close context that the
 --   views do not give;
 -- * the registrars' clients: they apply for membership, request decisions and
@@ -28,9 +28,8 @@ import Daml.Script
 import Splice.Api.Token.MetadataV1 (emptyMetadata)
 
 import Cap.Core.AuthenticIdV1 (AuthenticId (..))
-import Cap.Core.FractionV1 (Fraction (..))
 import Cap.Core.Identity (Identity)
-import Cap.Governance.Automation (AppContext (..), ExecutionContext (..), ServiceParties (..), defaultCloseContext, findTargetCidsByInterface, findVotingByInterface, findDecisionsByInterface, lookupByAuthenticId, noExtraArgs)
+import Cap.Governance.Testing.Automation (AppContext (..), ExecutionContext (..), ServiceParties (..), defaultCloseContext, findTargetCidsByInterface, findVotingByInterface, findDecisionsByInterface, lookupByAuthenticId, noExtraArgs)
 import Cap.Governance.Utils (boolVoteCodec)
 import Cap.Governance.VoteV1 (DecisionInfo, Reason (..), Vote (..), VoteRecord, VoteRecordView (..))
 import Cap.Governance.VotingV1 (Voting_CastVote (..), Voting_CastVoteResult)
@@ -38,8 +37,8 @@ import Cap.Governance.VotingV1 (Voting_CastVote (..), Voting_CastVoteResult)
 import Cap.DecOperator.DecOperatorBootstrap (DecOperatorBootstrap (..), DecOperatorBootstrap_Sign (..))
 import Cap.DecOperator.DecOperatorRulesV1
 import Cap.DecOperator.MembershipRequest (MembershipRequest (..))
-import Cap.DecOperator.Service (DecOperatorService (..))
-import Cap.DecOperator.Topology (Topology, bootstrapTopology)
+import Cap.DecOperator.Testing.Service (DecOperatorService (..))
+import Cap.DecOperator.Testing.Topology (Topology, bootstrapTopology)
 
 import Cap.Examples.NameRegistry.Rules (GovernanceAction, NamingRules (..), NamingRules_RequestDecision (..))
 import Cap.Examples.NameRegistry.Bootstrap (NamingBootstrap (..), NamingBootstrap_Complete (..))
@@ -89,9 +88,9 @@ syncId = "sync-1"
 namingConfig : DecOperatorConfig
 namingConfig = DecOperatorConfig with
   thresholds = ThresholdConfig with
-    vote = Fraction 2 3
-    confirmation = Fraction 2 3
-    namespace = Fraction 2 3
+    vote = Threshold 2 3
+    confirmation = Threshold 2 3
+    namespace = Threshold 2 3
   voting = VotingConfig with voteTimeout = days 7; castCooldown = days 1; maxActions = 1
   onboarding = OnboardingConfig with
     freezeTimeout = days 1

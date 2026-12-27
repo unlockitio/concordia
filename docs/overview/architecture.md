@@ -47,7 +47,7 @@ Each part has its tests in packages of their own, and no library test depends on
 - **Unit tests** (`tests/unit`) test the helpers without a token registry, the app with which an issuer issues and manages its tokens. Every part has them.
 - **Ledger tests** (`tests/ledger`) test contracts on the ledger. Those of cap-exchange and cap-auctions settle against test token registries. Those of cap-core use templates of their own. cap-governance and dec-operator have no ledger tests, so some of their unit tests submit to the ledger.
 - **Test templates** (`test-templates`) are templates that call the helpers, so that the ledger tests do not need the templates of an example. cap-exchange and cap-auctions have them.
-- **Script helpers** (`testing`) set up the ledger and simulate what happens off-ledger. Each module is one actor: a registry, a wallet or an app backend. The demos of the auction and OTC offer examples use them too.
+- **Script helpers** (`testing`) set up the ledger or simulate what happens off-ledger. They model registries, wallets, app backends and the service of a dec-operator member. Every part except cap-core has them. The examples use them too.
 
 ## Next steps
 

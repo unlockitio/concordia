@@ -10,10 +10,10 @@ to write the code are in [`DAML_STYLE.md`](DAML_STYLE.md).
 - End a package name with its kind: `-v1` for a frozen package of interfaces
   or their types, `-utils` for a utility package without templates,
   `-templates` for an upgradable package with templates and their helpers,
-  `-automation` for Daml Script models of off-ledger automation,
-  `-testing` for a Daml Script package with the test environment that other
-  test packages depend on, and `-test-templates` for a package of templates
-  that only tests use, which does not depend on `daml-script`.
+  `-testing` for a Daml Script package that sets up a test ledger or models
+  off-ledger actors, such as a wallet, an app backend or a service, and
+  `-test-templates` for a package of templates that only tests use, which
+  does not depend on `daml-script`.
 - Start the name of a template in a `-test-templates` package with `Test`,
   and put its module under `Cap.<Area>.Testing.Templates`.
 - Name a package's directory after the part of its name between the topic
@@ -130,7 +130,7 @@ not met.
   |---|---|---|
   | `valid<Thing>` | The check covers the thing itself | `validQuotes`, `validMembers` |
   | `validate<Thing><Condition>` | `valid<Thing>` would not say which condition is checked | `validateReasonWithinLength` |
-  | `validateIs<Condition>` | The subject is in a group, a state or a range | `validateIsMember`, `validateIsOpen`, `validateIsInUnitInterval` |
+  | `validateIs<Condition>` | The subject is in a group, a state or a range | `validateIsMember`, `validateIsOpen`, `validateIsWithinBounds` |
   | `validateAre<Condition>` | The same, for a list or the values of a map | `validateAreDistinct`, `validateAreDistinctNodes` |
 
 - Do not name a check `valid<Condition>`: `validMember` reads as "a valid

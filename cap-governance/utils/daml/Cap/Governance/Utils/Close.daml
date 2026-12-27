@@ -210,4 +210,4 @@ expectSingleAction records = case expectSameActions records of
 -- Standing records are left as they are. Through the VoteRecord interface, a
 -- resolver SHOULD consume only the records it did not ignore.
 consumeVoteRecords : IsVoteRecord r => [(ContractId r, r)] -> Update ()
-consumeVoteRecords = mapA_ (uncurry consume)
+consumeVoteRecords = mapA_ (uncurry consumeVoteRecord)

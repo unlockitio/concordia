@@ -50,32 +50,50 @@ import Cap.Governance.VoteV1 (DecisionInfo, DecisionSchedule, Reason (..), Vote,
 
 ------------------  VOTE RECORDS  ------------------
 
--- The identities of a record are the voters with a vote on it, and it
+-- | The identities of a record are the voters with a vote on it, and it
 -- belongs to the decision its HasCheckedFetch instance names. votesOf gives
 -- the votes encoded: a template that stores decoded votes encodes them with
 -- the codec of its mechanism. scheduleOf gives the times of the decision, and
--- timingOf when its accepted action executes. consume takes the record as
--- fetched, so that it does not fetch it again.
+-- timingOf when its accepted action executes. consumeVoteRecord takes the
+-- record as fetched, so that it does not fetch it again.
+--
+-- A template that implements the VoteRecord interface needs only an empty
+-- instance, next to its HasCheckedFetch instance: the defaults read its
+-- VoteRecord view and exercise VoteRecord_Consume. Another template defines
+-- every method.
 class HasCheckedFetch r DecisionInfo => IsVoteRecord r where
   votesOf : r -> Map Text (Vote AnyValue)
+  default votesOf : HasToInterface r VoteRecord => r -> Map Text (Vote AnyValue)
+  votesOf record = fmap (.vote) (view (toInterface @VoteRecord record)).votes
+
   scheduleOf : r -> DecisionSchedule
+  default scheduleOf : HasToInterface r VoteRecord => r -> DecisionSchedule
+  scheduleOf record = (view (toInterface @VoteRecord record)).schedule
+
   timingOf : r -> ExecutionTiming
+  default timingOf : HasToInterface r VoteRecord => r -> ExecutionTiming
+  timingOf record = (view (toInterface @VoteRecord record)).timing
+
   snapshotsOf : r -> Map AuthenticId Snapshot
-  consume : ContractId r -> r -> Update ()
+  default snapshotsOf : HasToInterface r VoteRecord => r -> Map AuthenticId Snapshot
+  snapshotsOf record = (view (toInterface @VoteRecord record)).targets
+
+  -- | Archives the record, so that no later closing reads it. The default
+  -- leaves a record with no consumers active, because it is a standing
+  -- record: any other record MUST name its consumers in the view, or a later
+  -- closing can count its votes again.
+  consumeVoteRecord : ContractId r -> r -> Update ()
+  default consumeVoteRecord : HasToInterface r VoteRecord => ContractId r -> r -> Update ()
+  consumeVoteRecord cid record =
+    unless (null (view (toInterface @VoteRecord record)).consumers) $
+      exercise (toInterfaceContractId @VoteRecord cid) VoteRecord_Consume
 
 
--- Inteface instances
+-- Interface instances
 instance HasCheckedFetch VoteRecord DecisionInfo where
   contractGroupId record = (view record).decision
 
-instance IsVoteRecord VoteRecord where
-  votesOf record = fmap (.vote) (view record).votes
-  scheduleOf record = (view record).schedule
-  timingOf record = (view record).timing
-  snapshotsOf record = (view record).targets
-  consume cid record =
-    unless (null (view record).consumers) $ exercise cid VoteRecord_Consume
-
+instance IsVoteRecord VoteRecord
 
 
 ------------------  ACTIONS  ------------------

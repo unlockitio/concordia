@@ -18,8 +18,8 @@ import Cap.DecOperator.Tests.Fixtures
 
 ------------------  MEMBER CHECKS  ------------------
 
-validPartyOfMemberAcceptsEveryStatus : Script ()
-validPartyOfMemberAcceptsEveryStatus = do
+test_validateIsPartyOfMember : Script ()
+test_validateIsPartyOfMember = do
   ps <- allocate "unit-acts-for"
   let rules = rulesView ps False
   validateIsPartyOfMember rules (partyToText ps.alice) ps.aliceOps === []
@@ -29,8 +29,8 @@ validPartyOfMemberAcceptsEveryStatus = do
   validateIsPartyOfMember rules (partyToText ps.former) ps.former
     === [show (partyToText ps.former) <> " is not a member"]
 
-validPartyOfActiveMemberRequiresTheStatus : Script ()
-validPartyOfActiveMemberRequiresTheStatus = do
+test_validateIsPartyOfActiveMember : Script ()
+test_validateIsPartyOfActiveMember = do
   ps <- allocate "unit-status"
   let rules = rulesView ps False
   validateIsPartyOfActiveMember rules "bank" ps.bank
@@ -38,8 +38,8 @@ validPartyOfActiveMemberRequiresTheStatus = do
   validateIsPartyOfActiveMember rules "bank" ps.outsider
     === ["the party " <> show ps.outsider <> " does not act for the identity " <> show "bank"]
 
-validAdmittedMemberRequiresAdmitted : Script ()
-validAdmittedMemberRequiresAdmitted = do
+test_validateIsAdmittedMember : Script ()
+test_validateIsAdmittedMember = do
   ps <- allocate "unit-admitted"
   let rules = rulesView ps False
   validateIsAdmittedMember rules "bank" === []
@@ -48,8 +48,8 @@ validAdmittedMemberRequiresAdmitted = do
   validateIsAdmittedMember rules (partyToText ps.former)
     === [show (partyToText ps.former) <> " is not a member"]
 
-validPartyOfActiveMemberRefusesAdmittedAndOutsiders : Script ()
-validPartyOfActiveMemberRefusesAdmittedAndOutsiders = do
+test_validateIsPartyOfAnyActiveMember_admittedAndOutsiders : Script ()
+test_validateIsPartyOfAnyActiveMember_admittedAndOutsiders = do
   ps <- allocate "unit-active"
   let rules = rulesView ps False
   validateIsPartyOfAnyActiveMember rules ps.aliceOps === []
@@ -57,8 +57,8 @@ validPartyOfActiveMemberRefusesAdmittedAndOutsiders = do
   validateIsPartyOfAnyActiveMember rules ps.outsider === ["the party " <> show ps.outsider <> " acts for no member"]
 
 -- A party that acts for an Admitted and an Active member passes.
-validPartyOfActiveMemberAcceptsAPartyOfSeveralMembers : Script ()
-validPartyOfActiveMemberAcceptsAPartyOfSeveralMembers = do
+test_validateIsPartyOfAnyActiveMember_partyOfSeveralMembers : Script ()
+test_validateIsPartyOfAnyActiveMember_partyOfSeveralMembers = do
   ps <- allocate "unit-active-several"
   let rules = sharedAliceOps ps
   validateIsPartyOfAnyActiveMember rules ps.aliceOps === []
@@ -79,8 +79,8 @@ sharedAliceOps ps =
 -- Participant IDs and namespace keys are compared separately. A shared node
 -- or key is reported once and names both identities: first the one that
 -- comes earlier in key order ("bank" sorts before the party text of alice).
-validDistinctNodesRefusesASharedNodeOrKey : Script ()
-validDistinctNodesRefusesASharedNodeOrKey = do
+test_validateAreDistinctNodes : Script ()
+test_validateAreDistinctNodes = do
   ps <- allocate "unit-distinct-nodes"
   let nodesWith bankNode = Map.fromList [(partyToText ps.alice, mkParticipantNode "alice"), ("bank", bankNode)]
   validateAreDistinctNodes (nodesWith (mkParticipantNode "bank")) === []
@@ -92,8 +92,8 @@ validDistinctNodesRefusesASharedNodeOrKey = do
 
 ------------------  BENEFICIARIES  ------------------
 
-validBeneficiariesChecksSharesAndSum : Script ()
-validBeneficiariesChecksSharesAndSum = do
+test_validBeneficiaries : Script ()
+test_validBeneficiaries = do
   ps <- allocate "unit-beneficiaries"
   validBeneficiaries [(ps.alice, 0.35), (ps.aliceOps, 0.65)] === []
   validBeneficiaries [] === ["there are no beneficiaries"]
@@ -109,8 +109,8 @@ validBeneficiariesChecksSharesAndSum = do
 
 -- | Each Active member has the weight 1.0, whatever its payout weight. An
 -- Admitted member has none.
-activeMemberVotingWeightsGivesEachActiveMemberOne : Script ()
-activeMemberVotingWeightsGivesEachActiveMemberOne = do
+test_activeMemberVotingWeights : Script ()
+test_activeMemberVotingWeights = do
   ps <- allocate "unit-voting-weights"
   activeMemberVotingWeights (rulesView ps False) === Map.fromList [(partyToText ps.alice, 1.0)]
 
@@ -119,7 +119,7 @@ activeMemberVotingWeightsGivesEachActiveMemberOne = do
 
 -- | Every member's acting parties, Admitted and Active. Former members are
 -- left out.
-rulesObserversListsEveryMembersActingParties : Script ()
-rulesObserversListsEveryMembersActingParties = do
+test_rulesObservers : Script ()
+test_rulesObservers = do
   ps <- allocate "unit-observers"
   rulesObservers (rulesView ps False).members === Set.toList (Set.fromList [ps.alice, ps.aliceOps, ps.bank])

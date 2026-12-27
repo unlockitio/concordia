@@ -4,11 +4,11 @@
 
 cap-auctions is a Daml library for building auctions that settle with the
 Canton Token Standard V2. It is intended for developers who need to implement
-an auction format in Daml. The library provides interfaces and helpers. The
-interfaces define a standard for auctions on Canton, so wallets and apps
-written against them work with any auction format that implements them.
-
-Canton has no auction library today, only proposals and early designs.
+an auction format in Daml. The library provides helpers, which check bids,
+compute the outcome and settle it, and interfaces, which describe auctions
+and bids in the same form in every format that implements them. For what a
+wallet or another app can do with the interfaces, see
+[Limits of the interfaces](#4-limits-of-the-interfaces).
 
 [trust.md](background/trust.md) explains why the principal and the bidders trust the
 executors, and how that trust can be reduced.
@@ -151,3 +151,30 @@ parties can hold both roles.
 If any approval or settlement fails, the close aborts and no exchange settles.
 For a format that settles at each claim, see the
 [Dutch single-lot example](../../examples/auctions/dutch-single-lot/).
+
+## 4. Limits of the interfaces
+
+A wallet or an app can read an auction through the `Auction` interface, and
+a bid through the `Bid` interface, without knowing their templates. It sees
+only the contracts that its user's party can see. To bid, it needs more:
+
+- **The bid choice can belong to the format.** In the sealed-bid example, a
+  bidder bids with a choice of the `BidProposal` interface. In the Dutch
+  example, it bids with `DutchAuction_Bid`, a choice of the auction's
+  template, because its arguments depend on how the bidder pays.
+- **The allocations depend on the format.** In the sealed-bid example, a
+  bidder allocates its payment and its receipt of the lot before it bids. In
+  the Dutch example, it allocates only the receipt and pays by transfer.
+
+A bidder therefore normally bids through the frontend of the auction's app.
+The frontend builds the command, and the bidder's wallet can sign and submit
+it through the dApp API
+([CIP-0103](https://github.com/canton-foundation/cips/blob/main/cip-0103/cip-0103.md)).
+
+An app can close its auction with the helpers of cap-auctions without
+implementing the `Bid` interface in its bid template. The template then
+defines what the close reads of a bid, and how the close archives it
+([Bid](modules/bid.md#a-template-without-the-bid-interface)).
+Wallets that read bids through `Bid` do not show the bids of such an app.
+
+No wallet or app outside this repository is known to use the interfaces yet.

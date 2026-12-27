@@ -135,3 +135,6 @@ template SingleLotBid
 -- of another auction.
 instance HasCheckedFetch SingleLotBid AuctionInfo where
   contractGroupId bid = bid.auctionInfo
+
+-- | The close reads and closes the bid through its Bid interface.
+instance IsBid SingleLotBid

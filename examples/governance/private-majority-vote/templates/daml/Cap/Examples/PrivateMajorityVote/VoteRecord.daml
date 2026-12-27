@@ -72,12 +72,7 @@ instance HasCheckedFetch PrivateVoteRecord DecisionInfo where
   contractGroupId record = record.decision
 
 -- | The closing archives each shard with the authority of the resolver.
-instance IsVoteRecord PrivateVoteRecord where
-  votesOf record = Map.fromList [(record.voter, cast.vote) | Some cast <- [record.castVote]]
-  scheduleOf record = record.schedule
-  timingOf record = record.timing
-  snapshotsOf record = record.targets
-  consume cid _ = archive cid
+instance IsVoteRecord PrivateVoteRecord
 
 instance HasVoteActions PrivateVoteRecord (ContractId ExternalAction) where
   actionsOf record = record.actions

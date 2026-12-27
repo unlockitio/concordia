@@ -98,12 +98,17 @@
 <rect x='782' y='372' width='204' height='24' rx='5' fill='#ffffff' stroke='#b9b9b1' stroke-width='1.5' stroke-dasharray='4 3'/>
 <text x='791' y='389' font-size='14' fill='#33332f' >architecture</text>
 <rect x='782' y='402' width='204' height='24' rx='5' fill='#dbe8f7' stroke='#8fb0d6' stroke-width='1.5'/>
-<text x='791' y='419' font-size='14' fill='#33332f' >modules</text>
+<text x='791' y='419' font-size='14' fill='#33332f' >modules/</text>
 <text x='782' y='449' font-size='14' fill='#4a4a46' font-weight="600" >background/</text>
 <rect x='782' y='458' width='204' height='24' rx='5' fill='#ececE6' stroke='#b9b9b1' stroke-width='1.5'/>
 <text x='791' y='475' font-size='14' fill='#33332f' >settlement</text>
 <rect x='782' y='488' width='204' height='24' rx='5' fill='#ececE6' stroke='#b9b9b1' stroke-width='1.5'/>
 <text x='791' y='505' font-size='14' fill='#33332f' >trust</text>
+<text x='782' y='535' font-size='14' fill='#4a4a46' font-weight="600" >deep-dives/</text>
+<rect x='782' y='544' width='204' height='24' rx='5' fill='#dbe8f7' stroke='#8fb0d6' stroke-width='1.5'/>
+<text x='791' y='561' font-size='14' fill='#33332f' >settling-an-exchange</text>
+<rect x='782' y='574' width='204' height='24' rx='5' fill='#dbe8f7' stroke='#8fb0d6' stroke-width='1.5'/>
+<text x='791' y='591' font-size='14' fill='#33332f' >trust-and-checks</text>
 <rect x='1016' y='280' width='232' height='330' rx='8' fill='#f6f6f3' stroke='#cfcfca' stroke-width='1.5'/>
 <text x='1030' y='307' font-size='16' fill='#1f1f1f' font-weight="600" >cap-auctions/</text>
 <text x='1030' y='328' font-size='13.5' fill='#5c5c56' >Auctions of one lot</text>
@@ -111,8 +116,8 @@
 <text x='1039' y='359' font-size='14' fill='#33332f' >overview</text>
 <rect x='1030' y='372' width='204' height='24' rx='5' fill='#ffffff' stroke='#b9b9b1' stroke-width='1.5' stroke-dasharray='4 3'/>
 <text x='1039' y='389' font-size='14' fill='#33332f' >architecture</text>
-<rect x='1030' y='402' width='204' height='24' rx='5' fill='#ffffff' stroke='#b9b9b1' stroke-width='1.5' stroke-dasharray='4 3'/>
-<text x='1039' y='419' font-size='14' fill='#33332f' >modules</text>
+<rect x='1030' y='402' width='204' height='24' rx='5' fill='#dbe8f7' stroke='#8fb0d6' stroke-width='1.5'/>
+<text x='1039' y='419' font-size='14' fill='#33332f' >modules/</text>
 <text x='1030' y='449' font-size='14' fill='#4a4a46' font-weight="600" >background/</text>
 <rect x='1030' y='458' width='204' height='24' rx='5' fill='#ececE6' stroke='#b9b9b1' stroke-width='1.5'/>
 <text x='1039' y='475' font-size='14' fill='#33332f' >settlement</text>

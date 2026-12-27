@@ -1,0 +1,90 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | Test templates, not for production.
+-- A sealed bid that does not implement the Bid interface, and an auction
+-- that closes such bids, or bids of any template through the interface. They
+-- run no check of the bid or of the auction: TestSealedBid and
+-- TestSealedAuction do.
+module Cap.Auctions.Testing.Templates.Sealed.Plain
+  ( TestPlainBid (..)
+  , TestPlainBid_Close (..)
+  , TestPlainAuction (..)
+  , TestPlainAuction_Close (..)
+  , TestPlainAuction_CloseByInterface (..)
+  , TestPlainAuction_CloseResult (..)
+  ) where
+
+import DA.Map (Map)
+import qualified DA.Set as Set
+
+import Splice.Api.Token.MetadataV1 (ExtraArgs)
+import qualified Splice.Api.Token.AllocationV2 as Alloc
+
+import Cap.Core.Fetch (HasCheckedFetch (..))
+import Cap.Exchange.ExchangeV1 (Accounts, Admin, SettleBatchContext)
+import Cap.Exchange.Utils.Common.Accounts (expectSameOwner)
+import Cap.Auctions.AuctionV1 (AuctionInfo (..), AuctionView (..))
+import Cap.Auctions.BidV1 (Bid, Quote)
+import Cap.Auctions.Utils.Sealed
+
+
+data TestPlainBid_CloseResult = TestPlainBid_CloseResult {}
+  deriving (Eq, Show)
+
+-- | A bid with its own close choice.
+template TestPlainBid
+  with
+    auctionInfo : AuctionInfo
+    accounts : Accounts
+    allocationCids : [ContractId Alloc.Allocation]
+    quotes : [Quote]
+  where
+    signatory Set.toList auctionInfo.resolverId.authorities, expectSameOwner accounts
+
+    choice TestPlainBid_Close : TestPlainBid_CloseResult
+      controller Set.toList auctionInfo.resolverId.authorities
+      do pure TestPlainBid_CloseResult {}
+
+instance HasCheckedFetch TestPlainBid AuctionInfo where
+  contractGroupId bid = bid.auctionInfo
+
+instance IsBid TestPlainBid where
+  bidAccounts bid = bid.accounts
+  bidQuotes bid = bid.quotes
+  bidAllocationCids bid = bid.allocationCids
+  closeBid bidCid _ = do
+    _ <- exercise bidCid TestPlainBid_Close
+    pure ()
+
+
+data TestPlainAuction_CloseResult = TestPlainAuction_CloseResult
+  with
+    settled : [(ContractId Alloc.Allocation, Alloc.AllocationResult)]
+  deriving (Eq, Show)
+
+-- | An auction that stores the view that defaultCloseSealedAuction takes.
+template TestPlainAuction
+  with
+    auction : AuctionView
+  where
+    signatory Set.toList auction.auctionInfo.resolverId.authorities, expectSameOwner auction.principalAccounts
+
+    choice TestPlainAuction_Close : TestPlainAuction_CloseResult
+      with
+        bidCids : [ContractId TestPlainBid]
+        settleBatchContexts : Map Admin SettleBatchContext
+        cancelContexts : Map (ContractId Alloc.Allocation) ExtraArgs
+      controller Set.toList auction.auctionInfo.resolverId.authorities
+      do
+        (settled, _, _) <- defaultCloseSealedAuction auction bidCids settleBatchContexts cancelContexts
+        pure TestPlainAuction_CloseResult with settled
+
+    choice TestPlainAuction_CloseByInterface : TestPlainAuction_CloseResult
+      with
+        bidCids : [ContractId Bid]
+        settleBatchContexts : Map Admin SettleBatchContext
+        cancelContexts : Map (ContractId Alloc.Allocation) ExtraArgs
+      controller Set.toList auction.auctionInfo.resolverId.authorities
+      do
+        (settled, _, _) <- defaultCloseSealedAuction auction bidCids settleBatchContexts cancelContexts
+        pure TestPlainAuction_CloseResult with settled
