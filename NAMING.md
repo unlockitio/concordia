@@ -130,13 +130,13 @@ not met.
   |---|---|---|
   | `valid<Thing>` | The check covers the thing itself | `validQuotes`, `validMembers` |
   | `validate<Thing><Condition>` | `valid<Thing>` would not say which condition is checked | `validateReasonWithinLength` |
-  | `validateIs<Condition>` | The subject is in a group, a state or a range | `validateIsMember`, `validateIsOpen`, `validateIsWithinBounds` |
+  | `validateIs<Condition>` | The subject is in a group, a state or a range | `validateIsMember`, `validateIsWithinBounds` |
   | `validateAre<Condition>` | The same, for a list or the values of a map | `validateAreDistinct`, `validateAreDistinctNodes` |
 
 - Do not name a check `valid<Condition>`: `validMember` reads as "a valid
   member", not as "the identity is a member".
 - Name a function that returns a `Bool` for a condition `is<Condition>`.
-  `isOpen` returns a `Bool`, and `validateIsOpen` returns the unmet
+  `isCurrentAdmission` returns a `Bool`, and `validateIsMember` returns the unmet
   conditions.
 - Name a type of check `<Thing>Check`, for what it checks.
 - Put what a helper takes right after its verb:
@@ -156,7 +156,7 @@ not met.
 - Name a helper that acts in `Update` after its action (`fetchBids`,
   `payBid`).
 - Name a function that aborts when a single condition fails
-  `require<Condition>` (`requireOpen`).
+  `require<Condition>` (`requireBiddingOpen`).
 - Name a function that does something and aborts when a condition fails for
   both: `<action><Thing>Matching<Condition>` or
   `<action><Thing>Without<Condition>` (`fetchTargetMatchingSnapshot`). Do not

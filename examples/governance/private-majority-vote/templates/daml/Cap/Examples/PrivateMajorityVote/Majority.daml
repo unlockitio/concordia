@@ -26,10 +26,8 @@ module Cap.Examples.PrivateMajorityVote.Majority
 import DA.Map (Map)
 import qualified DA.Map as Map
 
-import Cap.Core.Time (isClosed, phaseAt)
 import Cap.Governance.Utils.Mechanism (DecisionState (..), VoteMechanism (..), boolVoteCodec)
-import Cap.Governance.Utils.Schedule (quorumWindow, votingWindow)
-import Cap.Governance.VoteV1 (DecisionOutcome (..), DecisionSchedule, Vote (..))
+import Cap.Governance.VoteV1 (DecisionOutcome (..), DecisionSchedule (..), Vote (..), quorumDeadline)
 
 
 -- | Namespaced by the app, because a wallet finds the vote format by the
@@ -57,5 +55,5 @@ evaluateMajority now schedule votes
     approvals = sum [weight | (weight, Voted True) <- weighted]
     rejections = sum [weight | (weight, Voted False) <- weighted]
     participation = approvals + rejections + sum [weight | (weight, Abstained) <- weighted]
-    quorumPassed = isClosed (phaseAt now (quorumWindow schedule))
-    votingClosed = isClosed (phaseAt now (votingWindow schedule))
+    quorumPassed = now >= quorumDeadline schedule
+    votingClosed = now >= schedule.voteBefore

@@ -199,7 +199,7 @@ test_allocateAndAccept_refusedBids = do
         submitWithDisclosuresMustFail'' (expectMessageContains message) env.aliceP disclosures $
           exerciseCmd bidProposalCid argument
 
-  refused "the bidding window opens at" acceptBid
+  refused "Ledger time is strictly before deadline 'biddingOpensAt'" acceptBid
   setTime env.schedule.biddingOpensAt
 
   submitWithDisclosuresMustFail' env.outsiderP (disclosures <> proposalDisclosure) $
@@ -213,4 +213,4 @@ test_allocateAndAccept_refusedBids = do
 
   _ <- submitWithDisclosures' env.aliceP disclosures $ exerciseCmd bidProposalCid acceptBid
   setTime env.schedule.biddingClosesAt
-  refused "the bidding window closed at" acceptBid
+  refused "Ledger time is at or past deadline 'biddingClosesAt'" acceptBid

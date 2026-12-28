@@ -31,6 +31,7 @@ module Cap.Auctions.Sealed.Bid
   , SealedBid_ExpireResult (..)
   ) where
 
+import DA.Assert (assertDeadlineExceeded, assertWithinDeadline)
 import DA.List (head)
 import DA.Map (Map)
 import DA.Optional (optionalToList)
@@ -44,7 +45,6 @@ import Splice.Api.Token.HoldingV2 (Holding)
 
 import Cap.Core.Checks (requireMet)
 import Cap.Core.Fetch (HasCheckedFetch (..))
-import Cap.Core.Time (requireClosed, requireOpen)
 import Cap.Exchange.ExchangeV1 (Accounts (..), AllocateContext (..))
 import Cap.Exchange.Utils.Common.Accounts (expectSameOwner)
 import Cap.Auctions.AuctionV1 (AuctionInfo (..), AuctionSchedule (..), AuctionTerms)
@@ -109,7 +109,7 @@ template SealedBidProposal
           [ "the bidder's accounts are not owned by " <> show bidder
           | expectSameOwner accounts /= bidder
           ]
-        requireOpen "the bidding window" (biddingWindow schedule)
+        requireBiddingOpen schedule
         -- What the bid sends comes first, and its receipt last.
         let specifications = mkBidSendAndReceiptAllocationSpecifications terms schedule accounts quotes
             fundedContexts = (inputHoldingCids, sendAllocateContext)
@@ -158,7 +158,7 @@ template SealedBidProposal
           [ "the bidder's accounts are not owned by " <> show bidder
           | expectSameOwner accounts /= bidder
           ]
-        requireOpen "the bidding window" (biddingWindow schedule)
+        requireBiddingOpen schedule
         allocations <- fetchAllocations allocationCids
         requireMet (validSealedBid auctionInfo terms schedule accounts quotes allocations)
         bidCid <- create SealedBid with
@@ -235,7 +235,7 @@ template SealedBid
         -- ^ For the new allocation of what the bid sends.
       controller expectSameOwner accounts
       do
-        requireOpen "the bidding window" (biddingWindow schedule)
+        requireBiddingOpen schedule
         allocations <- fetchAllocations allocationCids
         -- What the bid sends comes first. A bid has one allocation for each
         -- admin and account.
@@ -295,7 +295,7 @@ template SealedBid
         -- not list.
       controller expectSameOwner accounts
       do
-        requireOpen "the bidding window" (biddingWindow schedule)
+        requireBiddingOpen schedule
         allocations <- fetchAllocations newAllocationCids
         requireMet (validSealedBid auctionInfo terms schedule accounts quotes allocations)
         cancelledAllocationCids <- cancelReplacedAllocations auctionInfo.settlement cancelContexts
@@ -312,7 +312,7 @@ template SealedBid
         -- ^ They replace all the quotes of the bid.
       controller expectSameOwner accounts
       do
-        requireOpen "the bidding window" (biddingWindow schedule)
+        requireBiddingOpen schedule
         allocations <- fetchAllocations allocationCids
         requireMet (validSealedBid auctionInfo terms schedule accounts newQuotes allocations)
         bidCid <- create this with quotes = newQuotes
@@ -326,7 +326,7 @@ template SealedBid
         -- ^ The context to cancel each of the bid's allocations.
       controller expectSameOwner accounts
       do
-        requireOpen "the withdrawal window" (windowBefore schedule.biddingClosesAt)
+        assertWithinDeadline "biddingClosesAt" schedule.biddingClosesAt
         allocations <- fetchAllocations allocationCids
         cancelledAllocationCids <- expectCancelAllocations auctionInfo.settlement cancelContexts allocations
         pure SealedBid_WithdrawResult with cancelledAllocationCids
@@ -338,7 +338,7 @@ template SealedBid
         actors : [Party]
       controller actors
       do
-        requireClosed "the bid" (windowBefore schedule.settleBefore)
+        assertDeadlineExceeded "settleBefore" schedule.settleBefore
         pure SealedBid_ExpireResult {}
 
     interface instance Bid for SealedBid where

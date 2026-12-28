@@ -26,12 +26,11 @@ module Cap.Auctions.Utils.Sealed
   , payAsBidName
   , uniformPriceName
   , vickreyName
-  , windowBefore
   , validPrincipalSendAndReceiptAllocations
   , fetchAllocations
 
     -- * The bid proposal
-  , biddingWindow
+  , requireBiddingOpen
 
     -- * The bid
     -- | Every choice that changes a bid runs validSealedBid on the changed
@@ -48,6 +47,7 @@ module Cap.Auctions.Utils.Sealed
   , defaultCloseSealedAuction
   ) where
 
+import DA.Assert (assertDeadlineExceeded)
 import DA.Map (Map)
 import DA.Foldable (forA_)
 import DA.Optional (fromSomeNote, isNone)
@@ -59,8 +59,7 @@ import Splice.Api.Token.MetadataV1 (ExtraArgs)
 import qualified Splice.Api.Token.AllocationV2 as Alloc
 import Splice.Api.Token.HoldingV2 (InstrumentId (..))
 
-import Cap.Core.Checks (Ignored, Unmet, requireMet)
-import Cap.Core.Time (requireClosed)
+import Cap.Core.Checks (Ignored, Unmet)
 import Cap.Exchange.ExchangeV1 (Accounts (..), Admin, SettleBatchContext)
 import Cap.Exchange.Utils.Common.Allocations
   ( expectCancelAllocations, expectCancelNotSettledAllocations, fetchAllocations
@@ -74,7 +73,7 @@ import Cap.Auctions.Utils.Common.Bid
   , fetchBids, ignoreConflictingBids )
 import Cap.Auctions.Utils.Common.Clearing (capPricingRules, payAsBidName, uniformPriceName, vickreyName)
 import Cap.Auctions.Utils.Common.Exchanges (bidReceives, bidSends, principalReceives, principalSends)
-import Cap.Auctions.Utils.Common.Terms (biddingWindow, validAuctionInfo, validAuctionSchedule, validAuctionTerms, validQuotes, windowBefore)
+import Cap.Auctions.Utils.Common.Terms (requireBiddingOpen, validAuctionInfo, validAuctionSchedule, validAuctionTerms, validQuotes)
 
 
 -- The auction proposal
@@ -182,7 +181,7 @@ defaultCloseSealedAuction auction bidCids settleBatchContexts cancelContexts = d
       schedule = auction.schedule
       principalAccounts = auction.principalAccounts
       principalAllocationCids = auction.principalAllocationCids
-  requireClosed "the bidding window" (biddingWindow schedule)
+  assertDeadlineExceeded "biddingClosesAt" schedule.biddingClosesAt
   let pricingRule = fromSomeNote ("the mechanism " <> auctionInfo.mechanism <> " is not supported")
         (lookup auctionInfo.mechanism capPricingRules)
   presentedBids <- fetchBids auctionInfo bidCids

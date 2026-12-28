@@ -197,7 +197,7 @@
 <path d="M593.0,1395 L607.0,1409 M607.0,1395 L593.0,1409" stroke="#c4302b" stroke-width="2.4"/>
 <path d="M606.0,1440 h30 v24 h-22" fill="none" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
 <rect x="642.0" y="1439.0" width="229.1" height="17" fill="#eaf1ff"/>
-<text x="646.0" y="1450.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">clock price at the ledger time: 8</text>
+<text x="646.0" y="1450.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">clock price at requestedAt: 8</text>
 <rect x="642.0" y="1455.0" width="182.2" height="17" fill="#eaf1ff"/>
 <text x="646.0" y="1466.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">payment: 6 × 8 = 48 Amulet</text>
 <rect x="745.4" y="1486.0" width="199.2" height="18" fill="#eaf1ff"/>
@@ -266,7 +266,7 @@
 <path d="M593.0,2383 L607.0,2397 M607.0,2383 L593.0,2397" stroke="#c4302b" stroke-width="2.4"/>
 <path d="M606.0,2428 h30 v24 h-22" fill="none" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
 <rect x="642.0" y="2427.0" width="229.1" height="17" fill="#eaf1ff"/>
-<text x="646.0" y="2438.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">clock price at the ledger time: 7</text>
+<text x="646.0" y="2438.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">clock price at requestedAt: 7</text>
 <rect x="642.0" y="2443.0" width="182.2" height="17" fill="#eaf1ff"/>
 <text x="646.0" y="2454.0" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">payment: 4 × 7 = 28 Amulet</text>
 <rect x="745.4" y="2474.0" width="199.2" height="18" fill="#eaf1ff"/>

@@ -118,7 +118,7 @@ test_proposalAcceptRefused = do
   submitMustFail env.authorityP $ exerciseCmd proposalCid accept
   refused "the principal's accounts are not owned by" accept with principalAccounts = mkAccounts env.aliceP
   setTime env.schedule.biddingOpensAt
-  refused "the acceptance window closed at" accept
+  refused "Ledger time is at or past deadline 'biddingOpensAt'" accept
 
 -- | The principal rejects a proposal, and the authorities withdraw one. The
 -- other party cannot.
@@ -247,6 +247,32 @@ test_bidChecksAllocationReceiptAndPaymentContext = do
   checkBalance env.aliceP env.terms.payment 982.0
   checkBalance env.aliceP env.lotInstrumentId 102.0
 
+-- | A bid pays the clock price of the time at which the bidder requested the
+-- payment's context, also when the clock price has fallen since. A time
+-- after the ledger time fails, so a bidder cannot take a later price.
+test_bidPaysThePriceOfItsRequest : Script ()
+test_bidPaysThePriceOfItsRequest = do
+  env <- setupOpenDutchAuction "dutch-price-time"
+  [(auctionCid, auction)] <- query @DutchAuction env.authorityP
+  [aliceReceiptCid] <- allocateSpecifications env.registries env.aliceP auction.auctionInfo.settlement
+    [mkBidderReceiptAllocationSpecification auction.terms auction.schedule (mkAccounts env.aliceP)]
+
+  -- Alice's app prepares a bid of 3 one hour after bidding opens, at 9.
+  setTime (addRelTime auction.schedule.biddingOpensAt (hours 1))
+  (aliceBid, aliceDisclosures) <- prepareBid env.registries env.authorityP env.aliceP auctionCid 3.0 aliceReceiptCid
+  let twoHoursOpen = addRelTime auction.schedule.biddingOpensAt (hours 2)
+  submitWithDisclosuresMustFail''
+    (expectMessageContains "Ledger time is strictly before deadline 'paymentTransferContext.requestedAt'")
+    env.aliceP aliceDisclosures $
+    exerciseCmd auctionCid aliceBid with
+      paymentTransferContext = aliceBid.paymentTransferContext with requestedAt = twoHoursOpen
+
+  -- She submits it an hour later, when the clock price is 8, and pays 9.
+  setTime twoHoursOpen
+  aliceResult <- submitWithDisclosures' env.aliceP aliceDisclosures $ exerciseCmd auctionCid aliceBid
+  aliceResult.price === 9.0
+  checkBalance env.aliceP env.terms.payment 973.0
+
 -- | No bid passes once bidding closes. The principal then expires the
 -- auction, which cancels its allocations and returns the unsold lot.
 test_expireReturnsTheUnsoldLot : Script ()
@@ -265,14 +291,14 @@ test_expireReturnsTheUnsoldLot = do
   (cancelContexts, cancelDisclosures) <- requestCancelContexts env.registries env.principalP
     nextAuction.principalAllocationCids
   let expireArgument = DutchAuction_Expire with actors = [env.principalP]; cancelContexts
-  submitWithDisclosuresMustFail'' (expectMessageContains "the bidding window closes at") env.principalP cancelDisclosures $
+  submitWithDisclosuresMustFail'' (expectMessageContains "Ledger time is strictly before deadline 'biddingClosesAt'") env.principalP cancelDisclosures $
     exerciseCmd nextAuctionCid expireArgument
 
   [bobReceiptCid] <- allocateSpecifications env.registries env.bobP nextAuction.auctionInfo.settlement
     [mkBidderReceiptAllocationSpecification nextAuction.terms nextAuction.schedule (mkAccounts env.bobP)]
   setTime nextAuction.schedule.biddingClosesAt
   (bobBid, bobDisclosures) <- prepareBid env.registries env.authorityP env.bobP nextAuctionCid 1.0 bobReceiptCid
-  submitWithDisclosuresMustFail'' (expectMessageContains "the bidding window closed at") env.bobP bobDisclosures $
+  submitWithDisclosuresMustFail'' (expectMessageContains "Ledger time is at or past deadline 'biddingClosesAt'") env.bobP bobDisclosures $
     exerciseCmd nextAuctionCid bobBid
 
   expired <- submitWithDisclosures' env.principalP cancelDisclosures $ exerciseCmd nextAuctionCid expireArgument

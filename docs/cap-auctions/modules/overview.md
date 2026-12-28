@@ -122,7 +122,7 @@ Checks the values that every other module relies on.
 
 - `validAuctionInfo`, `validAuctionTerms` and `validAuctionSchedule` check a new auction. For example, the supply must be a multiple of the amount step, and the settlement deadline must be after bidding closes.
 - `validQuotes` checks the quotes of a bid: each amount fits the supply and the amount step, and each price is within the reserve price. `validateLotAmount` checks one amount.
-- `biddingWindow` and `windowBefore` turn the schedule into time windows, for the time checks of cap-core.
+- `requireBiddingOpen` aborts unless bidding is open. It does not call `getTime`.
 
 ### Cap.Auctions.Utils.Common.Choices
 

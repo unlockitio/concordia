@@ -3,10 +3,8 @@
 module Cap.Core.Tests.Ledger where
 
 import DA.Assert ((===))
-import DA.Date (Month (..), date)
 import qualified DA.Map as Map
 import qualified DA.Set as Set
-import DA.Time (addRelTime, days, time)
 import Daml.Script hiding (AnyContractId)
 
 import Splice.Api.Token.MetadataV1 (AnyContractId)
@@ -15,7 +13,6 @@ import Cap.Core.AuthenticIdV1 (AuthenticId (..))
 import Cap.Core.Checks
 import Cap.Core.Fetch
 import Cap.Core.Identity (identitiesOfActingParty)
-import Cap.Core.Time
 
 import Cap.Core.Tests.Fixtures
 
@@ -56,22 +53,6 @@ template Probe
       controller owner
       do requireMet (validateInGroup id this)
 
-    nonconsuming choice Probe_RequireOpen : ()
-      with
-        opensAt : Optional Time
-        closesAt : Optional Time
-      controller owner
-      do requireOpen "the window" Window with opensAt; closesAt
-
-    nonconsuming choice Probe_RequireClosed : ()
-      with
-        expiresAt : Optional Time
-      controller owner
-      do requireClosed "the contract" Window with opensAt = None; closesAt = expiresAt
-
-
-t0 : Time
-t0 = time (date 2026 Jan 1) 0 0 0
 
 -- | A probe resolves as the resolver its owner names.
 instance HasCheckedFetch Probe AuthenticId where
@@ -126,32 +107,6 @@ test_validateInGroup_anotherId = do
   other <- allocateParty "has-id-other-party"
   submitMustFailContaining ("Contract group identifier mismatch: expected AuthenticId {authorities = Set [" <> show other <> "]") owner $
     exerciseCmd probe Probe_ValidateInGroup with id = resolverId other
-
--- requireOpen reads the ledger time: opensAt is in the window, closesAt is
--- not, and a None bound does not limit it.
-test_requireOpen : Script ()
-test_requireOpen = do
-  (owner, probe) <- setupProbe "window"
-  setTime t0
-  submit owner $ exerciseCmd probe Probe_RequireOpen with opensAt = Some t0; closesAt = None
-  submit owner $ exerciseCmd probe Probe_RequireOpen with opensAt = None; closesAt = Some (addRelTime t0 (days 1))
-  submit owner $ exerciseCmd probe Probe_RequireOpen with opensAt = None; closesAt = None
-  submitMustFailContaining "the window opens at" owner $
-    exerciseCmd probe Probe_RequireOpen with opensAt = Some (addRelTime t0 (days 1)); closesAt = None
-  submitMustFailContaining "the window closed at" owner $
-    exerciseCmd probe Probe_RequireOpen with opensAt = Some (addRelTime t0 (days (-1))); closesAt = Some t0
-
--- requireClosed reads the ledger time: a contract expires at expiresAt, and
--- never without one.
-test_requireClosed : Script ()
-test_requireClosed = do
-  (owner, probe) <- setupProbe "expiry"
-  setTime t0
-  submit owner $ exerciseCmd probe Probe_RequireClosed with expiresAt = Some t0
-  submitMustFailContaining "the contract closes at" owner $
-    exerciseCmd probe Probe_RequireClosed with expiresAt = Some (addRelTime t0 (days 1))
-  submitMustFailContaining "the contract never closes" owner $
-    exerciseCmd probe Probe_RequireClosed with expiresAt = None
 
 -- The id's authorities must sign; other signatories are allowed.
 test_validateSignedByIdAuthorities : Script ()

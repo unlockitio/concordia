@@ -1,17 +1,19 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- | Cap.Governance.Utils.Execute: drift policies, snapshot checks and merging.
+-- | Cap.Governance.Utils.Execute: the Timelock checks, drift policies,
+-- snapshot checks and merging.
 module Cap.Governance.Tests.Execute where
 
 import DA.Assert ((===))
 import DA.Map (Map)
 import qualified DA.Map as Map
+import DA.Time (addRelTime, days, microseconds)
 import Daml.Script hiding (AnyContractId)
 
-import Splice.Api.Token.MetadataV1 (AnyContractId, AnyValue (..))
+import Splice.Api.Token.MetadataV1 (AnyContractId, AnyValue (..), emptyMetadata)
 
 import Cap.Core.AuthenticIdV1 (AuthenticId)
-import Cap.Governance.ExecutionV1 (Snapshot (..))
+import Cap.Governance.ExecutionV1 (ExecutionTerms (..), Snapshot (..))
 import Cap.Governance.Utils
 
 import Cap.Governance.Tests.Fixtures
@@ -39,6 +41,26 @@ template ExecuteProbe
       controller authorityP
       do fst <$> fetchTargetMatchingSnapshot @TestTarget unchanged id snapshots targetCids
 
+    nonconsuming choice ExecuteProbe_RequireCanExecute : ()
+      with
+        terms : ExecutionTerms
+        actors : [Party]
+      controller authorityP
+      do requireCanExecute terms actors
+
+    nonconsuming choice ExecuteProbe_RequireCanCancel : ()
+      with
+        terms : ExecutionTerms
+        actors : [Party]
+      controller authorityP
+      do requireCanCancel terms actors
+
+    nonconsuming choice ExecuteProbe_RequireExpired : ()
+      with
+        terms : ExecutionTerms
+      controller authorityP
+      do requireExpired terms
+
 data Env = Env with
     authorityP : Party
     probe : ContractId ExecuteProbe
@@ -48,6 +70,71 @@ setup ns = do
   authorityP <- allocateParty (ns <> "-authority")
   probe <- submit authorityP $ createCmd ExecuteProbe with authorityP
   pure Env with ..
+
+
+------------------  TIMELOCK  ------------------
+
+-- | The authority executes and cancels, from t0 and one day later, and the
+-- terms expire after two days.
+termsOf : Party -> ExecutionTerms
+termsOf authorityP = ExecutionTerms with
+  executors = [[authorityP]]
+  cancellers = [[authorityP]]
+  opensAt = t0
+  cancelAfter = addRelTime t0 (days 1)
+  expiresAt = Some (addRelTime t0 (days 2))
+  meta = emptyMetadata
+
+test_validExecutionTerms : Script ()
+test_validExecutionTerms = do
+  authorityP <- allocateParty "terms-authority"
+  let terms = termsOf authorityP
+  validExecutionTerms terms === []
+  validExecutionTerms (terms with expiresAt = None) === []
+  validExecutionTerms (terms with expiresAt = Some t0)
+    === ["expiresAt " <> show t0 <> " is not after opensAt " <> show t0]
+
+-- opensAt is included and expiresAt is not. Without expiresAt, the action
+-- executes at any later time.
+test_requireCanExecute : Script ()
+test_requireCanExecute = do
+  Env{authorityP; probe} <- setup "can-execute"
+  otherP <- allocateParty "can-execute-other"
+  let terms = termsOf authorityP
+      execute = ExecuteProbe_RequireCanExecute with terms; actors = [authorityP]
+  setTime (addRelTime t0 (microseconds (-1)))
+  submitMustFailContaining "strictly before deadline 'opensAt'" authorityP $ exerciseCmd probe execute
+  setTime t0
+  submit authorityP $ exerciseCmd probe execute
+  submitMustFailContaining "are not entitled to execute" authorityP $
+    exerciseCmd probe execute with actors = [otherP]
+  setTime (addRelTime t0 (days 2))
+  submitMustFailContaining "at or past deadline 'expiresAt'" authorityP $ exerciseCmd probe execute
+  submit authorityP $ exerciseCmd probe execute with terms = terms with expiresAt = None
+
+test_requireCanCancel : Script ()
+test_requireCanCancel = do
+  Env{authorityP; probe} <- setup "can-cancel"
+  otherP <- allocateParty "can-cancel-other"
+  let cancel = ExecuteProbe_RequireCanCancel with terms = termsOf authorityP; actors = [authorityP]
+  setTime t0
+  submitMustFailContaining "strictly before deadline 'cancelAfter'" authorityP $ exerciseCmd probe cancel
+  setTime (addRelTime t0 (days 1))
+  submit authorityP $ exerciseCmd probe cancel
+  submitMustFailContaining "are not entitled to cancel" authorityP $
+    exerciseCmd probe cancel with actors = [otherP]
+
+test_requireExpired : Script ()
+test_requireExpired = do
+  Env{authorityP; probe} <- setup "expired"
+  let terms = termsOf authorityP
+  setTime t0
+  submitMustFailContaining "strictly before deadline 'expiresAt'" authorityP $
+    exerciseCmd probe ExecuteProbe_RequireExpired with terms
+  setTime (addRelTime t0 (days 2))
+  submit authorityP $ exerciseCmd probe ExecuteProbe_RequireExpired with terms
+  submitMustFailContaining "they never expire" authorityP $
+    exerciseCmd probe ExecuteProbe_RequireExpired with terms = terms with expiresAt = None
 
 
 ------------------  DRIFT POLICIES  ------------------

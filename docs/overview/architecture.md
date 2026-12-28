@@ -8,7 +8,7 @@ The parts of Concordia, how they relate, and the design decisions that shape the
 
 Concordia has five parts, each a set of Daml packages. The app in the diagram is an example, the [name registry](../../examples/dec-name-registry/README.md). The diagram leaves out a use when only types are imported.
 
-- **cap-core** holds the types and helpers that the other parts share: contract identities, checks, checked fetches and time windows. It depends on no other part.
+- **cap-core** holds the types and helpers that the other parts share: contract identities, checks and checked fetches. It depends on no other part.
 - **cap-governance** covers decisions by vote and the execution of the accepted action.
 - **dec-operator** covers a decentralized party that its members operate together. It builds on cap-governance: the members change the rules contract by vote.
 - **cap-exchange** covers the exchange of two assets between two parties, settled in one transaction through the Token Standard V2.
@@ -34,7 +34,7 @@ Each `-v1` package has one module. A helper package has one module for each task
 
 | Part | Helper modules are split by | Example |
 | --- | --- | --- |
-| cap-core, cap-exchange | Topic | `Cap.Core.Time`, `Cap.Exchange.Utils.Common.Settlement` |
+| cap-core, cap-exchange | Topic | `Cap.Core.Checks`, `Cap.Exchange.Utils.Common.Settlement` |
 | cap-governance | Step of a decision, with one module per vote mechanism | `Cap.Governance.Utils.Cast`, `Cap.Governance.Mechanisms.Splice` |
 | cap-auctions | Auction format | `Cap.Auctions.Utils.Sealed`, `Cap.Auctions.Utils.Dutch` |
 

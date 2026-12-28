@@ -11,6 +11,7 @@
 -- release terms and the vote record of a decision (NamingVoteRecord).
 module Cap.Examples.NameRegistry.Rules where
 
+import DA.Assert (assertDeadlineExceeded)
 import DA.Map (Map)
 import qualified DA.Map as Map
 import qualified DA.Set as Set
@@ -24,7 +25,6 @@ import Cap.Core.AuthenticIdV1 (AuthenticId (..))
 import Cap.Core.Checks (Check, require, requireMet)
 import Cap.Core.Fetch (HasCheckedFetch (..), fetchChecked, fetchCheckedAny)
 import Cap.Core.Identity (Identity)
-import Cap.Core.Time (Window (..), requireOpen)
 import Cap.Auctions.AuctionV1 (Direction (..), PriceClock (..))
 import Cap.Auctions.Utils.Common.Clock (validDutchClockDeadline)
 import Cap.Governance.ExecutionV1 (ActionId, ExecutionTiming (..))
@@ -240,9 +240,7 @@ castVote rules arg = do
       <> validCast (votingMechanism rules) arg.vote
       <> optional [] (validateReasonWithinLength rules.config.maxTextLength) arg.reason)
   whenSome (Map.lookup arg.identity record.votes) \previous ->
-    requireOpen ("the next cast of " <> show arg.identity) Window with
-      opensAt = Some (addRelTime previous.castAt rules.config.voting.castCooldown)
-      closesAt = None
+    assertDeadlineExceeded "castCooldown" (addRelTime previous.castAt rules.config.voting.castCooldown)
   let votes = case arg.vote of
         Absent -> Map.delete arg.identity record.votes
         vote -> Map.insert arg.identity

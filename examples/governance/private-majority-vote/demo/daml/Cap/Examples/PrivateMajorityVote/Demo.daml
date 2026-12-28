@@ -76,7 +76,7 @@ timelockedExecution = do
         actors = [actor]
         targetCids = Map.singleton env.configId (coerceContractId configCid)
         extraArgs = noExtraArgs
-  submitMustFailContaining "the execution window opens at" env.carol (executeCmd env.carol)
+  submitMustFailContaining "Ledger time is strictly before deadline 'opensAt'" env.carol (executeCmd env.carol)
   passVoteBefore
   passTime (days 1)
   submitMustFailContaining notVisible env.outsider (executeCmd env.outsider)
@@ -193,7 +193,7 @@ castChecks = do
   castMustFail "is not the voter of this vote record" env env.alice "bob" aliceRecordCid yes
   castMustFail notVisible env env.outsider "alice" aliceRecordCid yes
   passVoteBefore
-  castMustFail "the voting window closed at" env env.alice "alice" aliceRecordCid yes
+  castMustFail "Ledger time is at or past deadline 'voteBefore'" env env.alice "alice" aliceRecordCid yes
 
 -- | The closing requires every vote record of the decision: with one left
 -- out, its voter could not be counted.

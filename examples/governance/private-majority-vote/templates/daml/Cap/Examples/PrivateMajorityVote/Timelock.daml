@@ -14,9 +14,8 @@ import DA.Map (Map)
 import Splice.Api.Token.MetadataV1 (emptyMetadata)
 
 import Cap.Core.AuthenticIdV1 (AuthenticId)
-import Cap.Core.Checks (requireMet)
 import Cap.Governance.ExecutionV1
-import Cap.Governance.Utils (validCancellation, validExecution, validExpiry)
+import Cap.Governance.Utils (requireCanCancel, requireCanExecute, requireExpired)
 
 
 template MajorityTimelock
@@ -40,8 +39,7 @@ template MajorityTimelock
         actionInput = None
 
       timelock_executeImpl arg = do
-        now <- getTime
-        requireMet (validExecution executionTerms arg.actors now)
+        requireCanExecute executionTerms arg.actors
         result <- exercise actionCid ExternalAction_Execute with
           actors = Set.toList resolverId.authorities
           targetCids = arg.targetCids
@@ -51,11 +49,9 @@ template MajorityTimelock
         pure Timelock_ExecuteResult with created = result.created; meta = emptyMetadata
 
       timelock_cancelImpl arg = do
-        now <- getTime
-        requireMet (validCancellation executionTerms arg.actors now)
+        requireCanCancel executionTerms arg.actors
         pure Timelock_CancelResult with meta = emptyMetadata
 
       timelock_expireImpl _ = do
-        now <- getTime
-        requireMet (validExpiry executionTerms now)
+        requireExpired executionTerms
         pure Timelock_ExpireResult with meta = emptyMetadata

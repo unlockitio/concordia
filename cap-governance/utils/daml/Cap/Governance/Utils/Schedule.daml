@@ -1,17 +1,13 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- | The windows of a decision's schedule (Cap.Core.Time). A resolver checks
--- validSchedule when it creates a vote record, a cast choice checks
--- votingWindow, and a mechanism checks quorumWindow.
+-- | The rule of a decision's schedule. A resolver checks validSchedule when
+-- it creates a vote record.
 module Cap.Governance.Utils.Schedule
   ( validSchedule
-  , votingWindow
-  , quorumWindow
   ) where
 
 import Cap.Core.Checks (Check)
-import Cap.Core.Time (Window (..))
-import Cap.Governance.VoteV1 (DecisionSchedule (..), quorumDeadline)
+import Cap.Governance.VoteV1 (DecisionSchedule (..))
 
 
 -- | The unmet rules of a schedule: quorumBefore MUST NOT be after
@@ -21,12 +17,3 @@ validSchedule schedule = case schedule.quorumBefore of
   Some quorumBefore | quorumBefore > schedule.voteBefore ->
     ["the quorum deadline " <> show quorumBefore <> " is after voteBefore " <> show schedule.voteBefore]
   _ -> []
-
--- | The window in which casts are accepted: until voteBefore.
-votingWindow : DecisionSchedule -> Window
-votingWindow schedule = Window with opensAt = None; closesAt = Some schedule.voteBefore
-
--- | The window in which enough voters must vote: until quorumDeadline. Once
--- it is closed, a mechanism can return DO_Expired.
-quorumWindow : DecisionSchedule -> Window
-quorumWindow schedule = Window with opensAt = None; closesAt = Some (quorumDeadline schedule)

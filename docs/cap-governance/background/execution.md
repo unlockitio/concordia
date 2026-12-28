@@ -100,8 +100,8 @@ does not support:
 After the request, three checks enforce when the action executes:
 
 - **`effectiveAt`.** The closing does not accept the decision before it.
-- **The execution window.** `Timelock_Execute` requires that the window from
-  `opensAt` to `expiresAt` is open (`validExecution`).
+- **The execution terms.** `Timelock_Execute` requires a ledger time at or
+  after `opensAt` and before `expiresAt` (`requireCanExecute`).
 - **The action's own conditions.** An external action's `ExternalAction_Execute`
   can require a time of its own, such as a deadline, whoever calls it.
 

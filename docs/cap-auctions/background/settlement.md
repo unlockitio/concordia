@@ -250,8 +250,9 @@ The helpers enforce the rules of sections 2 and 3:
 **Settle at the claim** (`DutchAuction_Bid`,
 `examples/auctions/dutch-single-lot`, `Dutch`):
 
-1. Compute the clock price, check the bid and build its exchange
-   (`dutchClockPrice`, `validDutchBid`, `mkDutchAuctionExchange`).
+1. Compute the clock price at the `requestedAt` of the payment's transfer
+   context, check the bid and build its exchange (`dutchClockPrice`,
+   `validDutchBid`, `mkDutchAuctionExchange`).
 2. Transfer the payment to the principal and require it to complete
    (`payBid`).
 3. Settle the lot with the principal's allocation iterated and the

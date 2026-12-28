@@ -10,15 +10,15 @@ module Cap.Governance.Utils.Cast
   , validCast
   ) where
 
+import DA.Assert (assertWithinDeadline)
+
 import Splice.Api.Token.MetadataV1 (AnyValue)
 
 import Cap.Core.AuthenticIdV1 (AuthenticId)
 import Cap.Core.Checks (Unmet, requireMet)
 import Cap.Core.Fetch (HasCheckedFetch (..), validateInGroup, validateSignedByIdAuthorities)
-import Cap.Core.Time (requireOpen)
 import Cap.Governance.VoteV1 (DecisionInfo (..), Vote)
 import Cap.Governance.Utils.Mechanism (VoteMechanism (..))
-import Cap.Governance.Utils.Schedule (votingWindow)
 import Cap.Governance.Utils.VoteRecord (IsVoteRecord (..))
 
 
@@ -26,8 +26,7 @@ import Cap.Governance.Utils.VoteRecord (IsVoteRecord (..))
 
 -- | Fetches the record that a cast updates. Requires that the record names
 -- this resolver, that its authorities signed it, and that the ledger time is
--- before the schedule's voteBefore (votingWindow). The time check uses the
--- ledger time primitives, not getTime.
+-- before the schedule's voteBefore. The time check does not call getTime.
 fetchVoteRecordForCast
   : (HasCheckedFetch res AuthenticId, HasFetch r, HasSignatory r, IsVoteRecord r)
   => res -> ContractId r
@@ -37,7 +36,7 @@ fetchVoteRecordForCast resolver cid = do
   let decision : DecisionInfo = contractGroupId record
   requireMet (validateInGroup decision.resolverId resolver)
   requireMet (validateSignedByIdAuthorities decision.resolverId record)
-  requireOpen "the voting window" (votingWindow (scheduleOf record))
+  assertWithinDeadline "voteBefore" (scheduleOf record).voteBefore
   pure record
 
 

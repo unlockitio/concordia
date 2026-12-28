@@ -79,7 +79,8 @@ data ExecutionTerms = ExecutionTerms
     cancelAfter : Time
     -- ^ The earliest time the cancellers cancel.
     expiresAt : Optional Time
-    -- ^ From this time the action no longer executes. None: no limit.
+    -- ^ From this time the action no longer executes. None: no limit. MUST be
+    -- after opensAt.
     meta : Metadata
   deriving (Eq, Show)
 
@@ -126,8 +127,8 @@ interface Timelock where
   timelock_expireImpl : Timelock_Expire -> Update Timelock_ExpireResult
 
   -- | Executes the timelocked action. Implementations MUST require that the
-  -- execution window is open (opensAt <= now < expiresAt) and that the
-  -- actors are one of the executors (validExecution). They MUST execute the
+  -- ledger time is at or after opensAt and before expiresAt, and that the
+  -- actors are one of the executors (requireCanExecute). They MUST execute the
   -- action with the code that executes it with ET_Atomic:
   -- ExternalAction_Execute for an external action, the app's code for a
   -- native action.
@@ -142,7 +143,7 @@ interface Timelock where
 
   -- | Cancels the timelocked action. Implementations MUST require that now is
   -- at or after cancelAfter and that the actors are one of the cancellers
-  -- (validCancellation). They MAY add conditions of their own.
+  -- (requireCanCancel). They MAY add conditions of their own.
   choice Timelock_Cancel : Timelock_CancelResult
     with
       actors : [Party]
@@ -151,7 +152,7 @@ interface Timelock where
     do timelock_cancelImpl this arg
 
   -- | Archives a timelocked action that did not execute in time.
-  -- Implementations MUST require that expiresAt has passed (validExpiry).
+  -- Implementations MUST require that expiresAt has passed (requireExpired).
   choice Timelock_Expire : Timelock_ExpireResult
     with
       actor : Party

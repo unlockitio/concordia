@@ -37,7 +37,6 @@ module Cap.Auctions.Utils.Dutch
     -- checks in its ensure clause and in its accept choice.
     mkPrincipalSendAllocationSpecification
   , validDutchAuctionProposal
-  , windowBefore
   , validPrincipalSendAllocation
   , fetchAllocations
 
@@ -45,7 +44,7 @@ module Cap.Auctions.Utils.Dutch
     -- | The bidder's wallet makes its receipt, then DutchAuction_Bid runs
     -- the rest in this order.
   , mkBidderReceiptAllocationSpecification
-  , biddingWindow
+  , requireBiddingOpen
   , dutchClockPrice
   , validDutchBid
   , mkDutchAuctionExchange
@@ -89,7 +88,7 @@ import Cap.Auctions.BidV1 (Quote (..))
 import Cap.Auctions.Utils.Common.Clearing (payAsBidName)
 import Cap.Auctions.Utils.Common.Allocations (validateAllocationsMatchSpecifications)
 import Cap.Auctions.Utils.Common.Clock (dutchClockPrice, validDutchClock, validDutchClockDeadline)
-import Cap.Auctions.Utils.Common.Terms (biddingWindow, validAuctionInfo, validAuctionSchedule, validAuctionTerms, validateLotAmount, windowBefore)
+import Cap.Auctions.Utils.Common.Terms (requireBiddingOpen, validAuctionInfo, validAuctionSchedule, validAuctionTerms, validateLotAmount)
 import Cap.Auctions.Utils.Common.Exchanges (mkAuctionExchange)
 
 

@@ -13,7 +13,7 @@ Many workflows on the [Canton Network](https://www.canton.network) involve sever
 
 An app defines the main templates of its workflow, and their choices call Concordia's helpers. Concordia also defines interfaces for some contracts, such as vote records, auctions and bids. If a template implements one, wallets, automation and other apps can work with its contracts without knowing the template. For example, a wallet that supports the `Bid` interface can show the bids of every app that implements it.
 
-Each workflow has its own packages, and an app uses only those it needs. A workflow can build on another: auctions settle through the exchange packages, and decentralized operators change their rules through the governance packages. All of them use a small core of ids, checks and time windows, and new workflows can be added in the same way. An app can also combine them: in the [name registry](examples/dec-name-registry/README.md), members govern the registry by vote, and expired names are sold in a Dutch auction.
+Each workflow has its own packages, and an app uses only those it needs. A workflow can build on another: auctions settle through the exchange packages, and decentralized operators change their rules through the governance packages. All of them use a small core of ids, checks and checked fetches, and new workflows can be added in the same way. An app can also combine them: in the [name registry](examples/dec-name-registry/README.md), members govern the registry by vote, and expired names are sold in a Dutch auction.
 
 > **Pre-release.** No package is released, and the library is not in production. Until the first release, any package, interface, type or choice can change, be renamed or be removed.
 

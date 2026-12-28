@@ -14,13 +14,13 @@ module Cap.Auctions.Sealed.AuctionProposal
   , SealedAuctionProposal_WithdrawResult (..)
   ) where
 
+import DA.Assert (assertWithinDeadline)
 import DA.Foldable (forA_)
 import qualified DA.Set as Set
 
 import Splice.Api.Token.AllocationV2 (Allocation)
 
 import Cap.Core.Checks (requireMet)
-import Cap.Core.Time (requireOpen)
 import Cap.Exchange.ExchangeV1 (Accounts)
 import Cap.Exchange.Utils.Common.Accounts (expectSameOwner)
 import Cap.Auctions.AuctionV1
@@ -63,7 +63,7 @@ template SealedAuctionProposal
           [ "the principal's accounts are not owned by " <> show principal
           | expectSameOwner principalAccounts /= principal
           ]
-        requireOpen "the acceptance window" (windowBefore schedule.biddingClosesAt)
+        assertWithinDeadline "biddingClosesAt" schedule.biddingClosesAt
         principalAllocations <- fetchAllocations principalAllocationCids
         requireMet (validPrincipalSendAndReceiptAllocations auctionInfo terms schedule principalAccounts principalAllocations)
         auctionCid <- create SealedAuction with

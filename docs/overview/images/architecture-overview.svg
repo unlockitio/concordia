@@ -19,7 +19,7 @@
 <text x='646' y='467' font-size='14' fill='#33332f' >Exchanges of two assets</text>
 <rect x='24' y='600' width='926' height='70' rx='8' fill='#dbe8f7' stroke='#8fb0d6' stroke-width='1.5'/>
 <text x='40' y='629' font-size='17' fill='#1f1f1f' font-weight="600" >cap-core</text>
-<text x='40' y='651' font-size='14' fill='#33332f' >Contract names, checks and time windows</text>
+<text x='40' y='651' font-size='14' fill='#33332f' >Contract names, checks and checked fetches</text>
 <rect x='1086' y='416' width='170' height='70' rx='8' fill='#ececE6' stroke='#b9b9b1' stroke-width='1.5'/>
 <text x='1102' y='445' font-size='17' fill='#1f1f1f' font-weight="600" >Token Standard</text>
 <text x='1102' y='467' font-size='14' fill='#33332f' >Canton tokens</text>

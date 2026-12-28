@@ -14,12 +14,12 @@ module Cap.Auctions.Dutch.AuctionProposal
   , DutchAuctionProposal_WithdrawResult (..)
   ) where
 
+import DA.Assert (assertWithinDeadline)
 import qualified DA.Set as Set
 
 import Splice.Api.Token.AllocationV2 (Allocation)
 
 import Cap.Core.Checks (requireMet)
-import Cap.Core.Time (requireOpen)
 import Cap.Exchange.ExchangeV1 (Accounts)
 import Cap.Exchange.Utils.Common.Accounts (expectSameOwner)
 import Cap.Auctions.AuctionV1
@@ -59,7 +59,7 @@ template DutchAuctionProposal
           [ "the principal's accounts are not owned by " <> show principal
           | expectSameOwner principalAccounts /= principal
           ]
-        requireOpen "the acceptance window" (windowBefore schedule.biddingOpensAt)
+        assertWithinDeadline "biddingOpensAt" schedule.biddingOpensAt
         principalAllocations <- fetchAllocations principalAllocationCids
         requireMet (validPrincipalSendAllocation auctionInfo terms schedule principalAccounts principalAllocations)
         auctionCid <- create DutchAuction with

@@ -5,6 +5,8 @@
 
 The principal sells one lot. The price starts at `startPrice` when bidding opens and falls by `priceStep` every `tickInterval` until it reaches the reserve price. A bidder bids an amount at the current price, and the bid settles in the same transaction: the bidder receives that amount of the lot and the principal receives the payment. Bids continue until the lot is sold or bidding closes.
 
+The price is the clock price at `paymentTransferContext.requestedAt`, the time at which the bidder requested the context of its payment. So the bidder signs a known price, and a bid submitted after the clock price falls still pays the price it was prepared with. The bid fails if `requestedAt` is after the ledger time.
+
 ## Allocations and transfers
 
 The principal allocates the lot before it accepts the auction proposal, when no buyer is known yet. It uses iterated settlement: each bid settles part of the lot, and the principal's allocation continues in a next iteration that reserves the rest for the next bid.

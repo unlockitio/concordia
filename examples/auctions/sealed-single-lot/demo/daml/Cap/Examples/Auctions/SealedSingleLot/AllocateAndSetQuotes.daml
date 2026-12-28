@@ -228,5 +228,5 @@ test_allocateAndSetQuotes_refusedChanges = do
   changed <- submitWithDisclosures' env.aliceP disclosures $ exerciseCmd placed.bidCid change
   (lateChange, lateDisclosures) <- prepareAllocateAndSetQuotes env changed.bidCid env.aliceP [Quote with price = 10.0; amount = 6.0]
   setTime env.schedule.biddingClosesAt
-  submitWithDisclosuresMustFail'' (expectMessageContains "the bidding window closed at") env.aliceP lateDisclosures $
+  submitWithDisclosuresMustFail'' (expectMessageContains "Ledger time is at or past deadline 'biddingClosesAt'") env.aliceP lateDisclosures $
     exerciseCmd changed.bidCid lateChange

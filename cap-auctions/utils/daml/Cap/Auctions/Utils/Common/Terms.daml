@@ -3,8 +3,8 @@
 -- | The auction's info, terms and schedule, which every other module of
 -- cap-auctions-utils reads: the checks that they are well formed, the
 -- checks of an amount of the lot and of a bid's quotes against the terms,
--- and the windows of the schedule. Every function is pure, and each check
--- returns its unmet conditions.
+-- and the check that bidding is open. The valid* and validate* checks are
+-- pure and return their unmet conditions.
 module Cap.Auctions.Utils.Common.Terms
   ( -- * The auction's info, terms and schedule
     validAuctionInfo
@@ -15,15 +15,14 @@ module Cap.Auctions.Utils.Common.Terms
   , validateLotAmount
   , validQuotes
 
-    -- * Windows
-  , biddingWindow
-  , windowBefore
+    -- * Time
+  , requireBiddingOpen
   ) where
 
+import DA.Assert (assertDeadlineExceeded, assertWithinDeadline)
 import qualified DA.Text as T
 
 import Cap.Core.Checks (Unmet)
-import Cap.Core.Time (Window (..))
 import Cap.Auctions.AuctionV1 (AuctionInfo (..), AuctionSchedule (..), AuctionTerms (..), Direction (..))
 import Cap.Auctions.BidV1 (Quote (..))
 
@@ -112,15 +111,12 @@ validQuotes terms quotes =
            | quote <- quotes, quote.price > terms.reservePrice ]
 
 
--- Windows
-----------
+-- Time
+-------
 
--- | The window in which bids are created, quoted and given allocations.
-biddingWindow : AuctionSchedule -> Window
-biddingWindow schedule = Window with
-  opensAt = Some schedule.biddingOpensAt
-  closesAt = Some schedule.biddingClosesAt
-
--- | The window that closes at the deadline.
-windowBefore : Time -> Window
-windowBefore deadline = Window with opensAt = None; closesAt = Some deadline
+-- | Aborts unless the ledger time is at or after biddingOpensAt and before
+-- biddingClosesAt. It does not call getTime.
+requireBiddingOpen : AuctionSchedule -> Update ()
+requireBiddingOpen schedule = do
+  assertDeadlineExceeded "biddingOpensAt" schedule.biddingOpensAt
+  assertWithinDeadline "biddingClosesAt" schedule.biddingClosesAt

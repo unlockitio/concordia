@@ -102,7 +102,7 @@ test_proposalAcceptRefused = do
   submitMustFail env.authorityP $ exerciseCmd proposalCid accept
   refused "the principal's accounts are not owned by" accept with principalAccounts = mkAccounts env.aliceP
   setTime env.schedule.biddingClosesAt
-  refused "the acceptance window closed at" accept
+  refused "Ledger time is at or past deadline 'biddingClosesAt'" accept
 
 -- | The principal rejects a proposal, and the authorities withdraw one. The
 -- other party cannot.
@@ -260,7 +260,7 @@ test_bidProposalAcceptRefused = do
       refused message argument = submitMustFail'' (expectMessageContains message) (actAs env.aliceP) $
         exerciseCmd bidProposalCid argument
 
-  refused "the bidding window opens at" accept
+  refused "Ledger time is strictly before deadline 'biddingOpensAt'" accept
   setTime env.schedule.biddingOpensAt
   submitMustFail (actAs env.outsiderP <> discloseMany' proposalDisclosure) $
     exerciseCmd bidProposalCid accept with accounts = mkAccounts env.outsiderP
@@ -268,7 +268,7 @@ test_bidProposalAcceptRefused = do
   submitMustFail env.aliceP $
     exerciseCmd bidProposalCid accept with accounts = aliceAccounts with receivingAccount = bobAccounts.receivingAccount
   setTime env.schedule.biddingClosesAt
-  refused "the bidding window closed at" accept
+  refused "Ledger time is at or past deadline 'biddingClosesAt'" accept
 
   setTime env.schedule.biddingOpensAt
   _ <- submit env.aliceP $ exerciseCmd bidProposalCid accept
@@ -308,7 +308,7 @@ test_withdrawCancelsAllocations = do
   (cancelContexts, cancelDisclosures) <- requestCancelContexts env.registries env.aliceP allocationCids
   let withdrawArgument = SealedBid_Withdraw with cancelContexts
   setTime env.schedule.biddingClosesAt
-  submitWithDisclosuresMustFail'' (expectMessageContains "the withdrawal window closed at") env.aliceP cancelDisclosures $
+  submitWithDisclosuresMustFail'' (expectMessageContains "Ledger time is at or past deadline 'biddingClosesAt'") env.aliceP cancelDisclosures $
     exerciseCmd accepted.bidCid withdrawArgument
   setTime env.schedule.biddingOpensAt
   withdrawn <- submitWithDisclosures' env.aliceP cancelDisclosures $ exerciseCmd accepted.bidCid withdrawArgument
@@ -348,7 +348,7 @@ test_bidExpiresAtTheDeadline = do
   (env, bidCid) <- setupAliceBid "sealed-bid-expiry"
   let expire = SealedBid_Expire with actors = [env.aliceP]
   setTime env.schedule.biddingClosesAt
-  submitMustFail'' (expectMessageContains "the bid closes at") (actAs env.aliceP) $ exerciseCmd bidCid expire
+  submitMustFail'' (expectMessageContains "Ledger time is strictly before deadline 'settleBefore'") (actAs env.aliceP) $ exerciseCmd bidCid expire
   setTime env.schedule.settleBefore
   _ <- submit env.aliceP $ exerciseCmd bidCid expire
   queryContractId env.authorityP bidCid >>= (=== None)
@@ -373,7 +373,7 @@ test_closeAfterBiddingCloses = do
   -- Operator's backend: finds the auction and prepares the close.
   [(auctionCid, _)] <- query @SealedAuction env.authorityP
   (closeArgument, closeDisclosures) <- prepareClose env.registries env.authorityP auctionCid
-  submitWithDisclosuresMustFail'' (expectMessageContains "the bidding window closes at") env.authorityP closeDisclosures $
+  submitWithDisclosuresMustFail'' (expectMessageContains "Ledger time is strictly before deadline 'biddingClosesAt'") env.authorityP closeDisclosures $
     exerciseCmd auctionCid closeArgument
 
   -- The same argument passes once bidding closes. With a supply of 10, Alice

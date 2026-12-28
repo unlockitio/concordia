@@ -7,7 +7,7 @@ import DA.Date (Month (..), date)
 import qualified DA.Map as Map
 import qualified DA.Set as Set
 import qualified DA.TextMap as TextMap
-import DA.Time (addRelTime, days, hours, time)
+import DA.Time (days, time)
 import Daml.Script
 
 import Splice.Api.Token.MetadataV1
@@ -16,7 +16,6 @@ import Cap.Core.AnyValue
 import Cap.Core.Authorization
 import Cap.Core.Identity
 import Cap.Core.Optional
-import Cap.Core.Time
 
 
 t0 : Time
@@ -70,44 +69,6 @@ test_validateActorsForRights = do
   validateActorsForRights actions "execute" [alice] === []
   validateActorsForRights actions "execute" [bob] === ["the actors " <> show [bob] <> " are not entitled to \"execute\""]
   validateActorsForRights actions "cancel" [alice] === ["the actors " <> show [alice] <> " are not entitled to \"cancel\""]
-
-test_phaseAt_inclusiveOpenAndExclusiveClose : Script ()
-test_phaseAt_inclusiveOpenAndExclusiveClose = do
-  let t1 = addRelTime t0 (days 1)
-      window = Window with opensAt = Some t0; closesAt = Some t1
-  phaseAt t0 window === WP_Open (Some t1)
-  phaseAt t1 window === WP_Closed t1
-  phaseAt (addRelTime t0 (hours (-1))) window === WP_NotOpen t0
-  phaseAt t1 (window with closesAt = None) === WP_Open None
-  phaseAt t0 (Window with opensAt = None; closesAt = None) === WP_Open None
-
--- A deadline is a window without opensAt, an earliest time one without
--- closesAt, and an expiry is the deadline window closed.
-test_windowChecksCoverDeadlinesAndExpiries : Script ()
-test_windowChecksCoverDeadlinesAndExpiries = do
-  let t1 = addRelTime t0 (days 1)
-      deadline = Window with opensAt = None; closesAt = Some t1
-      earliest = Window with opensAt = Some t1; closesAt = None
-  validateIsOpen "voting" (phaseAt t0 deadline) === []
-  validateIsOpen "voting" (phaseAt t1 deadline) === ["voting closed at " <> show t1]
-  validateIsOpen "acceptance" (phaseAt t0 earliest) === ["acceptance opens at " <> show t1]
-  validateIsOpen "acceptance" (phaseAt t1 earliest) === []
-  validateIsClosed "the bid" (phaseAt t1 deadline) === []
-  validateIsClosed "the bid" (phaseAt t0 deadline) === ["the bid closes at " <> show t1]
-  validateIsClosed "the bid" (phaseAt t0 (deadline with closesAt = None)) === ["the bid never closes"]
-  validateIsClosed "the bid" (phaseAt t0 earliest) === ["the bid opens at " <> show t1 <> " and has not closed"]
-  isOpen (phaseAt t0 deadline) === True
-  isClosed (phaseAt t1 deadline) === True
-
-test_validWindow_emptyWindow : Script ()
-test_validWindow_emptyWindow = do
-  let t1 = addRelTime t0 (days 1)
-  validWindow "w" (Window with opensAt = Some t0; closesAt = Some t1) === []
-  validWindow "w" (Window with opensAt = Some t0; closesAt = None) === []
-  validWindow "w" (Window with opensAt = Some t1; closesAt = Some t0)
-    === ["w closes at " <> show t0 <> ", at or before it opens at " <> show t1]
-  validWindow "w" (Window with opensAt = Some t0; closesAt = Some t0)
-    === ["w closes at " <> show t0 <> ", at or before it opens at " <> show t0]
 
 test_singleOptional : Script ()
 test_singleOptional = do

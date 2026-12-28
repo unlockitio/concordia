@@ -54,14 +54,16 @@ import Cap.Governance.Utils
   , fetchVoteRecordForCast
   , fetchVoteRecords
   , readState
+  , requireCanCancel
+  , requireCanExecute
+  , requireExpired
   , showActionId
   , takeStateSnapshots
   , takeStateSnapshotsWith
   , unchanged
-  , validCancellation
   , validCast
-  , validExecution
-  , validExpiry
+  , validExecutionTerms
+  , validSchedule
   , validateAreDistinctActionIds
   )
 import Cap.Governance.VoteV1
@@ -105,7 +107,12 @@ template TestVoting
         timing : ExecutionTiming
       controller actor
       do
-        requireMet (validPartyActingFor (actingPartiesOf voters) requester actor)
+        requireMet
+          (validPartyActingFor (actingPartiesOf voters) requester actor
+            <> validSchedule schedule
+            <> case timing of
+                 ET_Atomic -> []
+                 ET_Timelocked executionTerms -> validExecutionTerms executionTerms)
         (actionId, snapshots) <- case action of
           TGA_Native nativeAction -> do
             snapshots <- takeStateSnapshotsWith (readState @TestTarget)
@@ -280,21 +287,18 @@ template TestTimelock
         actionInput = None
 
       timelock_executeImpl arg = do
-        now <- getTime
-        requireMet (validExecution executionTerms arg.actors now)
+        requireCanExecute executionTerms arg.actors
         created <- executeTestGovernanceAction resolverId snapshots arg.targetCids arg.extraArgs action
         pure Timelock_ExecuteResult with
           created
           meta = emptyMetadata
 
       timelock_cancelImpl arg = do
-        now <- getTime
-        requireMet (validCancellation executionTerms arg.actors now)
+        requireCanCancel executionTerms arg.actors
         pure Timelock_CancelResult with meta = emptyMetadata
 
       timelock_expireImpl _ = do
-        now <- getTime
-        requireMet (validExpiry executionTerms now)
+        requireExpired executionTerms
         pure Timelock_ExpireResult with meta = emptyMetadata
 
 

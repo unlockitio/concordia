@@ -19,10 +19,10 @@ module Cap.Examples.NameRegistry.NameAuction
   , NameAuction_Expire (..)
   , Payout (..)
   , splitByWeight
-  , biddingWindow
   ) where
 
 import DA.Action (foldlA)
+import DA.Assert (assertDeadlineExceeded, assertWithinDeadline)
 import DA.List (init)
 import DA.Map (Map)
 import qualified DA.Map as Map
@@ -34,8 +34,6 @@ import qualified Splice.Api.Token.AllocationV2 as Alloc
 import qualified Splice.Api.Token.HoldingV2 as V2
 import Splice.TokenStandard.Utils (basicAccount)
 
-import Cap.Core.Checks (requireMet)
-import Cap.Core.Time (Window (..), phaseAt, requireClosed, validateIsOpen)
 import Cap.Exchange.ExchangeV1 (TransferContext)
 import Cap.Exchange.Utils.Common.Transfers (sendTransferLegAsSenderAndExpectCompleted)
 import Cap.Auctions.AuctionV1 (Direction (..), PriceClock (..))
@@ -123,8 +121,9 @@ template NameAuction
         -- transfer whose only actor is the bidder.
       controller bidder
       do
+        assertDeadlineExceeded "biddingOpensAt" biddingOpensAt
+        assertWithinDeadline "biddingClosesAt" biddingClosesAt
         now <- getTime
-        requireMet (validateIsOpen "the bidding window" (phaseAt now (biddingWindow this)))
         let price = dutchClockPrice Forward reservePrice clock biddingOpensAt now
 
         -- Each transfer spends the bidder's change from the transfer before it.
@@ -159,12 +158,7 @@ template NameAuction
     -- release the name again.
     choice NameAuction_Expire : ()
       controller decOperator
-      do requireClosed "the bidding window" (biddingWindow this)
-
-biddingWindow : NameAuction -> Window
-biddingWindow auction = Window with
-  opensAt = Some auction.biddingOpensAt
-  closesAt = Some auction.biddingClosesAt
+      do assertDeadlineExceeded "biddingClosesAt" biddingClosesAt
 
 -- | Splits the amount by weight. The last payee takes the remainder of the
 -- rounding, so the amounts sum to the amount.
