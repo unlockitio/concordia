@@ -11,22 +11,19 @@ import DA.Foldable (forA_)
 import DA.Optional (listToOptional)
 import Daml.Script
 
-import qualified Splice.Api.Token.AllocationInstructionV2 as AI
 import Splice.Api.Token.HoldingV2 (Account (..))
 import Splice.TokenStandard.Utils (basicAccount)
 import Splice.Testing.Registries.TestTokenV2_RegistryV2 (makeAccountIfMissing)
 import Splice.Testing.Tokens.TestTokenV2.AccountConfig (AccountConfig (..), PartyConfig (..))
-import Splice.Testing.TokenStandard.MultiRegistry (getRegistryApiV2)
-import qualified Splice.Testing.TokenStandard.RegistryApiV2 as RegistryApiV2
 import Splice.Testing.TokenStandard.WalletClientV2
   ( acceptAllocationInstructionV2, allocateV2, checkBalance, checkUnlockedBalance, createBatchingUtility
   , listAllocationInstructionsV2, listAllocationsV2, listUnlockedHoldingCidsFor )
 import Splice.Testing.Utils
-  ( Disclosures', discloseMany', emptyExtraArgs, expectMessageContains, queryDisclosure'
+  ( Disclosures', discloseMany', expectMessageContains, queryDisclosure'
   , submitWithDisclosures', submitWithDisclosuresMustFail'
   , submitWithDisclosuresMustFail'' )
 
-import Cap.Exchange.ExchangeV1 (Accounts (..), AllocateContext (..))
+import Cap.Exchange.ExchangeV1 (Accounts (..))
 import Cap.Auctions.AuctionV1
 import Cap.Auctions.BidV1
 import Cap.Auctions.Utils.Sealed (mkBidSendAndReceiptAllocationSpecifications, mkPrincipalSendAndReceiptAllocationSpecifications)
@@ -34,7 +31,9 @@ import Cap.Auctions.Utils.Sealed (mkBidSendAndReceiptAllocationSpecifications, m
 import Cap.Auctions.Sealed.Auction (SealedAuction, SealedAuction_Close (..))
 import Cap.Auctions.Sealed.AuctionProposal (SealedAuctionProposal (..), SealedAuctionProposal_Accept (..))
 import Cap.Auctions.Sealed.Bid
+import Cap.Auctions.Sealed.BidProposal
 
+import Cap.Exchange.Testing.Registry (requestAllocateContext)
 import Cap.Exchange.Testing.Wallet (allocateSpecifications)
 import Cap.Auctions.Testing.Backend.Sealed
 import Cap.Auctions.Testing.Env
@@ -68,24 +67,11 @@ prepareAllocateAndAccept
   -> Script (SealedBidProposal_AllocateAndAccept, Disclosures')
 prepareAllocateAndAccept env bidProposalCid bidderP accounts quotes = do
   Some bidProposal <- queryContractId bidderP bidProposalCid
-  requestedAt <- getTime
   paymentHoldingCids <- listUnlockedHoldingCidsFor accounts.sendingAccount bidderP bidProposal.terms.payment
   let specifications = mkBidSendAndReceiptAllocationSpecifications bidProposal.terms bidProposal.schedule accounts quotes
       inputs = paymentHoldingCids :: replicate (length specifications - 1) []
-  contexts <- forA (zip specifications inputs) $ \(allocation, inputHoldingCids) -> do
-    registry <- getRegistryApiV2 env.registries allocation.admin
-    factoryWithContext <- RegistryApiV2.getAllocationFactory registry AI.AllocationFactory_Allocate with
-      settlement = bidProposal.auctionInfo.settlement
-      allocation
-      requestedAt
-      inputHoldingCids
-      extraArgs = emptyExtraArgs
-      actors = [bidderP]
-    let allocateContext = AllocateContext with
-          factoryCid = factoryWithContext.factoryCid
-          requestedAt
-          extraArgs = factoryWithContext.arg.extraArgs
-    pure (allocateContext, factoryWithContext.disclosures)
+  contexts <- forA (zip inputs specifications) $ \(inputHoldingCids, specification) ->
+    requestAllocateContext env.registries bidderP bidProposal.auctionInfo.settlement inputHoldingCids specification
   (sendAllocateContext, _) :: receiptContexts <- pure contexts
   let acceptBid = SealedBidProposal_AllocateAndAccept with
         accounts
@@ -206,11 +192,17 @@ test_allocateAndAccept_refusedBids = do
     exerciseCmd bidProposalCid acceptBid with accounts = mkAccounts env.outsiderP
   refused "the bidder's accounts are not owned by" acceptBid with accounts = mkAccounts env.bobP
   refused "is below the reserve price" acceptBid with quotes = [Quote with price = 4.0; amount = 6.0]
-  refused "the bid needs 2 allocate contexts, not 1" acceptBid with receiptAllocateContext = None
+  refused "2 allocations need as many allocate contexts, not 1" acceptBid with receiptAllocateContext = None
   -- Canton truncates the registry's message, so its text is not checked.
   submitWithDisclosuresMustFail' env.aliceP disclosures $
     exerciseCmd bidProposalCid acceptBid with inputHoldingCids = []
 
   _ <- submitWithDisclosures' env.aliceP disclosures $ exerciseCmd bidProposalCid acceptBid
+
+  -- Alice's bid archived her proposal, so Bob submits the late bid.
+  [(bobProposalCid, _)] <- query @SealedBidProposal env.bobP
+  (bobAcceptBid, bobDisclosures) <- prepareAllocateAndAccept env bobProposalCid env.bobP (mkAccounts env.bobP)
+    [Quote with price = 8.0; amount = 6.0]
   setTime env.schedule.biddingClosesAt
-  refused "Ledger time is at or past deadline 'biddingClosesAt'" acceptBid
+  submitWithDisclosuresMustFail'' (expectMessageContains "Ledger time is at or past deadline 'biddingClosesAt'") env.bobP
+    bobDisclosures $ exerciseCmd bobProposalCid bobAcceptBid

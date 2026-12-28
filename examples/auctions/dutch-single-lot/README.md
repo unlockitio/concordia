@@ -2,14 +2,17 @@
 
 # Dutch single-lot auction
 
+A Dutch auction of one lot, in which each bid settles at once
 
-The principal sells one lot. The price starts at `startPrice` when bidding opens and falls by `priceStep` every `tickInterval` until it reaches the reserve price. A bidder bids an amount at the current price, and the bid settles in the same transaction: the bidder receives that amount of the lot and the principal receives the payment. Bids continue until the lot is sold or bidding closes.
+The templates are those of the library, in `cap-auctions/dutch` (`cap-auctions-dutch-templates`).
+
+The principal sells one lot. The price starts at `startPrice` when bidding opens and falls by `priceStep` every `tickInterval` until it reaches the reserve price. A bidder bids an amount at the clock price, and the bid settles in the same transaction: the bidder receives that amount of the lot and the principal receives the payment. Bids continue until the lot is sold or bidding closes.
 
 The price is the clock price at `paymentTransferContext.requestedAt`, the time at which the bidder requested the context of its payment. So the bidder signs a known price, and a bid submitted after the clock price falls still pays the price it was prepared with. The bid fails if `requestedAt` is after the ledger time.
 
 ## Allocations and transfers
 
-The principal allocates the lot before it accepts the auction proposal, when no buyer is known yet. It uses iterated settlement: each bid settles part of the lot, and the principal's allocation continues in a next iteration that reserves the rest for the next bid.
+The principal allocates the lot when it accepts the auction proposal, before bidding opens, when no buyer is known yet. `DutchAuctionProposal_AllocateAndAccept` creates the allocation in the same transaction, and `DutchAuctionProposal_Accept` takes one that exists already. It uses iterated settlement: each bid settles part of the lot, and the principal's allocation continues in a next iteration that reserves the rest for the next bid.
 
 A Token Standard V2 batch requires an allocation from the sender and from the receiver of each transfer leg. So the bidder creates an open receipt of the lot with its wallet before it bids (`mkBidderReceiptAllocationSpecification`). The receipt is created outside the bid. So it also works with a registry that takes several steps to create an allocation, such as one where the account's provider approves it. The receipt reserves nothing, so it serves a bid of any amount.
 
@@ -28,10 +31,6 @@ The auction has no separate field for the principal or the bidder. The principal
 ```
 examples/auctions/dutch-single-lot/
 ├── README.md
-├── templates/        cap-example-auctions-dutch-single-lot-templates
-│   └── daml/Cap/Examples/Auctions/DutchSingleLot/
-│       ├── AuctionProposal.daml
-│       └── Auction.daml
 └── demo/             cap-example-auctions-dutch-single-lot-demo
     └── daml/Cap/Examples/Auctions/DutchSingleLot/Demo.daml
 ```
@@ -43,7 +42,7 @@ dpm build --all
 dpm test --package-root examples/auctions/dutch-single-lot/demo
 ```
 
-`dutchSingleLotPayAsBid` runs the sequence above: Alice bids 6 at 8 and Bob bids 4 at 7, which sells the lot. The library's Dutch auction helpers are tested in `cap-auctions/tests/ledger`, with a test auction of its own.
+`dutchSingleLotPayAsBid` runs the sequence above: Alice bids 6 at 8 and Bob bids 4 at 7, which sells the lot. `cap-auctions/tests/ledger` tests the templates.
 
 
 ## Limits
@@ -51,4 +50,4 @@ dpm test --package-root examples/auctions/dutch-single-lot/demo
 - **Contention.** Every bid consumes the auction, so two bids on the same contract conflict.
 - **Visibility.** A bidder receives the auction, the principal's allocation of the lot and the holdings that the allocation locks as disclosed contracts. It sees the principal's accounts, the clock and the supply of the lot that remains (`remainingLotSupply`).
 - **Payment registry.** The payment must complete in the bid. A registry where the provider of the principal's receiving account must approve a transfer leaves it pending, and the bid aborts.
-- **Pay-as-bid only.** Each bid settles at its own price. A uniform price is known only after the last bid, so it needs sealed bids and a closing.
+- **Pay-as-bid only.** Each bid settles at its own price. A uniform price is known only after the last bid, so it needs bids that one choice closes.

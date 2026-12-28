@@ -12,7 +12,7 @@ These pages assume that the reader knows what a Daml template, a contract and a 
 
 ## What an app gets
 
-An app defines the templates of its workflow. Concordia gives it three things:
+An app defines the templates of its workflow. For a sealed-bid or a Dutch auction, it can use those of Concordia instead. Concordia also gives it three things:
 
 - **Interfaces.** Concordia defines interfaces for some contracts, such as vote records, auctions and bids. If the template of an app implements one, wallets, services and other apps can read and use its contracts without knowing the template. For example, a wallet written against the `Bid` interface can show the bids of any auction app whose bids implement it.
 - **Helpers.** Functions that the choices of the app call to settle an exchange, apply a pricing rule, close a decision or execute its action.
@@ -31,7 +31,6 @@ The other parts are built on it. It provides:
 - **Names for contracts.** An `AuthenticId` names a contract by the parties that sign it and a name. It stays the same when the contract changes.
 - **Checks.** A check returns the conditions that are not met. The choice then aborts, or ignores the input that failed. For example, a voter with two vote records does not block the decision for the others.
 - **Checked fetches.** They read a contract and verify that it is the one the choice expects.
-- **Time windows.** The period in which a step is allowed, such as voting.
 
 ### cap-exchange: exchanges of two assets
 

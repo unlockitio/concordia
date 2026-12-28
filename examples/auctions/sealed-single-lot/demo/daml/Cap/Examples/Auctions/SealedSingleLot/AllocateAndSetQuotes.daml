@@ -11,30 +11,28 @@ import DA.Assert ((===))
 import qualified DA.Map as Map
 import Daml.Script
 
-import qualified Splice.Api.Token.AllocationInstructionV2 as AI
 import Splice.Api.Token.HoldingV2 (Account (..), InstrumentId (..))
 import Splice.TokenStandard.Utils (basicAccount)
 import Splice.Testing.Registries.TestTokenV2_RegistryV2 (TestTokenV2Registry (..), makeAccountIfMissing, mint)
 import Splice.Testing.Tokens.TestTokenV2.AccountConfig (AccountConfig (..), PartyConfig (..))
-import Splice.Testing.TokenStandard.MultiRegistry (getRegistryApiV2)
-import qualified Splice.Testing.TokenStandard.RegistryApiV2 as RegistryApiV2
 import Splice.Testing.TokenStandard.WalletClientV2
   ( acceptAllocationInstructionV2, allocateV2, checkBalance, checkUnlockedBalance, createBatchingUtility
   , listAllocationInstructionsV2, listAllocationsV2, listUnlockedHoldingCidsFor )
 import Splice.Testing.Utils
-  ( Disclosures', discloseMany', emptyExtraArgs, expectMessageContains
+  ( Disclosures', discloseMany', expectMessageContains
   , submitWithDisclosures', submitWithDisclosuresMustFail', submitWithDisclosuresMustFail'' )
 
-import Cap.Exchange.ExchangeV1 (Accounts (..), AllocateContext (..))
+import Cap.Exchange.ExchangeV1 (Accounts (..))
 import Cap.Auctions.AuctionV1
 import Cap.Auctions.BidV1
 import Cap.Auctions.Utils.Sealed (mkBidSendAndReceiptAllocationSpecifications)
 
 import Cap.Auctions.Sealed.Auction (SealedAuction_Close (..))
 import Cap.Auctions.Sealed.Bid
+import Cap.Auctions.Sealed.BidProposal
 import Cap.Examples.Auctions.SealedSingleLot.AllocateAndAccept (prepareAllocateAndAccept, setupAcceptedAuction)
 
-import Cap.Exchange.Testing.Registry (requestCancelContexts)
+import Cap.Exchange.Testing.Registry (requestAllocateContext, requestCancelContexts)
 import Cap.Exchange.Testing.Wallet (allocateSpecifications)
 import Cap.Auctions.Testing.Backend.Sealed
 import Cap.Auctions.Testing.Env
@@ -50,30 +48,20 @@ prepareAllocateAndSetQuotes
   : AuctionEnv -> ContractId SealedBid -> Party -> [Quote] -> Script (SealedBid_AllocateAndSetQuotes, Disclosures')
 prepareAllocateAndSetQuotes env bidCid bidderP newQuotes = do
   Some bid <- queryContractId bidderP bidCid
-  requestedAt <- getTime
   inputHoldingCids <- listUnlockedHoldingCidsFor bid.accounts.sendingAccount bidderP bid.terms.payment
   allocation :: _ <- pure (mkBidSendAndReceiptAllocationSpecifications bid.terms bid.schedule bid.accounts newQuotes)
   -- Both ways to place a bid in these tests list the sending allocation first.
   sendAllocationCid :: _ <- pure bid.allocationCids
   (cancelContexts, cancelDisclosures) <- requestCancelContexts env.registries bidderP [sendAllocationCid]
   Some cancelExtraArgs <- pure (Map.lookup sendAllocationCid cancelContexts)
-  registry <- getRegistryApiV2 env.registries allocation.admin
-  factoryWithContext <- RegistryApiV2.getAllocationFactory registry AI.AllocationFactory_Allocate with
-    settlement = bid.auctionInfo.settlement
-    allocation
-    requestedAt
-    inputHoldingCids
-    extraArgs = emptyExtraArgs
-    actors = [bidderP]
+  (allocateContext, allocateDisclosures) <- requestAllocateContext env.registries bidderP bid.auctionInfo.settlement
+    inputHoldingCids allocation
   let change = SealedBid_AllocateAndSetQuotes with
         newQuotes
         inputHoldingCids
         cancelExtraArgs
-        allocateContext = AllocateContext with
-          factoryCid = factoryWithContext.factoryCid
-          requestedAt
-          extraArgs = factoryWithContext.arg.extraArgs
-  pure (change, cancelDisclosures <> factoryWithContext.disclosures)
+        allocateContext
+  pure (change, cancelDisclosures <> allocateDisclosures)
 
 
 -- | Alice bids 6 at 100, which locks 600 of her 1000 USD, and raises to 6 at

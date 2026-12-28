@@ -57,13 +57,14 @@ Builds the two transfer legs of an exchange from its `ExchangeId` (`mkMakerSendi
 
 ### Cap.Exchange.Utils.Common.Allocations
 
-Works with the allocations that a party makes in advance.
+Works with the allocations of a party.
 
 - **Fetch.** `fetchAllocations` fetches allocations with their views, for the settlement helpers.
 - **Specify.** The `mk…Specification` functions build the allocation specifications that a wallet creates allocations from. They build exact allocations for known transfer legs, open allocations for transfer legs not known yet, and open receipts. [Settle an exchange](../deep-dives/settling-an-exchange.md#exact-and-open-allocations) describes the two kinds.
+- **Allocate.** `allocateAndExpectCompleted` creates an allocation inside a choice that settles nothing, with the authority of the party that controls it. It aborts if the registry leaves the allocation pending.
 - **End.** `expectWithdrawAllocations` withdraws a party's allocations. `expectCancelAllocations` cancels them as the executors, and aborts if one is for another settlement. `expectCancelNotSettledAllocations` cancels those that a settlement did not settle.
 
-No function creates an allocation inside a choice. A registry that needs several steps to create one leaves it pending, and the choice aborts. So every allocation, receipts included, exists before the choice that settles it.
+A registry that needs several steps to create an allocation leaves it pending. So every allocation, receipts included, exists before the choice that settles it.
 
 ### Cap.Exchange.Utils.Common.Transfers
 
@@ -109,6 +110,7 @@ The two transfer legs of the exchange settle under two admins. The taker's Amule
 The requests that a backend sends to the registries before it submits. Each function takes the `MultiRegistry`, not a test environment, so the tests of cap-exchange and cap-auctions use the same ones. Each returns the contexts and the disclosures that the submission needs.
 
 - `requestTransferContext` requests the `TransferContext` of one transfer leg, with the actors that the choice's transfer has.
+- `requestAllocateContext` requests the `AllocateContext` of one allocation, for a choice that creates it.
 - `requestSettleBatchContext` and `requestSettleBatchContexts` request the `SettleBatchContext` of one batch, or of each batch of a settlement as a `Map Admin SettleBatchContext`. Pass the transfer legs and the finalized allocations that the choice settles. The registry discloses the holdings that these allocations lock, which the executors do not see.
 - `requestWithdrawContexts` and `requestCancelContexts` request the context to withdraw or cancel each allocation.
 

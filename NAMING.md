@@ -9,7 +9,8 @@ to write the code are in [`DAML_STYLE.md`](DAML_STYLE.md).
 
 - End a package name with its kind: `-v1` for a frozen package of interfaces
   or their types, `-utils` for a utility package without templates,
-  `-templates` for an upgradable package with templates and their helpers,
+  `-templates` for an upgradable package with templates, and the helpers that
+  only those templates or their clients need,
   `-testing` for a Daml Script package that sets up a test ledger or models
   off-ledger actors, such as a wallet, an app backend or a service, and
   `-test-templates` for a package of templates that only tests use, which
@@ -76,7 +77,7 @@ to write the code are in [`DAML_STYLE.md`](DAML_STYLE.md).
 - Name the choices of an interface or a template `<Interface>_<Verb>` or
   `<Template>_<Verb>`.
 - Name the record a choice returns `<Choice>Result`, such as
-  `Bid_WithdrawResult` for `Bid_Withdraw`. Choices of test templates and
+  `SealedBid_WithdrawResult` for `SealedBid_Withdraw`. Choices of test templates and
   choices that only fetch, such as `VotingRights_PublicFetch`, are exempt.
 - Name the implementation method behind a choice `<interface>_<verb>Impl`, with
   the interface name in camelCase.
@@ -86,7 +87,7 @@ to write the code are in [`DAML_STYLE.md`](DAML_STYLE.md).
 - Name the type of the rights of an interface `<Interface>Right`.
 - Name its constructors `<Initials>_<Verb>`, where the initials abbreviate the
   type name (`BidRight` gives `BR_`), and the verb is the verb of the choice
-  the constructor entitles (`BR_SetAllocations` for `Bid_SetAllocations`).
+  the constructor entitles (`BR_Close` for `Bid_Close`).
 - Name the constructor for implementation-specific rights
   `<Initials>_Custom with id : Text`.
 - Name the field holding the entitlements
@@ -143,7 +144,7 @@ not met.
   - for a value of the interface types, the value (`validQuotes`,
     `clearQuotes`);
   - for a contract or view of an interface, the interface
-    (`validAuctionProposalAccept`, `clearBids`);
+    (`validBidAccounts`, `clearBids`);
   - for the input of an auction format, the format and the thing
     (`validSealedBid`, `validDutchAuctionProposal`, `validDutchBid`).
 - Word each unmet condition as what is wrong: "the vote timeout 0s is not

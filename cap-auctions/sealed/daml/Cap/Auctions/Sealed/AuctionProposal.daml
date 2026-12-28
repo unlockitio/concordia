@@ -1,11 +1,15 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- | SealedAuctionProposal: the authorities propose the auction to the
--- principal. The principal accepts with its accounts and its open
--- allocations, which creates the SealedAuction and one bid proposal for each
--- invited bidder.
+-- principal. The principal accepts, which creates the SealedAuction and one
+-- bid proposal for each invited bidder, in one of two ways:
+-- SealedAuctionProposal_AllocateAndAccept makes its open allocations and
+-- accepts in one transaction, and SealedAuctionProposal_Accept takes
+-- allocations that it made before.
 module Cap.Auctions.Sealed.AuctionProposal
   ( SealedAuctionProposal (..)
+  , SealedAuctionProposal_AllocateAndAccept (..)
+  , SealedAuctionProposal_AllocateAndAcceptResult (..)
   , SealedAuctionProposal_Accept (..)
   , SealedAuctionProposal_AcceptResult (..)
   , SealedAuctionProposal_Reject (..)
@@ -15,19 +19,21 @@ module Cap.Auctions.Sealed.AuctionProposal
   ) where
 
 import DA.Assert (assertWithinDeadline)
+import DA.List (unique)
 import DA.Foldable (forA_)
 import qualified DA.Set as Set
 
 import Splice.Api.Token.AllocationV2 (Allocation)
+import Splice.Api.Token.HoldingV2 (Holding)
 
 import Cap.Core.Checks (requireMet)
-import Cap.Exchange.ExchangeV1 (Accounts)
+import Cap.Exchange.ExchangeV1 (Accounts, AllocateContext)
 import Cap.Exchange.Utils.Common.Accounts (expectSameOwner)
 import Cap.Auctions.AuctionV1
 import Cap.Auctions.Utils.Sealed
 
 import Cap.Auctions.Sealed.Auction (SealedAuction (..))
-import Cap.Auctions.Sealed.Bid (SealedBidProposal (..))
+import Cap.Auctions.Sealed.BidProposal (SealedBidProposal (..))
 
 
 template SealedAuctionProposal
@@ -39,15 +45,53 @@ template SealedAuctionProposal
     terms : AuctionTerms
     schedule : AuctionSchedule
     invited : [Party]
-    -- ^ The bidders. Accepting creates one bid proposal for each. A bidder
-    -- does not see this list.
+    -- ^ The bidders, each at most once. Accepting creates one bid proposal
+    -- for each. A bidder does not see this list.
   where
     signatory Set.toList auctionInfo.resolverId.authorities
     observer principal
 
-    ensure null (validSealedAuctionProposal auctionInfo terms schedule)
+    ensure null (validSealedAuctionProposal auctionInfo terms schedule) && unique invited
 
-    -- | The principal accepts, until bidding closes. This creates the auction
+    -- | The principal makes its open allocations and accepts with them
+    -- (SealedAuctionProposal_Accept) in one transaction, so that it signs
+    -- once. The settlement, the amounts and the deadline of the allocations
+    -- come from the proposal.
+    --
+    -- Aborts if a registry leaves an allocation pending, for example for the
+    -- approval of an account's provider. The principal then allocates first,
+    -- and uses SealedAuctionProposal_Accept when its allocations exist.
+    --
+    -- The authorities sign the proposal, so they see the holdings that the
+    -- principal spends and the change. The choice does not call getTime.
+    nonconsuming choice SealedAuctionProposal_AllocateAndAccept : SealedAuctionProposal_AllocateAndAcceptResult
+      with
+        principalAccounts : Accounts
+        -- ^ The principal's sending and receiving accounts.
+        inputHoldingCids : [ContractId Holding]
+        -- ^ The holdings that fund the allocation of what the principal
+        -- sends. The registry returns the change.
+        sendAllocateContext : AllocateContext
+        -- ^ For the allocation of what the principal sends.
+        receiptAllocateContext : Optional AllocateContext
+        -- ^ For the receipt. None if one allocation both sends and receives:
+        -- both instruments have one admin, and the accounts are the same.
+      controller principal
+      do
+        requireMet
+          [ "the principal's accounts are not owned by " <> show principal
+          | expectSameOwner principalAccounts /= principal
+          ]
+        -- Checked before the registry allocates, so that a late principal gets this error.
+        assertWithinDeadline "biddingClosesAt" schedule.biddingClosesAt
+        principalAllocationCids <- allocateSendAndReceiptAndExpectCompleted principal auctionInfo.settlement
+          inputHoldingCids sendAllocateContext receiptAllocateContext
+          (mkPrincipalSendAndReceiptAllocationSpecifications terms schedule principalAccounts)
+        accepted <- exercise self SealedAuctionProposal_Accept with principalAccounts; principalAllocationCids
+        pure SealedAuctionProposal_AllocateAndAcceptResult with auctionCid = accepted.auctionCid
+
+    -- | The principal accepts, until bidding closes, with open allocations
+    -- that it made before. This creates the auction
     -- and the bid proposals. The principal does not sign the bid proposals,
     -- so it is not an informee of the bids.
     choice SealedAuctionProposal_Accept : SealedAuctionProposal_AcceptResult
@@ -82,6 +126,11 @@ template SealedAuctionProposal
       controller Set.toList auctionInfo.resolverId.authorities
       do pure SealedAuctionProposal_WithdrawResult {}
 
+
+data SealedAuctionProposal_AllocateAndAcceptResult = SealedAuctionProposal_AllocateAndAcceptResult
+  with
+    auctionCid : ContractId SealedAuction
+  deriving (Eq, Show)
 
 data SealedAuctionProposal_AcceptResult = SealedAuctionProposal_AcceptResult
   with

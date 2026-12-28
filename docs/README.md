@@ -24,7 +24,7 @@ Each part of the library has a folder with the same name. A folder can have:
 
 - **`overview.md`:** what the part is for, its terms and its limits.
 - **`architecture.md`:** how the part is built and its design decisions.
-- **`modules.md`:** what each module is for and when to import it. cap-exchange has a `modules/` folder instead, with an overview and one page per module of helpers.
+- **`modules.md`:** what each module is for and when to import it. cap-exchange and cap-auctions have a `modules/` folder instead, with an overview and one page per module of helpers.
 - **`background/`:** what a reader needs to know about Daml, Canton or the Token Standard before reading about the part. Some of these pages still describe Concordia too.
 - **`deep-dives/`:** how one type or flow of the part works, why it is this way, and what a reader can rely on.
 - **`guides/`:** the steps of one task.
@@ -66,10 +66,11 @@ A page that is not written yet has a placeholder, which says so.
 |  | [Settle an exchange](cap-exchange/deep-dives/settling-an-exchange.md) | How the acceptance of an offer settles both transfer legs, and why the maker allocates in advance |
 |  | [Trust and checks](cap-exchange/deep-dives/trust-and-checks.md) | What cap-exchange checks, and why a context states no admin |
 | `cap-auctions` | [Overview](cap-auctions/overview.md) | Auctions that settle with the Token Standard V2, and their terms |
-|  | [Architecture](cap-auctions/architecture.md) (not written yet) | How cap-auctions is built, and its design decisions |
+|  | [Architecture](cap-auctions/architecture.md) | The packages of cap-auctions, and why the helpers are separate from the templates |
 |  | [Modules](cap-auctions/modules/overview.md) | What each module is for, and how the helpers work together |
 |  | [Bid](cap-auctions/modules/bid.md) | How the close of an auction fetches, clears and closes the bids |
 |  | [Settling auction exchanges](cap-auctions/background/settlement.md) | How an auction settles its exchanges at the close or at a claim |
+|  | [Who confirms and who sees a transaction](cap-auctions/background/confirmation.md) | Which parties can stop a transaction, and what they see before it commits |
 |  | [Trust in the executors](cap-auctions/background/trust.md) | What an allocation lets the executors do, and how to reduce that trust |
 |  | [Build an auction format](cap-auctions/guides/build-a-format.md) (not written yet) | The steps to write an auction with the helpers of cap-auctions |
 | `testing` | [Overview](testing/overview.md) (not written yet) | What is tested, how to run the tests and what CI runs |

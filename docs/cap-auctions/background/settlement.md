@@ -27,7 +27,7 @@ addition to whether the party sends or receives
 one of two transactions:
 
 - **The close.** The authorities exercise a choice on the auction after
-  bidding ends, such as `SingleLotAuction_Close`. No bidder submits the
+  bidding ends, such as `SealedAuction_Close`. No bidder submits the
   close.
 - **A claim.** A bidder exercises a choice on the auction while bidding is
   open, such as `DutchAuction_Bid`. The first claim at the clock price
@@ -84,15 +84,20 @@ A pending payment or receipt cannot occur at the close, because a bid
 without both allocations is not valid. A registry that needs an approval to
 create an allocation, for example from the account's provider, gives it
 before bidding ends. A receipt created at the close could stay pending and
-abort the close. A winner that had to approve it would also see the outcome
-first, and could refuse an exchange it no longer wants.
+abort the close.
+
+Allocating in advance does not stop a winner from refusing the outcome. Its
+tokens move, so its participant node must still confirm the close
+([Who confirms and who sees a transaction](confirmation.md)).
 
 A bid could pay by transfer in `Bid_Close`, which carries the bidder's
 authority. The bidder can then spend its holdings before the close, and the
 transfer fails. The close cannot skip that bid: the authorities are not
 stakeholders of the bidder's holdings, so they cannot see that the holdings
-are spent. Any winner can therefore abort the close for every exchange.
-`settleAtClose` rejects such an exchange (`validateSendersAllocatedBeforeSettlement`).
+are spent. One winner that spent its holdings would abort the close for every
+exchange.
+So a sealed bid must have an allocation of what it sends, which
+`validSealedBid` checks each time the bid changes.
 
 ### 3.2. Outcome fixed at a claim
 
@@ -126,99 +131,59 @@ complete. The payees do not sign the auction, so each needs a
 | Transfer leg side | Outcome fixed at the close | Outcome fixed at a claim |
 |---|---|---|
 | Principal sends | Committed allocation in advance, iterated (required) | Committed allocation in advance, iterated (required), or admin action |
-| Winner sends | Committed allocation in advance, iterated (required) | Allocation or transfer in the claim |
-| Principal receives | Empty allocation in advance, or allocation made at the close | Allocation made in the claim, or the receiver's transfer leg side of the claimant's transfer |
-| Winner receives | Empty allocation in advance, or allocation made in `Bid_Close` | Allocation made in the claim, or admin action |
+| Winner sends | Committed allocation in advance, iterated (required) | Transfer in the claim |
+| Principal receives | Open receipt in advance | The receiver's transfer leg side of the claimant's transfer |
+| Winner receives | Open receipt in advance | Open receipt in advance, or admin action |
 
 The table gives the forward direction. A reverse format swaps the lot and
-the payment. Which of the remaining choices a transfer leg side uses depends on the
-registries the auction supports
-([What the registry returns](../../cap-exchange/background/settlement.md#what-the-registry-returns)).
+the payment.
 
 ## 4. How cap-auctions handles this
 
-cap-auctions does not fix a sequence of steps. Its interfaces describe the
-transfer leg sides of every party in one way, and `cap-auctions-utils`
-gives each format and each settlement type one module, a leaf, that exports
-every helper that combination needs. A format imports its leaf and nothing
-else from `cap-auctions-utils`. The helpers cover the steps that authorize a
-transfer leg side with an allocation.
-
+cap-auctions has the templates of two formats, sealed bid
+(`cap-auctions-sealed-templates`) and Dutch (`cap-auctions-dutch-templates`).
+`cap-auctions-utils` has one module for each format, which exports every
+helper that the format needs. A template imports the module of its format and
+no other module of `cap-auctions-utils`.
 
 ### 4.1. What the interfaces fix
 
-- **`AllocationForAccount`** (`auction-v1`) gives a party's account under
-  one admin, and when its allocation is made (`AllocationMode`):
-  `InAdvance` with the allocation, or `AtSettlement` when the party only
-  receives under that admin and the close or the claim creates its
-  allocation. The principal
-  (`AuctionProposal_Accept.allocations`) and the bidders
-  (`BidView.allocations`) use the same type, as a `Map Admin
-  AllocationForAccount`.
+- **`AuctionView`** (`auction-v1`) states the principal's accounts and the
+  contract ids of its allocations. **`BidView`** (`bid-v1`) states the same
+  for a bidder. The view of each allocation states its admin and its account.
 - **`AuctionSchedule.settleBefore`** is the settlement deadline of every
-  allocation of the auction, made in advance or at settlement.
-  `validAllocationTerms` requires every allocation made in advance to be
-  committed and to last until `settleBefore`.
+  allocation of the auction. `validateAllocationsMatchSpecifications` requires
+  each allocation to be committed and to last until `settleBefore`.
 - **`Bid_Close`** (`bid-v1`) archives a bid at the close. The bid's
   allocations, its receipt included, exist before the close.
-- **`AllocateContext`** and **`SettleBatchContext`** carry an admin's factory
-  and its context. A `SettleBatchContext` does not state the admin. An allocate context is for one authorizer, so the choices
-  that allocate take one per account under each admin. The submitter passes them, and no contract stores a
-  factory id ([trust.md](trust.md#4-trust-in-the-token-registries-factories)).
-- **`Settlement`** (`settlement-v1`) holds an exchange that waits for pending
-  receipts. `Batch.pendingInstructionCids` lists the allocation
-  instructions it waits for, and `Settlement_Settle.completedAllocations`
-  takes the allocations that they created.
 
-### 4.2. One module per format and settlement type
+How a principal accepts an auction, and how a bidder places or changes a
+bid, is up to the templates of the format.
 
-A leaf is named after the format and after how the bidder or the claimant
-authorizes its transfer leg sides
-([Ways to authorize a transfer leg side](../../cap-exchange/background/settlement.md#ways-to-authorize-a-transfer-leg-side)). The principal always
-allocates what it sends in advance.
+The submitter of a choice passes the factory of each admin with its context
+(`TransferContext`, `AllocateContext`, `SettleBatchContext`), and no contract
+stores a factory id
+([trust.md](trust.md#4-trust-in-the-token-registries-factories)).
 
-| Format | Allocated in advance | Allocated at settlement | Transfer | Admin action |
-|---|---|---|---|---|
-| Sealed, single lot (outcome fixed at the close) | `Sealed`: every transfer leg side, receipts included | Not provided: the close creates no allocation | Not possible (section 3.1) | Not provided |
-| Dutch, single lot, pay-as-bid (outcome fixed at a claim) | `Dutch`: the bidder's receipt of the lot, which locks nothing (section 3.2) | Not provided | `Dutch`: the bidder's payment | Not provided yet |
+### 4.2. What each format supports
 
-Every module name starts with `Cap.Auctions.Utils.`. A leaf's export list
-is grouped by the choice that uses each helper, in the order the choice
-uses them, so it reads as the format's checklist. Every helper takes and
-returns types of the `-v1` interface packages, of the Token Standard or of
-the standard library: `cap-auctions-utils` defines no data type. An award,
-for example, is a `(bidId, Quote)`, and an allocation made in advance is
-fetched as the `AllocationForAccount` the party stated with the
-`AllocationView` the ledger holds.
+| Format | Allocated before the settlement | Transfer | Admin action |
+|---|---|---|---|
+| Sealed, single lot (outcome fixed at the close) | Every transfer leg side, receipts included | Not possible (section 3.1) | Not provided |
+| Dutch, single lot, pay-as-bid (outcome fixed at a claim) | The principal's lot, and the bidder's receipt of the lot | The bidder's payment | Not provided |
 
-The leaves import their helpers from two layers, which a format does not
-import directly:
+No choice that settles creates an allocation. The choices that settle nothing
+can: with `SealedAuctionProposal_AllocateAndAccept`,
+`DutchAuctionProposal_AllocateAndAccept` and
+`SealedBidProposal_AllocateAndAccept`, a party creates its allocations and
+accepts in one transaction. They abort if a registry leaves an allocation
+pending. The party then creates its allocations first, and uses the `_Accept`
+choice.
 
-| Module | Helpers |
-|---|---|
-| `Common.Terms` | Checks on the auction info, terms and schedule, checks on an amount of the lot and on a bid's quotes against the terms (`validateLotAmount`, `validQuotes`), and the schedule's windows |
-| `Common.Choices` | The checks that the MUST rules of the interface choices name |
-| `Common.Accounts` | A party's accounts, and the check that it signs them |
-| `Common.Allocations` | The check that a party's allocations are the ones its format specifies (`validateAllocationsMatchSpecifications`). Each format builds the specifications: `Sealed` (`mkPrincipalSendAndReceiptAllocationSpecifications`, `mkBidSendAndReceiptAllocationSpecifications`) and `Dutch` (`mkPrincipalSendAllocationSpecification`, `mkBidderReceiptAllocationSpecification`) |
-| `Common.Bid` | Checks on one bid, its quotes and its allocations, `Bid_Close`, fetch bids, ignore invalid ones at the close (`ignoreInvalidBids`), and clear the lot among them (`clearBids`) |
-| `Common.Batches` | Batches by admin, `settleAtClose`, `cancelUnusedAllocations` |
-| `Common.Clock` | Dutch and English clock prices and their checks |
-| `Common.Clearing` | Awards, the pricing rules and their names, `clearQuotes` on plain values |
-
-A module named after an interface, such as `Common.Bid`, holds the helpers
-that take a contract of that interface. The sealed leaves export these bid-level helpers, so a format
-passes its bids as they are.
-
-A helper is shared in these layers when it is a rule that every format must
-apply the same way. A step that only looks alike across formats, such as
-building the legs of an exchange or settling one claim, is written in the leaf
-that uses it.
+[cap-auctions modules](../modules/overview.md) describes the modules.
 
 The helpers enforce the rules of sections 2 and 3:
 
-- `allocateAtSettlement` creates each allocation committed, due by
-  `settleBefore`, without iterated settlement, and with exactly the given
-  transfer leg sides.
 - `settleExchanges` (cap-exchange, `Cap.Exchange.Utils.Common.Settlement`)
   settles every exchange of the close in one batch per admin, with the
   allocations made before the close, each in its last iteration. The
@@ -233,8 +198,7 @@ The helpers enforce the rules of sections 2 and 3:
 
 ### 4.3. Two compositions
 
-**Settle at the close** (`SingleLotAuction_Close`,
-`examples/auctions/sealed-single-lot`, `Sealed`):
+**Settle at the close** (`SealedAuction_Close`, with the module `Sealed`):
 
 1. At submission, check the bid's quotes and its open allocations: the
    allocation of what it sends and the receipt of what it receives
@@ -247,8 +211,7 @@ The helpers enforce the rules of sections 2 and 3:
 6. Cancel the allocations that were not settled
    (`expectCancelNotSettledAllocations`).
 
-**Settle at the claim** (`DutchAuction_Bid`,
-`examples/auctions/dutch-single-lot`, `Dutch`):
+**Settle at the claim** (`DutchAuction_Bid`, with the module `Dutch`):
 
 1. Compute the clock price at the `requestedAt` of the payment's transfer
    context, check the bid and build its exchange (`dutchClockPrice`,

@@ -79,7 +79,7 @@ The app's template that implements `VoteRecord` from `cap-governance-vote-v1`. I
 | `decision` | `resolverId` is the `decOperatorRulesId`, `mechanism` names the mechanism that decides the record, and `id` names the vote. Clients read the mechanism to encode a vote and to show the tally. |
 | `requester`, `reason` | Who requested the vote, and why |
 | `actionIds` | The `ActionId` of each action the record stores. The app's code computes them when it creates the record and stores them beside the actions. Closing the vote executes the stored action that the result selects. |
-| `schedule` | `voteBefore`, the deadline, and `effectiveAt`, the earliest time an accepted action takes effect |
+| `schedule` | `voteBefore`, the time from which the votes cannot change, and `quorumBefore`, an optional earlier time by which enough voters must have voted |
 | `timing` | `ET_Atomic`: the action executes in the closing transaction |
 | `votes` | Identity to `CastVote`. A member without an entry has not voted. |
 | `targets` | `AuthenticId` to `Snapshot` for each contract the actions change |

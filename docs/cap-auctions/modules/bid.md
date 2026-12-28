@@ -10,7 +10,7 @@ Module `Cap.Auctions.Utils.Common.Bid`, in [`Bid.daml`](../../../cap-auctions/ut
 
 A principal sells 10 LOT for USD in a sealed-bid auction. Alice quotes 6 USD for 4 LOT, and Carol quotes 5 USD for 10 LOT. Each bid is a contract with the bidder's accounts, its quotes and its allocations.
 
-After bidding ends, the authorities exercise a choice on the auction contract, such as `SingleLotAuction_Close` in the [sealed single-lot example](../../../examples/auctions/sealed-single-lot/). This choice is **the close**. It receives the contract ids of the bids and calls `defaultCloseSealedAuction` of the `Sealed` module, which uses this module to:
+After bidding ends, the authorities exercise a choice on the auction contract, such as `SealedAuction_Close` of `cap-auctions-sealed-templates`. This choice is **the close**. It receives the contract ids of the bids and calls `defaultCloseSealedAuction` of the `Sealed` module, which uses this module to:
 
 1. fetch the bids, and abort if one does not belong there (`fetchBids`),
 2. ignore the bids that are not valid, for example two bids that share an account (`ignoreConflictingBids`),
@@ -19,7 +19,7 @@ After bidding ends, the authorities exercise a choice on the auction contract, s
 
 `defaultCloseSealedAuction` then settles the exchanges. An app can also write its own close with these functions. Step 2 is then optional.
 
-The app defines the bid template, so the module cannot know its fields. The template tells the module how to read and close its bids with an instance of the class `IsBid`.
+An app can define its own bid template, so the module cannot know its fields. The template tells the module how to read and close its bids with an instance of the class `IsBid`.
 
 A Dutch auction does not use this module: its bid is a choice of the auction, and there is no bid contract to fetch.
 
@@ -38,13 +38,13 @@ A bid template also needs an instance of `HasCheckedFetch` of cap-core, which sa
 
 ### A template with the Bid interface
 
-The interface `Bid` already has a view with these fields, and the choice `Bid_Close`. The four functions use them by default, so the instance is empty. This is the bid of the sealed example:
+The interface `Bid` already has a view with these fields, and the choice `Bid_Close`. The four functions use them by default, so the instance is empty. This is the bid of `cap-auctions-sealed-templates`:
 
 ```daml
-instance HasCheckedFetch SingleLotBid AuctionInfo where
+instance HasCheckedFetch SealedBid AuctionInfo where
   contractGroupId bid = bid.auctionInfo
 
-instance IsBid SingleLotBid
+instance IsBid SealedBid
 ```
 
 ### A template without the Bid interface
@@ -161,11 +161,11 @@ The authorities give the close the list of bids, so the first three are their er
 
 ## Decisions
 
-**The helpers ask for the class `IsBid`, and not for the interface `Bid`.** The interface has five choices. A template that no other app reads would have to implement all of them only to use the close.
+**The helpers ask for the class `IsBid`, and not for the interface `Bid`.** A template that no other app reads would have to implement the interface only to use the close.
 
 **The close checks who signed each bid.** The signature of the authorities shows that they accepted the bid. An interface cannot fix the signatories of the templates that implement it, so `fetchBids` checks them.
 
-**`ignoreConflictingBids` ignores both bids that share an account, and does not keep the first.** The result then does not depend on the order of the bids in the list. Only the owner of an account can bid with it (`validBidProposalAccept`), so a bidder cannot cause the bid of someone else to be ignored.
+**`ignoreConflictingBids` ignores both bids that share an account, and does not keep the first.** The result then does not depend on the order of the bids in the list. The owner of the accounts of a `SealedBid` signs it, and the choices that create one require the bidder to be that owner, so a bidder cannot cause the bid of someone else to be ignored.
 
 **`IsBid` has no terms and no schedule.** The close uses those of the auction, so that all bids are compared under the same terms.
 
@@ -173,8 +173,9 @@ The authorities give the close the list of bids, so the first three are their er
 
 - **Missing bids.** The authorities give the close the list of bids, as an argument of the choice. If they leave a bid out of the list, the close does not detect it, and that bid cannot win. The bidders trust the authorities to include every bid.
 - **Copies of the terms.** A bid can store a copy of the terms and the schedule, to check its quotes and allocations. The copy must equal those of the auction. The close does not check this.
+- **A bidder that does not confirm.** Ignoring a bid does not remove the need for its bidder: the close has already read the bid. If the bidder signs it, as with `SealedBid`, the bidder can block the close. See [Limits of a sealed-bid auction](../overview.md#5-limits-of-a-sealed-bid-auction).
 - **Quotes and allocations.** The close does not check them again. It relies on the checks that the bid ran.
-- **Ignored bids stay active.** `defaultCloseSealedAuction` does not archive them or cancel their allocations. A bid with the `Bid` interface is archived with `Bid_Expire` after the settlement deadline. A template without `Bid` needs a choice for this. The bidder can withdraw its allocations after the same deadline.
+- **Ignored bids stay active.** `defaultCloseSealedAuction` does not archive them or cancel their allocations. The authorities can do both for a `SealedBid` with `SealedBid_Cancel`, before the settlement deadline. From that deadline, any party can archive the bid with `SealedBid_Expire`, and after it the bidder can withdraw its allocations. Another bid template needs choices for this.
 
 ## Tests
 

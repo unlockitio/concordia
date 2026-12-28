@@ -63,7 +63,7 @@
 <text x="502.0" y="348" font-size="12" font-weight="400" fill="#9a4a00" text-anchor="middle" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace">validPrincipalSendAndReceiptAllocations</text>
 <line x1="312.0" y1="314" x2="690.0" y2="314" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
 <rect x="700.3" y="366" width="191.4" height="18" fill="#f8f9fb"/>
-<text x="796.0" y="378" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">create the bid proposal</text>
+<text x="796.0" y="378" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">create one bid proposal per bidder</text>
 <rect x="715.0" y="393" width="162.1" height="17" fill="#f8f9fb"/>
 <text x="796.0" y="404" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">in the same transaction</text>
 <line x1="704.0" y1="386" x2="886.0" y2="386" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
@@ -79,15 +79,15 @@
 <rect x="513.1" y="587" width="369.8" height="17" fill="#f8f9fb"/>
 <text x="698.0" y="598" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">the bidder&#x27;s accounts, both allocations, sealed quotes</text>
 <rect x="553.6" y="603" width="288.8" height="17" fill="#f8f9fb"/>
-<text x="698.0" y="614" font-size="12" font-weight="400" fill="#9a4a00" text-anchor="middle" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace">validBidProposalAccept · validSealedBid</text>
+<text x="698.0" y="614" font-size="12" font-weight="400" fill="#9a4a00" text-anchor="middle" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace">requireBiddingOpen · validSealedBid</text>
 <line x1="508.0" y1="580" x2="886.0" y2="580" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
 <rect x="551.6" y="632" width="292.8" height="18" fill="#f8f9fb"/>
 <text x="698.0" y="644" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">optional: change or withdraw the bid</text>
 <rect x="550.0" y="659" width="296.1" height="17" fill="#f8f9fb"/>
-<text x="698.0" y="670" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">Bid_Quote, Bid_SetAllocations, Bid_Withdraw</text>
+<text x="698.0" y="670" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">SealedBid_SetQuotes, _SetAllocations, _Withdraw</text>
 <line x1="508.0" y1="652" x2="886.0" y2="652" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
 <rect x="398.5" y="754" width="207.0" height="18" fill="#f8f9fb"/>
-<text x="502.0" y="766" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">withdraw the bid proposal</text>
+<text x="502.0" y="766" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">withdraw the bid proposals</text>
 <line x1="116.0" y1="774" x2="886.0" y2="774" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
 <rect x="543.3" y="810" width="113.4" height="18" fill="#f8f9fb"/>
 <text x="600.0" y="822" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">registry APIs</text>
@@ -95,7 +95,7 @@
 <text x="600.0" y="848" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">settle and cancel contexts, locked holdings</text>
 <line x1="1084.0" y1="830" x2="118.0" y2="830" stroke="#17202c" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
 <rect x="312.2" y="932" width="183.6" height="18" fill="#f8f9fb"/>
-<text x="404.0" y="944" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">SingleLotAuction_Close</text>
+<text x="404.0" y="944" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">SealedAuction_Close</text>
 <rect x="322.9" y="959" width="162.1" height="17" fill="#f8f9fb"/>
 <text x="404.0" y="970" font-size="12" font-weight="400" fill="#5b6573" text-anchor="middle">every bid, the contexts</text>
 <rect x="180.4" y="975" width="447.2" height="17" fill="#f8f9fb"/>

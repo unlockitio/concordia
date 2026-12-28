@@ -21,7 +21,6 @@ A **module** is one Daml source file. The templates of an auction call the helpe
 | `Clearing` | Decides how much of the lot each quote gets and what each winner pays | Not written yet |
 | `Clock` | Computes the price of a clock auction at a given time | Not written yet |
 | `Terms` | Checks the terms and the schedule of an auction, and quotes against the terms | [Below](#capauctionsutilscommonterms) |
-| `Choices` | Checks who exercises a choice of a proposal or a bid, and when | [Below](#capauctionsutilscommonchoices) |
 | `Exchanges` | Builds the exchange between the principal and a winner | [Below](#capauctionsutilscommonexchanges) |
 | `Allocations` | Checks that a party made the allocations that the format needs | [Below](#capauctionsutilscommonallocations) |
 
@@ -36,21 +35,21 @@ The steps below are the ones that the contracts run. They leave out what happens
 A principal sells 10 LOT for USD, at 5 USD or more for each. Alice quotes 6 USD for 4 LOT, and Carol quotes 5 USD for 10 LOT.
 
 1. **The authorities propose the auction.** `Terms` checks its terms and schedule.
-2. **The principal accepts.** `Choices` checks that the principal can accept and owns the accounts. `Allocations` checks that it locked the 10 LOT.
+2. **The principal accepts.** The choice checks that the principal owns the accounts and that bidding has not closed. `Allocations` checks that it locked the 10 LOT.
 3. **Alice and Carol bid.** `Terms` checks their quotes. `Allocations` checks that each one locked enough USD for its quotes.
 4. **The authorities close the auction.** `Bid` fetches the two bids. `Clearing` gives 4 LOT to Alice and the remaining 6 to Carol. `Exchanges` builds one exchange for each of them. If each winner pays its own price, Alice pays 24 USD and Carol pays 30 USD.
 5. **The same choice settles both exchanges,** with the helpers of cap-exchange.
 
 ### A Dutch auction
 
-The principal accepts a proposal, as in a sealed-bid auction. The bidders do not: there is no bid proposal, no bid contract and no close. A bidder bids with a choice of the auction contract, and the bid settles in the same transaction.
+The principal accepts a proposal, as in a sealed-bid auction. There is no bid proposal, no bid contract and no close. A bidder bids with a choice of the auction contract, and the bid settles in the same transaction.
 
 A principal sells 10 LOT for Canton Coin (CC). The price starts at 10 CC for each LOT and falls by 1 CC every hour, down to 5 CC. Alice buys 3 LOT after one hour, and Bob buys the rest after two.
 
 1. **The authorities propose the auction.** `Terms` checks its terms and schedule. `Clock` checks that the price reaches 5 CC before bidding closes.
-2. **The principal accepts.** `Choices` checks that the principal can accept and owns the accounts. `Allocations` checks that it locked the 10 LOT.
+2. **The principal accepts.** The choice checks that the principal owns the accounts and that bidding has not opened. `Allocations` checks that it locked the 10 LOT.
 3. **Alice bids for 3 LOT.** The choice runs these steps:
-   1. `Clock` computes the price at that time: 9 CC.
+   1. `Clock` computes the price at the time when Alice requested the context of her payment: 9 CC.
    2. `Terms` checks the amount. `Dutch` checks that no more than what remains is sold.
    3. `Exchanges` builds the exchange: 3 LOT for 27 CC.
    4. `Dutch` transfers the 27 CC from Alice to the principal.
@@ -64,14 +63,13 @@ If part of the lot is not sold when bidding closes, a choice of the auction, suc
 
 ### Cap.Auctions.AuctionV1
 
-The types that describe an auction, and the interfaces of the auction and of its proposal.
+The types that describe an auction, and the interface of the auction.
 
 - **`AuctionInfo`** says which auction a contract belongs to: the resolver that runs it, the name of its pricing rule and its Token Standard settlement info.
 - **`AuctionTerms`** holds what the principal sells or buys: the direction, the lot, the payment instrument, the supply, the amount step and the reserve price.
 - **`AuctionSchedule`** holds when bidding opens and closes, and the settlement deadline.
 - **`PriceClock`** holds the start price of a clock auction, how much the price moves and how often.
-- **`Auction`** is the interface of the auction contract. It has a view and no choices.
-- **`AuctionProposal`** is the interface of the contract that starts the auction. The principal accepts or rejects it, and the authorities can withdraw it.
+- **`Auction`** is the interface of the auction contract. It has a view and no choices. How the principal accepts an auction is up to the templates of the format.
 
 ## cap-auctions-bid-v1
 
@@ -80,8 +78,7 @@ The types that describe an auction, and the interfaces of the auction and of its
 The bidders' side of an auction that has a close. A Dutch auction uses only `Quote`, because its bid is a choice of the auction and not a contract.
 
 - **`Quote`** is a price and an amount of the lot.
-- **`BidProposal`** is the interface of the contract that a bidder accepts to create its bid.
-- **`Bid`** is the interface of the bid. Its choices change the allocations or the quotes, withdraw the bid, close it, or archive it after the settlement deadline. A bid template can also work without this interface ([Bid](bid.md#a-template-without-the-bid-interface)).
+- **`Bid`** is the interface of the bid. Its view gives the bidder's accounts, quotes and allocations, and its only choice, `Bid_Close`, archives the bid at the close. How a bidder places, changes or withdraws a bid is up to the templates of the format. A bid template can also work without this interface ([Bid](bid.md#a-template-without-the-bid-interface)).
 
 ## cap-auctions-utils
 
@@ -93,13 +90,14 @@ For an auction whose bids are contracts that one choice closes. It supports forw
 
 - **The proposal.** `mkPrincipalSendAndReceiptAllocationSpecifications` describes the allocations that the principal's wallet creates. `validSealedAuctionProposal` and `validPrincipalSendAndReceiptAllocations` check the proposal and those allocations.
 - **The bid.** `mkBidSendAndReceiptAllocationSpecifications` describes the allocations of a bidder. `validSealedBid` checks the quotes and the allocations together. A bid runs it when it is created, and each time its quotes or allocations change.
+- **Allocating in a choice.** `allocateSendAndReceiptAndExpectCompleted` creates the allocations of the principal or of a bidder inside the choice with which it accepts. It aborts if a registry leaves an allocation pending.
 - **The close.** `defaultCloseSealedAuction` fetches the bids, picks the winners, settles every exchange and cancels the allocations that no exchange uses.
 
 ### Cap.Auctions.Utils.Dutch
 
-For an auction where each bid settles at once, at the price of the moment. It supports forward auctions only, and each bidder pays the price at which it bids. The principal's allocation of the lot stays open between bids, and each bid takes a part of it.
+For an auction where each bid settles at once, at the price of the clock. It supports forward auctions only, and each bidder pays the price at which it bids. The principal's allocation of the lot stays open between bids, and each bid takes a part of it.
 
-- **The proposal.** `validDutchAuctionProposal` also checks that the price reaches the reserve price before bidding closes. `validateAcceptedBeforeBiddingOpens` checks that the principal accepts before the clock starts.
+- **The proposal.** `validDutchAuctionProposal` also checks that the price reaches the reserve price before bidding closes. `validPrincipalSendAllocation` checks the principal's allocation of the lot.
 - **The bid.** `validDutchBid` checks the amount against what remains of the lot. `payBid` transfers the payment to the principal. `settleDutchLot` settles the lot and returns the principal's allocations for the next bid, or `None` when the lot is sold. The module also exports the helpers of cap-exchange that `settleDutchLot` uses, for an app that settles the lot in another way.
 
 This format has no function for the whole bid, as `defaultCloseSealedAuction` is for the sealed close. The bid choice of the template calls these helpers in turn, then creates the auction again with what remains of the lot. Only the template can create its own contract.
@@ -124,10 +122,6 @@ Checks the values that every other module relies on.
 - `validQuotes` checks the quotes of a bid: each amount fits the supply and the amount step, and each price is within the reserve price. `validateLotAmount` checks one amount.
 - `requireBiddingOpen` aborts unless bidding is open. It does not call `getTime`.
 
-### Cap.Auctions.Utils.Common.Choices
-
-Has one check for each choice of the interfaces `AuctionProposal`, `BidProposal` and `Bid`, named after the choice: `validBidWithdraw` is for `Bid_Withdraw`. Each one checks what the choice requires in every format, such as who can exercise it and whether bidding is open. A choice calls its check first, and then those of its format.
-
 ### Cap.Auctions.Utils.Common.Exchanges
 
 `mkAuctionExchange` turns the result for one winner into an `Exchange` of cap-exchange. The principal is the maker and the winner is the taker. `principalSends`, `principalReceives`, `bidSends` and `bidReceives` say what each party sends and receives. For the instrument that a party sends, they also give the most that it can send, which is what its allocation must lock.
@@ -135,6 +129,28 @@ Has one check for each choice of the interfaces `AuctionProposal`, `BidProposal`
 ### Cap.Auctions.Utils.Common.Allocations
 
 `validateAllocationsMatchSpecifications` compares the allocations that a party submits with the specifications that the format built for it. A choice runs it when the party submits the allocations. Without this check, an allocation that locks too little would only fail at the close, and it would abort the settlement of every winner.
+
+## cap-auctions-sealed-templates
+
+The templates of a sealed-bid auction of one lot.
+
+- **`SealedAuctionProposal`** (`Cap.Auctions.Sealed.AuctionProposal`). The authorities propose the auction to the principal. Accepting creates the auction and one bid proposal for each invited bidder.
+- **`SealedBidProposal`** (`Cap.Auctions.Sealed.BidProposal`). The invitation of one bidder. Accepting it archives the invitation and creates the bid, so each invitation gives one bid.
+- **`SealedBid`** (`Cap.Auctions.Sealed.Bid`). The bid. Only the bidder and the authorities are stakeholders of it.
+- **`SealedAuction`** (`Cap.Auctions.Sealed.Auction`). `SealedAuction_Close` picks the winners and settles.
+
+If the authorities call off the auction, they cancel it with `SealedAuction_Cancel` and each bid with `SealedBid_Cancel`. Both release the allocations at once. If the authorities do nothing, the allocations stay locked until the settlement deadline, `settleBefore`. After it, each party withdraws its own allocations, and `SealedAuction_Expire` and `SealedBid_Expire` archive the contracts.
+
+The principal and the bidders each have two choices to accept. `SealedAuctionProposal_AllocateAndAccept` and `SealedBidProposal_AllocateAndAccept` create the allocations and accept in one transaction, so that the party signs once. `SealedAuctionProposal_Accept` and `SealedBidProposal_Accept` take allocations that exist already. They also work with a registry that needs several steps to create one.
+
+## cap-auctions-dutch-templates
+
+The templates of a Dutch auction of one lot.
+
+- **`DutchAuctionProposal`** (`Cap.Auctions.Dutch.AuctionProposal`). The authorities propose the auction and its clock. The principal accepts before bidding opens, with `DutchAuctionProposal_AllocateAndAccept` or `DutchAuctionProposal_Accept`.
+- **`DutchAuction`** (`Cap.Auctions.Dutch.Auction`). `DutchAuction_Bid` buys an amount of the lot. `DutchAuction_Expire` returns what is not sold after bidding closes. From the settlement deadline, it only archives the auction, and the principal withdraws its allocations itself.
+
+The price of a bid is the clock price at `paymentTransferContext.requestedAt`, the time at which the bidder requested the context of its payment. The bidder then signs a known price, and the choice does not call `getTime`, which would limit the time that the bidder has to sign. A bid submitted later still pays that price, and a `requestedAt` after the ledger time fails.
 
 ## cap-auctions-testing
 
@@ -152,10 +168,10 @@ What the backend does before a bid. `requestDutchBidContexts` requests the conte
 
 ## Tests
 
-The unit tests (`cap-auctions/tests/unit`) test the checks, the clearing and the clocks without a ledger. The ledger tests (`cap-auctions/tests/ledger`) run auctions with the templates of `cap-auctions/test-templates`, on the test environment. They do not depend on an example.
+The unit tests (`cap-auctions/tests/unit`) test the checks, the clearing and the clocks without a ledger. The ledger tests (`cap-auctions/tests/ledger`) run auctions on the test environment, with the templates of `cap-auctions/sealed` and `cap-auctions/dutch`, and those of `cap-auctions/test-templates` for bids without the `Bid` interface. They do not depend on an example.
 
-| Test module | Test template | Covers |
+| Test module | Template | Covers |
 |---|---|---|
-| `Sealed` | `TestSealedAuctionProposal`, `TestSealedBid`, `TestSealedAuction` | Changing and withdrawing a bid, the check of its allocations, and the close |
+| `Sealed` | `SealedAuctionProposal`, `SealedBidProposal`, `SealedBid`, `SealedAuction` | Accepting, rejecting and withdrawing the proposals, changing, withdrawing, cancelling and expiring a bid, the check of its allocations, the close, and cancelling and expiring the auction |
 | | `TestPlainBid`, `TestPlainAuction` | The close with bids that do not implement `Bid`, and with bids passed as contract ids of `Bid` |
-| `Dutch` | `TestDutchAuctionProposal`, `TestDutchAuction` | Bids that take parts of the lot, the check of the bidder's allocation and payment, and the return of the unsold lot |
+| `Dutch` | `DutchAuctionProposal`, `DutchAuction` | Accepting, rejecting and withdrawing the proposal, bids that take parts of the lot, the time that fixes the price, the check of the bidder's receipt and payment, the return of the unsold lot, and the expiry after the principal withdrew its allocation |

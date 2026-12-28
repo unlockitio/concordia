@@ -7,32 +7,43 @@ module Cap.Auctions.Tests.Sealed where
 
 import DA.Assert ((===))
 import DA.Foldable (forA_)
+import DA.Optional (listToOptional)
+import DA.Time (addRelTime, minutes)
 import Daml.Script
 
 import Splice.Api.Token.MetadataV1 (emptyMetadata)
 import qualified Splice.Api.Token.AllocationV2 as Alloc
+import Splice.Api.Token.HoldingV2 (Account (..), InstrumentId (..))
 import Splice.TokenStandard.Utils (basicAccount)
+import Splice.Testing.Registries.TestTokenV2_RegistryV2 (makeAccountIfMissing)
+import Splice.Testing.Tokens.TestTokenV2.AccountConfig (AccountConfig (..), PartyConfig (..))
 import Splice.Testing.Utils
   ( Disclosures', discloseMany', expectMessageContains, queryDisclosure', submitMustFail''
   , submitWithDisclosures', submitWithDisclosuresMustFail', submitWithDisclosuresMustFail'' )
 import Splice.Testing.TokenStandard.MultiRegistry (MultiRegistry)
-import Splice.Testing.TokenStandard.WalletClientV2 (checkBalance, checkUnlockedBalance, listAllocationsV2)
+import Splice.Testing.TokenStandard.WalletClientV2
+  (checkBalance, checkUnlockedBalance, createBatchingUtility, listAllocationsV2, listUnlockedHoldingCidsFor
+  , withdrawAllocationV2)
 
 import Cap.Auctions.AuctionV1
 import Cap.Auctions.BidV1
 import Cap.Auctions.Utils.Sealed (mkBidSendAndReceiptAllocationSpecifications, mkPrincipalSendAndReceiptAllocationSpecifications)
 
-import Cap.Exchange.Testing.Registry (requestCancelContexts)
+import Cap.Exchange.ExchangeV1 (Accounts (..))
+import Cap.Exchange.Testing.Registry (requestAllocateContext, requestCancelContexts)
 import Cap.Exchange.Testing.Wallet (allocateSpecifications, discloseTokenAllocations)
 import Cap.Auctions.Testing.Backend.Sealed
 import Cap.Auctions.Testing.Env
-import Cap.Auctions.Sealed.Auction (SealedAuction, SealedAuction_Close (..))
+import Cap.Auctions.Sealed.Auction
+  (SealedAuction, SealedAuction_Cancel (..), SealedAuction_Close (..), SealedAuction_Expire (..))
 import Cap.Auctions.Sealed.AuctionProposal
-  ( SealedAuctionProposal (..), SealedAuctionProposal_Accept (..), SealedAuctionProposal_Reject (..)
+  ( SealedAuctionProposal (..), SealedAuctionProposal_AllocateAndAccept (..), SealedAuctionProposal_Accept (..), SealedAuctionProposal_Reject (..)
   , SealedAuctionProposal_Withdraw (..) )
 import Cap.Auctions.Sealed.Bid
-  ( SealedBid (..), SealedBid_Expire (..), SealedBid_SetQuotes (..), SealedBid_SetAllocations (..), SealedBid_Withdraw (..)
-  , SealedBidProposal (..), SealedBidProposal_Accept (..), SealedBidProposal_Withdraw (..) )
+  ( SealedBid (..), SealedBid_Cancel (..), SealedBid_Expire (..), SealedBid_SetQuotes (..), SealedBid_SetAllocations (..)
+  , SealedBid_Withdraw (..) )
+import Cap.Auctions.Sealed.BidProposal
+  (SealedBidProposal (..), SealedBidProposal_Accept (..), SealedBidProposal_Withdraw (..))
 import Cap.Auctions.Testing.Templates.Sealed.Plain
 
 
@@ -87,6 +98,106 @@ prepareClose registries operatorP auctionCid = do
         cancelContexts = closeContexts.cancelContexts
   pure (closeArgument, closeContexts.disclosures)
 
+
+-- | The principal's app prepares the acceptance that also makes the
+-- principal's allocations: it lists the holdings of the sending account and
+-- asks the registry of each allocation for its context. Returns the choice
+-- argument and the registries' disclosures.
+prepareAllocateAndAccept
+  : AuctionEnv -> AuctionTerms -> Accounts -> Script (SealedAuctionProposal_AllocateAndAccept, Disclosures')
+prepareAllocateAndAccept env terms principalAccounts = do
+  inputHoldingCids <- listUnlockedHoldingCidsFor principalAccounts.sendingAccount env.principalP terms.lot
+  -- What the principal sends comes first, and its receipt last.
+  let specifications = mkPrincipalSendAndReceiptAllocationSpecifications terms env.schedule principalAccounts
+  contexts <- forA (zip [inputHoldingCids, []] specifications) $ \(holdingCids, specification) ->
+    requestAllocateContext env.registries env.principalP env.auctionInfo.settlement holdingCids specification
+  (sendAllocateContext, _) :: receiptContexts <- pure contexts
+  let accept = SealedAuctionProposal_AllocateAndAccept with
+        principalAccounts
+        inputHoldingCids
+        sendAllocateContext
+        receiptAllocateContext = listToOptional (map fst receiptContexts)
+  pure (accept, mconcat (map snd contexts))
+
+-- | The principal makes both allocations and accepts in one transaction. The
+-- proposal is archived, the auction holds the allocations, and each invited
+-- bidder has its bid proposal.
+test_proposalAllocateAndAccept : Script ()
+test_proposalAllocateAndAccept = do
+  env <- setupSealedAuctionProposal "sealed-allocate-accept"
+  [(proposalCid, _)] <- query @SealedAuctionProposal env.principalP
+  (accept, disclosures) <- prepareAllocateAndAccept env env.terms (mkAccounts env.principalP)
+  accepted <- submitWithDisclosures' env.principalP disclosures $ exerciseCmd proposalCid accept
+  Some auction <- queryContractId env.principalP accepted.auctionCid
+  length auction.principalAllocationCids === 2
+  principalAllocations <- listAllocationsV2 (basicAccount env.principalP) env.principalP
+  length principalAllocations === 2
+  forA_ principalAllocations $ \(allocationCid, _) ->
+    (allocationCid `elem` auction.principalAllocationCids) === True
+  checkUnlockedBalance env.principalP env.lotInstrumentId 90.0
+  query @SealedAuctionProposal env.principalP >>= (=== [])
+  forA_ [env.aliceP, env.bobP, env.carolP] $ \bidderP -> do
+    bidProposals <- query @SealedBidProposal bidderP
+    map (\(_, bidProposal) -> bidProposal.bidder) bidProposals === [bidderP]
+
+-- | With both instruments under one admin, one allocation sends the lot and
+-- receives the payment, and the choice takes one context.
+test_proposalAllocateAndAccept_oneAllocation : Script ()
+test_proposalAllocateAndAccept_oneAllocation = do
+  env <- setupAuctionEnv "sealed-allocate-accept-one"
+  let terms = env.terms with payment = InstrumentId with admin = env.lotAdminP; id = "USD"
+  proposalCid <- submit env.authorityP $ createCmd SealedAuctionProposal with
+    principal = env.principalP
+    auctionInfo = env.auctionInfo
+    terms
+    schedule = env.schedule
+    invited = [env.aliceP]
+  (accept, disclosures) <- prepareAllocateAndAccept env terms (mkAccounts env.principalP)
+  accept.receiptAllocateContext === None
+  accepted <- submitWithDisclosures' env.principalP disclosures $ exerciseCmd proposalCid accept
+  Some auction <- queryContractId env.principalP accepted.auctionCid
+  length auction.principalAllocationCids === 1
+
+-- | Only the principal allocates and accepts, with its own accounts, a
+-- context for each allocation and enough holdings, until bidding closes.
+test_proposalAllocateAndAcceptRefused : Script ()
+test_proposalAllocateAndAcceptRefused = do
+  env <- setupSealedAuctionProposal "sealed-allocate-accept-refused"
+  [(proposalCid, _)] <- query @SealedAuctionProposal env.principalP
+  (accept, disclosures) <- prepareAllocateAndAccept env env.terms (mkAccounts env.principalP)
+  let refused message argument =
+        submitWithDisclosuresMustFail'' (expectMessageContains message) env.principalP disclosures $
+          exerciseCmd proposalCid argument
+  submitWithDisclosuresMustFail' env.authorityP disclosures $ exerciseCmd proposalCid accept
+  refused "the principal's accounts are not owned by" accept with principalAccounts = mkAccounts env.aliceP
+  refused "2 allocations need as many allocate contexts, not 1" accept with receiptAllocateContext = None
+  -- Canton truncates the registry's message, so its text is not checked.
+  submitWithDisclosuresMustFail' env.principalP disclosures $
+    exerciseCmd proposalCid accept with inputHoldingCids = []
+  setTime env.schedule.biddingClosesAt
+  refused "Ledger time is at or past deadline 'biddingClosesAt'" accept
+
+-- | The principal receives into an account whose provider must approve, so the
+-- registry leaves its receipt pending. The choice aborts, and the proposal and
+-- the holdings stay.
+test_proposalAllocateAndAccept_pendingAllocation : Script ()
+test_proposalAllocateAndAccept_pendingAllocation = do
+  env <- setupSealedAuctionProposal "sealed-allocate-accept-pending"
+  [(proposalCid, _)] <- query @SealedAuctionProposal env.principalP
+  bankP <- allocateParty "sealed-allocate-accept-pending-bank"
+  createBatchingUtility bankP
+  let bankAccount = Account with owner = Some env.principalP; provider = Some bankP; id = "custody"
+      principalAccounts = Accounts with sendingAccount = basicAccount env.principalP; receivingAccount = bankAccount
+  makeAccountIfMissing AccountConfig with
+    admin = env.cashAdminP
+    account = bankAccount
+    ownerConfig = PartyConfig with canInitiate = True; mustApprove = True
+    providerConfig = PartyConfig with canInitiate = False; mustApprove = True
+  (accept, disclosures) <- prepareAllocateAndAccept env env.terms principalAccounts
+  submitWithDisclosuresMustFail'' (expectMessageContains "pending allocation of") env.principalP disclosures $
+    exerciseCmd proposalCid accept
+  map fst <$> query @SealedAuctionProposal env.principalP >>= (=== [proposalCid])
+  checkUnlockedBalance env.principalP env.lotInstrumentId 100.0
 
 -- | Only the principal accepts, with its own accounts, until bidding closes.
 test_proposalAcceptRefused : Script ()
@@ -274,23 +385,14 @@ test_bidProposalAcceptRefused = do
   _ <- submit env.aliceP $ exerciseCmd bidProposalCid accept
   pure ()
 
--- | The authorities withdraw the bid proposal, and a bidder cannot. A bid
--- that was placed before stays.
+-- | The authorities withdraw a bid proposal, and the bidder cannot.
 test_bidProposalWithdraw : Script ()
 test_bidProposalWithdraw = do
   env <- setupOpenSealedAuction "sealed-bid-proposal-withdraw"
   [(bidProposalCid, _)] <- query @SealedBidProposal env.aliceP
-  let quote = Quote with price = 6.0; amount = 4.0
-  allocationCids <- allocateForQuote env env.aliceP quote
-  accepted <- submit env.aliceP $ exerciseCmd bidProposalCid SealedBidProposal_Accept with
-    accounts = mkAccounts env.aliceP
-    allocationCids
-    quotes = [quote]
   submitMustFail env.aliceP $ exerciseCmd bidProposalCid SealedBidProposal_Withdraw
   _ <- submit env.authorityP $ exerciseCmd bidProposalCid SealedBidProposal_Withdraw
   query @SealedBidProposal env.aliceP >>= (=== [])
-  Some _ <- queryContractId env.aliceP accepted.bidCid
-  pure ()
 
 -- | SealedBid_Withdraw archives the bid and cancels its allocations, before
 -- bidding closes. After that, the bid stays for the close.
@@ -341,6 +443,74 @@ test_bidControllers = do
   submitMustFail env.aliceP closeBidCommand
   _ <- submit env.authorityP closeBidCommand
   queryContractId env.aliceP bidCid >>= (=== None)
+
+-- | The authorities call off an auction with a bid. In one transaction they
+-- cancel the auction and the bid, which releases every allocation, and
+-- withdraw the bid proposals.
+test_cancelReleasesEveryAllocation : Script ()
+test_cancelReleasesEveryAllocation = do
+  (env, bidCid) <- setupAliceBid "sealed-cancel"
+  [(auctionCid, auction)] <- query @SealedAuction env.authorityP
+  Some bid <- queryContractId env.authorityP bidCid
+  bidProposals <- query @SealedBidProposal env.authorityP
+  (auctionContexts, auctionDisclosures) <- requestCancelContexts env.registries env.authorityP
+    auction.principalAllocationCids
+  (bidContexts, bidDisclosures) <- requestCancelContexts env.registries env.authorityP bid.allocationCids
+  let cancelAuction = SealedAuction_Cancel with cancelContexts = auctionContexts
+      cancelBid = SealedBid_Cancel with cancelContexts = bidContexts
+  submitWithDisclosuresMustFail' env.principalP auctionDisclosures $ exerciseCmd auctionCid cancelAuction
+  submitWithDisclosuresMustFail' env.aliceP bidDisclosures $ exerciseCmd bidCid cancelBid
+
+  _ <- submitWithDisclosures' env.authorityP (auctionDisclosures <> bidDisclosures) $
+    exerciseCmd auctionCid cancelAuction
+      *> exerciseCmd bidCid cancelBid
+      *> forA bidProposals (\(bidProposalCid, _) -> exerciseCmd bidProposalCid SealedBidProposal_Withdraw)
+  forA_ [env.principalP, env.aliceP] $ \partyP ->
+    listAllocationsV2 (basicAccount partyP) partyP >>= (=== [])
+  checkUnlockedBalance env.principalP env.lotInstrumentId 100.0
+  checkUnlockedBalance env.aliceP env.usdInstrumentId 1000.0
+  query @SealedAuction env.authorityP >>= (=== [])
+  query @SealedBid env.authorityP >>= (=== [])
+  query @SealedBidProposal env.authorityP >>= (=== [])
+
+-- | From the settlement deadline, nobody cancels the auction or a bid. The
+-- owners can then withdraw their allocations themselves.
+test_cancelRefusedFromTheDeadline : Script ()
+test_cancelRefusedFromTheDeadline = do
+  (env, bidCid) <- setupAliceBid "sealed-cancel-late"
+  [(auctionCid, auction)] <- query @SealedAuction env.authorityP
+  Some bid <- queryContractId env.authorityP bidCid
+  (cancelContexts, disclosures) <- requestCancelContexts env.registries env.authorityP
+    (auction.principalAllocationCids <> bid.allocationCids)
+  setTime env.schedule.settleBefore
+  submitWithDisclosuresMustFail'' (expectMessageContains "Ledger time is at or past deadline 'settleBefore'")
+    env.authorityP disclosures $ exerciseCmd auctionCid SealedAuction_Cancel with cancelContexts
+  submitWithDisclosuresMustFail'' (expectMessageContains "Ledger time is at or past deadline 'settleBefore'")
+    env.authorityP disclosures $ exerciseCmd bidCid SealedBid_Cancel with cancelContexts
+
+-- | Nobody closes the auction. From the settlement deadline, and not before,
+-- the principal withdraws its allocations and archives the auction.
+test_auctionExpiresAtTheDeadline : Script ()
+test_auctionExpiresAtTheDeadline = do
+  env <- setupOpenSealedAuction "sealed-expire"
+  [(auctionCid, _)] <- query @SealedAuction env.principalP
+  let expireAs partyP = exerciseCmd auctionCid SealedAuction_Expire with actors = [partyP]
+      refused message partyP = submitMustFail'' (expectMessageContains message) (actAs partyP) (expireAs partyP)
+  setTime env.schedule.biddingClosesAt
+  refused "Ledger time is strictly before deadline 'settleBefore'" env.principalP
+  refused "Ledger time is strictly before deadline 'settleBefore'" env.authorityP
+
+  setTime env.schedule.settleBefore
+  auctionDisclosure <- queryDisclosure' env.authorityP auctionCid
+  submitWithDisclosuresMustFail'' (expectMessageContains "are not entitled to expire") env.outsiderP auctionDisclosure $
+    expireAs env.outsiderP
+  -- The registry allows the withdrawal only after the deadline, not at it.
+  setTime (addRelTime env.schedule.settleBefore (minutes 1))
+  principalAllocations <- listAllocationsV2 (basicAccount env.principalP) env.principalP
+  forA_ principalAllocations $ withdrawAllocationV2 env.registries env.principalP
+  checkUnlockedBalance env.principalP env.lotInstrumentId 100.0
+  _ <- submit env.principalP $ expireAs env.principalP
+  query @SealedAuction env.principalP >>= (=== [])
 
 -- | A bid expires at the settlement deadline, and not before.
 test_bidExpiresAtTheDeadline : Script ()

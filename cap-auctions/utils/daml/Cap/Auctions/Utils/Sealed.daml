@@ -27,6 +27,7 @@ module Cap.Auctions.Utils.Sealed
   , uniformPriceName
   , vickreyName
   , validPrincipalSendAndReceiptAllocations
+  , allocateSendAndReceiptAndExpectCompleted
   , fetchAllocations
 
     -- * The bid proposal
@@ -47,22 +48,22 @@ module Cap.Auctions.Utils.Sealed
   , defaultCloseSealedAuction
   ) where
 
-import DA.Assert (assertDeadlineExceeded)
+import DA.Assert (assertDeadlineExceeded, assertWithinDeadline)
 import DA.Map (Map)
 import DA.Foldable (forA_)
-import DA.Optional (fromSomeNote, isNone)
+import DA.Optional (fromSomeNote, isNone, optionalToList)
 import qualified DA.Set as Set
 
 import qualified DA.TextMap as TextMap
 
 import Splice.Api.Token.MetadataV1 (ExtraArgs)
 import qualified Splice.Api.Token.AllocationV2 as Alloc
-import Splice.Api.Token.HoldingV2 (InstrumentId (..))
+import Splice.Api.Token.HoldingV2 (Holding, InstrumentId (..))
 
-import Cap.Core.Checks (Ignored, Unmet)
-import Cap.Exchange.ExchangeV1 (Accounts (..), Admin, SettleBatchContext)
+import Cap.Core.Checks (Ignored, Unmet, requireMet)
+import Cap.Exchange.ExchangeV1 (Accounts (..), Admin, AllocateContext, SettleBatchContext)
 import Cap.Exchange.Utils.Common.Allocations
-  ( expectCancelAllocations, expectCancelNotSettledAllocations, fetchAllocations
+  ( allocateAndExpectCompleted, expectCancelAllocations, expectCancelNotSettledAllocations, fetchAllocations
   , mkOpenAllocationSpecification, mkOpenReceiptAllocationSpecification )
 import Cap.Exchange.Utils.Common.Settlement (settleExchanges)
 import Cap.Auctions.AuctionV1 (AuctionView (..), AuctionInfo (..), AuctionSchedule (..), AuctionTerms)
@@ -110,6 +111,27 @@ validPrincipalSendAndReceiptAllocations
 validPrincipalSendAndReceiptAllocations auctionInfo terms schedule accounts =
   validateAllocationsMatchSpecifications auctionInfo.settlement
     (mkPrincipalSendAndReceiptAllocationSpecifications terms schedule accounts)
+
+
+-- | Makes a party's open allocations inside a choice, as that party: what it
+-- sends, funded from its holdings, and its receipt. Pass the specifications
+-- of mkPrincipalSendAndReceiptAllocationSpecifications or
+-- mkBidSendAndReceiptAllocationSpecifications, which list the receipt last.
+-- The receipt context is None if one allocation both sends and receives.
+-- Aborts if a registry leaves an allocation pending
+-- (allocateAndExpectCompleted).
+allocateSendAndReceiptAndExpectCompleted
+  : Party -> Alloc.SettlementInfo -> [ContractId Holding] -> AllocateContext -> Optional AllocateContext
+  -> [Alloc.AllocationSpecification]
+  -> Update [ContractId Alloc.Allocation]
+allocateSendAndReceiptAndExpectCompleted actor settlement inputHoldingCids sendContext receiptContext specifications = do
+  let fundedContexts = (sendContext, inputHoldingCids) :: [(context, []) | context <- optionalToList receiptContext]
+  requireMet
+    [ show (length specifications) <> " allocations need as many allocate contexts, not " <> show (length fundedContexts)
+    | length specifications /= length fundedContexts
+    ]
+  forA (zip fundedContexts specifications) $ \((context, holdingCids), specification) ->
+    allocateAndExpectCompleted actor settlement context holdingCids specification
 
 
 -- The bid
@@ -182,6 +204,7 @@ defaultCloseSealedAuction auction bidCids settleBatchContexts cancelContexts = d
       principalAccounts = auction.principalAccounts
       principalAllocationCids = auction.principalAllocationCids
   assertDeadlineExceeded "biddingClosesAt" schedule.biddingClosesAt
+  assertWithinDeadline "settleBefore" schedule.settleBefore
   let pricingRule = fromSomeNote ("the mechanism " <> auctionInfo.mechanism <> " is not supported")
         (lookup auctionInfo.mechanism capPricingRules)
   presentedBids <- fetchBids auctionInfo bidCids

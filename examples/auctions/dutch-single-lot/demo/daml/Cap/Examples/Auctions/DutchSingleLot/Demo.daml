@@ -84,7 +84,7 @@ dutchSingleLotPayAsBid = do
       result <- submit (actAs bidderP <> discloseMany' (auctionDisclosure <> bidContexts.disclosures)) $
         exerciseCmd auctionCid DutchAuction_Bid with
           bidderAccounts = mkAccounts bidderP
-          amount
+          lotAmount = amount
           bidderHoldingCids
           paymentTransferContext = bidContexts.paymentTransferContext
           bidderReceiptAllocationCid

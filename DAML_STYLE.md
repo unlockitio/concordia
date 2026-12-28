@@ -55,7 +55,7 @@ Build records with Daml's `with` syntax, not Haskell's braces.
 
 * Construct and update records with `with`, e.g. `Transfer with sender; amount = 1.0` and `transfer with amount = 2.0`.
 * Pun fields whose value is a variable of the same name: `with owner; amount`, not `with owner = owner; amount = amount`.
-* Use `with ..` to fill a record from same-named variables only for the result record at the end of a choice, e.g. `pure Bid_WithdrawResult with ..`, for the arguments that an interface choice passes to its implementation method, and for test setup records.
+* Use `with ..` to fill a record from same-named variables only for the result record at the end of a choice, e.g. `pure SealedBid_WithdrawResult with ..`, for the arguments that an interface choice passes to its implementation method, and for test setup records.
 * Read single fields with dot syntax, e.g. `transfer.amount`, instead of destructuring the record (see [Future proofing](#future-proofing)).
 * Where a pattern names fields, e.g. to match on a field's value as in `Transfer{lock = None}`, use braces, not `with`: brace patterns work in every position without parentheses.
 * Put one field per line; short field lists may share a line, e.g. `Transfer with sender; amount = 1.0`.

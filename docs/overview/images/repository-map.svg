@@ -67,6 +67,10 @@
 <text x='198' y='566' font-size='14' fill='#33332f' font-family='ui-monospace, Menlo, Consolas, monospace'>bid</text>
 <rect x='406' y='516' width='110' height='26' rx='5' fill='#ececE6' stroke='#b9b9b1' stroke-width='1.5'/>
 <text x='415' y='534' font-size='14' fill='#33332f' font-family='ui-monospace, Menlo, Consolas, monospace'>utils</text>
+<rect x='528' y='516' width='125' height='26' rx='5' fill='#ececE6' stroke='#b9b9b1' stroke-width='1.5'/>
+<text x='537' y='534' font-size='14' fill='#33332f' font-family='ui-monospace, Menlo, Consolas, monospace'>sealed</text>
+<rect x='528' y='548' width='125' height='26' rx='5' fill='#ececE6' stroke='#b9b9b1' stroke-width='1.5'/>
+<text x='537' y='566' font-size='14' fill='#33332f' font-family='ui-monospace, Menlo, Consolas, monospace'>dutch</text>
 <rect x='665' y='516' width='165' height='26' rx='5' fill='#fbeed3' stroke='#d9bd80' stroke-width='1.5'/>
 <text x='674' y='534' font-size='14' fill='#33332f' font-family='ui-monospace, Menlo, Consolas, monospace'>testing</text>
 <rect x='665' y='548' width='165' height='26' rx='5' fill='#fbeed3' stroke='#d9bd80' stroke-width='1.5'/>

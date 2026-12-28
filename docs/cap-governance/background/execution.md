@@ -55,13 +55,17 @@ The resolver app implements `Timelock` with its own cancellation policy.
 
 ## Option: atomic or scheduled
 
-An atomic action with `effectiveAt` executes at a set time: the decision
-cannot be accepted before it, and the voters can change their votes until
-then. Splice uses only this (`targetEffectiveAt` in `DsoRules`).
+An atomic action executes in the transaction that closes the decision. When
+that happens depends on the schedule of the decision and on its mechanism.
+Splice also executes an accepted action when the vote closes, and its
+`targetEffectiveAt` keeps the vote open until a set time. The mechanism
+`spliceByzantineQuorum` does the same for a schedule with `quorumBefore`: it
+accepts the decision only from `voteBefore`, and the voters can change their
+votes until then.
 
 | Requirement | Timing |
 |---|---|
-| The action executes at a set time | atomic, with `effectiveAt` |
+| The action does not execute before a set time, and the voters can change their votes until then | atomic, with `voteBefore` at that time and a mechanism that does not accept earlier |
 | The decision is final before the action executes | scheduled |
 | Named parties can cancel after acceptance | scheduled |
 | A failed execution does not block the closing | scheduled |
@@ -99,7 +103,8 @@ does not support:
 
 After the request, three checks enforce when the action executes:
 
-- **`effectiveAt`.** The closing does not accept the decision before it.
+- **The schedule and the mechanism.** The closing aborts while the mechanism
+  returns `Pending`.
 - **The execution terms.** `Timelock_Execute` requires a ledger time at or
   after `opensAt` and before `expiresAt` (`requireCanExecute`).
 - **The action's own conditions.** An external action's `ExternalAction_Execute`

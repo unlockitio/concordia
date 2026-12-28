@@ -114,7 +114,7 @@
 <text x='1030' y='328' font-size='13.5' fill='#5c5c56' >Auctions of one lot</text>
 <rect x='1030' y='342' width='204' height='24' rx='5' fill='#dbe8f7' stroke='#8fb0d6' stroke-width='1.5'/>
 <text x='1039' y='359' font-size='14' fill='#33332f' >overview</text>
-<rect x='1030' y='372' width='204' height='24' rx='5' fill='#ffffff' stroke='#b9b9b1' stroke-width='1.5' stroke-dasharray='4 3'/>
+<rect x='1030' y='372' width='204' height='24' rx='5' fill='#dbe8f7' stroke='#8fb0d6' stroke-width='1.5'/>
 <text x='1039' y='389' font-size='14' fill='#33332f' >architecture</text>
 <rect x='1030' y='402' width='204' height='24' rx='5' fill='#dbe8f7' stroke='#8fb0d6' stroke-width='1.5'/>
 <text x='1039' y='419' font-size='14' fill='#33332f' >modules/</text>
@@ -122,10 +122,12 @@
 <rect x='1030' y='458' width='204' height='24' rx='5' fill='#ececE6' stroke='#b9b9b1' stroke-width='1.5'/>
 <text x='1039' y='475' font-size='14' fill='#33332f' >settlement</text>
 <rect x='1030' y='488' width='204' height='24' rx='5' fill='#ececE6' stroke='#b9b9b1' stroke-width='1.5'/>
-<text x='1039' y='505' font-size='14' fill='#33332f' >trust</text>
-<text x='1030' y='535' font-size='14' fill='#4a4a46' font-weight="600" >guides/</text>
-<rect x='1030' y='544' width='204' height='24' rx='5' fill='#ffffff' stroke='#b9b9b1' stroke-width='1.5' stroke-dasharray='4 3'/>
-<text x='1039' y='561' font-size='14' fill='#33332f' >build-a-format</text>
+<text x='1039' y='505' font-size='14' fill='#33332f' >confirmation</text>
+<rect x='1030' y='518' width='204' height='24' rx='5' fill='#ececE6' stroke='#b9b9b1' stroke-width='1.5'/>
+<text x='1039' y='535' font-size='14' fill='#33332f' >trust</text>
+<text x='1030' y='565' font-size='14' fill='#4a4a46' font-weight="600" >guides/</text>
+<rect x='1030' y='574' width='204' height='24' rx='5' fill='#ffffff' stroke='#b9b9b1' stroke-width='1.5' stroke-dasharray='4 3'/>
+<text x='1039' y='591' font-size='14' fill='#33332f' >build-a-format</text>
 <rect x='24' y='630' width='1224' height='44' rx='8' fill='#f6f6f3' stroke='#cfcfca' stroke-width='1.5'/>
 <text x='38' y='658' font-size='16' fill='#1f1f1f' font-weight="600" >archive/</text>
 <text x='112' y='658' font-size='14' fill='#33332f' >Outlines of pages that are not written yet, working notes and earlier designs</text>

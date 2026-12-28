@@ -21,7 +21,7 @@ import Cap.Auctions.Utils.Sealed (mkBidSendAndReceiptAllocationSpecifications, m
 
 import Cap.Auctions.Sealed.Auction (SealedAuction_Close (..))
 import Cap.Auctions.Sealed.AuctionProposal (SealedAuctionProposal (..), SealedAuctionProposal_Accept (..))
-import Cap.Auctions.Sealed.Bid (SealedBidProposal, SealedBidProposal_Accept (..), SealedBidProposal_Withdraw (..))
+import Cap.Auctions.Sealed.BidProposal (SealedBidProposal, SealedBidProposal_Accept (..), SealedBidProposal_Withdraw (..))
 
 import Cap.Exchange.Testing.Wallet (allocateSpecifications)
 import Cap.Auctions.Testing.Backend.Sealed

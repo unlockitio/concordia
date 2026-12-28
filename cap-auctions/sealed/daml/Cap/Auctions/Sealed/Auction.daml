@@ -3,12 +3,24 @@
 -- | A sealed-bid auction of one lot. The principal creates it by accepting
 -- the auction proposal. After bidding ends, the authorities close it, which
 -- picks the winners and settles the exchanges in one transaction.
+--
+-- An auction that does not close ends in one of two ways. Before
+-- settleBefore, the authorities call it off: they cancel the auction
+-- (SealedAuction_Cancel) and each bid (SealedBid_Cancel), and withdraw the
+-- bid proposals. After settleBefore, the principal and the bidders withdraw
+-- their own allocations, and the contracts are archived
+-- (SealedAuction_Expire, SealedBid_Expire).
 module Cap.Auctions.Sealed.Auction
   ( SealedAuction (..)
   , SealedAuction_Close (..)
   , SealedAuction_CloseResult (..)
+  , SealedAuction_Cancel (..)
+  , SealedAuction_CancelResult (..)
+  , SealedAuction_Expire (..)
+  , SealedAuction_ExpireResult (..)
   ) where
 
+import DA.Assert (assertDeadlineExceeded, assertWithinDeadline)
 import DA.Map (Map)
 import qualified DA.Set as Set
 
@@ -16,11 +28,12 @@ import Splice.Api.Token.MetadataV1 (ExtraArgs, emptyMetadata)
 import qualified Splice.Api.Token.AllocationV2 as Alloc
 
 import Cap.Core.AuthenticIdV1 (AuthenticId)
-import Cap.Core.Checks (Ignored)
+import Cap.Core.Authorization (validActors)
+import Cap.Core.Checks (Ignored, requireMet)
 import Cap.Core.Fetch (HasCheckedFetch (..))
 import Cap.Exchange.ExchangeV1 (Accounts, Admin, SettleBatchContext)
 import Cap.Exchange.Utils.Common.Accounts (expectSameOwner)
-import Cap.Auctions.AuctionV1 (Auction, AuctionView (..), AuctionInfo (..), AuctionSchedule, AuctionTerms)
+import Cap.Auctions.AuctionV1 (Auction, AuctionView (..), AuctionInfo (..), AuctionSchedule (..), AuctionTerms)
 import Cap.Auctions.Utils.Sealed
 
 import Cap.Auctions.Sealed.Bid (SealedBid)
@@ -35,7 +48,15 @@ data SealedAuction_CloseResult = SealedAuction_CloseResult
     -- uses.
     ignoredBids : Ignored SealedBid
     -- ^ The bids that use an account of the principal or of another bid.
-    -- They stay open until SealedBid_Expire.
+    -- They stay open until SealedBid_Cancel or SealedBid_Expire.
+  deriving (Eq, Show)
+
+data SealedAuction_CancelResult = SealedAuction_CancelResult
+  with
+    cancelledAllocationCids : [ContractId Alloc.Allocation]
+  deriving (Eq, Show)
+
+data SealedAuction_ExpireResult = SealedAuction_ExpireResult {}
   deriving (Eq, Show)
 
 template SealedAuction
@@ -74,6 +95,44 @@ template SealedAuction
         (settled, cancelled, ignoredBids) <- defaultCloseSealedAuction (view (toInterface @Auction this))
           bidCids settleBatchContexts cancelContexts
         pure SealedAuction_CloseResult with settled; cancelled; ignoredBids
+
+    -- | The authorities call off the auction before the settlement deadline.
+    -- The choice cancels the principal's allocations, as the executors, so
+    -- that the principal does not wait for the deadline.
+    --
+    -- It does not take the bids. The principal signs the auction, so it sees
+    -- everything that this choice does, and it would see the quotes of an
+    -- auction that did not close. The authorities also cancel each bid
+    -- (SealedBid_Cancel) and withdraw the bid proposals, as separate commands
+    -- of the same transaction or in later ones.
+    choice SealedAuction_Cancel : SealedAuction_CancelResult
+      with
+        cancelContexts : Map (ContractId Alloc.Allocation) ExtraArgs
+        -- ^ The context to cancel each of the principal's allocations.
+      controller Set.toList auctionInfo.resolverId.authorities
+      do
+        assertWithinDeadline "settleBefore" schedule.settleBefore
+        principalAllocations <- fetchAllocations principalAllocationCids
+        cancelledAllocationCids <- expectCancelAllocations auctionInfo.settlement cancelContexts principalAllocations
+        pure SealedAuction_CancelResult with cancelledAllocationCids
+
+    -- | Archives an auction that nobody closed, from the settlement deadline.
+    -- It does not cancel the principal's allocations: after the deadline the
+    -- principal can withdraw them itself, and the choice would fail if it
+    -- already did.
+    --
+    -- It cannot start at biddingClosesAt. The principal could then archive
+    -- the auction before the authorities close it. The principal can still
+    -- stop the close by not confirming it.
+    choice SealedAuction_Expire : SealedAuction_ExpireResult
+      with
+        actors : [Party]
+        -- ^ The principal, or every authority.
+      controller actors
+      do
+        requireMet (validActors "expire" [[expectSameOwner principalAccounts], Set.toList auctionInfo.resolverId.authorities] actors)
+        assertDeadlineExceeded "settleBefore" schedule.settleBefore
+        pure SealedAuction_ExpireResult {}
 
 -- | Fetches check the auction against its resolverId.
 instance HasCheckedFetch SealedAuction AuthenticId where

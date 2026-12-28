@@ -22,9 +22,11 @@ module Cap.Auctions.Dutch.Auction
   , DutchAuction_ExpireResult (..)
   ) where
 
+import DA.Action (unless)
 import DA.Assert (assertDeadlineExceeded)
 import DA.Map (Map)
 import qualified DA.Set as Set
+import DA.Time (isLedgerTimeGE)
 
 import Splice.Api.Token.MetadataV1 (ExtraArgs (..), emptyMetadata)
 import qualified Splice.Api.Token.AllocationV2 as Alloc
@@ -102,7 +104,7 @@ template DutchAuction
         assertDeadlineExceeded "paymentTransferContext.requestedAt" requestedAt
         let auctionView = view (toInterface @Auction this)
             price = dutchClockPrice terms.direction terms.reservePrice clock schedule.biddingOpensAt requestedAt
-            bid = Quote with price; lotAmount
+            bid = Quote with price; amount = lotAmount
             exchange = mkDutchAuctionExchange auctionView bidderAccounts bid
         requireMet (validDutchBid auctionView remainingLotSupply bidderAccounts bid)
         paymentResult <- payBid auctionView paymentTransferContext bidderHoldingCids exchange
@@ -120,17 +122,26 @@ template DutchAuction
     -- the principal does not depend on the authorities to get the lot back.
     -- The executors cancel with the authority of the authorities, which the
     -- auction proposal requires to include them.
+    --
+    -- From the settlement deadline on, the choice only archives the auction.
+    -- After the deadline the principal can withdraw its allocations itself, and
+    -- cancelling them would fail if it already did.
     choice DutchAuction_Expire : DutchAuction_ExpireResult
       with
         actors : [Party]
         -- ^ The principal, or every authority.
         cancelContexts : Map (ContractId Alloc.Allocation) ExtraArgs
+        -- ^ The context to cancel each of the principal's allocations. Not
+        -- used from the settlement deadline on.
       controller actors
       do
         requireMet (validActors "expire" [[expectSameOwner principalAccounts], Set.toList auctionInfo.resolverId.authorities] actors)
         assertDeadlineExceeded "biddingClosesAt" schedule.biddingClosesAt
-        principalAllocations <- fetchAllocations principalAllocationCids
-        _ <- expectCancelAllocations auctionInfo.settlement cancelContexts principalAllocations
+        settlementDeadlinePassed <- isLedgerTimeGE schedule.settleBefore
+        unless settlementDeadlinePassed do
+          principalAllocations <- fetchAllocations principalAllocationCids
+          _ <- expectCancelAllocations auctionInfo.settlement cancelContexts principalAllocations
+          pure ()
         pure DutchAuction_ExpireResult with unsold = remainingLotSupply
 
 data DutchAuction_BidResult = DutchAuction_BidResult

@@ -7,30 +7,35 @@
 module Cap.Auctions.Tests.Dutch where
 
 import DA.Assert ((===))
-import DA.Time (addRelTime, hours)
+import qualified DA.Map as Map
+import DA.Time (addRelTime, hours, minutes)
 import Daml.Script
 
 import Splice.Api.Token.MetadataV1 (emptyMetadata)
 import qualified Splice.Api.Token.AllocationV2 as Alloc
+import Splice.Api.Token.HoldingV2 (Account (..))
 import Splice.TokenStandard.Utils (basicAccount)
+import Splice.Testing.Registries.TestTokenV2_RegistryV2 (TestTokenV2Registry (..), makeAccountIfMissing, mint)
+import Splice.Testing.Tokens.TestTokenV2.AccountConfig (AccountConfig (..), PartyConfig (..))
 import Splice.Testing.Utils
   ( Disclosures', expectMessageContains, queryDisclosure', submitMustFail''
-  , submitWithDisclosures', submitWithDisclosuresMustFail'' )
+  , submitWithDisclosures', submitWithDisclosuresMustFail', submitWithDisclosuresMustFail'' )
 import Splice.Testing.TokenStandard.MultiRegistry (MultiRegistry)
-import Splice.Testing.TokenStandard.WalletClientV2 (checkBalance, checkUnlockedBalance, listAllocationsV2, listUnlockedHoldingCidsFor)
+import Splice.Testing.TokenStandard.WalletClientV2 (checkBalance, checkUnlockedBalance, createBatchingUtility, listAllocationsV2, listUnlockedHoldingCidsFor, withdrawAllocationV2)
 
 import Cap.Auctions.AuctionV1
 import Cap.Auctions.BidV1 (Quote (..))
 import Cap.Auctions.Utils.Dutch (mkBidderReceiptAllocationSpecification, dutchClockPrice, mkPrincipalSendAllocationSpecification)
 import Cap.Exchange.Utils.Common.Allocations (mkOpenReceiptAllocationSpecification)
 
-import Cap.Exchange.Testing.Registry (requestCancelContexts, requestTransferContext)
+import Cap.Exchange.ExchangeV1 (Accounts (..))
+import Cap.Exchange.Testing.Registry (requestAllocateContext, requestCancelContexts, requestTransferContext)
 import Cap.Exchange.Testing.Wallet (allocateSpecifications, discloseTokenAllocations)
 import Cap.Auctions.Testing.Backend.Dutch
 import Cap.Auctions.Testing.Env
 import Cap.Auctions.Dutch.Auction
 import Cap.Auctions.Dutch.AuctionProposal
-  ( DutchAuctionProposal (..), DutchAuctionProposal_Accept (..), DutchAuctionProposal_Reject (..)
+  ( DutchAuctionProposal (..), DutchAuctionProposal_AllocateAndAccept (..), DutchAuctionProposal_Accept (..), DutchAuctionProposal_Reject (..)
   , DutchAuctionProposal_Withdraw (..) )
 
 
@@ -96,13 +101,81 @@ prepareBid registries operatorP bidderP auctionCid amount bidderReceiptAllocatio
     auction.remainingLotSupply bidderAccounts (Quote with price; amount) bidderHoldingCids bidderReceiptAllocationCid
   let bidArgument = DutchAuction_Bid with
         bidderAccounts
-        amount
+        lotAmount = amount
         bidderHoldingCids
         paymentTransferContext = bidContexts.paymentTransferContext
         bidderReceiptAllocationCid
         lotSettleBatchContext = bidContexts.lotSettleBatchContext
   pure (bidArgument, auctionDisclosure <> bidContexts.disclosures)
 
+
+-- | The principal's app prepares the acceptance that also allocates the lot:
+-- it lists the holdings of the sending account and asks the lot's registry for
+-- the context. Returns the choice argument and the registry's disclosures.
+prepareAllocateAndAccept
+  : AuctionEnv -> Accounts -> Script (DutchAuctionProposal_AllocateAndAccept, Disclosures')
+prepareAllocateAndAccept env principalAccounts = do
+  inputHoldingCids <- listUnlockedHoldingCidsFor principalAccounts.sendingAccount env.principalP env.terms.lot
+  (allocateContext, disclosures) <- requestAllocateContext env.registries env.principalP env.auctionInfo.settlement
+    inputHoldingCids (mkPrincipalSendAllocationSpecification env.terms env.schedule principalAccounts)
+  let accept = DutchAuctionProposal_AllocateAndAccept with principalAccounts; inputHoldingCids; allocateContext
+  pure (accept, disclosures)
+
+-- | The principal allocates the lot and accepts in one transaction. The
+-- proposal is archived, and the auction holds the allocation.
+test_proposalAllocateAndAccept : Script ()
+test_proposalAllocateAndAccept = do
+  env <- setupDutchAuctionProposal "dutch-allocate-accept"
+  [(proposalCid, _)] <- query @DutchAuctionProposal env.principalP
+  (accept, disclosures) <- prepareAllocateAndAccept env (mkAccounts env.principalP)
+  accepted <- submitWithDisclosures' env.principalP disclosures $ exerciseCmd proposalCid accept
+  Some auction <- queryContractId env.principalP accepted.auctionCid
+  principalAllocations <- listAllocationsV2 (basicAccount env.principalP) env.principalP
+  auction.principalAllocationCids === map fst principalAllocations
+  auction.remainingLotSupply === env.terms.supply
+  checkUnlockedBalance env.principalP env.lotInstrumentId 90.0
+  query @DutchAuctionProposal env.principalP >>= (=== [])
+
+-- | Only the principal allocates and accepts, with its own accounts and
+-- enough holdings, until bidding opens.
+test_proposalAllocateAndAcceptRefused : Script ()
+test_proposalAllocateAndAcceptRefused = do
+  env <- setupDutchAuctionProposal "dutch-allocate-accept-refused"
+  [(proposalCid, _)] <- query @DutchAuctionProposal env.principalP
+  (accept, disclosures) <- prepareAllocateAndAccept env (mkAccounts env.principalP)
+  let refused message argument =
+        submitWithDisclosuresMustFail'' (expectMessageContains message) env.principalP disclosures $
+          exerciseCmd proposalCid argument
+  submitWithDisclosuresMustFail' env.authorityP disclosures $ exerciseCmd proposalCid accept
+  refused "the principal's accounts are not owned by" accept with principalAccounts = mkAccounts env.aliceP
+  -- Canton truncates the registry's message, so its text is not checked.
+  submitWithDisclosuresMustFail' env.principalP disclosures $
+    exerciseCmd proposalCid accept with inputHoldingCids = []
+  setTime env.schedule.biddingOpensAt
+  refused "Ledger time is at or past deadline 'biddingOpensAt'" accept
+
+-- | The principal sends from an account whose provider must approve, so the
+-- registry leaves the allocation pending. The choice aborts, and the proposal
+-- and the holdings stay.
+test_proposalAllocateAndAccept_pendingAllocation : Script ()
+test_proposalAllocateAndAccept_pendingAllocation = do
+  env <- setupDutchAuctionProposal "dutch-allocate-accept-pending"
+  [(proposalCid, _)] <- query @DutchAuctionProposal env.principalP
+  bankP <- allocateParty "dutch-allocate-accept-pending-bank"
+  createBatchingUtility bankP
+  let bankAccount = Account with owner = Some env.principalP; provider = Some bankP; id = "custody"
+      principalAccounts = Accounts with sendingAccount = bankAccount; receivingAccount = basicAccount env.principalP
+  makeAccountIfMissing AccountConfig with
+    admin = env.lotAdminP
+    account = bankAccount
+    ownerConfig = PartyConfig with canInitiate = True; mustApprove = True
+    providerConfig = PartyConfig with canInitiate = False; mustApprove = True
+  mint (TestTokenV2Registry with admin = env.lotAdminP) bankAccount "LOT" 100.0
+  (accept, disclosures) <- prepareAllocateAndAccept env principalAccounts
+  submitWithDisclosuresMustFail'' (expectMessageContains "pending allocation of") env.principalP disclosures $
+    exerciseCmd proposalCid accept
+  map fst <$> query @DutchAuctionProposal env.principalP >>= (=== [proposalCid])
+  listUnlockedHoldingCidsFor bankAccount env.principalP env.terms.lot >>= (=== accept.inputHoldingCids)
 
 -- | Only the principal accepts, with its own accounts, until bidding opens.
 test_proposalAcceptRefused : Script ()
@@ -186,9 +259,9 @@ test_bidReservesTheRemainderForTheNextBid = do
   setTime (addRelTime nextAuction.schedule.biddingOpensAt (hours 2))
   (bobBid, bobDisclosures) <- prepareBid env.registries env.authorityP env.bobP nextAuctionCid 7.0 bobReceiptCid
   submitWithDisclosuresMustFail'' (expectMessageContains "is more than the 7.0 that remains") env.bobP bobDisclosures $
-    exerciseCmd nextAuctionCid bobBid with amount = 8.0
+    exerciseCmd nextAuctionCid bobBid with lotAmount = 8.0
   submitWithDisclosuresMustFail'' (expectMessageContains "is not a multiple of the amount step") env.bobP bobDisclosures $
-    exerciseCmd nextAuctionCid bobBid with amount = 1.5
+    exerciseCmd nextAuctionCid bobBid with lotAmount = 1.5
 
   -- The bid of what remains ends the open allocations.
   bobResult <- submitWithDisclosures' env.bobP bobDisclosures $ exerciseCmd nextAuctionCid bobBid
@@ -305,3 +378,19 @@ test_expireReturnsTheUnsoldLot = do
   expired.unsold === 6.0
   checkUnlockedBalance env.principalP env.lotInstrumentId 96.0
   listAllocationsV2 (basicAccount env.principalP) env.principalP >>= (=== [])
+
+-- | After the settlement deadline, the principal can withdraw its allocation
+-- without the auction. The auction can still be archived afterwards.
+test_expireAfterThePrincipalWithdrew : Script ()
+test_expireAfterThePrincipalWithdrew = do
+  env <- setupOpenDutchAuction "dutch-expire-withdrawn"
+  [(auctionCid, _)] <- query @DutchAuction env.principalP
+  -- The registry allows the withdrawal only after the deadline, not at it.
+  setTime (addRelTime env.schedule.settleBefore (minutes 1))
+  [principalAllocation] <- listAllocationsV2 (basicAccount env.principalP) env.principalP
+  _ <- withdrawAllocationV2 env.registries env.principalP principalAllocation
+  checkUnlockedBalance env.principalP env.lotInstrumentId 100.0
+  let expire = DutchAuction_Expire with actors = [env.principalP]; cancelContexts = Map.empty
+  expired <- submit env.principalP $ exerciseCmd auctionCid expire
+  expired.unsold === env.terms.supply
+  query @DutchAuction env.principalP >>= (=== [])

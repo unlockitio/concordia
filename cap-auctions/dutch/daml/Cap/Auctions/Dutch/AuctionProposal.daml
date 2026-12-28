@@ -1,11 +1,15 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- | DutchAuctionProposal: the authorities propose the auction and its price
--- clock to the principal. The principal accepts before bidding opens, with
--- its accounts and its open allocation of the lot, which creates the
--- DutchAuction.
+-- clock to the principal. The principal accepts before bidding opens, which
+-- creates the DutchAuction, in one of two ways:
+-- DutchAuctionProposal_AllocateAndAccept makes its open allocation of the lot
+-- and accepts in one transaction, and DutchAuctionProposal_Accept takes an
+-- allocation that it made before.
 module Cap.Auctions.Dutch.AuctionProposal
   ( DutchAuctionProposal (..)
+  , DutchAuctionProposal_AllocateAndAccept (..)
+  , DutchAuctionProposal_AllocateAndAcceptResult (..)
   , DutchAuctionProposal_Accept (..)
   , DutchAuctionProposal_AcceptResult (..)
   , DutchAuctionProposal_Reject (..)
@@ -18,10 +22,12 @@ import DA.Assert (assertWithinDeadline)
 import qualified DA.Set as Set
 
 import Splice.Api.Token.AllocationV2 (Allocation)
+import Splice.Api.Token.HoldingV2 (Holding)
 
 import Cap.Core.Checks (requireMet)
-import Cap.Exchange.ExchangeV1 (Accounts)
+import Cap.Exchange.ExchangeV1 (Accounts, AllocateContext)
 import Cap.Exchange.Utils.Common.Accounts (expectSameOwner)
+import Cap.Exchange.Utils.Common.Allocations (allocateAndExpectCompleted)
 import Cap.Auctions.AuctionV1
 import Cap.Auctions.Utils.Dutch
 
@@ -44,7 +50,43 @@ template DutchAuctionProposal
     -- sells: validDutchAuctionProposal lists every condition.
     ensure null (validDutchAuctionProposal auctionInfo terms schedule clock)
 
-    -- | The principal accepts, which creates the auction. It accepts before
+    -- | The principal makes its open allocation of the lot and accepts with it
+    -- (DutchAuctionProposal_Accept) in one transaction, so that it signs once.
+    -- The settlement, the amount and the deadline of the allocation come from
+    -- the proposal.
+    --
+    -- Aborts if the registry leaves the allocation pending, for example for
+    -- the approval of the account's provider. The principal then allocates
+    -- first, and uses DutchAuctionProposal_Accept when its allocation exists.
+    --
+    -- The authorities sign the proposal, so they see the holdings that the
+    -- principal spends and the change. The choice does not call getTime.
+    nonconsuming choice DutchAuctionProposal_AllocateAndAccept : DutchAuctionProposal_AllocateAndAcceptResult
+      with
+        principalAccounts : Accounts
+        -- ^ The principal's sending and receiving accounts.
+        inputHoldingCids : [ContractId Holding]
+        -- ^ The holdings that fund the allocation of the lot. The registry
+        -- returns the change.
+        allocateContext : AllocateContext
+        -- ^ For the allocation of the lot.
+      controller principal
+      do
+        requireMet
+          [ "the principal's accounts are not owned by " <> show principal
+          | expectSameOwner principalAccounts /= principal
+          ]
+        -- Checked before the registry allocates, so that a late principal gets this error.
+        assertWithinDeadline "biddingOpensAt" schedule.biddingOpensAt
+        allocationCid <- allocateAndExpectCompleted principal auctionInfo.settlement allocateContext inputHoldingCids
+          (mkPrincipalSendAllocationSpecification terms schedule principalAccounts)
+        accepted <- exercise self DutchAuctionProposal_Accept with
+          principalAccounts
+          principalAllocationCids = [allocationCid]
+        pure DutchAuctionProposal_AllocateAndAcceptResult with auctionCid = accepted.auctionCid
+
+    -- | The principal accepts with an open allocation of the lot that it made
+    -- before, which creates the auction. It accepts before
     -- bidding opens, because the clock starts then.
     choice DutchAuctionProposal_Accept : DutchAuctionProposal_AcceptResult
       with
@@ -77,6 +119,11 @@ template DutchAuctionProposal
       controller Set.toList auctionInfo.resolverId.authorities
       do pure DutchAuctionProposal_WithdrawResult {}
 
+
+data DutchAuctionProposal_AllocateAndAcceptResult = DutchAuctionProposal_AllocateAndAcceptResult
+  with
+    auctionCid : ContractId DutchAuction
+  deriving (Eq, Show)
 
 data DutchAuctionProposal_AcceptResult = DutchAuctionProposal_AcceptResult
   with

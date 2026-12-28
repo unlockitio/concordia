@@ -24,7 +24,7 @@ cap-governance and dec-operator do not depend on cap-exchange or cap-auctions, a
 
 A Daml package that defines an interface cannot be upgraded. Concordia therefore keeps interfaces, and the types they use, in their own packages (`-v1`), which do not change after the first release. These packages never depend on a helper package.
 
-The checks and the logic are in helper packages (`-utils`), which can be upgraded. The choices of an interface call the implementation of the template, and their doc comments state the rules it must follow. Two choices need no implementation: `VoteRecord_Consume` only archives the contract, and `VotingRights_PublicFetch` only returns its view. The template calls the helpers that check those rules. A fix to a check then needs a new helper version and no new interface.
+The checks and the logic are in helper packages (`-utils`), which can be upgraded. The choices of an interface call the implementation of the template, and their doc comments state the rules it must follow. Three choices need no implementation: `VoteRecord_Consume` and `Bid_Close` only archive the contract, and `VotingRights_PublicFetch` only returns its view. The template calls the helpers that check those rules. A fix to a check then needs a new helper version and no new interface.
 
 The interface alone does not enforce the rules. A client that exercises an interface choice relies on the template that implements it.
 
@@ -38,7 +38,7 @@ Each `-v1` package has one module. A helper package has one module for each task
 | cap-governance | Step of a decision, with one module per vote mechanism | `Cap.Governance.Utils.Cast`, `Cap.Governance.Mechanisms.Splice` |
 | cap-auctions | Auction format | `Cap.Auctions.Utils.Sealed`, `Cap.Auctions.Utils.Dutch` |
 
-In the sealed-bid and Dutch auction examples, each template imports one module of cap-auctions-utils, the one of its format. That module exports the helpers in the order in which the choices use them. The name registry settles its Dutch auction in its own way, and imports only the clock helpers. The code that several formats share is in the modules under `Cap.Auctions.Utils.Common`.
+The sealed-bid and the Dutch templates of cap-auctions each import one module of cap-auctions-utils, the one of their format. That module exports the helpers in the order in which the choices use them. The name registry settles its Dutch auction in its own way, and imports only the clock helpers. The code that several formats share is in the modules under `Cap.Auctions.Utils.Common`.
 
 ### Tests are separate from the library and from the examples
 
@@ -46,7 +46,7 @@ Each part has its tests in packages of their own, and no library test depends on
 
 - **Unit tests** (`tests/unit`) test the helpers without a token registry, the app with which an issuer issues and manages its tokens. Every part has them.
 - **Ledger tests** (`tests/ledger`) test contracts on the ledger. Those of cap-exchange and cap-auctions settle against test token registries. Those of cap-core use templates of their own. cap-governance and dec-operator have no ledger tests, so some of their unit tests submit to the ledger.
-- **Test templates** (`test-templates`) are templates that call the helpers, so that the ledger tests do not need the templates of an example. cap-exchange and cap-auctions have them.
+- **Test templates** (`test-templates`) are templates that call the helpers, so that the ledger tests do not need the templates of an example. cap-exchange and cap-auctions have them. Those of cap-auctions are only for bids that do not implement the `Bid` interface. cap-governance also has test templates, which are for the tests of an app.
 - **Script helpers** (`testing`) set up the ledger or simulate what happens off-ledger. They model registries, wallets, app backends and the service of a dec-operator member. Every part except cap-core has them. The examples use them too.
 
 ## Next steps

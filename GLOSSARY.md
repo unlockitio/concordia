@@ -2,9 +2,8 @@
 
 # Glossary
 
-> **Not fully up to date.** Some entries name types, functions and modules
-> that the code no longer has, and cap-auctions and dec-operator have no
-> section yet. Check each term against the code before you rely on it.
+> **Incomplete.** cap-exchange, cap-auctions and dec-operator have no section
+> yet. Their overview pages define their terms.
 
 Each entry points at where the term is defined.
 
@@ -22,27 +21,15 @@ with no name outside the ledger is the `partyToText` of its party, and the
 mapping lists that party. `validPartyActingFor` and
 `identitiesOfActingParty` in `Cap.Core.Identity`.
 
-**Mechanism** — the rule a resolver runs to turn ballots or bids into an
-outcome: a voting rule in cap-governance, an auction format in cap-auctions.
-The resolver implements each mechanism as a choice and names it by a `Text`.
-`ResolutionInfo.mechanism`.
+**Mechanism** — the rule that decides an outcome: a voting mechanism in
+cap-governance, a pricing rule in cap-auctions. A decision and an auction name
+theirs by a `Text`: `DecisionInfo.mechanism` and `AuctionInfo.mechanism`.
 
-**Resolver** — the contract that runs a mechanism over the presented ballots or
-bids: a template the app writes in cap-governance, the auction in cap-auctions.
-`DecisionInfo.resolverId` is its id.
+**Resolver** — the contract that decides an outcome: in cap-governance, the
+contract that closes the decision, and in cap-auctions, the one that closes the
+auction. `DecisionInfo.resolverId` and `AuctionInfo.resolverId` hold its id.
 
-**Resolution** — the step that runs a mechanism and decides the outcome. In
-cap-governance it creates a `Timelock` when the mechanism decides. Resolution
-means the act of resolving, not the adopted outcome.
-
-**Resolution info** — names the resolver, the mechanism and the resolution a
-ballot or bid belongs to. The choice that runs the mechanism fetches its ballots
-or bids by the resolution info and checks that it names this resolver and this
-mechanism. `ResolutionInfo` in `Cap.Core.ResolutionV1`; `fetchGroup` and
-`requireResolvedBy` in `Cap.Core.Resolution`.
-
-**Execution terms** — who may execute or cancel an authorized execution, and
-when. `ExecutionTerms` in `Cap.Governance.ExecutionV1`.
+**Execution terms** — who may execute or cancel a timelocked action, and when. `ExecutionTerms` in `Cap.Governance.ExecutionV1`.
 
 **Authority, admission** — `Set Party` is authority, every member signs;
 `[[Party]]` is admission, the caller must cover one listed group entirely.
@@ -53,18 +40,23 @@ when. `ExecutionTerms` in `Cap.Governance.ExecutionV1`.
 **Decentralized party** — the parties that govern a resolver and sign for it;
 the resolver may have other signatories. `DecisionInfo.resolverId.authorities`.
 
-**Resolver in a governance flow** — a template the app writes, signed by the
-decentralized party. It collects the ballots, and each mechanism is a choice on
-it, run under the decentralized party's authority ·
-[Resolver](docs/archive/cap-governance/governance-rationale.md#resolver).
+**Resolver in a governance flow** — a contract of the app that the parties in
+`DecisionInfo.resolverId.authorities` sign. It takes the vote records of a
+decision, evaluates the votes with the mechanism that they name, and executes
+the accepted action with the authority of those parties. It can implement
+`Voting` in `Cap.Governance.VotingV1`.
 
-**Voter** — a party allowed to submit a ballot to a resolver. Its right to vote
-and its weight come from voting rights ·
+**Vote record** — the contract with a decision, its actions and the votes cast
+on it. A decision has one vote record, or several that hold the votes of
+different voters. `VoteRecord` in `Cap.Governance.VoteV1`.
+
+**Voter** — an identity with a weight in a decision. One of its acting parties
+casts its vote ·
 [Governance flows in Canton](docs/cap-governance/overview.md#2-governance-flows-in-canton).
 
-**Outcome** — what a mechanism decides. The resolver passes it to
-`Action_Execute` as `outcome`. An action that defers execution stores it in
-the `Timelock` it creates.
+**Outcome** — what a mechanism decides. If the outcome holds a value that the
+action needs, the resolver passes it to the execution as `actionInput`. A
+`Timelock` stores it until the action executes.
 
 **Parameters** — what the action applies to its targets. They come from the
 outcome (for example, the median of the proposed fees) or are fixed by the
@@ -72,7 +64,8 @@ action (for example, reduce the fee by 2%) ·
 [Governance flows in Canton](docs/cap-governance/overview.md#2-governance-flows-in-canton).
 
 **Target** — a contract a decision acts on, named by an `AuthenticId`. Targets
-are presented as a `Map AuthenticId AnyContractId`. `Cap.Governance.Utils`.
+are presented as a `Map AuthenticId AnyContractId`. `Target` in
+`Cap.Governance.ExecutionV1`.
 
 **Snapshot** — what must still be true of a target when the execution acts on
 it: a recorded state, a recorded contract id, or neither. `Snapshot` in
@@ -88,10 +81,12 @@ reader you supply); `mergeSnapshots` merges them into the action's targets.
 on, judged by a policy the action supplies. `DriftPolicy` and `fetchTargetMatchingSnapshot` in
 `Cap.Governance.Utils`.
 
-**Action** — implemented by the owner of a target to let a decentralized party authorize
-changes to it. It declares its targets and authorizers and reads its targets'
-state for snapshots. `Action` in `Cap.Governance.ExecutionV1` ·
-[Action and Timelock](docs/archive/cap-governance/governance-rationale.md#action-and-timelock).
+**Action** — a change to one or more targets. A native action is a value of the
+app's action type, which the vote record stores. An external action is a
+contract that implements `ExternalAction`: it states its targets and
+authorizers, and reads its targets' state for snapshots. `ExternalAction` in
+`Cap.Governance.ExecutionV1` ·
+[Execution of accepted actions](docs/cap-governance/background/execution.md#actions-and-timings).
 
 **Timelock** — an accepted action that executes in a later transaction, from
 `opensAt`, unless a canceller cancels it or it expires. The closing creates it
@@ -115,23 +110,20 @@ contract per id, `fetchWeightsOfContract` reads a single contract, and
 `fetchWeightsPerId` returns them per id, unsummed. In
 `Cap.Governance.Utils`.
 
-## Counting
+## Evaluating the votes
 
-`Vote` and `VoteOutcome` are in `Cap.Governance.VoteV1`, and `Cast`,
-`Casts` and `Verdict` in `Cap.Governance.Utils`.
+`Vote`, `CastVote`, `DecisionOutcome` and `DecisionResult` are in
+`Cap.Governance.VoteV1`, and `DecisionState` in `Cap.Governance.Utils`.
 
-**Vote** — what a cast records for a voter: `Absent` when no vote was
-presented, `Abstained` when the voter took part without choosing an option, or
-`Voted` with the option.
+**Vote** — a voter's vote: `Absent` when the voter has not voted, `Abstained`
+when it voted for no option, or `Voted` with the option. A vote record stores a
+`CastVote` for each voter that voted: the vote, the acting party that cast it,
+the reason and the time.
 
-**Cast** — one voter's weight and `Vote`. `Casts` maps every eligible
-voter to their cast.
+**DecisionState** — what a mechanism returns: `Pending` when more votes can
+still change the outcome, or `Final` with a `DecisionOutcome`.
 
-**Verdict** — what a count concluded: `Pending` when more votes can still
-change the result, or `Final` with a `VoteOutcome`. A mechanism's close rule
-returns it.
-
-**VoteOutcome** — how a decision ended: `VO_Decided` with what was decided,
-`VO_Rejected` when the voters decided against the action, `VO_Undecided` when
-the tally reached nothing, or `VO_Expired` when too few voters took part
-before the quorum deadline. Both closing choices return it in a `VoteResult`.
+**DecisionOutcome** — how a decision ended: `DO_Accepted` with what the voters
+accepted, `DO_Rejected` when they rejected the action, `DO_Undecided` when the
+votes reached no outcome, or `DO_Expired` when too few voters took part before
+the quorum deadline. `Voting_Close` returns it in a `DecisionResult`.

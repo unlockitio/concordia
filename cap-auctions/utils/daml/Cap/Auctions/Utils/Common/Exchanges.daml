@@ -30,6 +30,7 @@ import Cap.Auctions.BidV1 (Quote (..))
 -- forward auction the principal sends lotAmount of the lot and the winner
 -- sends paymentAmount of the payment; in a reverse auction the other way
 -- round.
+-- possible limitation: legs are always built with empty metadata
 mkAuctionExchange : AuctionTerms -> Accounts -> Accounts -> Decimal -> Decimal -> Exchange
 mkAuctionExchange terms principalAccounts winnerAccounts lotAmount paymentAmount =
   Exchange with

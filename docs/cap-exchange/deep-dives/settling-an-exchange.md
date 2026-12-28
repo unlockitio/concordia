@@ -64,9 +64,11 @@ With an allocation, the registry discloses the locked holdings to the party that
 
 The Token Standard does not forbid the pattern. It can fit a quote that is valid for a short time, if the maker must not lock its holdings and a failed acceptance is acceptable. The app must then run on both sides to deliver the disclosure. cap-exchange has no template or test for it.
 
-### No allocation inside a choice
+### No allocation inside a choice that settles
 
-cap-exchange has no helper that creates an allocation. A registry that needs several steps to create one returns `Pending`, and the choice would have to abort. So every allocation, receipts included, exists before the choice that settles it.
+A registry that needs several steps to create an allocation returns `Pending`, and the choice would have to abort. So every allocation, receipts included, exists before the choice that settles it.
+
+A choice that settles nothing, such as the acceptance of an auction proposal, can create the allocations of the party that controls it with `allocateAndExpectCompleted`. The party then signs once. If the registry returns `Pending`, the choice aborts, and the party creates the allocation first.
 
 ### A pending transfer aborts
 

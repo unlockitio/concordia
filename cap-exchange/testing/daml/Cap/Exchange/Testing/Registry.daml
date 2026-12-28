@@ -10,6 +10,7 @@
 -- ledger calls the registry's HTTP API instead.
 module Cap.Exchange.Testing.Registry
   ( requestTransferContext
+  , requestAllocateContext
   , requestSettleBatchContext
   , requestSettleBatchContexts
   , requestWithdrawContexts
@@ -24,13 +25,14 @@ import Daml.Script
 import Splice.Api.Token.MetadataV1 (ExtraArgs (..), Metadata, emptyMetadata)
 import Splice.Api.Token.HoldingV2 (Holding, InstrumentId (..))
 import qualified Splice.Api.Token.AllocationV2 as Alloc
+import qualified Splice.Api.Token.AllocationInstructionV2 as AI
 import qualified Splice.Api.Token.TransferInstructionV2 as TI
 
 import Splice.Testing.TokenStandard.MultiRegistry (MultiRegistry, getRegistryApiV2)
 import qualified Splice.Testing.TokenStandard.RegistryApiV2 as RegistryApiV2
 import Splice.Testing.Utils (Disclosures', OpenApiChoiceContext, emptyExtraArgs)
 
-import Cap.Exchange.ExchangeV1 (Admin, FinalizedAllocationBatches, SettleBatchContext (..), TransferContext (..), TransferLegBatches)
+import Cap.Exchange.ExchangeV1 (Admin, AllocateContext (..), FinalizedAllocationBatches, SettleBatchContext (..), TransferContext (..), TransferLegBatches)
 
 
 -- | The admin's transfer factory and its context for the transfer of the
@@ -66,6 +68,28 @@ requestTransferContext registries actorsP executeBefore admin inputHoldingCids t
         requestedAt
         extraArgs = factoryWithContext.arg.extraArgs
   pure (transferContext, factoryWithContext.disclosures)
+
+-- | The allocation factory of the specification's admin and its context for
+-- the allocation, funded from the input holdings, with the actor as the only
+-- actor of the AllocationFactory_Allocate that the choice exercises.
+requestAllocateContext
+  : MultiRegistry -> Party -> Alloc.SettlementInfo -> [ContractId Holding] -> Alloc.AllocationSpecification
+  -> Script (AllocateContext, Disclosures')
+requestAllocateContext registries actorP settlement inputHoldingCids allocation = do
+  registry <- getRegistryApiV2 registries allocation.admin
+  requestedAt <- getTime
+  factoryWithContext <- RegistryApiV2.getAllocationFactory registry AI.AllocationFactory_Allocate with
+    settlement
+    allocation
+    requestedAt
+    inputHoldingCids
+    extraArgs = emptyExtraArgs
+    actors = [actorP]
+  let allocateContext = AllocateContext with
+        factoryCid = factoryWithContext.factoryCid
+        requestedAt
+        extraArgs = factoryWithContext.arg.extraArgs
+  pure (allocateContext, factoryWithContext.disclosures)
 
 -- | The admin's settlement factory and its context for one batch of the
 -- settlement. The transfer legs and the finalized allocations are those

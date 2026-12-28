@@ -1,24 +1,14 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- | SealedBidProposal and SealedBid. Accepting the auction proposal
--- creates one bid proposal for each invited bidder. The bidder gets a bid
--- that only it and the authorities see, in one of two ways:
--- SealedBidProposal_AllocateAndAccept makes the bidder's open allocations
--- and the bid in one transaction, and SealedBidProposal_Accept takes
--- allocations that the bidder made before. Likewise,
--- SealedBid_AllocateAndSetQuotes changes the quotes and the funds of a bid in
--- one transaction, and SealedBid_SetQuotes changes the quotes within the
--- allocations that the bid has. Every change runs validSealedBid, so the
--- close only ignores bids that conflict with other bids.
+-- | SealedBid: the bid of one bidder. Only it and the authorities see the
+-- bid until the close, which shows the presented bids to the principal too.
+-- Accepting a SealedBidProposal creates it. SealedBid_AllocateAndSetQuotes
+-- changes the quotes and the funds of a bid in one transaction, and
+-- SealedBid_SetQuotes changes the quotes within the allocations that the bid
+-- has. Every change runs validSealedBid, so the close only ignores bids that
+-- conflict with other bids.
 module Cap.Auctions.Sealed.Bid
-  ( SealedBidProposal (..)
-  , SealedBidProposal_AllocateAndAccept (..)
-  , SealedBidProposal_AllocateAndAcceptResult (..)
-  , SealedBidProposal_Accept (..)
-  , SealedBidProposal_AcceptResult (..)
-  , SealedBidProposal_Withdraw (..)
-  , SealedBidProposal_WithdrawResult (..)
-  , SealedBid (..)
+  ( SealedBid (..)
   , SealedBid_AllocateAndSetQuotes (..)
   , SealedBid_AllocateAndSetQuotesResult (..)
   , SealedBid_SetAllocations (..)
@@ -27,6 +17,8 @@ module Cap.Auctions.Sealed.Bid
   , SealedBid_SetQuotesResult (..)
   , SealedBid_Withdraw (..)
   , SealedBid_WithdrawResult (..)
+  , SealedBid_Cancel (..)
+  , SealedBid_CancelResult (..)
   , SealedBid_Expire (..)
   , SealedBid_ExpireResult (..)
   ) where
@@ -34,141 +26,21 @@ module Cap.Auctions.Sealed.Bid
 import DA.Assert (assertDeadlineExceeded, assertWithinDeadline)
 import DA.List (head)
 import DA.Map (Map)
-import DA.Optional (optionalToList)
 import qualified DA.Set as Set
 import qualified DA.TextMap as TextMap
 
 import Splice.Api.Token.MetadataV1 (ExtraArgs, emptyMetadata)
 import qualified Splice.Api.Token.AllocationV2 as Alloc
-import qualified Splice.Api.Token.AllocationInstructionV2 as AI
 import Splice.Api.Token.HoldingV2 (Holding)
 
 import Cap.Core.Checks (requireMet)
 import Cap.Core.Fetch (HasCheckedFetch (..))
-import Cap.Exchange.ExchangeV1 (Accounts (..), AllocateContext (..))
+import Cap.Exchange.ExchangeV1 (Accounts (..), AllocateContext)
 import Cap.Exchange.Utils.Common.Accounts (expectSameOwner)
+import Cap.Exchange.Utils.Common.Allocations (allocateAndExpectCompleted)
 import Cap.Auctions.AuctionV1 (AuctionInfo (..), AuctionSchedule (..), AuctionTerms)
 import Cap.Auctions.BidV1
 import Cap.Auctions.Utils.Sealed
-
-
-data SealedBidProposal_AllocateAndAcceptResult = SealedBidProposal_AllocateAndAcceptResult
-  with
-    bidCid : ContractId SealedBid
-  deriving (Eq, Show)
-
-data SealedBidProposal_AcceptResult = SealedBidProposal_AcceptResult
-  with
-    bidCid : ContractId SealedBid
-  deriving (Eq, Show)
-
-data SealedBidProposal_WithdrawResult = SealedBidProposal_WithdrawResult {}
-  deriving (Eq, Show)
-
--- | The invitation of one bidder. Each bidder has its own proposal, so that
--- it does not see who else is invited. Only the authorities sign it: the
--- principal is not an informee of an acceptance, so it does not see the
--- bids while bidding is open.
-template SealedBidProposal
-  with
-    auctionInfo : AuctionInfo
-    terms : AuctionTerms
-    schedule : AuctionSchedule
-    bidder : Party
-    -- ^ The invited bidder.
-  where
-    signatory Set.toList auctionInfo.resolverId.authorities
-    observer bidder
-
-    -- | The bidder makes its open allocations and its bid in one
-    -- transaction, so that it signs once. The settlement, the amounts and the
-    -- deadline of the allocations come from the proposal and the quotes.
-    --
-    -- Aborts if a registry leaves an allocation pending, for example for the
-    -- approval of an account's provider. The bidder then allocates first, and
-    -- bids with SealedBidProposal_Accept when its allocations exist.
-    --
-    -- It does not call getTime, which would limit the time that the bidder
-    -- has to sign.
-    nonconsuming choice SealedBidProposal_AllocateAndAccept : SealedBidProposal_AllocateAndAcceptResult
-      with
-        accounts : Accounts
-        -- ^ The bidder's sending and receiving accounts.
-        quotes : [Quote]
-        inputHoldingCids : [ContractId Holding]
-        -- ^ The holdings that fund the allocation of what the bid sends. The
-        -- registry returns the change.
-        sendAllocateContext : AllocateContext
-        -- ^ For the allocation of what the bid sends.
-        receiptAllocateContext : Optional AllocateContext
-        -- ^ For the receipt. None if one allocation both sends and receives:
-        -- both instruments have one admin, and the accounts are the same.
-      controller bidder
-      do
-        requireMet
-          [ "the bidder's accounts are not owned by " <> show bidder
-          | expectSameOwner accounts /= bidder
-          ]
-        requireBiddingOpen schedule
-        -- What the bid sends comes first, and its receipt last.
-        let specifications = mkBidSendAndReceiptAllocationSpecifications terms schedule accounts quotes
-            fundedContexts = (inputHoldingCids, sendAllocateContext)
-              :: [([], context) | context <- optionalToList receiptAllocateContext]
-        requireMet
-          [ "the bid needs " <> show (length specifications) <> " allocate contexts, not " <> show (length fundedContexts)
-          | length specifications /= length fundedContexts
-          ]
-        allocationCids <- forA (zip specifications fundedContexts) $ \(allocation, (holdingCids, context)) -> do
-          result <- exercise context.factoryCid AI.AllocationFactory_Allocate with
-            settlement = auctionInfo.settlement
-            allocation
-            requestedAt = context.requestedAt
-            inputHoldingCids = holdingCids
-            extraArgs = context.extraArgs
-            actors = [bidder]
-          -- The message starts with the status: Canton truncates long messages.
-          let notCompleted status = abort
-                (status <> " allocation of " <> show allocation.authorizer <> " under admin " <> show allocation.admin)
-          case result.output of
-            AI.AllocationInstructionResult_Completed allocationCid -> pure allocationCid
-            AI.AllocationInstructionResult_Pending _ -> notCompleted "pending"
-            AI.AllocationInstructionResult_Failed -> notCompleted "failed"
-        -- The bidder chooses the factories. The authorities sign the proposal,
-        -- so a factory runs here only if their participants have vetted its
-        -- package.
-        allocations <- fetchAllocations allocationCids
-        requireMet (validSealedBid auctionInfo terms schedule accounts quotes allocations)
-        bidCid <- create SealedBid with
-          auctionInfo; terms; schedule; accounts; allocationCids; quotes
-        pure SealedBidProposal_AllocateAndAcceptResult with bidCid
-
-    -- | The bidder places its bid with open allocations that it made
-    -- before.
-    nonconsuming choice SealedBidProposal_Accept : SealedBidProposal_AcceptResult
-      with
-        accounts : Accounts
-        -- ^ The bidder's sending and receiving accounts.
-        allocationCids : [ContractId Alloc.Allocation]
-        -- ^ The bidder's open allocations
-        -- (mkBidSendAndReceiptAllocationSpecifications).
-        quotes : [Quote]
-      controller bidder
-      do
-        requireMet
-          [ "the bidder's accounts are not owned by " <> show bidder
-          | expectSameOwner accounts /= bidder
-          ]
-        requireBiddingOpen schedule
-        allocations <- fetchAllocations allocationCids
-        requireMet (validSealedBid auctionInfo terms schedule accounts quotes allocations)
-        bidCid <- create SealedBid with
-          auctionInfo; terms; schedule; accounts; allocationCids; quotes
-        pure SealedBidProposal_AcceptResult with bidCid
-
-    -- | The authorities withdraw the proposal. The bids stay.
-    choice SealedBidProposal_Withdraw : SealedBidProposal_WithdrawResult
-      controller Set.toList auctionInfo.resolverId.authorities
-      do pure SealedBidProposal_WithdrawResult {}
 
 
 data SealedBid_AllocateAndSetQuotesResult = SealedBid_AllocateAndSetQuotesResult
@@ -188,6 +60,11 @@ data SealedBid_SetQuotesResult = SealedBid_SetQuotesResult
   deriving (Eq, Show)
 
 data SealedBid_WithdrawResult = SealedBid_WithdrawResult
+  with
+    cancelledAllocationCids : [ContractId Alloc.Allocation]
+  deriving (Eq, Show)
+
+data SealedBid_CancelResult = SealedBid_CancelResult
   with
     cancelledAllocationCids : [ContractId Alloc.Allocation]
   deriving (Eq, Show)
@@ -257,21 +134,8 @@ template SealedBid
             ]
           pure (concatMap snd (TextMap.toList cancelled.authorizerHoldingCids))
 
-        result <- exercise allocateContext.factoryCid AI.AllocationFactory_Allocate with
-          settlement = auctionInfo.settlement
-          allocation = sendSpecification
-          requestedAt = allocateContext.requestedAt
-          inputHoldingCids = concat releasedHoldingCids <> inputHoldingCids
-          extraArgs = allocateContext.extraArgs
-          actors = [expectSameOwner accounts]
-        -- The message starts with the status: Canton truncates long messages.
-        let notCompleted status = abort
-              (status <> " allocation of " <> show sendSpecification.authorizer <> " under admin " <> show sendSpecification.admin)
-        newAllocationCid <- case result.output of
-          AI.AllocationInstructionResult_Completed allocationCid -> pure allocationCid
-          AI.AllocationInstructionResult_Pending _ -> notCompleted "pending"
-          AI.AllocationInstructionResult_Failed -> notCompleted "failed"
-
+        newAllocationCid <- allocateAndExpectCompleted (expectSameOwner accounts) auctionInfo.settlement
+          allocateContext (concat releasedHoldingCids <> inputHoldingCids) sendSpecification
         let newAllocationCids = newAllocationCid :: receiptAllocationCids
         newAllocations <- fetchAllocations newAllocationCids
         requireMet (validSealedBid auctionInfo terms schedule accounts newQuotes newAllocations)
@@ -330,6 +194,22 @@ template SealedBid
         allocations <- fetchAllocations allocationCids
         cancelledAllocationCids <- expectCancelAllocations auctionInfo.settlement cancelContexts allocations
         pure SealedBid_WithdrawResult with cancelledAllocationCids
+
+    -- | The authorities cancel a bid that no close will settle, before the
+    -- settlement deadline: a bid of an auction that they call off
+    -- (SealedAuction_Cancel), or one that the close ignored. The choice
+    -- cancels the bid's allocations, as the executors, so that the bidder does
+    -- not wait for the deadline.
+    choice SealedBid_Cancel : SealedBid_CancelResult
+      with
+        cancelContexts : Map (ContractId Alloc.Allocation) ExtraArgs
+        -- ^ The context to cancel each of the bid's allocations.
+      controller Set.toList auctionInfo.resolverId.authorities
+      do
+        assertWithinDeadline "settleBefore" schedule.settleBefore
+        allocations <- fetchAllocations allocationCids
+        cancelledAllocationCids <- expectCancelAllocations auctionInfo.settlement cancelContexts allocations
+        pure SealedBid_CancelResult with cancelledAllocationCids
 
     -- | Any party archives the bid after the settlement deadline. From then
     -- on, the bidder can withdraw the allocations itself.

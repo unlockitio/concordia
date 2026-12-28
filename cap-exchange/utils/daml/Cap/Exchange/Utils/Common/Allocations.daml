@@ -1,12 +1,17 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- | A party's allocations for an exchange: fetching those made in advance,
--- making allocation specifications, withdrawing and cancelling. Each allocation states
--- its own admin and authorizing account, so a party's allocations come as a
--- list. Which allocations a party makes in advance is its wallet's concern,
--- not a template's. No helper creates an allocation inside a choice: a
--- registry that takes several steps to create one leaves it pending, and the
--- choice would abort. Receipts are made in advance too.
+-- making allocation specifications, allocating inside a choice, withdrawing
+-- and cancelling. Each allocation states its own admin and authorizing
+-- account, so a party's allocations come as a list.
+--
+-- A choice that settles takes allocations made in advance, receipts
+-- included: a registry that takes several steps to create one leaves it
+-- pending, and the choice would abort for every party. A choice that settles
+-- nothing, such as the acceptance of a proposal, can allocate for the party
+-- that controls it (allocateAndExpectCompleted), so that the party signs
+-- once. Such a choice needs an alternative that takes allocations made in
+-- advance, for the registries that leave one pending.
 --
 -- The acceptance does not check the allocations against the exchange, because
 -- the registry's SettlementFactory_SettleBatch must do it. For what it must
@@ -51,6 +56,9 @@ module Cap.Exchange.Utils.Common.Allocations
   , mkMakerExactAllocationSpecifications
   , mkTakerExactAllocationSpecifications
 
+    -- * Allocating inside a choice
+  , allocateAndExpectCompleted
+
     -- * Withdrawing and cancelling
   , expectWithdrawAllocations
   , expectCancelAllocations
@@ -65,12 +73,13 @@ import DA.TextMap (TextMap)
 import qualified DA.TextMap as TextMap
 
 import Splice.Api.Token.MetadataV1 (ExtraArgs, emptyMetadata)
+import qualified Splice.Api.Token.AllocationInstructionV2 as AI
 import qualified Splice.Api.Token.AllocationV2 as Alloc
-import Splice.Api.Token.HoldingV2 (Account)
+import Splice.Api.Token.HoldingV2 (Account, Holding)
 import Splice.TokenStandard.Utils (transferLegSidesWithAuthorizer)
 
 import Cap.Core.Checks (Unmet, requireMet)
-import Cap.Exchange.ExchangeV1 (Admin, Exchange (..), ExchangeId)
+import Cap.Exchange.ExchangeV1 (Admin, AllocateContext (..), Exchange (..), ExchangeId)
 import Cap.Exchange.Utils.Common.TransferLegs (mkTransferLegBatches)
 
 
@@ -172,6 +181,41 @@ mkTakerExactAllocationSpecifications settleBefore exchangeId exchange =
   ]
   where
     transferLegBatches = mkTransferLegBatches (Map.fromList [(exchangeId, exchange)])
+
+
+-- Allocating inside a choice
+------------------------------
+
+-- | Makes the allocation of the specification for the settlement, funded
+-- from the actor's holdings, and returns it. Aborts if the registry leaves it
+-- pending, for example for the approval of the account's provider. Needs the
+-- actor's authority. The context must be requested for the same allocation
+-- and actor.
+--
+-- The submitter supplies the context, and its factory can be of any
+-- registry. The caller fetches the allocations and checks them against their
+-- specifications. The signatories of the contract with the choice see what
+-- the registry does in it, such as the holdings that it spends and the
+-- change. The factory's code runs only if their participants have vetted its
+-- package.
+allocateAndExpectCompleted
+  : Party -> Alloc.SettlementInfo -> AllocateContext -> [ContractId Holding] -> Alloc.AllocationSpecification
+  -> Update (ContractId Alloc.Allocation)
+allocateAndExpectCompleted actor settlement allocateContext inputHoldingCids allocation = do
+  result <- exercise allocateContext.factoryCid AI.AllocationFactory_Allocate with
+    settlement
+    allocation
+    requestedAt = allocateContext.requestedAt
+    inputHoldingCids
+    extraArgs = allocateContext.extraArgs
+    actors = [actor]
+  -- The message starts with the status: Canton truncates long messages.
+  let notCompleted status = abort
+        (status <> " allocation of " <> show allocation.authorizer <> " under admin " <> show allocation.admin)
+  case result.output of
+    AI.AllocationInstructionResult_Completed allocationCid -> pure allocationCid
+    AI.AllocationInstructionResult_Pending _ -> notCompleted "pending"
+    AI.AllocationInstructionResult_Failed -> notCompleted "failed"
 
 
 -- Withdrawing

@@ -67,7 +67,7 @@ settlement deadline.
 ## 3. Reducing the trust in the executors
 
 The trust in the executors can be reduced by making them a decentralized
-party. Adding the principal and the bidders to the executors is not a very good idea,
+party. Adding the principal and the bidders to the executors is not a good idea,
 as explained in [Section 3.2](#32-the-principal-and-the-bidders-as-executors-not-a-good-idea).
 
 ### 3.1. A decentralized party as executor
@@ -94,10 +94,15 @@ executors from settling their allocations without them. They can give their
 authority in advance, through a contract that only settles the outcome the
 resolver computes, so they do not have to sign at settlement.
 
-This does not remove the trust. Each of them is still a stakeholder of the
-settlement, and its node must confirm the transaction. A party can withhold
-the confirmation and block the settlement for everyone, for example a winner
-that no longer wants to pay. Which gives a veto to every winner.
+This gives every bidder a veto. The executors exercise the settlement, so
+the participant node of each executor must confirm it. One losing bidder that
+is offline or refuses then blocks the settlement for everyone. The executors
+also see every transfer of the settlement, so each bidder sees what the
+others pay.
+
+The principal and the winners have a veto even if they are not executors.
+Their tokens move, so their nodes must confirm the settlement
+([Who confirms and who sees a transaction](confirmation.md)).
 
 ## 4. Trust in the token registries' factories
 
