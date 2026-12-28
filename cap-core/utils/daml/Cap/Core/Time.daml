@@ -57,7 +57,7 @@ validWindow what window =
 
 ------------------  PHASES  ------------------
 
--- | Whether a time is before, in or after a window.´
+-- | Whether a time is before, in or after a window.
 data WindowPhase
   = WP_NotOpen Time
   -- ^ Before the window: the time is before opensAt.

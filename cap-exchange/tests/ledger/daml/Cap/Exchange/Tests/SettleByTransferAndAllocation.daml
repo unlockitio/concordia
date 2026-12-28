@@ -3,7 +3,7 @@
 -- | Settling the maker's transfer leg by allocation and the taker's by
 -- transfer, in one choice: settleTransferLegsInLastIteration,
 -- mkMakerSendingTransferLegBatch and
--- sendTakerLegNowAndExpectCompleted, through
+-- sendTakerLegAndExpectCompleted, through
 -- TestSettleByTransferAndAllocation. The maker sends EUR and the
 -- taker Amulet. The taker transfers its own holdings, and
 -- the registry discloses the holdings that the maker's allocation locks.
@@ -11,7 +11,7 @@ module Cap.Exchange.Tests.SettleByTransferAndAllocation where
 
 import DA.Assert ((===))
 import qualified DA.TextMap as TextMap
-import DA.Time (addRelTime, microseconds)
+import DA.Time (addRelTime, hours, microseconds)
 import Daml.Script
 
 import Splice.Api.Token.MetadataV1 (Metadata (..))
@@ -167,7 +167,10 @@ test_settleByTransferAndAllocation_afterSettleBefore = do
         settleByTransferAndAllocation.exchange.terms.makerSends.instrument.admin
         settleByTransferAndAllocation.exchange.takerAccounts.receivingAccount
         [mkMakerSendingTransferLeg settleByTransferAndAllocation.exchangeId settleByTransferAndAllocation.exchange] ]
-  -- Taker's backend: prepares the choice.
+  -- Taker's backend: prepares the choice an hour before the deadline. Amulet
+  -- would reject a transfer context older than a day before it checks the
+  -- deadline.
+  setTime (addRelTime env.settleBefore (hours (-1)))
   (settleArgument, settleDisclosures) <- TakerBackend.prepareSettleByTransferAndAllocation
     env.registries env.takerP settleByTransferAndAllocationCid
   settleArgument.takerReceiptCid === takerReceiptCid

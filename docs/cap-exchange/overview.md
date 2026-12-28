@@ -30,7 +30,7 @@ The [OTC offer example](../../examples/exchange/otc-offer/README.md) has one tem
 - **Registry and admin.** The registry is the app that administers an instrument. The admin is the party that represents the registry (`InstrumentId.admin`).
 - **Batch.** Transfer legs of one admin that settle together by allocation. If both parties lock what they send, and the bonds and the USD have different admins, the acceptance settles two batches.
 - **Factory.** A contract of a registry that a choice calls to transfer holdings (`TransferFactory`) or to settle a batch (`SettlementFactory`).
-- **Context.** A factory and the extra arguments to call it, which the submitter of a choice passes (`TransferContext`, `SettleBatchContext`). 
+- **Context.** A factory and the extra arguments to call it, which the submitter of a choice passes (`TransferContext`, `AllocateContext`, `SettleBatchContext`).
 - **Exchange id.** The `ExchangeId` names an exchange among the exchanges that settle together. Its transfer legs are `"<exchangeId>/maker"` and `"<exchangeId>/taker"`.
 
 ## What cap-exchange gives and what it leaves to the app

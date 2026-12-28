@@ -165,10 +165,11 @@ not met.
   Splice.
 - Put `Now` in the name of a helper that calls `getTime` when its caller would
   not expect it. `getTime` limits the time between preparing and submitting
-  the transaction.
+  the transaction. A helper that calls a registry takes `requestedAt` from the
+  context instead.
 - When helpers differ in the actors of a call, name the actors with
-  `As<Actors>`: `sendTransferLegNowAsSenderAndExpectCompleted` and
-  `sendTransferLegNowAsSenderAndReceiverAndExpectCompleted`.
+  `As<Actors>`: `sendTransferLegAsSenderAndExpectCompleted` and
+  `sendTransferLegAsSenderAndReceiverAndExpectCompleted`.
 - Name a choice argument that holds the context of one call for that call
   (`takerTransferContext`). Name the function that looks up a context in a
   `Map`, and aborts if there is none, `expect<Context>For<Key>`
@@ -180,12 +181,12 @@ A call to a registry can return a status, such as a transfer that completes or
 stays pending.
 
 - Name the call without a status when it returns the registry's result as it
-  is (`transferNowAs`).
+  is (`transferAs`).
 - Name the function that aborts unless the result has a status
   `expect<Thing><Status>` (`expectTransferCompleted`).
 - Name the function that makes the call and then expects the status
   `<action>AndExpect<Status>`
-  (`sendTransferLegNowAsSenderAndExpectCompleted`).
+  (`sendTransferLegAsSenderAndExpectCompleted`).
 - Name the check on a status that a caller can require or ignore
   `validate<Thing>Is<Status>` (`validateAllocationIsCancelled`).
 

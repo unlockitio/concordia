@@ -10,27 +10,27 @@
 -- not settle the transfer leg. They differ in the actors of the transfer,
 -- and so in the authority that the choice needs:
 --
--- * sendTransferLegNowAsSenderAndExpectCompleted: the sender only. The
+-- * sendTransferLegAsSenderAndExpectCompleted: the sender only. The
 --   registry must hold the receiver's consent already. In Canton Coin that
 --   is a TransferPreapproval of the receiver, which the registry returns in
 --   the transfer context.
--- * sendTransferLegNowAsSenderAndReceiverAndExpectCompleted: the sender and
+-- * sendTransferLegAsSenderAndReceiverAndExpectCompleted: the sender and
 --   the receiver, so the receiver needs no preapproval. For when a registry
 --   should complete a transfer in one step, see the actors of
 --   TransferFactory_Transfer (Splice.Api.Token.TransferInstructionV2).
 --
--- Both run the same two steps, transferNowAs and expectTransferCompleted. A
+-- Both run the same two steps, transferAs and expectTransferCompleted. A
 -- choice that handles a pending transfer, for example by keeping it in a
--- contract of its own until the receiver accepts it, calls transferNowAs
+-- contract of its own until the receiver accepts it, calls transferAs
 -- alone.
 --
--- Note: "Now" in a name means that the helper sets the transfer's
--- requestedAt to the ledger time, with getTime. getTime fixes the
--- transaction to that ledger time, so the synchronizer must sequence the
--- transaction within its ledgerTimeRecordTimeTolerance of it. This is a
--- dynamic synchronizer parameter, 1 minute by default, which a synchronizer
--- can change. An external party must sign, and the transaction must be
--- submitted, within that time.
+-- The transfer's requestedAt comes from the context, and no helper calls
+-- getTime. getTime fixes the transaction to the ledger time, so the
+-- synchronizer must sequence the transaction within its
+-- ledgerTimeRecordTimeTolerance of it. This is a dynamic synchronizer
+-- parameter, 1 minute by default. An external party would have to sign, and
+-- the transaction be submitted, within that time. The registry checks
+-- requestedAt: Canton Coin requires it to be in the past 24 hours.
 --
 -- The submitter supplies the context, and its factory can be of any
 -- registry. So the caller takes the instrument, with its admin, from the
@@ -42,19 +42,19 @@
 -- A choice settles by transfer only what its submitter sends: the submitter
 -- does not see the other party's holdings, and they are not reserved. The
 -- other party allocates. In an exchange, the taker submits:
--- sendTakerLegNowAndExpectCompleted sends its transfer leg, with
+-- sendTakerLegAndExpectCompleted sends its transfer leg, with
 -- the taker and the maker as actors, and takes the transfer leg and its
 -- instrument from the exchange.
 module Cap.Exchange.Utils.Common.Transfers
   ( -- * Send and expect completed
-    sendTransferLegNowAsSenderAndExpectCompleted
-  , sendTransferLegNowAsSenderAndReceiverAndExpectCompleted
+    sendTransferLegAsSenderAndExpectCompleted
+  , sendTransferLegAsSenderAndReceiverAndExpectCompleted
 
     -- * The taker's transfer leg of an exchange
-  , sendTakerLegNowAndExpectCompleted
+  , sendTakerLegAndExpectCompleted
 
     -- * The steps
-  , transferNowAs
+  , transferAs
   , expectTransferCompleted
   ) where
 
@@ -78,14 +78,11 @@ import Cap.Exchange.Utils.Common.TransferLegs (mkTakerSendingTransferLeg)
 -- the receiver's earlier consent, such as a TransferPreapproval, the registry
 -- leaves it pending. Needs the sender's authority. The context must be
 -- requested with the same actor.
---
--- Calls getTime, which limits the time between preparing and submitting the
--- transaction (see the note in the module header).
-sendTransferLegNowAsSenderAndExpectCompleted
+sendTransferLegAsSenderAndExpectCompleted
   : Time -> TransferContext -> [ContractId Holding] -> InstrumentId -> Alloc.TransferLeg
   -> Update TI.TransferInstructionResult
-sendTransferLegNowAsSenderAndExpectCompleted executeBefore transferContext inputHoldingCids instrumentId transferLeg =
-  transferNowAs [regularAccountOwner transferLeg.sender]
+sendTransferLegAsSenderAndExpectCompleted executeBefore transferContext inputHoldingCids instrumentId transferLeg =
+  transferAs [regularAccountOwner transferLeg.sender]
     executeBefore transferContext inputHoldingCids instrumentId transferLeg
     >>= expectTransferCompleted transferLeg
 
@@ -96,14 +93,11 @@ sendTransferLegNowAsSenderAndExpectCompleted executeBefore transferContext input
 -- provider of an account must approve, aborts the choice. Needs the
 -- sender's and the receiver's authority; an offer's acceptance has both.
 -- The context must be requested with the same actors.
---
--- Calls getTime, which limits the time between preparing and submitting the
--- transaction (see the note in the module header).
-sendTransferLegNowAsSenderAndReceiverAndExpectCompleted
+sendTransferLegAsSenderAndReceiverAndExpectCompleted
   : Time -> TransferContext -> [ContractId Holding] -> InstrumentId -> Alloc.TransferLeg
   -> Update TI.TransferInstructionResult
-sendTransferLegNowAsSenderAndReceiverAndExpectCompleted executeBefore transferContext inputHoldingCids instrumentId transferLeg =
-  transferNowAs (dedup [regularAccountOwner transferLeg.sender, regularAccountOwner transferLeg.receiver])
+sendTransferLegAsSenderAndReceiverAndExpectCompleted executeBefore transferContext inputHoldingCids instrumentId transferLeg =
+  transferAs (dedup [regularAccountOwner transferLeg.sender, regularAccountOwner transferLeg.receiver])
     executeBefore transferContext inputHoldingCids instrumentId transferLeg
     >>= expectTransferCompleted transferLeg
 
@@ -113,19 +107,16 @@ sendTransferLegNowAsSenderAndReceiverAndExpectCompleted executeBefore transferCo
 
 -- | Transfers the taker's transfer leg of the exchange
 -- (mkTakerSendingTransferLeg) to the maker, as
--- sendTransferLegNowAsSenderAndReceiverAndExpectCompleted does. The
+-- sendTransferLegAsSenderAndReceiverAndExpectCompleted does. The
 -- actors are the taker and the maker, so it needs the authority of both. The
 -- transfer leg and its instrument both come from the exchange, so they
 -- always match. A choice with the taker's authority only calls
--- sendTransferLegNowAsSenderAndExpectCompleted.
---
--- Calls getTime, which limits the time between preparing and submitting the
--- transaction (see the note in the module header).
-sendTakerLegNowAndExpectCompleted
+-- sendTransferLegAsSenderAndExpectCompleted.
+sendTakerLegAndExpectCompleted
   : Time -> TransferContext -> [ContractId Holding] -> ExchangeId -> Exchange
   -> Update TI.TransferInstructionResult
-sendTakerLegNowAndExpectCompleted executeBefore transferContext inputHoldingCids exchangeId exchange =
-  sendTransferLegNowAsSenderAndReceiverAndExpectCompleted
+sendTakerLegAndExpectCompleted executeBefore transferContext inputHoldingCids exchangeId exchange =
+  sendTransferLegAsSenderAndReceiverAndExpectCompleted
     executeBefore transferContext inputHoldingCids
     exchange.terms.takerSends.instrument (mkTakerSendingTransferLeg exchangeId exchange)
 
@@ -140,21 +131,17 @@ sendTakerLegNowAndExpectCompleted executeBefore transferContext inputHoldingCids
 -- transfer leg names its instrument by id only, so the caller passes the
 -- instrument. Needs the authority of every actor. The context must be
 -- requested with the same actors.
---
--- Calls getTime, which limits the time between preparing and submitting the
--- transaction (see the note in the module header).
-transferNowAs
+transferAs
   : [Party] -> Time -> TransferContext -> [ContractId Holding] -> InstrumentId -> Alloc.TransferLeg
   -> Update TI.TransferInstructionResult
-transferNowAs actors executeBefore transferContext inputHoldingCids instrumentId transferLeg = do
-  now <- getTime
+transferAs actors executeBefore transferContext inputHoldingCids instrumentId transferLeg =
   exercise transferContext.factoryCid TI.TransferFactory_Transfer with
     transfer = TI.Transfer with
       sender = transferLeg.sender
       receiver = transferLeg.receiver
       amount = transferLeg.amount
       instrumentId
-      requestedAt = now
+      requestedAt = transferContext.requestedAt
       executeBefore
       inputHoldingCids
       meta = transferLeg.meta

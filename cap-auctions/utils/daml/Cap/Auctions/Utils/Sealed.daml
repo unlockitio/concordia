@@ -60,7 +60,7 @@ import qualified Splice.Api.Token.AllocationV2 as Alloc
 import Splice.Api.Token.HoldingV2 (InstrumentId (..))
 
 import Cap.Core.Checks (Ignored, Unmet, requireMet)
-import Cap.Core.Time (phaseAt, validateIsClosed)
+import Cap.Core.Time (requireClosed)
 import Cap.Exchange.ExchangeV1 (Accounts (..), Admin, SettleBatchContext)
 import Cap.Exchange.Utils.Common.Allocations
   ( expectCancelAllocations, expectCancelNotSettledAllocations, fetchAllocations
@@ -182,8 +182,7 @@ defaultCloseSealedAuction auction bidCids settleBatchContexts cancelContexts = d
       schedule = auction.schedule
       principalAccounts = auction.principalAccounts
       principalAllocationCids = auction.principalAllocationCids
-  now <- getTime
-  requireMet (validateIsClosed "the bidding window" (phaseAt now (biddingWindow schedule)))
+  requireClosed "the bidding window" (biddingWindow schedule)
   let pricingRule = fromSomeNote ("the mechanism " <> auctionInfo.mechanism <> " is not supported")
         (lookup auctionInfo.mechanism capPricingRules)
   presentedBids <- fetchBids auctionInfo bidCids

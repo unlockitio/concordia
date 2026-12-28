@@ -25,7 +25,7 @@ import Splice.Testing.Utils
   ( Disclosures', discloseMany', emptyExtraArgs, expectMessageContains
   , submitWithDisclosures', submitWithDisclosuresMustFail', submitWithDisclosuresMustFail'' )
 
-import Cap.Exchange.ExchangeV1 (Accounts (..))
+import Cap.Exchange.ExchangeV1 (Accounts (..), AllocateContext (..))
 import Cap.Auctions.AuctionV1
 import Cap.Auctions.BidV1
 import Cap.Auctions.Utils.Sealed (mkBidSendAndReceiptAllocationSpecifications)
@@ -71,8 +71,8 @@ prepareAllocateAndSetQuotes env bidCid bidderP newQuotes = do
         cancelExtraArgs
         allocateContext = AllocateContext with
           factoryCid = factoryWithContext.factoryCid
+          requestedAt
           extraArgs = factoryWithContext.arg.extraArgs
-        requestedAt
   pure (change, cancelDisclosures <> factoryWithContext.disclosures)
 
 

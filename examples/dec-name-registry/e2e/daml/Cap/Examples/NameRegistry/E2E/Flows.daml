@@ -340,7 +340,10 @@ releaseAndClaim = do
         meta = emptyMetadata
       actors = [bidderP]
       extraArgs = emptyExtraArgs
-    let transferContext = TransferContext with factoryCid = enriched.factoryCid; extraArgs = enriched.arg.extraArgs
+    let transferContext = TransferContext with
+          factoryCid = enriched.factoryCid
+          requestedAt = claimedAt
+          extraArgs = enriched.arg.extraArgs
     pure ((receiverP, transferContext), enriched.disclosures)
   result <- submit (actAs bidderP <> discloseMany' (auctionD <> recordD <> mconcat (map snd payeeTransfers))) $
     exerciseCmd auctionCid NameAuction_Claim with

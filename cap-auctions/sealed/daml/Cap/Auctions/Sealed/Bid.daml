@@ -11,8 +11,7 @@
 -- allocations that the bid has. Every change runs validSealedBid, so the
 -- close only ignores bids that conflict with other bids.
 module Cap.Auctions.Sealed.Bid
-  ( AllocateContext (..)
-  , SealedBidProposal (..)
+  ( SealedBidProposal (..)
   , SealedBidProposal_AllocateAndAccept (..)
   , SealedBidProposal_AllocateAndAcceptResult (..)
   , SealedBidProposal_Accept (..)
@@ -46,20 +45,12 @@ import Splice.Api.Token.HoldingV2 (Holding)
 import Cap.Core.Checks (requireMet)
 import Cap.Core.Fetch (HasCheckedFetch (..))
 import Cap.Core.Time (requireClosed, requireOpen)
-import Cap.Exchange.ExchangeV1 (Accounts (..))
+import Cap.Exchange.ExchangeV1 (Accounts (..), AllocateContext (..))
 import Cap.Exchange.Utils.Common.Accounts (expectSameOwner)
 import Cap.Auctions.AuctionV1 (AuctionInfo (..), AuctionSchedule (..), AuctionTerms)
 import Cap.Auctions.BidV1
 import Cap.Auctions.Utils.Sealed
 
-
--- | The allocation factory of an admin and the context to allocate with it,
--- as the admin's registry returns them for that allocation.
-data AllocateContext = AllocateContext
-  with
-    factoryCid : ContractId AI.AllocationFactory
-    extraArgs : ExtraArgs
-  deriving (Eq, Show)
 
 data SealedBidProposal_AllocateAndAcceptResult = SealedBidProposal_AllocateAndAcceptResult
   with
@@ -112,10 +103,6 @@ template SealedBidProposal
         receiptAllocateContext : Optional AllocateContext
         -- ^ For the receipt. None if one allocation both sends and receives:
         -- both instruments have one admin, and the accounts are the same.
-        requestedAt : Time
-        -- ^ When the bidder's app prepared the bid, which each registry gets
-        -- as the time of the allocation request. It is an argument so that the choice does not call
-        -- getTime, because there might not be enought time to prepare the request.
       controller bidder
       do
         requireMet
@@ -135,7 +122,7 @@ template SealedBidProposal
           result <- exercise context.factoryCid AI.AllocationFactory_Allocate with
             settlement = auctionInfo.settlement
             allocation
-            requestedAt
+            requestedAt = context.requestedAt
             inputHoldingCids = holdingCids
             extraArgs = context.extraArgs
             actors = [bidder]
@@ -152,7 +139,7 @@ template SealedBidProposal
         allocations <- fetchAllocations allocationCids
         requireMet (validSealedBid auctionInfo terms schedule accounts quotes allocations)
         bidCid <- create SealedBid with
-          bidder; auctionInfo; terms; schedule; accounts; allocationCids; quotes
+          auctionInfo; terms; schedule; accounts; allocationCids; quotes
         pure SealedBidProposal_AllocateAndAcceptResult with bidCid
 
     -- | The bidder places its bid with open allocations that it made
@@ -175,7 +162,7 @@ template SealedBidProposal
         allocations <- fetchAllocations allocationCids
         requireMet (validSealedBid auctionInfo terms schedule accounts quotes allocations)
         bidCid <- create SealedBid with
-          bidder; auctionInfo; terms; schedule; accounts; allocationCids; quotes
+          auctionInfo; terms; schedule; accounts; allocationCids; quotes
         pure SealedBidProposal_AcceptResult with bidCid
 
     -- | The authorities withdraw the proposal. The bids stay.
@@ -213,23 +200,21 @@ data SealedBid_ExpireResult = SealedBid_ExpireResult {}
 -- allocations it replaces.
 template SealedBid
   with
-    bidder : Party
     auctionInfo : AuctionInfo
     terms : AuctionTerms
     schedule : AuctionSchedule
     accounts : Accounts
-    -- ^ The bidder's accounts.
+    -- ^ The bidder's accounts. Their owner is the bidder, which signs the bid.
     allocationCids : [ContractId Alloc.Allocation]
     -- ^ The bidder's open allocations.
     quotes : [Quote]
   where
-    signatory Set.toList auctionInfo.resolverId.authorities, bidder
+    signatory Set.toList auctionInfo.resolverId.authorities, expectSameOwner accounts
 
     -- | The bidder replaces its quotes and the allocation that funds them in
     -- one transaction, so that it signs once. The choice cancels the
     -- allocation of what the bid sends and allocates again for the new
-    -- quotes, first from the holdings that the cancellation releases. A
-    -- separate receipt stays, because it does not depend on the quotes.
+    -- quotes, first from the holdings that the cancellation releases.
     --
     -- Aborts if the registry leaves the new allocation pending. The bid and
     -- its allocations then stay as they are, and the bidder allocates first
@@ -248,9 +233,7 @@ template SealedBid
         -- ^ The context to cancel the allocation of what the bid sends.
         allocateContext : AllocateContext
         -- ^ For the new allocation of what the bid sends.
-        requestedAt : Time
-        -- ^ When the bidder's app prepared the change.
-      controller bidder
+      controller expectSameOwner accounts
       do
         requireOpen "the bidding window" (biddingWindow schedule)
         allocations <- fetchAllocations allocationCids
@@ -277,10 +260,10 @@ template SealedBid
         result <- exercise allocateContext.factoryCid AI.AllocationFactory_Allocate with
           settlement = auctionInfo.settlement
           allocation = sendSpecification
-          requestedAt
+          requestedAt = allocateContext.requestedAt
           inputHoldingCids = concat releasedHoldingCids <> inputHoldingCids
           extraArgs = allocateContext.extraArgs
-          actors = [bidder]
+          actors = [expectSameOwner accounts]
         -- The message starts with the status: Canton truncates long messages.
         let notCompleted status = abort
               (status <> " allocation of " <> show sendSpecification.authorizer <> " under admin " <> show sendSpecification.admin)
@@ -310,7 +293,7 @@ template SealedBid
         cancelContexts : Map (ContractId Alloc.Allocation) ExtraArgs
         -- ^ The context to cancel each allocation that newAllocationCids does
         -- not list.
-      controller bidder
+      controller expectSameOwner accounts
       do
         requireOpen "the bidding window" (biddingWindow schedule)
         allocations <- fetchAllocations newAllocationCids
@@ -327,7 +310,7 @@ template SealedBid
       with
         newQuotes : [Quote]
         -- ^ They replace all the quotes of the bid.
-      controller bidder
+      controller expectSameOwner accounts
       do
         requireOpen "the bidding window" (biddingWindow schedule)
         allocations <- fetchAllocations allocationCids
@@ -341,7 +324,7 @@ template SealedBid
       with
         cancelContexts : Map (ContractId Alloc.Allocation) ExtraArgs
         -- ^ The context to cancel each of the bid's allocations.
-      controller bidder
+      controller expectSameOwner accounts
       do
         requireOpen "the withdrawal window" (windowBefore schedule.biddingClosesAt)
         allocations <- fetchAllocations allocationCids

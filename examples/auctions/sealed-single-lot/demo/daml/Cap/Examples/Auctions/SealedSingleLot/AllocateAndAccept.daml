@@ -26,7 +26,7 @@ import Splice.Testing.Utils
   , submitWithDisclosures', submitWithDisclosuresMustFail'
   , submitWithDisclosuresMustFail'' )
 
-import Cap.Exchange.ExchangeV1 (Accounts (..))
+import Cap.Exchange.ExchangeV1 (Accounts (..), AllocateContext (..))
 import Cap.Auctions.AuctionV1
 import Cap.Auctions.BidV1
 import Cap.Auctions.Utils.Sealed (mkBidSendAndReceiptAllocationSpecifications, mkPrincipalSendAndReceiptAllocationSpecifications)
@@ -83,6 +83,7 @@ prepareAllocateAndAccept env bidProposalCid bidderP accounts quotes = do
       actors = [bidderP]
     let allocateContext = AllocateContext with
           factoryCid = factoryWithContext.factoryCid
+          requestedAt
           extraArgs = factoryWithContext.arg.extraArgs
     pure (allocateContext, factoryWithContext.disclosures)
   (sendAllocateContext, _) :: receiptContexts <- pure contexts
@@ -92,7 +93,6 @@ prepareAllocateAndAccept env bidProposalCid bidderP accounts quotes = do
         inputHoldingCids = paymentHoldingCids
         sendAllocateContext
         receiptAllocateContext = listToOptional (map fst receiptContexts)
-        requestedAt
   pure (acceptBid, mconcat (map snd contexts))
 
 
@@ -110,7 +110,6 @@ test_allocateAndAccept_settlesWithAcceptedBid = do
   Some aliceBid <- queryContractId env.aliceP placed.bidCid
   length aliceBid.allocationCids === 2
   aliceBid === SealedBid with
-    bidder = env.aliceP
     auctionInfo = env.auctionInfo
     terms = env.terms
     schedule = env.schedule

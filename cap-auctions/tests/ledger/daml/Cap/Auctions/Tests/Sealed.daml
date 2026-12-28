@@ -456,7 +456,6 @@ test_closeBidsByInterface = do
   bids <- forA (aliceAndCarolQuotes env) $ \(bidderP, quote) -> do
     allocationCids <- allocateForQuote env bidderP quote
     let bid = SealedBid with
-          bidder = bidderP
           auctionInfo = env.auctionInfo
           terms = env.terms
           schedule = env.schedule

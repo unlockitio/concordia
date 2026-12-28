@@ -34,10 +34,10 @@ import qualified Splice.Api.Token.AllocationV2 as Alloc
 import qualified Splice.Api.Token.HoldingV2 as V2
 import Splice.TokenStandard.Utils (basicAccount)
 
-import Cap.Core.Checks (require, requireMet)
-import Cap.Core.Time (Window (..), isClosed, phaseAt, validateIsOpen)
+import Cap.Core.Checks (requireMet)
+import Cap.Core.Time (Window (..), phaseAt, requireClosed, validateIsOpen)
 import Cap.Exchange.ExchangeV1 (TransferContext)
-import Cap.Exchange.Utils.Common.Transfers (sendTransferLegNowAsSenderAndExpectCompleted)
+import Cap.Exchange.Utils.Common.Transfers (sendTransferLegAsSenderAndExpectCompleted)
 import Cap.Auctions.AuctionV1 (Direction (..), PriceClock (..))
 import Cap.Auctions.Utils.Common.Clock (dutchClockPrice, validDutchClock, validDutchClockDeadline)
 
@@ -103,7 +103,7 @@ template NameAuction
     -- would let the bidder keep the name without paying. The payees do not
     -- sign the auction, so the bidder is the only actor of each transfer, and
     -- each payee needs a TransferPreapproval
-    -- (sendTransferLegNowAsSenderAndExpectCompleted).
+    -- (sendTransferLegAsSenderAndExpectCompleted).
     --
     -- The bidder presents each TransferFactory, and the claim gives the name
     -- when the factory returns a completed transfer. The claim cannot read who
@@ -139,7 +139,7 @@ template NameAuction
                     amount = payoutAmount
                     instrumentId = payment.id
                     meta = emptyMetadata
-              transferResult <- sendTransferLegNowAsSenderAndExpectCompleted
+              transferResult <- sendTransferLegAsSenderAndExpectCompleted
                 biddingClosesAt transferContext remainingHoldingCids payment transferLeg
               let payout = Payout with receiver; amount = payoutAmount
               pure (transferResult.senderChangeCids, completedPayouts <> [payout]))
@@ -159,9 +159,7 @@ template NameAuction
     -- release the name again.
     choice NameAuction_Expire : ()
       controller decOperator
-      do
-        now <- getTime
-        require "the bidding window is closed" (isClosed (phaseAt now (biddingWindow this)))
+      do requireClosed "the bidding window" (biddingWindow this)
 
 biddingWindow : NameAuction -> Window
 biddingWindow auction = Window with

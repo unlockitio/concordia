@@ -39,7 +39,7 @@ The [OTC offer example](../../../examples/exchange/otc-offer/README.md) has one 
 3. **The taker makes a receipt**, an allocation to receive the bonds, which locks nothing. The batch of the bonds needs an allocation from each side.
 4. **The taker accepts**, with its receipt and the USD holdings it pays with. The acceptance does three things:
    - `fetchAllocations` fetches the maker's allocation and the taker's receipt.
-   - `sendTakerLegNowAndExpectCompleted` transfers the USD to the maker, and aborts unless the transfer completes.
+   - `sendTakerLegAndExpectCompleted` transfers the USD to the maker, and aborts unless the transfer completes.
    - `settleTransferLegsInLastIteration` settles the bonds, with the allocations that `selectBatchAllocations` picks for them.
 
 The registry must complete the transfer in one step. The acceptance has the authority of both parties and names both as actors of the transfer, and Canton Coin then completes it. The Splice test token V2 does not, so this template does not work with it for the USD.
@@ -70,7 +70,7 @@ cap-exchange has no helper that creates an allocation. A registry that needs sev
 
 ### A pending transfer aborts
 
-The sender of a pending transfer can withdraw it, so it does not count as paid. The choice cannot accept the transfer itself in the same transaction, because the registry serves the context to accept a transfer only after that transfer exists. A workflow that keeps a pending transfer calls `transferNowAs` without `expectTransferCompleted`.
+The sender of a pending transfer can withdraw it, so it does not count as paid. The choice cannot accept the transfer itself in the same transaction, because the registry serves the context to accept a transfer only after that transfer exists. A workflow that keeps a pending transfer calls `transferAs` without `expectTransferCompleted`.
 
 ## Exact and open allocations
 

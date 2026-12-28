@@ -151,7 +151,10 @@ claimArg r auctionCid bidderP = do
   holdings <- map fst <$> listHoldings bidderP r.amulet.instrumentId
   payeeTransfers <- forA (Map.keys auction.payees) $ \receiverP -> do
     enriched <- getTransferFactory r.amulet (transferArg r.amulet bidderP receiverP 1.0 holdings now)
-    let transferContext = TransferContext with factoryCid = enriched.factoryCid; extraArgs = enriched.arg.extraArgs
+    let transferContext = TransferContext with
+          factoryCid = enriched.factoryCid
+          requestedAt = now
+          extraArgs = enriched.arg.extraArgs
     pure ((receiverP, transferContext), enriched.disclosures)
   auctionD <- queryDisclosure' r.env.dro auctionCid
   recordD <- queryDisclosure' r.env.dro auction.recordCid

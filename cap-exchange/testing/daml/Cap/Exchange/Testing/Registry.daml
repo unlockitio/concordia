@@ -39,8 +39,8 @@ import Cap.Exchange.ExchangeV1 (Admin, FinalizedAllocationBatches, SettleBatchCo
 -- The actors are not that party: they are the actors of the
 -- TransferFactory_Transfer that the choice exercises, which the request
 -- describes to the registry. Pass the sender for
--- sendTransferLegNowAsSenderAndExpectCompleted, and the sender and the
--- receiver for sendTransferLegNowAsSenderAndReceiverAndExpectCompleted. In
+-- sendTransferLegAsSenderAndExpectCompleted, and the sender and the
+-- receiver for sendTransferLegAsSenderAndReceiverAndExpectCompleted. In
 -- Canton Coin the context does not depend on the actors, and it holds the
 -- receiver's TransferPreapproval if there is one.
 requestTransferContext
@@ -48,14 +48,14 @@ requestTransferContext
   -> Script (TransferContext, Disclosures')
 requestTransferContext registries actorsP executeBefore admin inputHoldingCids transferLeg = do
   registry <- getRegistryApiV2 registries admin
-  now <- getTime
+  requestedAt <- getTime
   factoryWithContext <- RegistryApiV2.getTransferFactory registry TI.TransferFactory_Transfer with
     transfer = TI.Transfer with
       sender = transferLeg.sender
       receiver = transferLeg.receiver
       amount = transferLeg.amount
       instrumentId = InstrumentId with admin; id = transferLeg.instrumentId
-      requestedAt = now
+      requestedAt
       executeBefore
       inputHoldingCids
       meta = transferLeg.meta
@@ -63,6 +63,7 @@ requestTransferContext registries actorsP executeBefore admin inputHoldingCids t
     extraArgs = emptyExtraArgs
   let transferContext = TransferContext with
         factoryCid = factoryWithContext.factoryCid
+        requestedAt
         extraArgs = factoryWithContext.arg.extraArgs
   pure (transferContext, factoryWithContext.disclosures)
 

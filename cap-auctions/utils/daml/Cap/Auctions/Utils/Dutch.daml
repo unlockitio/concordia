@@ -83,7 +83,7 @@ import Cap.Exchange.Utils.Common.Settlement
   , settleTransferLegsInLastIteration )
 import Cap.Exchange.Utils.Common.TransferLegs
   (mkMakerSendingTransferLeg, mkMakerSendingTransferLegBatch)
-import Cap.Exchange.Utils.Common.Transfers (sendTakerLegNowAndExpectCompleted)
+import Cap.Exchange.Utils.Common.Transfers (sendTakerLegAndExpectCompleted)
 import Cap.Auctions.AuctionV1 (AuctionView (..), AuctionInfo (..), AuctionSchedule (..), AuctionTerms (..), Direction (..), PriceClock)
 import Cap.Auctions.BidV1 (Quote (..))
 import Cap.Auctions.Utils.Common.Clearing (payAsBidName)
@@ -175,7 +175,7 @@ mkDutchAuctionExchange auction bidderAccounts bid =
 -- | Transfers the bid's payment from the bidder's sending account to
 -- the principal's receiving account, funded from the bidder's holdings,
 -- with the bidder and the principal as actors, and aborts unless the
--- transfer completes (sendTakerLegNowAndExpectCompleted). The
+-- transfer completes (sendTakerLegAndExpectCompleted). The
 -- payment's admin comes from the exchange, so a transfer factory of another
 -- admin, which the bidder can supply, rejects the transfer. Needs the
 -- bidder's and the principal's authority: the bid has both, because the
@@ -184,7 +184,7 @@ payBid
   : AuctionView -> TransferContext -> [ContractId Holding] -> Exchange
   -> Update TI.TransferInstructionResult
 payBid auction paymentTransferContext bidderHoldingCids exchange =
-  sendTakerLegNowAndExpectCompleted auction.schedule.settleBefore paymentTransferContext
+  sendTakerLegAndExpectCompleted auction.schedule.settleBefore paymentTransferContext
     bidderHoldingCids "bid" exchange
 
 -- | Settles the lot of a bid in one batch of the lot's admin, with the

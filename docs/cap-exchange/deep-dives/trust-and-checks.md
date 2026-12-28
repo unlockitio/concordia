@@ -16,7 +16,7 @@ The admin of a token is the party that represents its registry. `TransferContext
 
 | Helper | Where the admin comes from | What happens with a factory of another admin |
 |---|---|---|
-| `sendTakerLegNowAndExpectCompleted` | `exchange.terms.takerSends.instrument` | The factory rejects the transfer, because the instrument has another admin |
+| `sendTakerLegAndExpectCompleted` | `exchange.terms.takerSends.instrument` | The factory rejects the transfer, because the instrument has another admin |
 | `settleExchanges` | The instruments of the exchanges | The factory rejects the allocations, because they have another admin |
 | `settleTransferLegsInLastIteration`, `settleBatches` | The keys of the transfer leg batches, which the caller passes | The same |
 

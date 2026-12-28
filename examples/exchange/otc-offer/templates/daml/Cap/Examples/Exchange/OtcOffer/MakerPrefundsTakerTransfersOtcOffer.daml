@@ -30,7 +30,7 @@ import Cap.Exchange.Utils.Common.Allocations
 import Cap.Exchange.Utils.Common.Settlement (selectBatchAllocations, settleTransferLegsInLastIteration)
 import Cap.Exchange.Utils.Common.Accounts (expectSameOwner, validateAreDistinctAccounts)
 import Cap.Exchange.Utils.Common.TransferLegs (mkMakerSendingTransferLegBatch)
-import Cap.Exchange.Utils.Common.Transfers (sendTakerLegNowAndExpectCompleted)
+import Cap.Exchange.Utils.Common.Transfers (sendTakerLegAndExpectCompleted)
 
 
 template MakerPrefundsTakerTransfersOtcOffer
@@ -85,7 +85,7 @@ template MakerPrefundsTakerTransfersOtcOffer
         allAllocations <- fetchAllocations (makerAllocations <> [takerReceiptCid])
 
         -- The taker's transfer leg settles by transfer, which covers both its sides.
-        takerTransferResult <- sendTakerLegNowAndExpectCompleted settleBefore takerTransferContext
+        takerTransferResult <- sendTakerLegAndExpectCompleted settleBefore takerTransferContext
           takerInputHoldingCids "otc" exchange
 
         let makerSendingTransferLegBatch = mkMakerSendingTransferLegBatch "otc" exchange

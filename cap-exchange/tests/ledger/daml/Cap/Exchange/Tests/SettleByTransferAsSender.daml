@@ -1,12 +1,13 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- | Settling one transfer leg by transfer with the authority of the sender
--- only: sendTransferLegNowAsSenderAndExpectCompleted, through
+-- only: sendTransferLegAsSenderAndExpectCompleted, through
 -- TestSettleByTransferAsSender. The taker sends Amulet to the maker, which
 -- does not sign the contract. Amulet completes the transfer in one step only
 -- if the maker has a TransferPreapproval.
 module Cap.Exchange.Tests.SettleByTransferAsSender where
 
+import DA.Time (days)
 import Daml.Script
 
 import Splice.Testing.Registries.AmuletRegistryV2 (createTransferPreapproval)
@@ -61,3 +62,31 @@ test_settleByTransferAsSender_abortsWithoutPreapproval = do
     exerciseCmd settleCid TestSettleByTransferAsSender_Settle with senderInputHoldingCids; senderTransferContext
   checkBalance env.takerP env.amuletInstrumentId 240.0
   checkBalance env.makerP env.amuletInstrumentId 0.0
+
+-- The transfer has the requestedAt of its context, not the ledger time.
+-- Amulet rejects one that is a day old, and the taker requests the context
+-- again.
+test_settleByTransferAsSender_contextOneDayOld : Script ()
+test_settleByTransferAsSender_contextOneDayOld = do
+  env <- setupExchangeEnv "transfer-as-sender-old-context"
+  let transferLeg = mkTakerSendingTransferLeg env.exchangeId env.exchange
+  _ <- createTransferPreapproval env.amuletRegistry env.makerP env.makerP env.settleBefore
+  settleCid <- submit env.takerP $ createCmd TestSettleByTransferAsSender with
+    transferLeg
+    instrumentId = env.amuletInstrumentId
+    settleBefore = env.settleBefore
+  senderInputHoldingCids <- listUnlockedHoldingCidsFor transferLeg.sender env.takerP env.amuletInstrumentId
+  let requestContext = requestTransferContext env.registries [env.takerP]
+        env.settleBefore env.amuletInstrumentId.admin senderInputHoldingCids transferLeg
+  (oldContext, oldDisclosures) <- requestContext
+  passTime (days 1)
+  submitWithDisclosuresMustFail'' (expectMessageContains "transfer.requestedAt + 1 day") env.takerP oldDisclosures $
+    exerciseCmd settleCid TestSettleByTransferAsSender_Settle with
+      senderInputHoldingCids
+      senderTransferContext = oldContext
+  (newContext, newDisclosures) <- requestContext
+  _ <- submitWithDisclosures' env.takerP newDisclosures $
+    exerciseCmd settleCid TestSettleByTransferAsSender_Settle with
+      senderInputHoldingCids
+      senderTransferContext = newContext
+  checkBalance env.makerP env.amuletInstrumentId transferLeg.amount

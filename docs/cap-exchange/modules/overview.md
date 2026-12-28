@@ -38,7 +38,7 @@ The types of an exchange. Templates store them, and choices pass them to the hel
 - **`Exchange`** holds the terms and both parties' accounts. Its two transfer legs follow from it.
 - **`ExchangeTerms`** holds what the maker sends and what the taker sends, each a `Sending`: an instrument, an amount and the `meta` of the transfer leg. The registry's batch compares each allocation's transfer leg sides with the transfer legs, `meta` included, so the parties agree on `meta` with the terms.
 - **`Accounts`** holds the account a party sends from and the account it receives in.
-- **`TransferContext`** and **`SettleBatchContext`** hold a factory and the extra arguments to call it. They state no admin ([Trust and checks](../deep-dives/trust-and-checks.md#the-admin-comes-from-the-exchange)).
+- **`TransferContext`**, **`AllocateContext`** and **`SettleBatchContext`** hold a factory and the extra arguments to call it. The first two also hold the `requestedAt` of the request to the registry. They state no admin ([Trust and checks](../deep-dives/trust-and-checks.md#the-admin-comes-from-the-exchange)).
 - **`TransferLegBatches`**, **`AllocationBatches`** and **`FinalizedAllocationBatches`** hold the transfer legs and allocations grouped by admin, one batch each.
 
 The terms and the accounts are separate types because a workflow can fix them at different times. An offer to any taker, a request for quote or an auction fixes the terms and the maker's accounts before the taker is known, and builds the `Exchange` when it is.
@@ -71,17 +71,17 @@ Sends a transfer leg by transfer, outside any batch. The transfer covers both si
 
 Two functions abort unless the transfer completed, and differ in the actors of the transfer:
 
-- `sendTransferLegNowAsSenderAndExpectCompleted` transfers with the sender as the only actor, for a choice that carries only the sender's authority. The registry must hold the receiver's consent already: in Canton Coin, a `TransferPreapproval`.
-- `sendTransferLegNowAsSenderAndReceiverAndExpectCompleted` transfers with the sender and the receiver as actors, so that the registry completes the transfer in one step. For a choice that carries both parties' authority.
+- `sendTransferLegAsSenderAndExpectCompleted` transfers with the sender as the only actor, for a choice that carries only the sender's authority. The registry must hold the receiver's consent already: in Canton Coin, a `TransferPreapproval`.
+- `sendTransferLegAsSenderAndReceiverAndExpectCompleted` transfers with the sender and the receiver as actors, so that the registry completes the transfer in one step. For a choice that carries both parties' authority.
 
-`sendTakerLegNowAndExpectCompleted` transfers the taker's transfer leg of an exchange with the taker and the maker as actors. It takes the transfer leg and its instrument from the exchange, and calls the second function.
+`sendTakerLegAndExpectCompleted` transfers the taker's transfer leg of an exchange with the taker and the maker as actors. It takes the transfer leg and its instrument from the exchange, and calls the second function.
 
 The functions run two steps, which are also exported:
 
-- `transferNowAs` transfers with the actors that the caller passes, and returns the registry's result as it is. A choice that keeps a pending transfer in a contract of its own calls it alone.
+- `transferAs` transfers with the actors that the caller passes, and returns the registry's result as it is. A choice that keeps a pending transfer in a contract of its own calls it alone.
 - `expectTransferCompleted` aborts unless the transfer completed.
 
-`Now` in a name means that the function sets `requestedAt` with `getTime`. The synchronizer must then sequence the transaction within its `ledgerTimeRecordTimeTolerance` of that time, 1 minute by default. An external party must sign within that time.
+The transfer takes its `requestedAt` from the `TransferContext`: the time that the submitter gave the registry when it requested the context. The functions do not call `getTime`, which would limit the time between preparing and submitting the transaction to 1 minute by default (`ledgerTimeRecordTimeTolerance`). The registry checks `requestedAt`. Canton Coin requires it to be in the past 24 hours.
 
 ### Cap.Exchange.Utils.Common.Settlement
 
@@ -141,8 +141,8 @@ The unit tests (`cap-exchange/tests/unit`) test the checks and the transfer legs
 | Test module | Test template | Covers |
 |---|---|---|
 | `SettleByAllocation` | `TestSettleByAllocation` | `settleExchanges`, `expectCancelAllocations`, `expectWithdrawAllocations` |
-| `SettleByTransferAndAllocation` | `TestSettleByTransferAndAllocation` | A batch and a transfer in one choice: `settleTransferLegsInLastIteration`, `sendTakerLegNowAndExpectCompleted` |
-| `SettleByTransferAsSender` | `TestSettleByTransferAsSender` | A transfer with the sender as the only actor, with and without the receiver's `TransferPreapproval`: `sendTransferLegNowAsSenderAndExpectCompleted` |
+| `SettleByTransferAndAllocation` | `TestSettleByTransferAndAllocation` | A batch and a transfer in one choice: `settleTransferLegsInLastIteration`, `sendTakerLegAndExpectCompleted` |
+| `SettleByTransferAsSender` | `TestSettleByTransferAsSender` | A transfer with the sender as the only actor, with and without the receiver's `TransferPreapproval`: `sendTransferLegAsSenderAndExpectCompleted` |
 | `IteratedSettlement` | `TestSettleByAllocation` | Two exchanges settled against one open allocation of the maker, as the bids of a Dutch auction do: `mkFinalizedAllocationBatchesReservingRemainder`, `settleBatches` |
 | `AllocationRequests` | `TestAllocationRequest`, `TestSettleByAllocation` | A Token Standard wallet creates the allocations of `mkTakerExactAllocationSpecifications` from an `AllocationRequest`, and the exchange settles with them |
 
