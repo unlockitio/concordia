@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- | A Dutch auction of test-token LOT for Amulet, with the test
--- templates: bids pay by transfer, settle the lot with the bidder's
+-- | A Dutch auction of test-token LOT for Amulet, with the templates of
+-- cap-auctions-dutch-templates: bids pay by transfer, settle the lot with the bidder's
 -- receipt, give the principal's open allocation a next iteration, and the expiry
 -- returns the unsold lot.
 module Cap.Auctions.Tests.Dutch where
@@ -28,8 +28,8 @@ import Cap.Exchange.Testing.Registry (requestCancelContexts, requestTransferCont
 import Cap.Exchange.Testing.Wallet (allocateSpecifications, discloseTokenAllocations)
 import Cap.Auctions.Testing.Backend.Dutch
 import Cap.Auctions.Testing.Env
-import Cap.Auctions.Testing.Templates.Dutch.Auction
-import Cap.Auctions.Testing.Templates.Dutch.AuctionProposal (TestDutchAuctionProposal (..))
+import Cap.Auctions.Dutch.Auction
+import Cap.Auctions.Dutch.AuctionProposal (DutchAuctionProposal (..))
 
 
 -- | The clock starts at 10 and falls by 1 every hour, to the reserve price
@@ -45,7 +45,7 @@ setupDutchAuctionProposal : Text -> Script AuctionEnv
 setupDutchAuctionProposal name = do
   base <- setupAuctionEnv name
   let env = base with terms.payment = base.amuletInstrumentId
-  _ <- submit env.authorityP $ createCmd TestDutchAuctionProposal with
+  _ <- submit env.authorityP $ createCmd DutchAuctionProposal with
     principal = env.principalP
     auctionInfo = env.auctionInfo
     terms = env.terms
@@ -84,19 +84,19 @@ setupOpenDutchAuction name = do
 -- and the disclosures. A test submits them as the bidder, or changes one
 -- field of the argument first.
 prepareBid
-  : MultiRegistry -> Party -> Party -> ContractId TestDutchAuction -> Decimal -> ContractId Alloc.Allocation
-  -> Script (TestDutchAuction_Bid, Disclosures')
+  : MultiRegistry -> Party -> Party -> ContractId DutchAuction -> Decimal -> ContractId Alloc.Allocation
+  -> Script (DutchAuction_Bid, Disclosures')
 prepareBid registries operatorP bidderP auctionCid amount bidderReceiptAllocationCid = do
   now <- getTime
   Some auction <- queryContractId operatorP auctionCid
-  auctionDisclosure <- queryDisclosure' @TestDutchAuction operatorP auctionCid
+  auctionDisclosure <- queryDisclosure' @DutchAuction operatorP auctionCid
   let bidderAccounts = mkAccounts bidderP
       price = dutchClockPrice auction.terms.direction auction.terms.reservePrice auction.clock
         auction.schedule.biddingOpensAt now
   bidderHoldingCids <- listUnlockedHoldingCidsFor bidderAccounts.sendingAccount bidderP auction.terms.payment
   bidContexts <- requestDutchBidContexts registries operatorP (view (toInterface @Auction auction))
     auction.remainingLotSupply bidderAccounts (Quote with price; amount) bidderHoldingCids bidderReceiptAllocationCid
-  let bidArgument = TestDutchAuction_Bid with
+  let bidArgument = DutchAuction_Bid with
         bidderAccounts
         amount
         bidderHoldingCids
@@ -129,7 +129,7 @@ test_bidReservesTheRemainderForTheNextBid = do
 
   -- Operator's backend: finds the auction. Alice's wallet allocates her open
   -- receipt of the lot, and her app prepares a bid of 3, at 9.
-  [(auctionCid, auction)] <- query @TestDutchAuction env.authorityP
+  [(auctionCid, auction)] <- query @DutchAuction env.authorityP
   [aliceReceiptCid] <- allocateSpecifications env.registries env.aliceP auction.auctionInfo.settlement
     [mkBidderReceiptAllocationSpecification auction.terms auction.schedule (mkAccounts env.aliceP)]
   setTime (addRelTime auction.schedule.biddingOpensAt (hours 1))
@@ -149,7 +149,7 @@ test_bidReservesTheRemainderForTheNextBid = do
   -- Operator's backend: finds the auction of what remains. Bob's wallet
   -- allocates his open receipt, and his app prepares a bid of the 7 that
   -- remain, at 8.
-  [(nextAuctionCid, nextAuction)] <- query @TestDutchAuction env.authorityP
+  [(nextAuctionCid, nextAuction)] <- query @DutchAuction env.authorityP
   nextAuction.remainingLotSupply === 7.0
   [bobReceiptCid] <- allocateSpecifications env.registries env.bobP nextAuction.auctionInfo.settlement
     [mkBidderReceiptAllocationSpecification nextAuction.terms nextAuction.schedule (mkAccounts env.bobP)]
@@ -176,7 +176,7 @@ test_bidReservesTheRemainderForTheNextBid = do
 test_bidChecksAllocationReceiptAndPaymentContext : Script ()
 test_bidChecksAllocationReceiptAndPaymentContext = do
   env <- setupOpenDutchAuction "dutch-bid-checks"
-  [(auctionCid, auction)] <- query @TestDutchAuction env.authorityP
+  [(auctionCid, auction)] <- query @DutchAuction env.authorityP
   [aliceReceiptCid] <- allocateSpecifications env.registries env.aliceP auction.auctionInfo.settlement
     [mkBidderReceiptAllocationSpecification auction.terms auction.schedule (mkAccounts env.aliceP)]
   setTime (addRelTime auction.schedule.biddingOpensAt (hours 1))
@@ -222,7 +222,7 @@ test_bidChecksAllocationReceiptAndPaymentContext = do
 test_expireReturnsTheUnsoldLot : Script ()
 test_expireReturnsTheUnsoldLot = do
   env <- setupOpenDutchAuction "dutch-expire"
-  [(auctionCid, auction)] <- query @TestDutchAuction env.authorityP
+  [(auctionCid, auction)] <- query @DutchAuction env.authorityP
   [aliceReceiptCid] <- allocateSpecifications env.registries env.aliceP auction.auctionInfo.settlement
     [mkBidderReceiptAllocationSpecification auction.terms auction.schedule (mkAccounts env.aliceP)]
   setTime (addRelTime auction.schedule.biddingOpensAt (hours 1))
@@ -231,10 +231,10 @@ test_expireReturnsTheUnsoldLot = do
 
   -- Principal's app: finds the auction of what remains, and requests the
   -- contexts to cancel its allocations.
-  [(nextAuctionCid, nextAuction)] <- query @TestDutchAuction env.principalP
+  [(nextAuctionCid, nextAuction)] <- query @DutchAuction env.principalP
   (cancelContexts, cancelDisclosures) <- requestCancelContexts env.registries env.principalP
     nextAuction.principalAllocationCids
-  let expireArgument = TestDutchAuction_Expire with actors = [env.principalP]; cancelContexts
+  let expireArgument = DutchAuction_Expire with actors = [env.principalP]; cancelContexts
   submitWithDisclosuresMustFail'' (expectMessageContains "the bidding window closes at") env.principalP cancelDisclosures $
     exerciseCmd nextAuctionCid expireArgument
 

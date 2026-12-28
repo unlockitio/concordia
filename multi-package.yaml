@@ -27,6 +27,8 @@ packages:
 - ./cap-auctions/auction
 - ./cap-auctions/bid
 - ./cap-auctions/utils
+- ./cap-auctions/sealed
+- ./cap-auctions/dutch
 - ./cap-auctions/test-templates
 - ./cap-auctions/testing
 - ./cap-auctions/tests/unit
@@ -36,9 +38,7 @@ packages:
 - ./examples/dec-name-registry/governance
 - ./examples/dec-name-registry/demo
 - ./examples/dec-name-registry/e2e
-- ./examples/auctions/sealed-single-lot/templates
 - ./examples/auctions/sealed-single-lot/demo
-- ./examples/auctions/dutch-single-lot/templates
 - ./examples/auctions/dutch-single-lot/demo
 - ./examples/exchange/otc-offer/templates
 - ./examples/exchange/otc-offer/demo

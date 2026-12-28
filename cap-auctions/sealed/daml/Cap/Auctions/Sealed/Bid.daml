@@ -1,21 +1,21 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- | SingleLotBidProposal and SingleLotBid. Accepting the auction proposal
+-- | SealedBidProposal and SealedBid. Accepting the auction proposal
 -- creates the bid proposal, which invites the bidders. Each invited bidder
 -- gets a bid that only the bidder and the authorities see, in one of two
--- ways: SingleLotBidProposal_PlaceBid makes the bidder's open allocations
+-- ways: SealedBidProposal_PlaceBid makes the bidder's open allocations
 -- and the bid in one transaction, and BidProposal_Accept takes allocations
--- that the bidder made before. SingleLotBid_Requote changes the quotes and
+-- that the bidder made before. SealedBid_Requote changes the quotes and
 -- the funds of a bid in one transaction. Every change runs validSealedBid,
 -- so the close only ignores bids that conflict with other bids.
-module Cap.Examples.Auctions.SealedSingleLot.Bid
+module Cap.Auctions.Sealed.Bid
   ( AllocateContext (..)
-  , SingleLotBidProposal (..)
-  , SingleLotBidProposal_PlaceBid (..)
-  , SingleLotBidProposal_PlaceBidResult (..)
-  , SingleLotBid (..)
-  , SingleLotBid_Requote (..)
-  , SingleLotBid_RequoteResult (..)
+  , SealedBidProposal (..)
+  , SealedBidProposal_PlaceBid (..)
+  , SealedBidProposal_PlaceBidResult (..)
+  , SealedBid (..)
+  , SealedBid_Requote (..)
+  , SealedBid_RequoteResult (..)
   ) where
 
 import DA.List (head)
@@ -47,14 +47,14 @@ data AllocateContext = AllocateContext
     extraArgs : ExtraArgs
   deriving (Eq, Show)
 
-data SingleLotBidProposal_PlaceBidResult = SingleLotBidProposal_PlaceBidResult
+data SealedBidProposal_PlaceBidResult = SealedBidProposal_PlaceBidResult
   with
-    bidCid : ContractId SingleLotBid
+    bidCid : ContractId SealedBid
   deriving (Eq, Show)
 
 -- | Signed by the authorities only: the principal is not an informee of an
 -- acceptance, so it does not see the bids while bidding is open.
-template SingleLotBidProposal
+template SealedBidProposal
   with
     auctionInfo : AuctionInfo
     terms : AuctionTerms
@@ -75,7 +75,7 @@ template SingleLotBidProposal
     --
     -- It does not call getTime, which would limit the time that the bidder
     -- has to sign.
-    nonconsuming choice SingleLotBidProposal_PlaceBid : SingleLotBidProposal_PlaceBidResult
+    nonconsuming choice SealedBidProposal_PlaceBid : SealedBidProposal_PlaceBidResult
       with
         accounts : Accounts
         -- ^ The bidder's sending and receiving accounts. Their owner is the
@@ -126,11 +126,11 @@ template SingleLotBidProposal
         -- package.
         allocations <- fetchAllocations allocationCids
         requireMet (validSealedBid auctionInfo terms schedule accounts quotes allocations)
-        bidCid <- create SingleLotBid with
+        bidCid <- create SealedBid with
           bidder; auctionInfo; terms; schedule; accounts; allocationCids; quotes
-        pure SingleLotBidProposal_PlaceBidResult with bidCid
+        pure SealedBidProposal_PlaceBidResult with bidCid
 
-    interface instance BidProposal for SingleLotBidProposal where
+    interface instance BidProposal for SealedBidProposal where
       view = BidProposalView with
         auctionInfo; terms; schedule
         bidderAccess = Permissioned invited
@@ -142,7 +142,7 @@ template SingleLotBidProposal
         requireMet (validBidProposalAccept (view (toInterface @BidProposal this)) arg now)
         allocations <- fetchAllocations arg.allocationCids
         requireMet (validSealedBid auctionInfo terms schedule arg.accounts arg.quotes allocations)
-        bidCid <- create SingleLotBid with
+        bidCid <- create SealedBid with
           bidder = expectSameOwner arg.accounts
           auctionInfo; terms; schedule
           accounts = arg.accounts
@@ -155,15 +155,15 @@ template SingleLotBidProposal
         pure BidProposal_WithdrawResult with meta = emptyMetadata
 
 
-data SingleLotBid_RequoteResult = SingleLotBid_RequoteResult
+data SealedBid_RequoteResult = SealedBid_RequoteResult
   with
-    bidCid : ContractId SingleLotBid
+    bidCid : ContractId SealedBid
   deriving (Eq, Show)
 
 -- | A sealed bid: the bidder and the authorities are its only stakeholders.
 -- The executors are among the authorities, so the bid can cancel the
 -- allocations it replaces.
-template SingleLotBid
+template SealedBid
   with
     bidder : Party
     auctionInfo : AuctionInfo
@@ -188,8 +188,8 @@ template SingleLotBid
     -- and uses Bid_SetAllocations and Bid_Quote. Quotes that the allocation
     -- already covers need only Bid_Quote.
     --
-    -- It does not call getTime, like SingleLotBidProposal_PlaceBid.
-    choice SingleLotBid_Requote : SingleLotBid_RequoteResult
+    -- It does not call getTime, like SealedBidProposal_PlaceBid.
+    choice SealedBid_Requote : SealedBid_RequoteResult
       with
         newQuotes : [Quote]
         -- ^ They replace all the quotes of the bid.
@@ -245,9 +245,9 @@ template SingleLotBid
         newAllocations <- fetchAllocations newAllocationCids
         requireMet (validSealedBid auctionInfo terms schedule accounts newQuotes newAllocations)
         bidCid <- create this with quotes = newQuotes; allocationCids = newAllocationCids
-        pure SingleLotBid_RequoteResult with bidCid
+        pure SealedBid_RequoteResult with bidCid
 
-    interface instance Bid for SingleLotBid where
+    interface instance Bid for SealedBid where
       view = BidView with
         auctionInfo; terms; schedule; accounts; allocationCids; quotes
         rights = Map.fromList
@@ -282,26 +282,26 @@ template SingleLotBid
       bid_withdrawImpl self arg = do
         now <- getTime
         requireMet (validBidWithdraw (view (toInterface @Bid this)) arg.actors now)
-        archive (fromInterfaceContractId @SingleLotBid self)
+        archive (fromInterfaceContractId @SealedBid self)
         allocations <- fetchAllocations allocationCids
         cancelledAllocationCids <- expectCancelAllocations auctionInfo.settlement arg.cancelContexts allocations
         pure Bid_WithdrawResult with cancelledAllocationCids; meta = emptyMetadata
 
       bid_closeImpl self arg = do
         requireMet (validBidClose (view (toInterface @Bid this)) arg.actors)
-        archive (fromInterfaceContractId @SingleLotBid self)
+        archive (fromInterfaceContractId @SealedBid self)
         pure Bid_CloseResult with meta = emptyMetadata
 
       bid_expireImpl self _ = do
         now <- getTime
         requireMet (validBidExpiry (view (toInterface @Bid this)) now)
-        archive (fromInterfaceContractId @SingleLotBid self)
+        archive (fromInterfaceContractId @SealedBid self)
         pure Bid_ExpireResult with meta = emptyMetadata
 
 -- | A bid belongs to the auction it names, so that fetchBids aborts on a bid
 -- of another auction.
-instance HasCheckedFetch SingleLotBid AuctionInfo where
+instance HasCheckedFetch SealedBid AuctionInfo where
   contractGroupId bid = bid.auctionInfo
 
 -- | The close reads and closes the bid through its Bid interface.
-instance IsBid SingleLotBid
+instance IsBid SealedBid

@@ -23,8 +23,8 @@ import Cap.Auctions.AuctionV1
 import Cap.Auctions.BidV1 (Quote (..))
 import Cap.Auctions.Utils.Dutch (mkBidderReceiptAllocationSpecification, dutchClockPrice, mkPrincipalSendAllocationSpecification)
 
-import Cap.Examples.Auctions.DutchSingleLot.Auction
-import Cap.Examples.Auctions.DutchSingleLot.AuctionProposal (DutchAuctionProposal (..))
+import Cap.Auctions.Dutch.Auction
+import Cap.Auctions.Dutch.AuctionProposal (DutchAuctionProposal (..))
 
 import Cap.Exchange.Testing.Wallet (allocateSpecifications)
 import Cap.Auctions.Testing.Backend.Dutch

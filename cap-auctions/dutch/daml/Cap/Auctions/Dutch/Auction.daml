@@ -1,9 +1,8 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- | Test template, not for production.
--- TestDutchAuction: one lot, sold under a price clock. A bid takes an amount
+-- | DutchAuction: one lot, sold under a price clock. A bid takes an amount
 -- at the clock price and settles in the same transaction. No contract stores
--- the current price: TestDutchAuction_Bid computes it from the ledger time.
+-- the current price: DutchAuction_Bid computes it from the ledger time.
 --
 -- The principal allocates the lot before the bids, with an open
 -- allocation, and each bidder makes an open receipt of the lot before it
@@ -12,12 +11,12 @@
 -- the lot with the principal's open allocation, which continues in a next
 -- iteration that reserves the rest of the lot for the next bid, and the
 -- bidder's receipt.
-module Cap.Auctions.Testing.Templates.Dutch.Auction
-  ( TestDutchAuction (..)
-  , TestDutchAuction_Bid (..)
-  , TestDutchAuction_BidResult (..)
-  , TestDutchAuction_Expire (..)
-  , TestDutchAuction_ExpireResult (..)
+module Cap.Auctions.Dutch.Auction
+  ( DutchAuction (..)
+  , DutchAuction_Bid (..)
+  , DutchAuction_BidResult (..)
+  , DutchAuction_Expire (..)
+  , DutchAuction_ExpireResult (..)
   ) where
 
 import DA.Map (Map)
@@ -38,7 +37,7 @@ import Cap.Auctions.BidV1 (Quote (..))
 import Cap.Auctions.Utils.Dutch
 
 
-template TestDutchAuction
+template DutchAuction
   with
     auctionInfo : AuctionInfo
     -- ^ The authorities of its resolverId execute the settlement.
@@ -57,7 +56,7 @@ template TestDutchAuction
     signatory Set.toList auctionInfo.resolverId.authorities, expectSameOwner principalAccounts
     ensure remainingLotSupply > 0.0
 
-    interface instance Auction for TestDutchAuction where
+    interface instance Auction for DutchAuction where
       view = AuctionView with
         auctionInfo; terms; schedule; principalAccounts; principalAllocationCids
         clock = Some clock
@@ -70,7 +69,7 @@ template TestDutchAuction
     -- complete: a bid settles or aborts. There is no price argument. The
     -- price only falls, so the bidder pays at most the price of the
     -- ledger time it submits with.
-    choice TestDutchAuction_Bid : TestDutchAuction_BidResult
+    choice DutchAuction_Bid : DutchAuction_BidResult
       with
         bidderAccounts : Accounts
         -- ^ The bidder's sending and receiving accounts. Their owner is
@@ -107,14 +106,14 @@ template TestDutchAuction
           Some allocationCids -> Some <$> create this with
             principalAllocationCids = allocationCids
             remainingLotSupply = remainingLotSupply - amount
-        pure TestDutchAuction_BidResult with price; auctionCid; paymentResult
+        pure DutchAuction_BidResult with price; auctionCid; paymentResult
 
     -- | Once bidding has closed, cancels the principal's allocations, which
     -- returns the unsold lot. The principal or the authorities expire it, so
     -- the principal does not depend on the authorities to get the lot back.
     -- The executors cancel with the authority of the authorities, which the
     -- auction proposal requires to include them.
-    choice TestDutchAuction_Expire : TestDutchAuction_ExpireResult
+    choice DutchAuction_Expire : DutchAuction_ExpireResult
       with
         actors : [Party]
         -- ^ The principal, or every authority.
@@ -125,19 +124,19 @@ template TestDutchAuction
         requireClosed "the bidding window" (biddingWindow schedule)
         principalAllocations <- fetchAllocations principalAllocationCids
         _ <- expectCancelAllocations auctionInfo.settlement cancelContexts principalAllocations
-        pure TestDutchAuction_ExpireResult with unsold = remainingLotSupply
+        pure DutchAuction_ExpireResult with unsold = remainingLotSupply
 
-data TestDutchAuction_BidResult = TestDutchAuction_BidResult
+data DutchAuction_BidResult = DutchAuction_BidResult
   with
     price : Decimal
-    auctionCid : Optional (ContractId TestDutchAuction)
+    auctionCid : Optional (ContractId DutchAuction)
     -- ^ The auction with what remains. None once the lot is sold.
     paymentResult : TI.TransferInstructionResult
     -- ^ The result of the transfer of the payment. Its senderChangeCids are
     -- the bidder's change, which can pay the bidder's next bid.
   deriving (Eq, Show)
 
-data TestDutchAuction_ExpireResult = TestDutchAuction_ExpireResult
+data DutchAuction_ExpireResult = DutchAuction_ExpireResult
   with
     unsold : Decimal
   deriving (Eq, Show)

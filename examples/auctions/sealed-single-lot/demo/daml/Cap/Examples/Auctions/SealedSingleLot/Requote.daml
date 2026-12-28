@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- | Changing the quotes and the funds of a bid in one transaction, with
--- SingleLotBid_Requote: a raise that the close settles, changes that the
+-- SealedBid_Requote: a raise that the close settles, changes that the
 -- released funds cover, one allocation that both sends and receives, the
 -- registry that leaves an allocation pending, and the changes that the
 -- choice refuses.
@@ -30,8 +30,8 @@ import Cap.Auctions.AuctionV1
 import Cap.Auctions.BidV1
 import Cap.Auctions.Utils.Sealed (mkBidSendAndReceiptAllocationSpecifications)
 
-import Cap.Examples.Auctions.SealedSingleLot.Auction (SingleLotAuction_Close (..))
-import Cap.Examples.Auctions.SealedSingleLot.Bid
+import Cap.Auctions.Sealed.Auction (SealedAuction_Close (..))
+import Cap.Auctions.Sealed.Bid
 import Cap.Examples.Auctions.SealedSingleLot.PlaceBid (preparePlaceBid, setupAcceptedAuction)
 
 import Cap.Exchange.Testing.Registry (requestCancelContexts)
@@ -47,7 +47,7 @@ import Cap.Auctions.Testing.Env
 -- because the released ones do not exist yet. Returns the choice argument
 -- and the registry's disclosures.
 prepareRequote
-  : AuctionEnv -> ContractId SingleLotBid -> Party -> [Quote] -> Script (SingleLotBid_Requote, Disclosures')
+  : AuctionEnv -> ContractId SealedBid -> Party -> [Quote] -> Script (SealedBid_Requote, Disclosures')
 prepareRequote env bidCid bidderP newQuotes = do
   Some bid <- queryContractId bidderP bidCid
   requestedAt <- getTime
@@ -65,7 +65,7 @@ prepareRequote env bidCid bidderP newQuotes = do
     inputHoldingCids
     extraArgs = emptyExtraArgs
     actors = [bidderP]
-  let requote = SingleLotBid_Requote with
+  let requote = SealedBid_Requote with
         newQuotes
         inputHoldingCids
         cancelExtraArgs
@@ -107,7 +107,7 @@ test_requote_raiseSettles = do
   Some auction <- queryContractId env.authorityP auctionCid
   closeContexts <- requestSealedCloseContexts env.registries env.authorityP (view (toInterface @Auction auction)) [bid]
   _ <- submit (actAs env.authorityP <> discloseMany' closeContexts.disclosures) $
-    exerciseCmd auctionCid SingleLotAuction_Close with
+    exerciseCmd auctionCid SealedAuction_Close with
       bidCids = [requoted.bidCid]
       settleBatchContexts = closeContexts.settleBatchContexts
       cancelContexts = closeContexts.cancelContexts
@@ -145,7 +145,7 @@ test_requote_withoutOtherHoldings = do
 test_requote_oneAllocation : Script ()
 test_requote_oneAllocation = do
   env <- setupAuctionEnv "requote-one-allocation"
-  bidProposalCid <- submit env.authorityP $ createCmd SingleLotBidProposal with
+  bidProposalCid <- submit env.authorityP $ createCmd SealedBidProposal with
     auctionInfo = env.auctionInfo
     terms = env.terms with lot = InstrumentId with admin = env.cashAdminP; id = "LOT"
     schedule = env.schedule
@@ -194,7 +194,7 @@ test_requote_pendingAllocation = do
     allocationCids = sendAllocationCid :: receiptAllocationCids
     quotes
     extraArgs = emptyExtraArgs
-  let bidCid = fromInterfaceContractId @SingleLotBid accepted.bidCid
+  let bidCid = fromInterfaceContractId @SealedBid accepted.bidCid
 
   (requote, disclosures) <- prepareRequote env bidCid env.aliceP [Quote with price = 9.0; amount = 6.0]
   submitWithDisclosuresMustFail'' (expectMessageContains "pending allocation of") env.aliceP disclosures $

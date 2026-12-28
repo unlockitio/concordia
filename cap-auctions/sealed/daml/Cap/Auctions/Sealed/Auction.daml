@@ -3,10 +3,10 @@
 -- | A sealed-bid auction of one lot. The principal creates it by accepting
 -- the auction proposal. After bidding ends, the authorities close it, which
 -- picks the winners and settles the exchanges in one transaction.
-module Cap.Examples.Auctions.SealedSingleLot.Auction
-  ( SingleLotAuction (..)
-  , SingleLotAuction_Close (..)
-  , SingleLotAuction_CloseResult (..)
+module Cap.Auctions.Sealed.Auction
+  ( SealedAuction (..)
+  , SealedAuction_Close (..)
+  , SealedAuction_CloseResult (..)
   ) where
 
 import DA.Map (Map)
@@ -23,22 +23,22 @@ import Cap.Exchange.Utils.Common.Accounts (expectSameOwner)
 import Cap.Auctions.AuctionV1 (Auction, AuctionView (..), AuctionInfo (..), AuctionSchedule, AuctionTerms)
 import Cap.Auctions.Utils.Sealed
 
-import Cap.Examples.Auctions.SealedSingleLot.Bid (SingleLotBid)
+import Cap.Auctions.Sealed.Bid (SealedBid)
 
 
-data SingleLotAuction_CloseResult = SingleLotAuction_CloseResult
+data SealedAuction_CloseResult = SealedAuction_CloseResult
   with
     settled : [(ContractId Alloc.Allocation, Alloc.AllocationResult)]
     -- ^ Each settled allocation and its result.
     cancelled : [ContractId Alloc.Allocation]
     -- ^ The allocations of the principal and of the kept bids that no exchange
     -- uses.
-    ignoredBids : Ignored SingleLotBid
+    ignoredBids : Ignored SealedBid
     -- ^ The bids that use an account of the principal or of another bid.
     -- They stay open until Bid_Expire.
   deriving (Eq, Show)
 
-template SingleLotAuction
+template SealedAuction
   with
     auctionInfo : AuctionInfo
     -- ^ Its resolverId identifies the auction and lists its authorities.
@@ -53,7 +53,7 @@ template SingleLotAuction
   where
     signatory Set.toList auctionInfo.resolverId.authorities, expectSameOwner principalAccounts
 
-    interface instance Auction for SingleLotAuction where
+    interface instance Auction for SealedAuction where
       view = AuctionView with
         auctionInfo; terms; schedule; principalAccounts; principalAllocationCids
         clock = None
@@ -62,9 +62,9 @@ template SingleLotAuction
     -- | Picks the winners, settles the exchanges and cancels the allocations
     -- that no exchange uses. Every bid not ignored is closed, whether it wins
     -- or not. The authorities must pass every bid of the auction.
-    choice SingleLotAuction_Close : SingleLotAuction_CloseResult
+    choice SealedAuction_Close : SealedAuction_CloseResult
       with
-        bidCids : [ContractId SingleLotBid]
+        bidCids : [ContractId SealedBid]
         settleBatchContexts : Map Admin SettleBatchContext
         -- ^ The settle batch context of each admin.
         cancelContexts : Map (ContractId Alloc.Allocation) ExtraArgs
@@ -73,8 +73,8 @@ template SingleLotAuction
       do
         (settled, cancelled, ignoredBids) <- defaultCloseSealedAuction (view (toInterface @Auction this))
           bidCids settleBatchContexts cancelContexts
-        pure SingleLotAuction_CloseResult with settled; cancelled; ignoredBids
+        pure SealedAuction_CloseResult with settled; cancelled; ignoredBids
 
 -- | Fetches check the auction against its resolverId.
-instance HasCheckedFetch SingleLotAuction AuthenticId where
+instance HasCheckedFetch SealedAuction AuthenticId where
   contractGroupId auction = auction.auctionInfo.resolverId

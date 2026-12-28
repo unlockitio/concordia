@@ -3,8 +3,8 @@
 -- | Test templates, not for production.
 -- A sealed bid that does not implement the Bid interface, and an auction
 -- that closes such bids, or bids of any template through the interface. They
--- run no check of the bid or of the auction: TestSealedBid and
--- TestSealedAuction do.
+-- run no check of the bid or of the auction: SealedBid and
+-- SealedAuction do.
 module Cap.Auctions.Testing.Templates.Sealed.Plain
   ( TestPlainBid (..)
   , TestPlainBid_Close (..)

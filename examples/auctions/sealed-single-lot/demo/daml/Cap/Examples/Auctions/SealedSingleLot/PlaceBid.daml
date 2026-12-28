@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- | The bid that SingleLotBidProposal_PlaceBid places in one transaction:
+-- | The bid that SealedBidProposal_PlaceBid places in one transaction:
 -- what the bidder's app requests before the bidder signs, the bid in the
 -- close, the registry that leaves an allocation pending, and the bids that
 -- the choice refuses.
@@ -31,9 +31,9 @@ import Cap.Auctions.AuctionV1
 import Cap.Auctions.BidV1
 import Cap.Auctions.Utils.Sealed (mkBidSendAndReceiptAllocationSpecifications, mkPrincipalSendAndReceiptAllocationSpecifications)
 
-import Cap.Examples.Auctions.SealedSingleLot.Auction (SingleLotAuction, SingleLotAuction_Close (..))
-import Cap.Examples.Auctions.SealedSingleLot.AuctionProposal (SingleLotAuctionProposal (..))
-import Cap.Examples.Auctions.SealedSingleLot.Bid
+import Cap.Auctions.Sealed.Auction (SealedAuction, SealedAuction_Close (..))
+import Cap.Auctions.Sealed.AuctionProposal (SealedAuctionProposal (..))
+import Cap.Auctions.Sealed.Bid
 
 import Cap.Exchange.Testing.Wallet (allocateSpecifications)
 import Cap.Auctions.Testing.Backend.Sealed
@@ -42,10 +42,10 @@ import Cap.Auctions.Testing.Env
 
 -- | SETUP: an auction that the principal accepted, with Alice, Bob and Carol
 -- invited. Bidding has not opened yet.
-setupAcceptedAuction : Text -> Script (AuctionEnv, ContractId SingleLotAuction, ContractId SingleLotBidProposal)
+setupAcceptedAuction : Text -> Script (AuctionEnv, ContractId SealedAuction, ContractId SealedBidProposal)
 setupAcceptedAuction name = do
   env <- setupAuctionEnv name
-  auctionProposalCid <- submit env.authorityP $ createCmd SingleLotAuctionProposal with
+  auctionProposalCid <- submit env.authorityP $ createCmd SealedAuctionProposal with
     principal = env.principalP
     auctionInfo = env.auctionInfo
     terms = env.terms
@@ -60,7 +60,7 @@ setupAcceptedAuction name = do
       principalAccounts
       principalAllocationCids
       extraArgs = emptyExtraArgs
-  [(bidProposalCid, _)] <- query @SingleLotBidProposal env.authorityP
+  [(bidProposalCid, _)] <- query @SealedBidProposal env.authorityP
   pure (env, fromInterfaceContractId accepted.auctionCid, bidProposalCid)
 
 -- | The bidder's app prepares the bid: it reads the proposal, picks the
@@ -68,8 +68,8 @@ setupAcceptedAuction name = do
 -- factory of each allocation from its registry. Returns the choice argument
 -- and the registries' disclosures.
 preparePlaceBid
-  : AuctionEnv -> ContractId SingleLotBidProposal -> Party -> Accounts -> [Quote]
-  -> Script (SingleLotBidProposal_PlaceBid, Disclosures')
+  : AuctionEnv -> ContractId SealedBidProposal -> Party -> Accounts -> [Quote]
+  -> Script (SealedBidProposal_PlaceBid, Disclosures')
 preparePlaceBid env bidProposalCid bidderP accounts quotes = do
   Some bidProposal <- queryContractId bidderP bidProposalCid
   requestedAt <- getTime
@@ -90,7 +90,7 @@ preparePlaceBid env bidProposalCid bidderP accounts quotes = do
           extraArgs = factoryWithContext.arg.extraArgs
     pure (allocateContext, factoryWithContext.disclosures)
   (sendAllocateContext, _) :: receiptContexts <- pure contexts
-  let placeBid = SingleLotBidProposal_PlaceBid with
+  let placeBid = SealedBidProposal_PlaceBid with
         accounts
         quotes
         inputHoldingCids = paymentHoldingCids
@@ -113,7 +113,7 @@ test_placeBid_settlesWithAcceptedBid = do
   placed <- submitWithDisclosures' env.aliceP disclosures $ exerciseCmd bidProposalCid placeBid
   Some aliceBid <- queryContractId env.aliceP placed.bidCid
   length aliceBid.allocationCids === 2
-  aliceBid === SingleLotBid with
+  aliceBid === SealedBid with
     bidder = env.aliceP
     auctionInfo = env.auctionInfo
     terms = env.terms
@@ -136,11 +136,11 @@ test_placeBid_settlesWithAcceptedBid = do
   -- Operator's backend: finds the bids and closes the auction.
   setTime env.schedule.biddingClosesAt
   Some auction <- queryContractId env.authorityP auctionCid
-  bids <- queryFilter @SingleLotBid env.authorityP (\bid -> bid.auctionInfo == env.auctionInfo)
+  bids <- queryFilter @SealedBid env.authorityP (\bid -> bid.auctionInfo == env.auctionInfo)
   length bids === 2
   closeContexts <- requestSealedCloseContexts env.registries env.authorityP (view (toInterface @Auction auction)) (map snd bids)
   result <- submit (actAs env.authorityP <> discloseMany' closeContexts.disclosures) $
-    exerciseCmd auctionCid SingleLotAuction_Close with
+    exerciseCmd auctionCid SealedAuction_Close with
       bidCids = map fst bids
       settleBatchContexts = closeContexts.settleBatchContexts
       cancelContexts = closeContexts.cancelContexts

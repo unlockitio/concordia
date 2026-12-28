@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- | A sealed auction on two test-token registries, with the test
--- templates: the bid choices that change a bid, the checks of a bid's open
+-- | A sealed auction on two test-token registries, with the templates of
+-- cap-auctions-sealed-templates: the bid choices that change a bid, the checks of a bid's open
 -- allocations, and the close with pay as bid.
 module Cap.Auctions.Tests.Sealed where
 
@@ -26,9 +26,9 @@ import Cap.Exchange.Testing.Registry (requestCancelContexts)
 import Cap.Exchange.Testing.Wallet (allocateSpecifications, discloseTokenAllocations)
 import Cap.Auctions.Testing.Backend.Sealed
 import Cap.Auctions.Testing.Env
-import Cap.Auctions.Testing.Templates.Sealed.Auction (TestSealedAuction, TestSealedAuction_Close (..))
-import Cap.Auctions.Testing.Templates.Sealed.AuctionProposal (TestSealedAuctionProposal (..))
-import Cap.Auctions.Testing.Templates.Sealed.Bid (TestSealedBid (..))
+import Cap.Auctions.Sealed.Auction (SealedAuction, SealedAuction_Close (..))
+import Cap.Auctions.Sealed.AuctionProposal (SealedAuctionProposal (..))
+import Cap.Auctions.Sealed.Bid (SealedBid (..))
 import Cap.Auctions.Testing.Templates.Sealed.Plain
 
 
@@ -36,7 +36,7 @@ import Cap.Auctions.Testing.Templates.Sealed.Plain
 setupSealedAuctionProposal : Text -> Script AuctionEnv
 setupSealedAuctionProposal name = do
   env <- setupAuctionEnv name
-  _ <- submit env.authorityP $ createCmd TestSealedAuctionProposal with
+  _ <- submit env.authorityP $ createCmd SealedAuctionProposal with
     principal = env.principalP
     auctionInfo = env.auctionInfo
     terms = env.terms
@@ -74,14 +74,14 @@ setupOpenSealedAuction name = do
 -- choice argument and the registries' disclosures. No test here has two
 -- quotes at one price, so the order of the bids decides nothing.
 prepareClose
-  : MultiRegistry -> Party -> ContractId TestSealedAuction -> Script (TestSealedAuction_Close, Disclosures')
+  : MultiRegistry -> Party -> ContractId SealedAuction -> Script (SealedAuction_Close, Disclosures')
 prepareClose registries operatorP auctionCid = do
   Some auction <- queryContractId operatorP auctionCid
-  bids <- queryFilter @TestSealedBid operatorP (\bid -> bid.auctionInfo == auction.auctionInfo)
+  bids <- queryFilter @SealedBid operatorP (\bid -> bid.auctionInfo == auction.auctionInfo)
   let bidCids = map fst bids
   closeContexts <- requestSealedCloseContexts registries operatorP (view (toInterface @Auction auction))
     (map snd bids)
-  let closeArgument = TestSealedAuction_Close with
+  let closeArgument = SealedAuction_Close with
         bidCids
         settleBatchContexts = closeContexts.settleBatchContexts
         cancelContexts = closeContexts.cancelContexts
@@ -167,7 +167,7 @@ test_quoteWithinBudgetAndSetAllocations = do
 
   -- Operator's backend: finds the auction and closes it with both bids.
   setTime env.schedule.biddingClosesAt
-  [(auctionCid, _)] <- query @TestSealedAuction env.authorityP
+  [(auctionCid, _)] <- query @SealedAuction env.authorityP
   (closeArgument, closeDisclosures) <- prepareClose env.registries env.authorityP auctionCid
   length closeArgument.bidCids === 2
   result <- submitWithDisclosures' env.authorityP closeDisclosures $ exerciseCmd auctionCid closeArgument
@@ -256,7 +256,7 @@ test_closeAfterBiddingCloses = do
         extraArgs = emptyExtraArgs
 
   -- Operator's backend: finds the auction and prepares the close.
-  [(auctionCid, _)] <- query @TestSealedAuction env.authorityP
+  [(auctionCid, _)] <- query @SealedAuction env.authorityP
   (closeArgument, closeDisclosures) <- prepareClose env.registries env.authorityP auctionCid
   submitWithDisclosuresMustFail'' (expectMessageContains "the bidding window closes at") env.authorityP closeDisclosures $
     exerciseCmd auctionCid closeArgument
@@ -340,7 +340,7 @@ test_closeBidsByInterface = do
   (env, auctionCid, auction) <- setupPlainAuction "sealed-interface"
   bids <- forA (aliceAndCarolQuotes env) $ \(bidderP, quote) -> do
     allocationCids <- allocateForQuote env bidderP quote
-    let bid = TestSealedBid with
+    let bid = SealedBid with
           bidder = bidderP
           auctionInfo = env.auctionInfo
           terms = env.terms
@@ -359,5 +359,5 @@ test_closeBidsByInterface = do
       cancelContexts = closeContexts.cancelContexts
   length result.settled === 6
   checkAliceAndCarolSettled env
-  remainingBids <- query @TestSealedBid env.authorityP
+  remainingBids <- query @SealedBid env.authorityP
   remainingBids === []
