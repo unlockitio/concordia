@@ -75,7 +75,6 @@ sealedSingleLotUniformPrice = do
         (mkBidSendAndReceiptAllocationSpecifications env.terms env.schedule accounts quotes)
       bidAccepted <- submit bidderP $
         exerciseCmd bidProposal BidProposal_Accept with
-          actor = bidderP
           accounts
           allocationCids
           quotes

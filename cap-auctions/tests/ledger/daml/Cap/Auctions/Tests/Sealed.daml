@@ -116,7 +116,6 @@ test_quoteWithinBudgetAndSetAllocations = do
     (mkBidSendAndReceiptAllocationSpecifications aliceProposal.terms aliceProposal.schedule
       (mkAccounts env.aliceP) [Quote with price = 8.0; amount = 6.0])
   aliceAccepted <- submit env.aliceP $ exerciseCmd aliceProposalCid BidProposal_Accept with
-    actor = env.aliceP
     accounts = mkAccounts env.aliceP
     allocationCids = aliceAllocationCids
     quotes = [Quote with price = 6.0; amount = 6.0]
@@ -138,7 +137,6 @@ test_quoteWithinBudgetAndSetAllocations = do
     (mkBidSendAndReceiptAllocationSpecifications bobProposal.terms bobProposal.schedule
       (mkAccounts env.bobP) [Quote with price = 6.0; amount = 4.0])
   bobAccepted <- submit env.bobP $ exerciseCmd bobProposalCid BidProposal_Accept with
-    actor = env.bobP
     accounts = mkAccounts env.bobP
     allocationCids = bobFirstAllocationCids
     quotes = [Quote with price = 6.0; amount = 4.0]
@@ -198,7 +196,6 @@ test_bidNeedsItsPaymentAllocation = do
   allocationCids <- allocateSpecifications env.registries env.aliceP bidProposal.auctionInfo.settlement
     (mkBidSendAndReceiptAllocationSpecifications bidProposal.terms bidProposal.schedule (mkAccounts env.aliceP) quotes)
   let aliceAcceptance = BidProposal_Accept with
-        actor = env.aliceP
         accounts = mkAccounts env.aliceP
         allocationCids
         quotes
@@ -210,9 +207,7 @@ test_bidNeedsItsPaymentAllocation = do
 
   aliceAllocationDisclosures <- discloseTokenAllocations env.aliceP allocationCids
   submitWithDisclosuresMustFail'' (expectMessageContains "was not requested") env.bobP aliceAllocationDisclosures $
-    exerciseCmd bidProposalCid aliceAcceptance with
-      actor = env.bobP
-      accounts = mkAccounts env.bobP
+    exerciseCmd bidProposalCid aliceAcceptance with accounts = mkAccounts env.bobP
 
   _ <- submit env.aliceP $ exerciseCmd bidProposalCid aliceAcceptance
   pure ()
@@ -227,7 +222,6 @@ test_withdrawCancelsAllocations = do
   allocationCids <- allocateSpecifications env.registries env.aliceP bidProposal.auctionInfo.settlement
     (mkBidSendAndReceiptAllocationSpecifications bidProposal.terms bidProposal.schedule (mkAccounts env.aliceP) quotes)
   accepted <- submit env.aliceP $ exerciseCmd bidProposalCid BidProposal_Accept with
-    actor = env.aliceP
     accounts = mkAccounts env.aliceP
     allocationCids
     quotes
@@ -256,7 +250,6 @@ test_closeAfterBiddingCloses = do
       allocationCids <- allocateSpecifications env.registries bidderP bidProposal.auctionInfo.settlement
         (mkBidSendAndReceiptAllocationSpecifications bidProposal.terms bidProposal.schedule (mkAccounts bidderP) [quote])
       submit bidderP $ exerciseCmd bidProposalCid BidProposal_Accept with
-        actor = bidderP
         accounts = mkAccounts bidderP
         allocationCids
         quotes = [quote]

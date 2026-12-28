@@ -202,20 +202,25 @@ bidProposalView = BidProposalView with
   rights = Map.fromList [(BPR_Withdraw, [[authorityParty]])]
   meta = emptyMetadata
 
-mkAccept : Party -> Accounts -> BidProposal_Accept
-mkAccept actor accounts = BidProposal_Accept with
-  actor; accounts; allocationCids = []; quotes = []; extraArgs = noExtraArgs
+mkAccept : Accounts -> BidProposal_Accept
+mkAccept accounts = BidProposal_Accept with
+  accounts; allocationCids = []; quotes = []; extraArgs = noExtraArgs
 
 test_validBidProposalAccept : Script ()
 test_validBidProposalAccept = do
   let open = auctionSchedule.biddingOpensAt
-  validBidProposalAccept bidProposalView (mkAccept aliceParty (mkAccounts aliceParty)) open === []
-  validBidProposalAccept bidProposalView (mkAccept bobParty (mkAccounts bobParty)) open
+      mixedOwners = mkAccept ((mkAccounts aliceParty) with receivingAccount = (mkAccounts bobParty).receivingAccount)
+      specialAccount = (mkAccounts aliceParty).sendingAccount with owner = None
+      withoutOwner = mkAccept Accounts with sendingAccount = specialAccount; receivingAccount = specialAccount
+  validBidProposalAccept bidProposalView (mkAccept (mkAccounts aliceParty)) open === []
+  validBidProposalAccept bidProposalView (mkAccept (mkAccounts bobParty)) open
     === ["the bidder " <> show bobParty <> " is not permitted to accept"]
-  validBidProposalAccept (bidProposalView with bidderAccess = Public) (mkAccept bobParty (mkAccounts bobParty)) open === []
-  validBidProposalAccept bidProposalView (mkAccept aliceParty (mkAccounts bobParty)) open
-    === ["the accounts are not owned by " <> show aliceParty]
-  validBidProposalAccept bidProposalView (mkAccept aliceParty (mkAccounts aliceParty)) auctionSchedule.biddingClosesAt
+  validBidProposalAccept (bidProposalView with bidderAccess = Public) (mkAccept (mkAccounts bobParty)) open === []
+  validBidProposalAccept bidProposalView mixedOwners open
+    === ["the accounts do not have the same owner"]
+  validBidProposalAccept bidProposalView withoutOwner open
+    === ["the accounts do not have the same owner"]
+  validBidProposalAccept bidProposalView (mkAccept (mkAccounts aliceParty)) auctionSchedule.biddingClosesAt
     === ["the bidding window closed at " <> show auctionSchedule.biddingClosesAt]
 
 test_validAuctionProposalAccept : Script ()

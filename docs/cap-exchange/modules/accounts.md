@@ -44,11 +44,17 @@ observer expectSameOwner exchange.takerAccounts
 
 The controllers of their choices use it too.
 
-**Compare its result with a party that is already known.** When the accounts arrive as a choice argument, the choice must check that they belong to that party. In an auction, for example, a bidder accepts an invitation and passes its accounts. This check stops it from passing the accounts of someone else:
+**When the accounts arrive as a choice argument, make their owner the controller.** In an auction, for example, a bidder places a bid and passes its accounts. Daml then requires the authority of the owner, so nobody can pass the accounts of someone else:
 
 ```daml
-[ "the accounts are not owned by " <> show arg.actor
-| expectSameOwner arg.accounts /= arg.actor
+controller expectSameOwner accounts
+```
+
+**Compare its result with a party that is already known.** If the contract names the party, such as the principal of an auction proposal, the choice must check that the accounts belong to it:
+
+```daml
+[ "the principal's accounts are not owned by " <> show principal
+| expectSameOwner arg.principalAccounts /= principal
 ]
 ```
 

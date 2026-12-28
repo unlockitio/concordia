@@ -2,28 +2,55 @@
 
 -- | SingleLotBidProposal and SingleLotBid. Accepting the auction proposal
 -- creates the bid proposal, which invites the bidders. Each invited bidder
--- accepts it with its accounts, its open allocations and its quotes, and
--- gets a bid that only the bidder and the authorities see. Every change
--- runs validSealedBid, so the close only ignores bids that conflict with
--- other bids.
+-- gets a bid that only the bidder and the authorities see, in one of two
+-- ways: SingleLotBidProposal_PlaceBid makes the bidder's open allocations
+-- and the bid in one transaction, and BidProposal_Accept takes allocations
+-- that the bidder made before. SingleLotBid_Requote changes the quotes and
+-- the funds of a bid in one transaction. Every change runs validSealedBid,
+-- so the close only ignores bids that conflict with other bids.
 module Cap.Examples.Auctions.SealedSingleLot.Bid
-  ( SingleLotBidProposal (..)
+  ( AllocateContext (..)
+  , SingleLotBidProposal (..)
+  , SingleLotBidProposal_PlaceBid (..)
+  , SingleLotBidProposal_PlaceBidResult (..)
   , SingleLotBid (..)
+  , SingleLotBid_Requote (..)
+  , SingleLotBid_RequoteResult (..)
   ) where
 
+import DA.List (head)
 import qualified DA.Map as Map
+import DA.Optional (optionalToList)
 import qualified DA.Set as Set
+import qualified DA.TextMap as TextMap
 
-import Splice.Api.Token.MetadataV1 (emptyMetadata)
+import Splice.Api.Token.MetadataV1 (ExtraArgs, emptyMetadata)
 import qualified Splice.Api.Token.AllocationV2 as Alloc
+import qualified Splice.Api.Token.AllocationInstructionV2 as AI
+import Splice.Api.Token.HoldingV2 (Holding)
 
 import Cap.Core.Checks (requireMet)
 import Cap.Core.Fetch (HasCheckedFetch (..))
+import Cap.Core.Time (requireOpen)
 import Cap.Exchange.ExchangeV1 (Accounts (..))
+import Cap.Exchange.Utils.Common.Accounts (expectSameOwner)
 import Cap.Auctions.AuctionV1 (AuctionInfo (..), AuctionSchedule (..), AuctionTerms)
 import Cap.Auctions.BidV1
 import Cap.Auctions.Utils.Sealed
 
+
+-- | The allocation factory of an admin and the context to allocate with it,
+-- as the admin's registry returns them for that allocation.
+data AllocateContext = AllocateContext
+  with
+    factoryCid : ContractId AI.AllocationFactory
+    extraArgs : ExtraArgs
+  deriving (Eq, Show)
+
+data SingleLotBidProposal_PlaceBidResult = SingleLotBidProposal_PlaceBidResult
+  with
+    bidCid : ContractId SingleLotBid
+  deriving (Eq, Show)
 
 -- | Signed by the authorities only: the principal is not an informee of an
 -- acceptance, so it does not see the bids while bidding is open.
@@ -38,6 +65,71 @@ template SingleLotBidProposal
     signatory Set.toList auctionInfo.resolverId.authorities
     observer invited
 
+    -- | An invited bidder makes its open allocations and its bid in one
+    -- transaction, so that it signs once. The settlement, the amounts and the
+    -- deadline of the allocations come from the proposal and the quotes.
+    --
+    -- Aborts if a registry leaves an allocation pending, for example for the
+    -- approval of an account's provider. The bidder then allocates first, and
+    -- bids with BidProposal_Accept when its allocations exist.
+    --
+    -- It does not call getTime, which would limit the time that the bidder
+    -- has to sign.
+    nonconsuming choice SingleLotBidProposal_PlaceBid : SingleLotBidProposal_PlaceBidResult
+      with
+        accounts : Accounts
+        -- ^ The bidder's sending and receiving accounts. Their owner is the
+        -- bidder.
+        quotes : [Quote]
+        inputHoldingCids : [ContractId Holding]
+        -- ^ The holdings that fund the allocation of what the bid sends. The
+        -- registry returns the change.
+        sendAllocateContext : AllocateContext
+        -- ^ For the allocation of what the bid sends.
+        receiptAllocateContext : Optional AllocateContext
+        -- ^ For the receipt. None if one allocation both sends and receives:
+        -- both instruments have one admin, and the accounts are the same.
+        requestedAt : Time
+        -- ^ When the bidder's app prepared the bid, which each registry gets
+        -- as the time of the allocation request. It is an argument so that the choice does not call
+        -- getTime, because there might not be enought time to prepare the request.
+      controller expectSameOwner accounts
+      do
+        let bidder = expectSameOwner accounts
+        requireMet [ "the bidder " <> show bidder <> " is not permitted to bid" | bidder `notElem` invited ]
+        requireOpen "the bidding window" (biddingWindow schedule)
+        -- What the bid sends comes first, and its receipt last.
+        let specifications = mkBidSendAndReceiptAllocationSpecifications terms schedule accounts quotes
+            fundedContexts = (inputHoldingCids, sendAllocateContext)
+              :: [([], context) | context <- optionalToList receiptAllocateContext]
+        requireMet
+          [ "the bid needs " <> show (length specifications) <> " allocate contexts, not " <> show (length fundedContexts)
+          | length specifications /= length fundedContexts
+          ]
+        allocationCids <- forA (zip specifications fundedContexts) $ \(allocation, (holdingCids, context)) -> do
+          result <- exercise context.factoryCid AI.AllocationFactory_Allocate with
+            settlement = auctionInfo.settlement
+            allocation
+            requestedAt
+            inputHoldingCids = holdingCids
+            extraArgs = context.extraArgs
+            actors = [bidder]
+          -- The message starts with the status: Canton truncates long messages.
+          let notCompleted status = abort
+                (status <> " allocation of " <> show allocation.authorizer <> " under admin " <> show allocation.admin)
+          case result.output of
+            AI.AllocationInstructionResult_Completed allocationCid -> pure allocationCid
+            AI.AllocationInstructionResult_Pending _ -> notCompleted "pending"
+            AI.AllocationInstructionResult_Failed -> notCompleted "failed"
+        -- The bidder chooses the factories. The authorities sign the proposal,
+        -- so a factory runs here only if their participants have vetted its
+        -- package.
+        allocations <- fetchAllocations allocationCids
+        requireMet (validSealedBid auctionInfo terms schedule accounts quotes allocations)
+        bidCid <- create SingleLotBid with
+          bidder; auctionInfo; terms; schedule; accounts; allocationCids; quotes
+        pure SingleLotBidProposal_PlaceBidResult with bidCid
+
     interface instance BidProposal for SingleLotBidProposal where
       view = BidProposalView with
         auctionInfo; terms; schedule
@@ -51,7 +143,7 @@ template SingleLotBidProposal
         allocations <- fetchAllocations arg.allocationCids
         requireMet (validSealedBid auctionInfo terms schedule arg.accounts arg.quotes allocations)
         bidCid <- create SingleLotBid with
-          bidder = arg.actor
+          bidder = expectSameOwner arg.accounts
           auctionInfo; terms; schedule
           accounts = arg.accounts
           allocationCids = arg.allocationCids
@@ -62,6 +154,11 @@ template SingleLotBidProposal
         requireMet (validBidProposalWithdraw (view (toInterface @BidProposal this)) arg.actors)
         pure BidProposal_WithdrawResult with meta = emptyMetadata
 
+
+data SingleLotBid_RequoteResult = SingleLotBid_RequoteResult
+  with
+    bidCid : ContractId SingleLotBid
+  deriving (Eq, Show)
 
 -- | A sealed bid: the bidder and the authorities are its only stakeholders.
 -- The executors are among the authorities, so the bid can cancel the
@@ -79,6 +176,76 @@ template SingleLotBid
     quotes : [Quote]
   where
     signatory Set.toList auctionInfo.resolverId.authorities, bidder
+
+    -- | The bidder replaces its quotes and the allocation that funds them in
+    -- one transaction, so that it signs once. The choice cancels the
+    -- allocation of what the bid sends and allocates again for the new
+    -- quotes, first from the holdings that the cancellation releases. A
+    -- separate receipt stays, because it does not depend on the quotes.
+    --
+    -- Aborts if the registry leaves the new allocation pending. The bid and
+    -- its allocations then stay as they are, and the bidder allocates first
+    -- and uses Bid_SetAllocations and Bid_Quote. Quotes that the allocation
+    -- already covers need only Bid_Quote.
+    --
+    -- It does not call getTime, like SingleLotBidProposal_PlaceBid.
+    choice SingleLotBid_Requote : SingleLotBid_RequoteResult
+      with
+        newQuotes : [Quote]
+        -- ^ They replace all the quotes of the bid.
+        inputHoldingCids : [ContractId Holding]
+        -- ^ The holdings to add to the released ones. Empty if those are
+        -- enough. The registry returns the change.
+        cancelExtraArgs : ExtraArgs
+        -- ^ The context to cancel the allocation of what the bid sends.
+        allocateContext : AllocateContext
+        -- ^ For the new allocation of what the bid sends.
+        requestedAt : Time
+        -- ^ When the bidder's app prepared the change.
+      controller bidder
+      do
+        requireOpen "the bidding window" (biddingWindow schedule)
+        allocations <- fetchAllocations allocationCids
+        -- What the bid sends comes first. A bid has one allocation for each
+        -- admin and account.
+        let sendSpecification = head (mkBidSendAndReceiptAllocationSpecifications terms schedule accounts newQuotes)
+            isSendAllocation (_, allocationView) =
+              allocationView.allocation.admin == sendSpecification.admin
+                && allocationView.allocation.authorizer == sendSpecification.authorizer
+            sendAllocations = filter isSendAllocation allocations
+            receiptAllocationCids = [allocationCid | (allocationCid, _) <- filter (not . isSendAllocation) allocations]
+
+        -- The executors are among the authorities, which sign the bid.
+        releasedHoldingCids <- forA sendAllocations $ \(allocationCid, _) -> do
+          cancelled <- exercise allocationCid Alloc.Allocation_Cancel with
+            actors = auctionInfo.settlement.executors
+            extraArgs = cancelExtraArgs
+          requireMet
+            [ "allocation " <> show allocationCid <> " is not cancelled"
+            | cancelled.output /= Alloc.AllocationResult_Cancelled
+            ]
+          pure (concatMap snd (TextMap.toList cancelled.authorizerHoldingCids))
+
+        result <- exercise allocateContext.factoryCid AI.AllocationFactory_Allocate with
+          settlement = auctionInfo.settlement
+          allocation = sendSpecification
+          requestedAt
+          inputHoldingCids = concat releasedHoldingCids <> inputHoldingCids
+          extraArgs = allocateContext.extraArgs
+          actors = [bidder]
+        -- The message starts with the status: Canton truncates long messages.
+        let notCompleted status = abort
+              (status <> " allocation of " <> show sendSpecification.authorizer <> " under admin " <> show sendSpecification.admin)
+        newAllocationCid <- case result.output of
+          AI.AllocationInstructionResult_Completed allocationCid -> pure allocationCid
+          AI.AllocationInstructionResult_Pending _ -> notCompleted "pending"
+          AI.AllocationInstructionResult_Failed -> notCompleted "failed"
+
+        let newAllocationCids = newAllocationCid :: receiptAllocationCids
+        newAllocations <- fetchAllocations newAllocationCids
+        requireMet (validSealedBid auctionInfo terms schedule accounts newQuotes newAllocations)
+        bidCid <- create this with quotes = newQuotes; allocationCids = newAllocationCids
+        pure SingleLotBid_RequoteResult with bidCid
 
     interface instance Bid for SingleLotBid where
       view = BidView with

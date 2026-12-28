@@ -21,6 +21,7 @@ import qualified Splice.Api.Token.AllocationV2 as Alloc
 import Cap.Core.Checks (requireMet)
 import Cap.Core.Fetch (HasCheckedFetch (..))
 import Cap.Exchange.ExchangeV1 (Accounts (..))
+import Cap.Exchange.Utils.Common.Accounts (expectSameOwner)
 import Cap.Auctions.AuctionV1 (AuctionInfo (..), AuctionSchedule (..), AuctionTerms)
 import Cap.Auctions.BidV1
 import Cap.Auctions.Utils.Sealed
@@ -52,7 +53,7 @@ template TestSealedBidProposal
         allocations <- fetchAllocations arg.allocationCids
         requireMet (validSealedBid auctionInfo terms schedule arg.accounts arg.quotes allocations)
         bidCid <- create TestSealedBid with
-          bidder = arg.actor
+          bidder = expectSameOwner arg.accounts
           auctionInfo; terms; schedule
           accounts = arg.accounts
           allocationCids = arg.allocationCids

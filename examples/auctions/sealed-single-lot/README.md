@@ -26,21 +26,29 @@ The lot goes to the best quotes first. Every quote is at or above the reserve pr
 | --- | --- | --- |
 | `SingleLotAuctionProposal` | authorities | the `AuctionProposal` interface |
 | `SingleLotAuction` | authorities, principal | `SingleLotAuction_Close` by the authorities |
-| `SingleLotBidProposal` | authorities | the `BidProposal` interface |
-| `SingleLotBid` | authorities, bidder | the `Bid` interface |
+| `SingleLotBidProposal` | authorities | the `BidProposal` interface, and `SingleLotBidProposal_PlaceBid` by an invited bidder |
+| `SingleLotBid` | authorities, bidder | the `Bid` interface, and `SingleLotBid_Requote` by the bidder |
 
 - **The authorities** are `auctionInfo.resolverId.authorities`. They propose the auction, invite the bidders and close it. They are also the executors of `auctionInfo.settlement`.
 - **The auction proposal** carries the terms and the schedule. The principal accepts it with its accounts and its open allocations (`mkPrincipalSendAndReceiptAllocationSpecifications`), which must pass `validPrincipalSendAndReceiptAllocations`. The principal is the owner of `principalAccounts`, and `SingleLotAuction` has no separate field for it.
-- **The bid proposal** invites a list of bidders. Each accepts it with its accounts, its open allocations (`mkBidSendAndReceiptAllocationSpecifications`) and its quotes, and gets a `SingleLotBid`. Until the close, only the bidder and the authorities see it.
-- **Every change to a bid runs `validSealedBid`.** The bid runs it when the bidder accepts the proposal, sets its allocations and quotes. A bid without its receipt is refused. The close does not run it again. It checks that the bids are distinct, belong to the auction and are signed by the authorities (`fetchBids`), and then runs `ignoreConflictingBids`.
+- **The bid proposal** invites a list of bidders. Each gets a `SingleLotBid` in one of two ways. `SingleLotBidProposal_PlaceBid` creates the bidder's open allocations (`mkBidSendAndReceiptAllocationSpecifications`) and the bid in one transaction. `BidProposal_Accept` takes allocations that the bidder created before. Until the close, only the bidder and the authorities see it.
+- **Every change to a bid runs `validSealedBid`.** It runs when the bidder places the bid or accepts the proposal, or changes its quotes or allocations. A bid without its receipt is refused. The close does not run it again. It checks that the bids are distinct, belong to the auction and are signed by the authorities (`fetchBids`), and then runs `ignoreConflictingBids`.
 - **The close ignores conflicting bids.** A bid that uses one of the principal's accounts, or shares an account with another bid, is ignored. Its allocations stay locked until their settlement deadline, and `Bid_Expire` archives it once it expires.
 - **The close settles or aborts.** `defaultCloseSealedAuction` archives every kept bid with `Bid_Close`, settles one batch per admin with the allocations made before the close, and cancels the allocations that no exchange uses, the receipts of the losing bids included. The authorities pass a settle context for each admin and a cancel context for each allocation that no exchange uses ([considerations.md](../../../docs/archive/cap-auctions/considerations.md#choice-contexts-are-fetched-before-the-legs-exist)).
 
 ## What a bidder does
 
-1. **Allocate.** Create the open allocations of `mkBidSendAndReceiptAllocationSpecifications` for your accounts and quotes: one of what you send, committed, with no transfer legs, `nextIterationFunding` set and a deadline no earlier than `settleBefore`, and a receipt of what you receive. The first must reserve what your quotes can need: the price times the amount of every quote in a forward auction.
-2. **Bid.** Exercise `BidProposal_Accept` while bidding is open, with your accounts, the allocations and your quotes.
-3. **Change the bid.** `Bid_Quote` replaces the quotes within what your allocation reserves. `Bid_SetAllocations` replaces the allocations and cancels the ones it replaces. `Bid_Withdraw` archives the bid and cancels its allocations.
+1. **Bid in one transaction.** Exercise `SingleLotBidProposal_PlaceBid` while bidding is open, with your accounts, your quotes, the holdings that fund the bid, and the allocation factory and context of each registry. The choice creates two open allocations and the bid:
+   - an allocation of what you send, committed, which reserves what your quotes can need: the price times the amount of every quote in a forward auction
+   - a receipt of what you receive, which reserves nothing
+
+   An external party signs once. Submit the contracts that the registries disclose with the command.
+2. **Or allocate first, then bid.** If a registry leaves an allocation pending, for example for the approval of an account's provider, `SingleLotBidProposal_PlaceBid` aborts. Create the allocations of `mkBidSendAndReceiptAllocationSpecifications` yourself, wait until they exist, and exercise `BidProposal_Accept` with them.
+3. **Change the bid while bidding is open.**
+   - `Bid_Quote` replaces the quotes within what your allocation reserves.
+   - `SingleLotBid_Requote` replaces the quotes and the allocation that funds them in one transaction. It cancels the former allocation and uses the holdings that this releases. Pass more holdings only if the new quotes need more.
+   - `Bid_SetAllocations` replaces the allocations with ones that you created before, and cancels the ones it replaces. Use it before `Bid_Quote` if a registry leaves the new allocation pending.
+   - `Bid_Withdraw` archives the bid and cancels its allocations.
 
 You do not take part in the close. If you win, the close settles your allocations. If you lose, the close cancels them, which returns what they reserved.
 
@@ -63,7 +71,10 @@ examples/auctions/sealed-single-lot/
 │       ├── Auction.daml
 │       └── Bid.daml
 └── demo/             cap-example-auctions-sealed-single-lot-demo
-    └── daml/Cap/Examples/Auctions/SealedSingleLot/Demo.daml
+    └── daml/Cap/Examples/Auctions/SealedSingleLot/
+        ├── Demo.daml
+        ├── PlaceBid.daml
+        └── Requote.daml
 ```
 
 The demo uses the registries and parties of `Cap.Auctions.Testing.Env`, the wallet helpers of `Cap.Exchange.Testing.Wallet`, and `Cap.Auctions.Testing.Backend.Sealed`, which requests the contexts from the registries. LOT and USD are two test-token registries with different admins, and every party starts with 100 LOT and 1000 USD. Run it with:
@@ -74,6 +85,8 @@ dpm test --package-root examples/auctions/sealed-single-lot/demo
 ```
 
 `sealedSingleLotUniformPrice` sells 10 LOT at a reserve price of 5 USD under the uniform-price rule. The operator is the only authority. Alice quotes 6 at 8, Bob 6 at 7 and Carol 3 at 5.5. Alice is awarded 6 and Bob the 4 that remain, and both pay 7, the price of the worst awarded quote: 42 and 28 USD. Carol is not awarded, and the close cancels her allocations.
+
+`PlaceBid.daml` tests `SingleLotBidProposal_PlaceBid`: a bid that the close settles, a registry that leaves an allocation pending, and the bids that the choice refuses. `Requote.daml` tests `SingleLotBid_Requote`. A raise uses the released funds and settles at the close, and other changes need no more holdings. The tests also cover one allocation that both sends and receives, a pending allocation, and the changes that the choice refuses.
 
 ## Sequence
 

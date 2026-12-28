@@ -22,6 +22,8 @@ module Cap.Auctions.Utils.Common.Choices
   , validBidExpiry
   ) where
 
+import DA.Optional (isNone)
+
 import Cap.Core.Authorization (validateActorsForRights)
 import Cap.Core.Checks (Unmet)
 import Cap.Core.Time (phaseAt, validateIsClosed, validateIsOpen)
@@ -59,18 +61,21 @@ validAuctionProposalWithdraw proposal = validateActorsForRights proposal.rights 
 -- BidProposal choices
 ----------------------
 
--- | For BidProposal_Accept: the proposal's bidderAccess admits the actor,
--- the actor owns the accounts, and the bidding window is open.
+-- | For BidProposal_Accept: the accounts have the same owner, the proposal's
+-- bidderAccess admits that owner, and the bidding window is open.
 validBidProposalAccept : BidProposalView -> BidProposal_Accept -> Time -> Unmet
 validBidProposalAccept proposal arg now =
-  [ "the bidder " <> show arg.actor <> " is not permitted to accept"
-  | Permissioned bidders <- [proposal.bidderAccess]
-  , arg.actor `notElem` bidders
+  [ "the accounts do not have the same owner"
+  | isNone owner || owner /= arg.accounts.receivingAccount.owner
   ]
-    <> [ "the accounts are not owned by " <> show arg.actor
-       | expectSameOwner arg.accounts /= arg.actor
+    <> [ "the bidder " <> show bidder <> " is not permitted to accept"
+       | Permissioned bidders <- [proposal.bidderAccess]
+       , Some bidder <- [owner]
+       , bidder `notElem` bidders
        ]
     <> validateIsOpen "the bidding window" (phaseAt now (biddingWindow proposal.schedule))
+  where
+    owner = arg.accounts.sendingAccount.owner
 
 -- | For BidProposal_Withdraw.
 validBidProposalWithdraw : BidProposalView -> [Party] -> Unmet

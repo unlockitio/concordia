@@ -1,0 +1,227 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | The bid that SingleLotBidProposal_PlaceBid places in one transaction:
+-- what the bidder's app requests before the bidder signs, the bid in the
+-- close, the registry that leaves an allocation pending, and the bids that
+-- the choice refuses.
+module Cap.Examples.Auctions.SealedSingleLot.PlaceBid where
+
+import DA.Assert ((===))
+import DA.Foldable (forA_)
+import DA.Optional (listToOptional)
+import Daml.Script
+
+import qualified Splice.Api.Token.AllocationInstructionV2 as AI
+import Splice.Api.Token.HoldingV2 (Account (..))
+import Splice.TokenStandard.Utils (basicAccount)
+import Splice.Testing.Registries.TestTokenV2_RegistryV2 (makeAccountIfMissing)
+import Splice.Testing.Tokens.TestTokenV2.AccountConfig (AccountConfig (..), PartyConfig (..))
+import Splice.Testing.TokenStandard.MultiRegistry (getRegistryApiV2)
+import qualified Splice.Testing.TokenStandard.RegistryApiV2 as RegistryApiV2
+import Splice.Testing.TokenStandard.WalletClientV2
+  ( acceptAllocationInstructionV2, allocateV2, checkBalance, checkUnlockedBalance, createBatchingUtility
+  , listAllocationInstructionsV2, listAllocationsV2, listUnlockedHoldingCidsFor )
+import Splice.Testing.Utils
+  ( Disclosures', discloseMany', emptyExtraArgs, expectMessageContains, submitMustFail''
+  , submitWithDisclosures', submitWithDisclosuresMustFail'
+  , submitWithDisclosuresMustFail'' )
+
+import Cap.Exchange.ExchangeV1 (Accounts (..))
+import Cap.Auctions.AuctionV1
+import Cap.Auctions.BidV1
+import Cap.Auctions.Utils.Sealed (mkBidSendAndReceiptAllocationSpecifications, mkPrincipalSendAndReceiptAllocationSpecifications)
+
+import Cap.Examples.Auctions.SealedSingleLot.Auction (SingleLotAuction, SingleLotAuction_Close (..))
+import Cap.Examples.Auctions.SealedSingleLot.AuctionProposal (SingleLotAuctionProposal (..))
+import Cap.Examples.Auctions.SealedSingleLot.Bid
+
+import Cap.Exchange.Testing.Wallet (allocateSpecifications)
+import Cap.Auctions.Testing.Backend.Sealed
+import Cap.Auctions.Testing.Env
+
+
+-- | SETUP: an auction that the principal accepted, with Alice, Bob and Carol
+-- invited. Bidding has not opened yet.
+setupAcceptedAuction : Text -> Script (AuctionEnv, ContractId SingleLotAuction, ContractId SingleLotBidProposal)
+setupAcceptedAuction name = do
+  env <- setupAuctionEnv name
+  auctionProposalCid <- submit env.authorityP $ createCmd SingleLotAuctionProposal with
+    principal = env.principalP
+    auctionInfo = env.auctionInfo
+    terms = env.terms
+    schedule = env.schedule
+    invited = [env.aliceP, env.bobP, env.carolP]
+  let principalAccounts = mkAccounts env.principalP
+  principalAllocationCids <- allocateSpecifications env.registries env.principalP env.auctionInfo.settlement
+    (mkPrincipalSendAndReceiptAllocationSpecifications env.terms env.schedule principalAccounts)
+  accepted <- submit env.principalP $
+    exerciseCmd (toInterfaceContractId @AuctionProposal auctionProposalCid) AuctionProposal_Accept with
+      actors = [env.principalP]
+      principalAccounts
+      principalAllocationCids
+      extraArgs = emptyExtraArgs
+  [(bidProposalCid, _)] <- query @SingleLotBidProposal env.authorityP
+  pure (env, fromInterfaceContractId accepted.auctionCid, bidProposalCid)
+
+-- | The bidder's app prepares the bid: it reads the proposal, picks the
+-- bidder's unlocked holdings of the payment, and requests the allocation
+-- factory of each allocation from its registry. Returns the choice argument
+-- and the registries' disclosures.
+preparePlaceBid
+  : AuctionEnv -> ContractId SingleLotBidProposal -> Party -> Accounts -> [Quote]
+  -> Script (SingleLotBidProposal_PlaceBid, Disclosures')
+preparePlaceBid env bidProposalCid bidderP accounts quotes = do
+  Some bidProposal <- queryContractId bidderP bidProposalCid
+  requestedAt <- getTime
+  paymentHoldingCids <- listUnlockedHoldingCidsFor accounts.sendingAccount bidderP bidProposal.terms.payment
+  let specifications = mkBidSendAndReceiptAllocationSpecifications bidProposal.terms bidProposal.schedule accounts quotes
+      inputs = paymentHoldingCids :: replicate (length specifications - 1) []
+  contexts <- forA (zip specifications inputs) $ \(allocation, inputHoldingCids) -> do
+    registry <- getRegistryApiV2 env.registries allocation.admin
+    factoryWithContext <- RegistryApiV2.getAllocationFactory registry AI.AllocationFactory_Allocate with
+      settlement = bidProposal.auctionInfo.settlement
+      allocation
+      requestedAt
+      inputHoldingCids
+      extraArgs = emptyExtraArgs
+      actors = [bidderP]
+    let allocateContext = AllocateContext with
+          factoryCid = factoryWithContext.factoryCid
+          extraArgs = factoryWithContext.arg.extraArgs
+    pure (allocateContext, factoryWithContext.disclosures)
+  (sendAllocateContext, _) :: receiptContexts <- pure contexts
+  let placeBid = SingleLotBidProposal_PlaceBid with
+        accounts
+        quotes
+        inputHoldingCids = paymentHoldingCids
+        sendAllocateContext
+        receiptAllocateContext = listToOptional (map fst receiptContexts)
+        requestedAt
+  pure (placeBid, mconcat (map snd contexts))
+
+
+-- | Alice places a bid in one transaction, which locks the payment. Bob
+-- allocates first and accepts the proposal. The close settles both bids: with
+-- a supply of 10 and pay as bid, Alice is awarded 6 at 8 and Bob 4 at 7.
+test_placeBid_settlesWithAcceptedBid : Script ()
+test_placeBid_settlesWithAcceptedBid = do
+  (env, auctionCid, bidProposalCid) <- setupAcceptedAuction "place-bid"
+  setTime env.schedule.biddingOpensAt
+  let aliceQuotes = [Quote with price = 8.0; amount = 6.0]
+      bobQuotes = [Quote with price = 7.0; amount = 5.0]
+  (placeBid, disclosures) <- preparePlaceBid env bidProposalCid env.aliceP (mkAccounts env.aliceP) aliceQuotes
+  placed <- submitWithDisclosures' env.aliceP disclosures $ exerciseCmd bidProposalCid placeBid
+  Some aliceBid <- queryContractId env.aliceP placed.bidCid
+  length aliceBid.allocationCids === 2
+  aliceBid === SingleLotBid with
+    bidder = env.aliceP
+    auctionInfo = env.auctionInfo
+    terms = env.terms
+    schedule = env.schedule
+    accounts = mkAccounts env.aliceP
+    allocationCids = aliceBid.allocationCids
+    quotes = aliceQuotes
+  checkUnlockedBalance env.aliceP env.usdInstrumentId 952.0
+  queryContractId env.bobP placed.bidCid >>= (=== None)
+  queryContractId env.principalP placed.bidCid >>= (=== None)
+
+  bobAllocationCids <- allocateSpecifications env.registries env.bobP env.auctionInfo.settlement
+    (mkBidSendAndReceiptAllocationSpecifications env.terms env.schedule (mkAccounts env.bobP) bobQuotes)
+  _ <- submit env.bobP $ exerciseCmd (toInterfaceContractId @BidProposal bidProposalCid) BidProposal_Accept with
+    accounts = mkAccounts env.bobP
+    allocationCids = bobAllocationCids
+    quotes = bobQuotes
+    extraArgs = emptyExtraArgs
+
+  -- Operator's backend: finds the bids and closes the auction.
+  setTime env.schedule.biddingClosesAt
+  Some auction <- queryContractId env.authorityP auctionCid
+  bids <- queryFilter @SingleLotBid env.authorityP (\bid -> bid.auctionInfo == env.auctionInfo)
+  length bids === 2
+  closeContexts <- requestSealedCloseContexts env.registries env.authorityP (view (toInterface @Auction auction)) (map snd bids)
+  result <- submit (actAs env.authorityP <> discloseMany' closeContexts.disclosures) $
+    exerciseCmd auctionCid SingleLotAuction_Close with
+      bidCids = map fst bids
+      settleBatchContexts = closeContexts.settleBatchContexts
+      cancelContexts = closeContexts.cancelContexts
+  result.cancelled === []
+  checkBalance env.principalP env.usdInstrumentId 1076.0
+  checkBalance env.aliceP env.lotInstrumentId 106.0
+  checkBalance env.aliceP env.usdInstrumentId 952.0
+  checkBalance env.bobP env.lotInstrumentId 104.0
+  checkBalance env.bobP env.usdInstrumentId 972.0
+  forA_ [env.aliceP, env.bobP] $ \bidderP ->
+    listAllocationsV2 (basicAccount bidderP) bidderP >>= (=== [])
+
+-- | Alice receives into an account whose provider must approve, so the
+-- registry leaves her receipt pending. Placing the bid aborts and locks
+-- nothing. She then allocates first, the bank approves the receipt, and she
+-- accepts the proposal with the same quotes.
+test_placeBid_pendingAllocation : Script ()
+test_placeBid_pendingAllocation = do
+  (env, _, bidProposalCid) <- setupAcceptedAuction "place-bid-pending"
+  setTime env.schedule.biddingOpensAt
+  bankP <- allocateParty "place-bid-pending-bank"
+  createBatchingUtility bankP
+  let bankAccount = Account with owner = Some env.aliceP; provider = Some bankP; id = "custody"
+      accounts = Accounts with sendingAccount = basicAccount env.aliceP; receivingAccount = bankAccount
+      quotes = [Quote with price = 8.0; amount = 6.0]
+  makeAccountIfMissing AccountConfig with
+    admin = env.lotAdminP
+    account = bankAccount
+    ownerConfig = PartyConfig with canInitiate = True; mustApprove = True
+    providerConfig = PartyConfig with canInitiate = False; mustApprove = True
+
+  (placeBid, disclosures) <- preparePlaceBid env bidProposalCid env.aliceP accounts quotes
+  submitWithDisclosuresMustFail'' (expectMessageContains "pending allocation of") env.aliceP disclosures $
+    exerciseCmd bidProposalCid placeBid
+  checkUnlockedBalance env.aliceP env.usdInstrumentId 1000.0
+
+  [sendSpecification, receiptSpecification] <- pure
+    (mkBidSendAndReceiptAllocationSpecifications env.terms env.schedule accounts quotes)
+  sendAllocationCids <- allocateSpecifications env.registries env.aliceP env.auctionInfo.settlement [sendSpecification]
+  _ <- allocateV2 env.registries env.aliceP env.auctionInfo.settlement receiptSpecification
+  [pendingReceipt] <- listAllocationInstructionsV2 bankAccount bankP
+  _ <- acceptAllocationInstructionV2 env.registries bankP pendingReceipt
+  [(receiptAllocationCid, _)] <- listAllocationsV2 bankAccount env.aliceP
+  _ <- submit env.aliceP $ exerciseCmd (toInterfaceContractId @BidProposal bidProposalCid) BidProposal_Accept with
+    accounts
+    allocationCids = sendAllocationCids <> [receiptAllocationCid]
+    quotes
+    extraArgs = emptyExtraArgs
+  pure ()
+
+-- | The choice refuses a bidder that is not invited, accounts of another
+-- party, a quote below the reserve price, a missing receipt context, too
+-- little funding, and a bid before bidding opens or after it closes. The unchanged
+-- bid is accepted while bidding is open.
+test_placeBid_refusedBids : Script ()
+test_placeBid_refusedBids = do
+  (env, _, bidProposalCid) <- setupAcceptedAuction "place-bid-refused"
+  (placeBid, disclosures) <- preparePlaceBid env bidProposalCid env.aliceP (mkAccounts env.aliceP)
+    [Quote with price = 8.0; amount = 6.0]
+  Some proposalDisclosure <- queryDisclosure env.authorityP bidProposalCid
+  let refused message argument =
+        submitWithDisclosuresMustFail'' (expectMessageContains message) env.aliceP disclosures $
+          exerciseCmd bidProposalCid argument
+
+  refused "the bidding window opens at" placeBid
+  setTime env.schedule.biddingOpensAt
+
+  submitMustFail'' (expectMessageContains "is not permitted to bid")
+    (actAs env.outsiderP <> discloseMany' disclosures <> disclose proposalDisclosure) $
+      exerciseCmd bidProposalCid placeBid with accounts = mkAccounts env.outsiderP
+
+  -- The controller is the owner of the accounts, so Alice cannot bid with
+  -- Bob's.
+  submitWithDisclosuresMustFail' env.aliceP disclosures $
+    exerciseCmd bidProposalCid placeBid with accounts = mkAccounts env.bobP
+  refused "is below the reserve price" placeBid with quotes = [Quote with price = 4.0; amount = 6.0]
+  refused "the bid needs 2 allocate contexts, not 1" placeBid with receiptAllocateContext = None
+  -- Canton truncates the registry's message, so its text is not checked.
+  submitWithDisclosuresMustFail' env.aliceP disclosures $
+    exerciseCmd bidProposalCid placeBid with inputHoldingCids = []
+
+  _ <- submitWithDisclosures' env.aliceP disclosures $ exerciseCmd bidProposalCid placeBid
+  setTime env.schedule.biddingClosesAt
+  refused "the bidding window closed at" placeBid
