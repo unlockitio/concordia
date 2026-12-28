@@ -35,7 +35,7 @@ data SealedAuction_CloseResult = SealedAuction_CloseResult
     -- uses.
     ignoredBids : Ignored SealedBid
     -- ^ The bids that use an account of the principal or of another bid.
-    -- They stay open until Bid_Expire.
+    -- They stay open until SealedBid_Expire.
   deriving (Eq, Show)
 
 template SealedAuction

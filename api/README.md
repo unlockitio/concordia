@@ -33,14 +33,13 @@ not the older `gov-interfaces` example model.
 | governance | vote-records | cap-governance/vote |
 | governance | voting-rights | cap-governance/voting-rights |
 | governance | action-confirmations, action-confirmation-rules | cap-governance/confirmation |
-| auctions | auction-proposals, auctions | cap-auctions/auction |
-| auctions | bid-proposals, bids | cap-auctions/bid |
+| auctions | auctions | cap-auctions/auction |
+| auctions | bids | cap-auctions/bid |
 
 Paths start with `/v1/<domain>/<collection>`. Compound Daml values retain their
 JSON encoding; AuthenticId is `{authorities,name}`. Voting rights expose
 `idName`, `weights` and `actingParties`. Auction views expose `auctionInfo`, not
-the former `resolutionInfo`. All of them except `Auction`, which has no choices,
-also expose `rights`, not the former `availableActions`.
+the former `resolutionInfo`. They do not expose rights.
 DecOperatorRules remains app-specific and is not exposed as a new query kind;
 its inherited Voting projection is available through `voting`.
 

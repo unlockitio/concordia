@@ -662,79 +662,6 @@
         }
       }
     },
-    "/v1/auctions/auction-proposals": {
-      "get": {
-        "parameters": [
-          {
-            "name": "limit",
-            "in": "query",
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 100,
-              "default": 20
-            }
-          },
-          {
-            "name": "cursor",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Active interface state",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Page"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "PQS unavailable or snapshot pruned"
-          },
-          "400": {
-            "description": "Invalid pagination or context"
-          }
-        }
-      }
-    },
-    "/v1/auctions/auction-proposals/{contractId}": {
-      "get": {
-        "parameters": [
-          {
-            "name": "contractId",
-            "in": "path",
-            "schema": {
-              "type": "string"
-            },
-            "required": true
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Active interface state",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AUCTION_PROPOSALContract"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "PQS unavailable or snapshot pruned"
-          },
-          "404": {
-            "description": "Contract or facet unavailable"
-          }
-        }
-      }
-    },
     "/v1/auctions/auctions": {
       "get": {
         "parameters": [
@@ -795,79 +722,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AUCTIONContract"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "PQS unavailable or snapshot pruned"
-          },
-          "404": {
-            "description": "Contract or facet unavailable"
-          }
-        }
-      }
-    },
-    "/v1/auctions/bid-proposals": {
-      "get": {
-        "parameters": [
-          {
-            "name": "limit",
-            "in": "query",
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 100,
-              "default": 20
-            }
-          },
-          {
-            "name": "cursor",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Active interface state",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Page"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "PQS unavailable or snapshot pruned"
-          },
-          "400": {
-            "description": "Invalid pagination or context"
-          }
-        }
-      }
-    },
-    "/v1/auctions/bid-proposals/{contractId}": {
-      "get": {
-        "parameters": [
-          {
-            "name": "contractId",
-            "in": "path",
-            "schema": {
-              "type": "string"
-            },
-            "required": true
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Active interface state",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BID_PROPOSALContract"
                 }
               }
             }
@@ -1329,40 +1183,6 @@
           }
         }
       },
-      "AUCTION_PROPOSALView": {
-        "type": "object",
-        "properties": {
-          "auctionInfo": {},
-          "terms": {},
-          "schedule": {},
-          "clock": {},
-          "rights": {},
-          "meta": {}
-        },
-        "required": [
-          "auctionInfo",
-          "terms",
-          "schedule",
-          "clock",
-          "rights",
-          "meta"
-        ]
-      },
-      "AUCTION_PROPOSALContract": {
-        "type": "object",
-        "required": [
-          "contractId",
-          "view"
-        ],
-        "properties": {
-          "contractId": {
-            "type": "string"
-          },
-          "view": {
-            "$ref": "#/components/schemas/AUCTION_PROPOSALView"
-          }
-        }
-      },
       "AUCTIONView": {
         "type": "object",
         "properties": {
@@ -1404,40 +1224,6 @@
           }
         }
       },
-      "BID_PROPOSALView": {
-        "type": "object",
-        "properties": {
-          "auctionInfo": {},
-          "terms": {},
-          "schedule": {},
-          "bidderAccess": {},
-          "rights": {},
-          "meta": {}
-        },
-        "required": [
-          "auctionInfo",
-          "terms",
-          "schedule",
-          "bidderAccess",
-          "rights",
-          "meta"
-        ]
-      },
-      "BID_PROPOSALContract": {
-        "type": "object",
-        "required": [
-          "contractId",
-          "view"
-        ],
-        "properties": {
-          "contractId": {
-            "type": "string"
-          },
-          "view": {
-            "$ref": "#/components/schemas/BID_PROPOSALView"
-          }
-        }
-      },
       "BIDView": {
         "type": "object",
         "properties": {
@@ -1452,7 +1238,6 @@
             }
           },
           "quotes": {},
-          "rights": {},
           "meta": {}
         },
         "required": [
@@ -1462,7 +1247,6 @@
           "accounts",
           "allocationCids",
           "quotes",
-          "rights",
           "meta"
         ]
       },
@@ -1521,13 +1305,7 @@
                   "$ref": "#/components/schemas/ACTION_CONFIRMATION_RULESContract"
                 },
                 {
-                  "$ref": "#/components/schemas/AUCTION_PROPOSALContract"
-                },
-                {
                   "$ref": "#/components/schemas/AUCTIONContract"
-                },
-                {
-                  "$ref": "#/components/schemas/BID_PROPOSALContract"
                 },
                 {
                   "$ref": "#/components/schemas/BIDContract"

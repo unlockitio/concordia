@@ -25,10 +25,8 @@ class PqsVoteTopicsTest {
             case VOTING_RIGHTS -> "{\"idName\":\"key\",\"weights\":[],\"actingParties\":[],\"validUntil\":null,\"meta\":{}}";
             case ACTION_CONFIRMATION -> "{\"resolverId\":{},\"confirmer\":\"owner\",\"action\":\"action\",\"expiresAt\":\"2026-12-01T00:00:00Z\",\"targets\":[],\"meta\":{}}";
             case ACTION_CONFIRMATION_RULES -> "{\"resolverId\":{},\"requiredConfirmations\":\"2\",\"confirmationTimeout\":\"1000000\",\"meta\":{}}";
-            case AUCTION_PROPOSAL -> "{\"auctionInfo\":{},\"terms\":{},\"schedule\":{},\"clock\":null,\"rights\":[],\"meta\":{}}";
             case AUCTION -> "{\"auctionInfo\":{},\"terms\":{},\"schedule\":{},\"clock\":{},\"principalAccounts\":{},\"principalAllocationCids\":[\"allocation\"],\"meta\":{}}";
-            case BID_PROPOSAL -> "{\"auctionInfo\":{},\"terms\":{},\"schedule\":{},\"bidderAccess\":{\"tag\":\"Public\",\"value\":{}},\"rights\":[],\"meta\":{}}";
-            case BID -> "{\"auctionInfo\":{},\"terms\":{},\"schedule\":{},\"accounts\":{},\"allocationCids\":[\"allocation\"],\"quotes\":[],\"rights\":[],\"meta\":{}}";
+            case BID -> "{\"auctionInfo\":{},\"terms\":{},\"schedule\":{},\"accounts\":{},\"allocationCids\":[\"allocation\"],\"quotes\":[],\"meta\":{}}";
         };
     }
     @BeforeEach void setup() throws Exception {
@@ -38,7 +36,7 @@ class PqsVoteTopicsTest {
         when(connection.prepareStatement(anyString())).thenReturn(statement); when(statement.executeQuery()).thenReturn(rows);
     }
     @Test void allSelectorsAndEveryViewField() throws Exception {
-        String[] expected = {"cap-governance-execution-v1:Cap.Governance.ExecutionV1:ExternalAction","cap-governance-execution-v1:Cap.Governance.ExecutionV1:Timelock","cap-governance-execution-v1:Cap.Governance.ExecutionV1:PendingEffect","cap-governance-execution-v1:Cap.Governance.ExecutionV1:Target","cap-governance-voting-v1:Cap.Governance.VotingV1:Voting","cap-governance-vote-v1:Cap.Governance.VoteV1:VoteRecord","cap-governance-voting-rights-v1:Cap.Governance.VotingRightsV1:VotingRights","cap-governance-confirmation-v1:Cap.Governance.ConfirmationV1:ActionConfirmation","cap-governance-confirmation-v1:Cap.Governance.ConfirmationV1:ActionConfirmationRules","cap-auctions-auction-v1:Cap.Auctions.AuctionV1:AuctionProposal","cap-auctions-auction-v1:Cap.Auctions.AuctionV1:Auction","cap-auctions-bid-v1:Cap.Auctions.BidV1:BidProposal","cap-auctions-bid-v1:Cap.Auctions.BidV1:Bid"};
+        String[] expected = {"cap-governance-execution-v1:Cap.Governance.ExecutionV1:ExternalAction","cap-governance-execution-v1:Cap.Governance.ExecutionV1:Timelock","cap-governance-execution-v1:Cap.Governance.ExecutionV1:PendingEffect","cap-governance-execution-v1:Cap.Governance.ExecutionV1:Target","cap-governance-voting-v1:Cap.Governance.VotingV1:Voting","cap-governance-vote-v1:Cap.Governance.VoteV1:VoteRecord","cap-governance-voting-rights-v1:Cap.Governance.VotingRightsV1:VotingRights","cap-governance-confirmation-v1:Cap.Governance.ConfirmationV1:ActionConfirmation","cap-governance-confirmation-v1:Cap.Governance.ConfirmationV1:ActionConfirmationRules","cap-auctions-auction-v1:Cap.Auctions.AuctionV1:Auction","cap-auctions-bid-v1:Cap.Auctions.BidV1:Bid"};
         for (Kind k : Kind.values()) {
             clearInvocations(statement);
             when(rows.next()).thenReturn(true,false); when(rows.getString("contract_id")).thenReturn("id"); when(rows.getString("payload")).thenReturn(fixture(k));

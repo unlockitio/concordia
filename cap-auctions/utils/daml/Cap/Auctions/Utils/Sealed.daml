@@ -19,36 +19,26 @@
 module Cap.Auctions.Utils.Sealed
   ( -- * The auction proposal
     -- | The principal's wallet allocates, then the proposal runs its
-    -- checks in its ensure clause and in AuctionProposal_Accept.
+    -- checks in its ensure clause and in its accept choice.
     mkPrincipalSendAndReceiptAllocationSpecifications
   , validSealedAuctionProposal
   , capPricingRules
   , payAsBidName
   , uniformPriceName
   , vickreyName
-  , validAuctionProposalAccept
-  , validAuctionProposalReject
-  , validAuctionProposalWithdraw
   , windowBefore
   , validPrincipalSendAndReceiptAllocations
   , fetchAllocations
 
     -- * The bid proposal
   , biddingWindow
-  , validBidProposalAccept
-  , validBidProposalWithdraw
 
     -- * The bid
-    -- | Bid_SetAllocations and Bid_Quote run validSealedBid on the changed
-    -- bid. Bid_SetAllocations cancels the allocations it replaces.
+    -- | Every choice that changes a bid runs validSealedBid on the changed
+    -- bid, and cancels the allocations it replaces.
   , mkBidSendAndReceiptAllocationSpecifications
   , validSealedBid
   , validBidSendAndReceiptAllocations
-  , validBidSetAllocations
-  , validBidQuote
-  , validBidWithdraw
-  , validBidClose
-  , validBidExpiry
   , cancelReplacedAllocations
   , expectCancelAllocations
 
@@ -82,7 +72,6 @@ import Cap.Auctions.Utils.Common.Allocations (validateAllocationsMatchSpecificat
 import Cap.Auctions.Utils.Common.Bid
   ( IsBid (..), cancelReplacedAllocations, clearBids
   , fetchBids, ignoreConflictingBids )
-import Cap.Auctions.Utils.Common.Choices
 import Cap.Auctions.Utils.Common.Clearing (capPricingRules, payAsBidName, uniformPriceName, vickreyName)
 import Cap.Auctions.Utils.Common.Exchanges (bidReceives, bidSends, principalReceives, principalSends)
 import Cap.Auctions.Utils.Common.Terms (biddingWindow, validAuctionInfo, validAuctionSchedule, validAuctionTerms, validQuotes, windowBefore)
@@ -176,7 +165,7 @@ validBidSendAndReceiptAllocations auctionInfo terms schedule accounts quotes =
 -- principal's accounts and allocations. The auction is its own resolver.
 -- Returns each settled allocation with its result, the allocations cancelled
 -- because no exchange uses them, and the ignored bids, for the choice's
--- result. An ignored bid stays until Bid_Expire, and its bidder withdraws its
+-- result. An ignored bid stays until it expires, and its bidder withdraws its
 -- allocations after the settlement deadline. The kept bids rely on the checks
 -- they ran at submission (validSealedBid).
 defaultCloseSealedAuction
@@ -200,7 +189,7 @@ defaultCloseSealedAuction auction bidCids settleBatchContexts cancelContexts = d
   presentedBids <- fetchBids auctionInfo bidCids
   (keptBids, ignoredBids) <- ignoreConflictingBids principalAccounts presentedBids
 
-  let allExchanges = clearBids pricingRule auction keptBids
+  let allExchanges = clearBids pricingRule auction.terms principalAccounts keptBids
 
   principalAllocations <- fetchAllocations principalAllocationCids
   bidAllocations <- fetchAllocations (concatMap (bidAllocationCids . snd) keptBids)

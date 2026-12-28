@@ -1,33 +1,25 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- | The checks of cap-auctions-utils on the auction's terms, on quotes, on
--- a party's open allocations, on the interface choices and among bids.
+-- a party's open allocations and among bids.
 module Cap.Auctions.Tests.Checks where
 
 import DA.Assert ((===))
-import qualified DA.Map as Map
 import qualified DA.Text as T
 import qualified DA.TextMap as TextMap
 import DA.Time (addRelTime, days, microseconds)
 import Daml.Script
 
-import Splice.Api.Token.MetadataV1 (ExtraArgs (..), emptyChoiceContext, emptyMetadata)
 import Splice.Api.Token.HoldingV2 (InstrumentId (..))
 import Splice.TokenStandard.Utils (basicAccount)
 
-import Cap.Exchange.ExchangeV1 (Accounts (..))
 import Cap.Auctions.BidV1
 import Cap.Auctions.AuctionV1
 import Cap.Auctions.Utils.Sealed (mkBidSendAndReceiptAllocationSpecifications, mkPrincipalSendAndReceiptAllocationSpecifications, validBidSendAndReceiptAllocations)
 import Cap.Auctions.Utils.Common.Bid (distinctAccountsAmongBids, validBidAccounts)
-import Cap.Auctions.Utils.Common.Choices
 import Cap.Auctions.Utils.Common.Terms (validAuctionInfo, validAuctionSchedule, validAuctionTerms, validQuotes, validateLotAmount)
 
 import Cap.Auctions.Tests.Fixtures
-
-
-noExtraArgs : ExtraArgs
-noExtraArgs = ExtraArgs with context = emptyChoiceContext; meta = emptyMetadata
 
 
 -- The auction's terms
@@ -188,68 +180,6 @@ test_validBidSendAndReceiptAllocations_unrequestedAndDuplicate = do
     === ["the allocation " <> show cid2 <> " was not requested"]
   check [(cid1, sent), (cid2, sent)]
     === ["several allocations of " <> show (basicAccount aliceParty) <> " under admin " <> show paymentAdminParty]
-
-
--- The interface choices
-------------------------
-
-bidProposalView : BidProposalView
-bidProposalView = BidProposalView with
-  auctionInfo = auction
-  terms = auctionTerms
-  schedule = auctionSchedule
-  bidderAccess = Permissioned [aliceParty]
-  rights = Map.fromList [(BPR_Withdraw, [[authorityParty]])]
-  meta = emptyMetadata
-
-mkAccept : Accounts -> BidProposal_Accept
-mkAccept accounts = BidProposal_Accept with
-  accounts; allocationCids = []; quotes = []; extraArgs = noExtraArgs
-
-test_validBidProposalAccept : Script ()
-test_validBidProposalAccept = do
-  let open = auctionSchedule.biddingOpensAt
-      mixedOwners = mkAccept ((mkAccounts aliceParty) with receivingAccount = (mkAccounts bobParty).receivingAccount)
-      specialAccount = (mkAccounts aliceParty).sendingAccount with owner = None
-      withoutOwner = mkAccept Accounts with sendingAccount = specialAccount; receivingAccount = specialAccount
-  validBidProposalAccept bidProposalView (mkAccept (mkAccounts aliceParty)) open === []
-  validBidProposalAccept bidProposalView (mkAccept (mkAccounts bobParty)) open
-    === ["the bidder " <> show bobParty <> " is not permitted to accept"]
-  validBidProposalAccept (bidProposalView with bidderAccess = Public) (mkAccept (mkAccounts bobParty)) open === []
-  validBidProposalAccept bidProposalView mixedOwners open
-    === ["the accounts do not have the same owner"]
-  validBidProposalAccept bidProposalView withoutOwner open
-    === ["the accounts do not have the same owner"]
-  validBidProposalAccept bidProposalView (mkAccept (mkAccounts aliceParty)) auctionSchedule.biddingClosesAt
-    === ["the bidding window closed at " <> show auctionSchedule.biddingClosesAt]
-
-test_validAuctionProposalAccept : Script ()
-test_validAuctionProposalAccept = do
-  let proposal = AuctionProposalView with
-        auctionInfo = auction; terms = auctionTerms; schedule = auctionSchedule
-        clock = None
-        rights = Map.fromList [(APR_Accept, [[principalParty]])]
-        meta = emptyMetadata
-      acceptWith accounts = AuctionProposal_Accept with
-        actors = [principalParty]; principalAccounts = accounts; principalAllocationCids = []; extraArgs = noExtraArgs
-  validAuctionProposalAccept proposal (acceptWith (mkAccounts principalParty)) === []
-  validAuctionProposalAccept proposal (acceptWith (mkAccounts aliceParty)) === ["no actor owns the principal's accounts"]
-  validAuctionProposalAccept (proposal with terms = auctionTerms with supply = 0.0) (acceptWith (mkAccounts principalParty))
-    === ["the supply is not positive"]
-
--- Only the parties with BR_Close close a bid.
-test_validBidClose_actors : Script ()
-test_validBidClose_actors = do
-  let bidView = (testBidView (mkTestBid aliceParty)) with rights = Map.fromList [(BR_Close, [[authorityParty]])]
-  validBidClose bidView [authorityParty] === []
-  assertMsg "a bidder closed its own bid" (validBidClose bidView [aliceParty] /= [])
-
--- A bid expires at the settlement deadline.
-test_validBidExpiry : Script ()
-test_validBidExpiry = do
-  let bidView = testBidView (mkTestBid aliceParty)
-  validBidExpiry bidView auctionDeadline === []
-  validBidExpiry bidView auctionSchedule.biddingClosesAt === ["the bid closes at " <> show auctionDeadline]
 
 
 -- Among bids

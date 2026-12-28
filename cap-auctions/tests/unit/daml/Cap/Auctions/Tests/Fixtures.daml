@@ -60,18 +60,6 @@ instance IsBid TestBid where
   bidAllocationCids _ = []
   closeBid _ _ = abort "not used in unit tests"
 
--- The Bid view of the test bid, for the checks of the Bid choices.
-testBidView : TestBid -> BidView
-testBidView bid = BidView with
-  auctionInfo = bid.auctionInfo
-  terms = bid.terms
-  schedule = bid.schedule
-  accounts = bid.accounts
-  allocationCids = []
-  quotes = bid.quotes
-  rights = Map.empty
-  meta = emptyMetadata
-
 -- The test bid of the bidder, quoting 4 at 6 from its basic account.
 mkTestBid : Party -> TestBid
 mkTestBid bidder = TestBid with

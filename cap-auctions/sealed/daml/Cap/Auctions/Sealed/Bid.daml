@@ -1,25 +1,39 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- | SealedBidProposal and SealedBid. Accepting the auction proposal
--- creates the bid proposal, which invites the bidders. Each invited bidder
--- gets a bid that only the bidder and the authorities see, in one of two
--- ways: SealedBidProposal_PlaceBid makes the bidder's open allocations
--- and the bid in one transaction, and BidProposal_Accept takes allocations
--- that the bidder made before. SealedBid_Requote changes the quotes and
--- the funds of a bid in one transaction. Every change runs validSealedBid,
--- so the close only ignores bids that conflict with other bids.
+-- creates one bid proposal for each invited bidder. The bidder gets a bid
+-- that only it and the authorities see, in one of two ways:
+-- SealedBidProposal_AllocateAndAccept makes the bidder's open allocations
+-- and the bid in one transaction, and SealedBidProposal_Accept takes
+-- allocations that the bidder made before. Likewise,
+-- SealedBid_AllocateAndSetQuotes changes the quotes and the funds of a bid in
+-- one transaction, and SealedBid_SetQuotes changes the quotes within the
+-- allocations that the bid has. Every change runs validSealedBid, so the
+-- close only ignores bids that conflict with other bids.
 module Cap.Auctions.Sealed.Bid
   ( AllocateContext (..)
   , SealedBidProposal (..)
-  , SealedBidProposal_PlaceBid (..)
-  , SealedBidProposal_PlaceBidResult (..)
+  , SealedBidProposal_AllocateAndAccept (..)
+  , SealedBidProposal_AllocateAndAcceptResult (..)
+  , SealedBidProposal_Accept (..)
+  , SealedBidProposal_AcceptResult (..)
+  , SealedBidProposal_Withdraw (..)
+  , SealedBidProposal_WithdrawResult (..)
   , SealedBid (..)
-  , SealedBid_Requote (..)
-  , SealedBid_RequoteResult (..)
+  , SealedBid_AllocateAndSetQuotes (..)
+  , SealedBid_AllocateAndSetQuotesResult (..)
+  , SealedBid_SetAllocations (..)
+  , SealedBid_SetAllocationsResult (..)
+  , SealedBid_SetQuotes (..)
+  , SealedBid_SetQuotesResult (..)
+  , SealedBid_Withdraw (..)
+  , SealedBid_WithdrawResult (..)
+  , SealedBid_Expire (..)
+  , SealedBid_ExpireResult (..)
   ) where
 
 import DA.List (head)
-import qualified DA.Map as Map
+import DA.Map (Map)
 import DA.Optional (optionalToList)
 import qualified DA.Set as Set
 import qualified DA.TextMap as TextMap
@@ -31,7 +45,7 @@ import Splice.Api.Token.HoldingV2 (Holding)
 
 import Cap.Core.Checks (requireMet)
 import Cap.Core.Fetch (HasCheckedFetch (..))
-import Cap.Core.Time (requireOpen)
+import Cap.Core.Time (requireClosed, requireOpen)
 import Cap.Exchange.ExchangeV1 (Accounts (..))
 import Cap.Exchange.Utils.Common.Accounts (expectSameOwner)
 import Cap.Auctions.AuctionV1 (AuctionInfo (..), AuctionSchedule (..), AuctionTerms)
@@ -47,39 +61,48 @@ data AllocateContext = AllocateContext
     extraArgs : ExtraArgs
   deriving (Eq, Show)
 
-data SealedBidProposal_PlaceBidResult = SealedBidProposal_PlaceBidResult
+data SealedBidProposal_AllocateAndAcceptResult = SealedBidProposal_AllocateAndAcceptResult
   with
     bidCid : ContractId SealedBid
   deriving (Eq, Show)
 
--- | Signed by the authorities only: the principal is not an informee of an
--- acceptance, so it does not see the bids while bidding is open.
+data SealedBidProposal_AcceptResult = SealedBidProposal_AcceptResult
+  with
+    bidCid : ContractId SealedBid
+  deriving (Eq, Show)
+
+data SealedBidProposal_WithdrawResult = SealedBidProposal_WithdrawResult {}
+  deriving (Eq, Show)
+
+-- | The invitation of one bidder. Each bidder has its own proposal, so that
+-- it does not see who else is invited. Only the authorities sign it: the
+-- principal is not an informee of an acceptance, so it does not see the
+-- bids while bidding is open.
 template SealedBidProposal
   with
     auctionInfo : AuctionInfo
     terms : AuctionTerms
     schedule : AuctionSchedule
-    invited : [Party]
-    -- ^ The bidders.
+    bidder : Party
+    -- ^ The invited bidder.
   where
     signatory Set.toList auctionInfo.resolverId.authorities
-    observer invited
+    observer bidder
 
-    -- | An invited bidder makes its open allocations and its bid in one
+    -- | The bidder makes its open allocations and its bid in one
     -- transaction, so that it signs once. The settlement, the amounts and the
     -- deadline of the allocations come from the proposal and the quotes.
     --
     -- Aborts if a registry leaves an allocation pending, for example for the
     -- approval of an account's provider. The bidder then allocates first, and
-    -- bids with BidProposal_Accept when its allocations exist.
+    -- bids with SealedBidProposal_Accept when its allocations exist.
     --
     -- It does not call getTime, which would limit the time that the bidder
     -- has to sign.
-    nonconsuming choice SealedBidProposal_PlaceBid : SealedBidProposal_PlaceBidResult
+    nonconsuming choice SealedBidProposal_AllocateAndAccept : SealedBidProposal_AllocateAndAcceptResult
       with
         accounts : Accounts
-        -- ^ The bidder's sending and receiving accounts. Their owner is the
-        -- bidder.
+        -- ^ The bidder's sending and receiving accounts.
         quotes : [Quote]
         inputHoldingCids : [ContractId Holding]
         -- ^ The holdings that fund the allocation of what the bid sends. The
@@ -93,10 +116,12 @@ template SealedBidProposal
         -- ^ When the bidder's app prepared the bid, which each registry gets
         -- as the time of the allocation request. It is an argument so that the choice does not call
         -- getTime, because there might not be enought time to prepare the request.
-      controller expectSameOwner accounts
+      controller bidder
       do
-        let bidder = expectSameOwner accounts
-        requireMet [ "the bidder " <> show bidder <> " is not permitted to bid" | bidder `notElem` invited ]
+        requireMet
+          [ "the bidder's accounts are not owned by " <> show bidder
+          | expectSameOwner accounts /= bidder
+          ]
         requireOpen "the bidding window" (biddingWindow schedule)
         -- What the bid sends comes first, and its receipt last.
         let specifications = mkBidSendAndReceiptAllocationSpecifications terms schedule accounts quotes
@@ -128,36 +153,59 @@ template SealedBidProposal
         requireMet (validSealedBid auctionInfo terms schedule accounts quotes allocations)
         bidCid <- create SealedBid with
           bidder; auctionInfo; terms; schedule; accounts; allocationCids; quotes
-        pure SealedBidProposal_PlaceBidResult with bidCid
+        pure SealedBidProposal_AllocateAndAcceptResult with bidCid
 
-    interface instance BidProposal for SealedBidProposal where
-      view = BidProposalView with
-        auctionInfo; terms; schedule
-        bidderAccess = Permissioned invited
-        rights = Map.fromList [(BPR_Withdraw, [Set.toList auctionInfo.resolverId.authorities])]
-        meta = emptyMetadata
-
-      bidProposal_acceptImpl _ arg = do
-        now <- getTime
-        requireMet (validBidProposalAccept (view (toInterface @BidProposal this)) arg now)
-        allocations <- fetchAllocations arg.allocationCids
-        requireMet (validSealedBid auctionInfo terms schedule arg.accounts arg.quotes allocations)
+    -- | The bidder places its bid with open allocations that it made
+    -- before.
+    nonconsuming choice SealedBidProposal_Accept : SealedBidProposal_AcceptResult
+      with
+        accounts : Accounts
+        -- ^ The bidder's sending and receiving accounts.
+        allocationCids : [ContractId Alloc.Allocation]
+        -- ^ The bidder's open allocations
+        -- (mkBidSendAndReceiptAllocationSpecifications).
+        quotes : [Quote]
+      controller bidder
+      do
+        requireMet
+          [ "the bidder's accounts are not owned by " <> show bidder
+          | expectSameOwner accounts /= bidder
+          ]
+        requireOpen "the bidding window" (biddingWindow schedule)
+        allocations <- fetchAllocations allocationCids
+        requireMet (validSealedBid auctionInfo terms schedule accounts quotes allocations)
         bidCid <- create SealedBid with
-          bidder = expectSameOwner arg.accounts
-          auctionInfo; terms; schedule
-          accounts = arg.accounts
-          allocationCids = arg.allocationCids
-          quotes = arg.quotes
-        pure BidProposal_AcceptResult with bidCid = toInterfaceContractId bidCid; meta = emptyMetadata
+          bidder; auctionInfo; terms; schedule; accounts; allocationCids; quotes
+        pure SealedBidProposal_AcceptResult with bidCid
 
-      bidProposal_withdrawImpl _ arg = do
-        requireMet (validBidProposalWithdraw (view (toInterface @BidProposal this)) arg.actors)
-        pure BidProposal_WithdrawResult with meta = emptyMetadata
+    -- | The authorities withdraw the proposal. The bids stay.
+    choice SealedBidProposal_Withdraw : SealedBidProposal_WithdrawResult
+      controller Set.toList auctionInfo.resolverId.authorities
+      do pure SealedBidProposal_WithdrawResult {}
 
 
-data SealedBid_RequoteResult = SealedBid_RequoteResult
+data SealedBid_AllocateAndSetQuotesResult = SealedBid_AllocateAndSetQuotesResult
   with
     bidCid : ContractId SealedBid
+  deriving (Eq, Show)
+
+data SealedBid_SetAllocationsResult = SealedBid_SetAllocationsResult
+  with
+    bidCid : ContractId SealedBid
+    cancelledAllocationCids : [ContractId Alloc.Allocation]
+  deriving (Eq, Show)
+
+data SealedBid_SetQuotesResult = SealedBid_SetQuotesResult
+  with
+    bidCid : ContractId SealedBid
+  deriving (Eq, Show)
+
+data SealedBid_WithdrawResult = SealedBid_WithdrawResult
+  with
+    cancelledAllocationCids : [ContractId Alloc.Allocation]
+  deriving (Eq, Show)
+
+data SealedBid_ExpireResult = SealedBid_ExpireResult {}
   deriving (Eq, Show)
 
 -- | A sealed bid: the bidder and the authorities are its only stakeholders.
@@ -185,11 +233,11 @@ template SealedBid
     --
     -- Aborts if the registry leaves the new allocation pending. The bid and
     -- its allocations then stay as they are, and the bidder allocates first
-    -- and uses Bid_SetAllocations and Bid_Quote. Quotes that the allocation
-    -- already covers need only Bid_Quote.
+    -- and uses SealedBid_SetAllocations and SealedBid_SetQuotes. Quotes that
+    -- the allocation already covers need only SealedBid_SetQuotes.
     --
-    -- It does not call getTime, like SealedBidProposal_PlaceBid.
-    choice SealedBid_Requote : SealedBid_RequoteResult
+    -- It does not call getTime, like SealedBidProposal_AllocateAndAccept.
+    choice SealedBid_AllocateAndSetQuotes : SealedBid_AllocateAndSetQuotesResult
       with
         newQuotes : [Quote]
         -- ^ They replace all the quotes of the bid.
@@ -245,58 +293,75 @@ template SealedBid
         newAllocations <- fetchAllocations newAllocationCids
         requireMet (validSealedBid auctionInfo terms schedule accounts newQuotes newAllocations)
         bidCid <- create this with quotes = newQuotes; allocationCids = newAllocationCids
-        pure SealedBid_RequoteResult with bidCid
+        pure SealedBid_AllocateAndSetQuotesResult with bidCid
+
+    -- | The bidder replaces the bid's allocations with ones that it made
+    -- before. The choice cancels, as the executors, each allocation that the
+    -- bid no longer lists: the bidder cannot withdraw a committed allocation
+    -- before its deadline (CIP-0112, section 4.3.6):
+    -- https://github.com/canton-foundation/cips/blob/main/cip-0112/cip-0112.md#436-committed-allocations-and-iterated-settlement
+    --
+    -- To quote beyond what its allocations reserve, the bidder first sets
+    -- larger allocations, then quotes.
+    choice SealedBid_SetAllocations : SealedBid_SetAllocationsResult
+      with
+        newAllocationCids : [ContractId Alloc.Allocation]
+        -- ^ They replace all the allocations of the bid.
+        cancelContexts : Map (ContractId Alloc.Allocation) ExtraArgs
+        -- ^ The context to cancel each allocation that newAllocationCids does
+        -- not list.
+      controller bidder
+      do
+        requireOpen "the bidding window" (biddingWindow schedule)
+        allocations <- fetchAllocations newAllocationCids
+        requireMet (validSealedBid auctionInfo terms schedule accounts quotes allocations)
+        cancelledAllocationCids <- cancelReplacedAllocations auctionInfo.settlement cancelContexts
+          allocationCids newAllocationCids
+        bidCid <- create this with allocationCids = newAllocationCids
+        pure SealedBid_SetAllocationsResult with bidCid; cancelledAllocationCids
+
+    -- | The bidder replaces its quotes. The allocations stay, and must cover
+    -- the new quotes, so a bidder that reserves a budget quotes within it
+    -- without a new allocation.
+    choice SealedBid_SetQuotes : SealedBid_SetQuotesResult
+      with
+        newQuotes : [Quote]
+        -- ^ They replace all the quotes of the bid.
+      controller bidder
+      do
+        requireOpen "the bidding window" (biddingWindow schedule)
+        allocations <- fetchAllocations allocationCids
+        requireMet (validSealedBid auctionInfo terms schedule accounts newQuotes allocations)
+        bidCid <- create this with quotes = newQuotes
+        pure SealedBid_SetQuotesResult with bidCid
+
+    -- | The bidder withdraws its bid before bidding closes. The choice
+    -- cancels the bid's allocations, as the executors.
+    choice SealedBid_Withdraw : SealedBid_WithdrawResult
+      with
+        cancelContexts : Map (ContractId Alloc.Allocation) ExtraArgs
+        -- ^ The context to cancel each of the bid's allocations.
+      controller bidder
+      do
+        requireOpen "the withdrawal window" (windowBefore schedule.biddingClosesAt)
+        allocations <- fetchAllocations allocationCids
+        cancelledAllocationCids <- expectCancelAllocations auctionInfo.settlement cancelContexts allocations
+        pure SealedBid_WithdrawResult with cancelledAllocationCids
+
+    -- | Any party archives the bid after the settlement deadline. From then
+    -- on, the bidder can withdraw the allocations itself.
+    choice SealedBid_Expire : SealedBid_ExpireResult
+      with
+        actors : [Party]
+      controller actors
+      do
+        requireClosed "the bid" (windowBefore schedule.settleBefore)
+        pure SealedBid_ExpireResult {}
 
     interface instance Bid for SealedBid where
       view = BidView with
         auctionInfo; terms; schedule; accounts; allocationCids; quotes
-        rights = Map.fromList
-          [ (BR_SetAllocations, [[bidder]])
-          , (BR_Quote, [[bidder]])
-          , (BR_Withdraw, [[bidder]])
-          , (BR_Close, [Set.toList auctionInfo.resolverId.authorities])
-          ]
         meta = emptyMetadata
-
-      bid_setAllocationsImpl _ arg = do
-        now <- getTime
-        requireMet (validBidSetAllocations (view (toInterface @Bid this)) arg.actors now)
-        allocations <- fetchAllocations arg.allocationCids
-        requireMet (validSealedBid auctionInfo terms schedule accounts quotes allocations)
-        cancelledAllocationCids <- cancelReplacedAllocations auctionInfo.settlement arg.cancelContexts
-          allocationCids arg.allocationCids
-        bidCid <- create this with allocationCids = arg.allocationCids
-        pure Bid_SetAllocationsResult with
-          bidCid = toInterfaceContractId bidCid
-          cancelledAllocationCids
-          meta = emptyMetadata
-
-      bid_quoteImpl _ arg = do
-        now <- getTime
-        requireMet (validBidQuote (view (toInterface @Bid this)) arg.actors now)
-        allocations <- fetchAllocations allocationCids
-        requireMet (validSealedBid auctionInfo terms schedule accounts arg.quotes allocations)
-        bidCid <- create this with quotes = arg.quotes
-        pure Bid_QuoteResult with bidCid = toInterfaceContractId bidCid; meta = emptyMetadata
-
-      bid_withdrawImpl self arg = do
-        now <- getTime
-        requireMet (validBidWithdraw (view (toInterface @Bid this)) arg.actors now)
-        archive (fromInterfaceContractId @SealedBid self)
-        allocations <- fetchAllocations allocationCids
-        cancelledAllocationCids <- expectCancelAllocations auctionInfo.settlement arg.cancelContexts allocations
-        pure Bid_WithdrawResult with cancelledAllocationCids; meta = emptyMetadata
-
-      bid_closeImpl self arg = do
-        requireMet (validBidClose (view (toInterface @Bid this)) arg.actors)
-        archive (fromInterfaceContractId @SealedBid self)
-        pure Bid_CloseResult with meta = emptyMetadata
-
-      bid_expireImpl self _ = do
-        now <- getTime
-        requireMet (validBidExpiry (view (toInterface @Bid this)) now)
-        archive (fromInterfaceContractId @SealedBid self)
-        pure Bid_ExpireResult with meta = emptyMetadata
 
 -- | A bid belongs to the auction it names, so that fetchBids aborts on a bid
 -- of another auction.

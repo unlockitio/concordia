@@ -1,13 +1,12 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- | The principal's side of an auction. The authorities propose the auction
--- to the principal (AuctionProposal), and the principal's acceptance
--- creates the auction contract (Auction), and, in a format with bids, the
--- bid proposal.
+-- | The auction contract (Auction), which the principal and the authorities
+-- sign. How the authorities propose an auction to the principal is up to
+-- the templates of the format, such as SealedAuctionProposal.
 --
 -- The module also holds the types that the auction and the bid interfaces
 -- share: the auction a contract belongs to, what it sells or buys and its
--- schedule. A new version of the auction interfaces that leaves these types
+-- schedule. A new version of the auction interface that leaves these types
 -- unchanged imports them from this module, so that auctions and bids keep the
 -- same types.
 --
@@ -17,7 +16,6 @@
 -- ids: each allocation's view states its admin and its authorizer.
 module Cap.Auctions.AuctionV1 where
 
-import DA.Map (Map)
 import DA.Time (RelTime)
 
 import Splice.Api.Token.MetadataV1
@@ -138,95 +136,3 @@ data AuctionView = AuctionView
 -- allocations that a claim settles with.
 interface Auction where
   viewtype AuctionView
-
-
--- The proposal to the principal
---------------------------------
-
-data AuctionProposalRight
-  = APR_Accept
-  | APR_Reject
-  | APR_Withdraw
-  | APR_Custom with
-      id : Text
-  deriving (Eq, Ord, Show)
-
--- | The format checks the time of the acceptance against the schedule, for
--- example that bidding has not opened.
-data AuctionProposalView = AuctionProposalView
-  with
-    auctionInfo : AuctionInfo
-    terms : AuctionTerms
-    schedule : AuctionSchedule
-    clock : Optional PriceClock
-    -- ^ The price clock of a clock auction, None in the other formats. The
-    -- proposal of a clock auction MUST show the clock that the auction will
-    -- have.
-    rights : Map AuctionProposalRight [[Party]]
-    meta : Metadata
-  deriving (Eq, Show)
-
-data AuctionProposal_AcceptResult = AuctionProposal_AcceptResult
-  with
-    auctionCid : ContractId Auction
-    meta : Metadata
-  deriving (Eq, Show)
-
-data AuctionProposal_RejectResult = AuctionProposal_RejectResult
-  with
-    meta : Metadata
-  deriving (Eq, Show)
-
-data AuctionProposal_WithdrawResult = AuctionProposal_WithdrawResult
-  with
-    meta : Metadata
-  deriving (Eq, Show)
-
-interface AuctionProposal where
-  viewtype AuctionProposalView
-
-  auctionProposal_acceptImpl
-    : ContractId AuctionProposal -> AuctionProposal_Accept -> Update AuctionProposal_AcceptResult
-
-  auctionProposal_rejectImpl
-    : ContractId AuctionProposal -> AuctionProposal_Reject -> Update AuctionProposal_RejectResult
-
-  auctionProposal_withdrawImpl
-    : ContractId AuctionProposal -> AuctionProposal_Withdraw -> Update AuctionProposal_WithdrawResult
-
-  -- | Creates the auction, and in a format with bids its bid proposal, from
-  -- the proposal's auction info, terms, schedule and clock. The auction MUST
-  -- have the clock that the proposal shows. Implementations MUST require
-  -- that the actors are entitled to APR_Accept and own the accounts, that the
-  -- auction info, terms and schedule are valid, and that the principal's
-  -- allocations are those the auction needs (validAuctionProposalAccept,
-  -- validPrincipalSendAndReceiptAllocations).
-  choice AuctionProposal_Accept : AuctionProposal_AcceptResult
-    with
-      actors : [Party]
-      principalAccounts : Accounts
-      -- ^ The principal's sending and receiving accounts.
-      principalAllocationCids : [ContractId Allocation]
-      -- ^ The principal's open allocation of what it sends, and its open
-      -- receipt of what it receives unless the format creates it later.
-      extraArgs : ExtraArgs
-    controller actors
-    do auctionProposal_acceptImpl this self arg
-
-  -- | Implementations MUST require that the actors are entitled to
-  -- APR_Reject (validAuctionProposalReject).
-  choice AuctionProposal_Reject : AuctionProposal_RejectResult
-    with
-      actors : [Party]
-      extraArgs : ExtraArgs
-    controller actors
-    do auctionProposal_rejectImpl this self arg
-
-  -- | Implementations MUST require that the actors are entitled to
-  -- APR_Withdraw (validAuctionProposalWithdraw).
-  choice AuctionProposal_Withdraw : AuctionProposal_WithdrawResult
-    with
-      actors : [Party]
-      extraArgs : ExtraArgs
-    controller actors
-    do auctionProposal_withdrawImpl this self arg

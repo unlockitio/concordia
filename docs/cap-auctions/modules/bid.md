@@ -127,12 +127,12 @@ If a close keeps both bids and one of them wins, the settlement uses the allocat
 ```daml
 clearBids
   : IsBid t
-  => PricingRule -> AuctionView -> Contracts t -> Map ExchangeId Exchange
+  => PricingRule -> AuctionTerms -> Accounts -> Contracts t -> Map ExchangeId Exchange
 ```
 
 Returns the exchange of each bid that wins. In the example, with the rule that each winner pays its own price, Alice gets 4 LOT for 24 USD, and Carol gets the remaining 6 for 30 USD.
 
-The terms and the principal's accounts come from the auction, and the accounts and quotes from the bids. The order of the bids decides ties between equal prices.
+`Accounts` are the principal's accounts. The bidders' accounts and quotes come from the bids. The order of the bids decides ties between equal prices.
 
 ### cancelReplacedAllocations
 

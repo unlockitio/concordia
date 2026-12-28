@@ -6,13 +6,12 @@
 -- it. A format whose outcome is fixed at a claim, such as pay-as-bid Dutch,
 -- has no bid: the claim is a choice on the auction.
 --
--- The authorities sign a bid proposal, and the principal does not, so that
--- the principal is not an informee of the acceptances and does not see
--- sealed bids while bidding is open. Whether other bidders see a bid is up
--- to the template's observers.
+-- How a bidder places a bid is up to the templates of the format, such as
+-- SealedBidProposal. Who sees a bid is up to the signatories and observers
+-- of its template.
 module Cap.Auctions.BidV1 where
 
-import DA.Map (Map)
+import qualified DA.Set as Set
 
 import Splice.Api.Token.MetadataV1
 import Splice.Api.Token.AllocationV2 (Allocation)
@@ -34,122 +33,10 @@ data Quote = Quote
   deriving (Eq, Show, Ord)
 
 
--- Bid proposals
-----------------
-
--- | Who may accept a bid proposal.
-data BidderAccess
-  = Public
-    -- ^ Any party that sees the proposal, as an observer or by explicit
-    -- disclosure.
-  | Permissioned [Party]
-    -- ^ Only the listed parties.
-  deriving (Eq, Show)
-
-data BidProposalRight
-  = BPR_Withdraw
-  | BPR_Custom with
-      id : Text
-  deriving (Eq, Ord, Show)
-
--- | The proposal's signatories are auctionInfo.resolverId.authorities.
-data BidProposalView = BidProposalView
-  with
-    auctionInfo : AuctionInfo
-    terms : AuctionTerms
-    schedule : AuctionSchedule
-    bidderAccess : BidderAccess
-    -- ^ Who may accept the proposal.
-    rights : Map BidProposalRight [[Party]]
-    meta : Metadata
-  deriving (Eq, Show)
-
-data BidProposal_AcceptResult = BidProposal_AcceptResult
-  with
-    bidCid : ContractId Bid
-    meta : Metadata
-  deriving (Eq, Show)
-
-data BidProposal_WithdrawResult = BidProposal_WithdrawResult
-  with
-    meta : Metadata
-  deriving (Eq, Show)
-
-interface BidProposal where
-  viewtype BidProposalView
-
-  bidProposal_acceptImpl : ContractId BidProposal -> BidProposal_Accept -> Update BidProposal_AcceptResult
-  bidProposal_withdrawImpl : ContractId BidProposal -> BidProposal_Withdraw -> Update BidProposal_WithdrawResult
-
-  -- | Creates the bid of the owner of the accounts, with the proposal's
-  -- auctionInfo, terms and schedule. Implementations MUST require that both
-  -- accounts have the same owner, that bidderAccess admits it, that bidding
-  -- is open, and that the bid passes the format's checks
-  -- (validBidProposalAccept).
-  nonconsuming choice BidProposal_Accept : BidProposal_AcceptResult
-    with
-      accounts : Accounts
-      -- ^ The bidder's sending and receiving accounts. The bidder is their
-      -- owner.
-      allocationCids : [ContractId Allocation]
-      -- ^ The bidder's allocations for the auction's settlement, possibly
-      -- none yet.
-      quotes : [Quote]
-      -- ^ The bidder's quotes, possibly none yet.
-      extraArgs : ExtraArgs
-    controller accounts.sendingAccount.owner, accounts.receivingAccount.owner
-    do bidProposal_acceptImpl this self arg
-
-  -- | Implementations MUST require that the actors are entitled to
-  -- BPR_Withdraw (validBidProposalWithdraw).
-  choice BidProposal_Withdraw : BidProposal_WithdrawResult
-    with
-      actors : [Party]
-      extraArgs : ExtraArgs
-    controller actors
-    do bidProposal_withdrawImpl this self arg
-
-
 -- Bids
 -------
 
-data BidRight
-  = BR_SetAllocations
-  | BR_Quote
-  | BR_Withdraw
-  | BR_Close
-  | BR_Custom with
-      id : Text
-  deriving (Eq, Ord, Show)
-
-
-data Bid_SetAllocationsResult = Bid_SetAllocationsResult
-  with
-    bidCid : ContractId Bid
-    cancelledAllocationCids : [ContractId Allocation]
-    meta : Metadata
-  deriving (Eq, Show)
-
-data Bid_QuoteResult = Bid_QuoteResult
-  with
-    bidCid : ContractId Bid
-    meta : Metadata
-  deriving (Eq, Show)
-
-data Bid_WithdrawResult = Bid_WithdrawResult
-  with
-    cancelledAllocationCids : [ContractId Allocation]
-    meta : Metadata
-  deriving (Eq, Show)
-
-data Bid_CloseResult = Bid_CloseResult
-  with
-    meta : Metadata
-  deriving (Eq, Show)
-
-data Bid_ExpireResult = Bid_ExpireResult
-  with
-    meta : Metadata
+data Bid_CloseResult = Bid_CloseResult {}
   deriving (Eq, Show)
 
 -- | A bid's accounts are fixed when it is created. Each allocation's view
@@ -167,84 +54,25 @@ data BidView = BidView
     -- unless the close creates it.
     quotes : [Quote]
     -- ^ The bid's offers on the lot: each is an amount at a price.
-    rights : Map BidRight [[Party]]
     meta : Metadata
   deriving (Eq, Show)
 
-  
+
+-- | What the auction's close reads of a bid, and the choice that it closes
+-- the bid with. How a bidder changes or withdraws its bid is up to the
+-- template, such as SealedBid.
 interface Bid where
   viewtype BidView
 
-  bid_setAllocationsImpl : ContractId Bid -> Bid_SetAllocations -> Update Bid_SetAllocationsResult
-  bid_quoteImpl : ContractId Bid -> Bid_Quote -> Update Bid_QuoteResult
-  bid_withdrawImpl : ContractId Bid -> Bid_Withdraw -> Update Bid_WithdrawResult
-  bid_closeImpl : ContractId Bid -> Bid_Close -> Update Bid_CloseResult
-  bid_expireImpl : ContractId Bid -> Bid_Expire -> Update Bid_ExpireResult
-
-  -- | Replaces the bid's allocations, and cancels, as the executors, each
-  -- allocation that the bid no longer lists, because the allocations are
-  -- committed (CIP-0112, section 4.3.6):
-  -- https://github.com/canton-foundation/cips/blob/main/cip-0112/cip-0112.md#436-committed-allocations-and-iterated-settlement
-  -- To quote beyond what its allocations reserve, a bidder first sets larger
-  -- allocations, then quotes. Implementations MUST require that the actors
-  -- are entitled to BR_SetAllocations, that bidding is open, and that the bid
-  -- passes the format's checks (validBidSetAllocations).
-  choice Bid_SetAllocations : Bid_SetAllocationsResult
-    with
-      actors : [Party]
-      allocationCids : [ContractId Allocation]
-      cancelContexts : Map (ContractId Allocation) ExtraArgs
-      -- ^ The context to cancel each allocation that allocationCids no
-      -- longer lists.
-      extraArgs : ExtraArgs
-    controller actors
-    do bid_setAllocationsImpl this self arg
-
-  -- | Replaces the bid's quotes. The allocations stay: their funding must
-  -- cover the new quotes, so a bidder that reserves a budget quotes within
-  -- it without a new allocation, as in an English clock auction.
-  -- Implementations MUST require that the actors are entitled to BR_Quote,
-  -- that bidding is open, and that the bid passes the format's checks
-  -- (validBidQuote).
-  choice Bid_Quote : Bid_QuoteResult
-    with
-      actors : [Party]
-      quotes : [Quote]
-      extraArgs : ExtraArgs
-    controller actors
-    do bid_quoteImpl this self arg
-
-  -- | Archives the bid and cancels its allocations as the executors, which
-  -- the bid can do when the executors are among the authorities that sign
-  -- it. Implementations MUST require that the actors are entitled to
-  -- BR_Withdraw and that bidding has not closed (validBidWithdraw).
-  nonconsuming choice Bid_Withdraw : Bid_WithdrawResult
-    with
-      actors : [Party]
-      cancelContexts : Map (ContractId Allocation) ExtraArgs
-      -- ^ The context to cancel each of the bid's allocations.
-      extraArgs : ExtraArgs
-    controller actors
-    do bid_withdrawImpl this self arg
-
-  -- | Archives the bid. The bid's allocations, its receipt included, exist
-  -- before the close. Implementations MUST require that the actors are
-  -- entitled to BR_Close (validBidClose).
-  nonconsuming choice Bid_Close : Bid_CloseResult
-    with
-      actors : [Party]
-      extraArgs : ExtraArgs
-    controller actors
-    do bid_closeImpl this self arg
-
-  -- | Implementations MUST require that settleBefore has passed
-  -- (validBidExpiry).
-  nonconsuming choice Bid_Expire : Bid_ExpireResult
-    with
-      actors : [Party]
-      extraArgs : ExtraArgs
-    controller actors
-    do bid_expireImpl this self arg
+  -- | The auction's authorities close the bid when they close the auction,
+  -- which archives it. The bidder does not take part. The bid's allocations,
+  -- its receipt included, exist before the close. The choice does not cancel
+  -- them: the auction's close cancels those that its settlement does not
+  -- use. A template that does more at the close defines closeBid of IsBid
+  -- with a choice of its own.
+  choice Bid_Close : Bid_CloseResult
+    controller Set.toList (view this).auctionInfo.resolverId.authorities
+    do pure Bid_CloseResult {}
 
 instance Show Bid where
   show bid = "Bid " <> show (view bid)

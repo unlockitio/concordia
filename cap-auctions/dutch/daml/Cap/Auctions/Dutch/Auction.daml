@@ -4,6 +4,8 @@
 -- at the clock price and settles in the same transaction. No contract stores
 -- the current price: DutchAuction_Bid computes it from the ledger time.
 --
+-- This template allows only for pay as bid formats not uniform price for example
+-- 
 -- The principal allocates the lot before the bids, with an open
 -- allocation, and each bidder makes an open receipt of the lot before it
 -- bids. A bid is an exchange between the principal and the bidder:

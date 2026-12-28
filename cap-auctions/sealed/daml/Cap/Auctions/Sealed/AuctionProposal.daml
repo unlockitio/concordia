@@ -2,19 +2,26 @@
 
 -- | SealedAuctionProposal: the authorities propose the auction to the
 -- principal. The principal accepts with its accounts and its open
--- allocations, which creates the SealedAuction and the bid proposal that
--- invites the bidders.
+-- allocations, which creates the SealedAuction and one bid proposal for each
+-- invited bidder.
 module Cap.Auctions.Sealed.AuctionProposal
   ( SealedAuctionProposal (..)
+  , SealedAuctionProposal_Accept (..)
+  , SealedAuctionProposal_AcceptResult (..)
+  , SealedAuctionProposal_Reject (..)
+  , SealedAuctionProposal_RejectResult (..)
+  , SealedAuctionProposal_Withdraw (..)
+  , SealedAuctionProposal_WithdrawResult (..)
   ) where
 
-import qualified DA.Map as Map
+import DA.Foldable (forA_)
 import qualified DA.Set as Set
 
-import Splice.Api.Token.MetadataV1 (emptyMetadata)
+import Splice.Api.Token.AllocationV2 (Allocation)
 
 import Cap.Core.Checks (requireMet)
-import Cap.Core.Time (phaseAt, validateIsOpen)
+import Cap.Core.Time (requireOpen)
+import Cap.Exchange.ExchangeV1 (Accounts)
 import Cap.Exchange.Utils.Common.Accounts (expectSameOwner)
 import Cap.Auctions.AuctionV1
 import Cap.Auctions.Utils.Sealed
@@ -32,47 +39,57 @@ template SealedAuctionProposal
     terms : AuctionTerms
     schedule : AuctionSchedule
     invited : [Party]
-    -- ^ The bidders that the bid proposal invites.
+    -- ^ The bidders. Accepting creates one bid proposal for each. A bidder
+    -- does not see this list.
   where
     signatory Set.toList auctionInfo.resolverId.authorities
     observer principal
 
     ensure null (validSealedAuctionProposal auctionInfo terms schedule)
 
-    interface instance AuctionProposal for SealedAuctionProposal where
-      view = AuctionProposalView with
-        auctionInfo; terms; schedule
-        clock = None
-        rights = Map.fromList
-          [ (APR_Accept, [[principal]])
-          , (APR_Reject, [[principal]])
-          , (APR_Withdraw, [Set.toList auctionInfo.resolverId.authorities])
-          ]
-        meta = emptyMetadata
-
-      -- The acceptance creates the bid proposal, which the principal does
-      -- not sign, so the principal is not an informee of the bids.
-      auctionProposal_acceptImpl _ arg = do
-        now <- getTime
+    -- | The principal accepts, until bidding closes. This creates the auction
+    -- and the bid proposals. The principal does not sign the bid proposals,
+    -- so it is not an informee of the bids.
+    choice SealedAuctionProposal_Accept : SealedAuctionProposal_AcceptResult
+      with
+        principalAccounts : Accounts
+        -- ^ The principal's sending and receiving accounts.
+        principalAllocationCids : [ContractId Allocation]
+        -- ^ The principal's open allocation of what it sends, and its open
+        -- receipt (mkPrincipalSendAndReceiptAllocationSpecifications).
+      controller principal
+      do
         requireMet
-          ( validAuctionProposalAccept (view (toInterface @AuctionProposal this)) arg
-              <> [ "the principal's accounts are not owned by " <> show principal
-                 | expectSameOwner arg.principalAccounts /= principal
-                 ]
-              <> validateIsOpen "the acceptance window" (phaseAt now (windowBefore schedule.biddingClosesAt)) )
-        principalAllocations <- fetchAllocations arg.principalAllocationCids
-        requireMet (validPrincipalSendAndReceiptAllocations auctionInfo terms schedule arg.principalAccounts principalAllocations)
+          [ "the principal's accounts are not owned by " <> show principal
+          | expectSameOwner principalAccounts /= principal
+          ]
+        requireOpen "the acceptance window" (windowBefore schedule.biddingClosesAt)
+        principalAllocations <- fetchAllocations principalAllocationCids
+        requireMet (validPrincipalSendAndReceiptAllocations auctionInfo terms schedule principalAccounts principalAllocations)
         auctionCid <- create SealedAuction with
-          auctionInfo; terms; schedule
-          principalAccounts = arg.principalAccounts
-          principalAllocationCids = arg.principalAllocationCids
-        create SealedBidProposal with auctionInfo; terms; schedule; invited
-        pure AuctionProposal_AcceptResult with auctionCid = toInterfaceContractId auctionCid; meta = emptyMetadata
+          auctionInfo; terms; schedule; principalAccounts; principalAllocationCids
+        forA_ invited $ \bidder ->
+          create SealedBidProposal with auctionInfo; terms; schedule; bidder
+        pure SealedAuctionProposal_AcceptResult with auctionCid
 
-      auctionProposal_rejectImpl _ arg = do
-        requireMet (validAuctionProposalReject (view (toInterface @AuctionProposal this)) arg.actors)
-        pure AuctionProposal_RejectResult with meta = emptyMetadata
+    -- | The principal rejects the auction.
+    choice SealedAuctionProposal_Reject : SealedAuctionProposal_RejectResult
+      controller principal
+      do pure SealedAuctionProposal_RejectResult {}
 
-      auctionProposal_withdrawImpl _ arg = do
-        requireMet (validAuctionProposalWithdraw (view (toInterface @AuctionProposal this)) arg.actors)
-        pure AuctionProposal_WithdrawResult with meta = emptyMetadata
+    -- | The authorities withdraw the proposal.
+    choice SealedAuctionProposal_Withdraw : SealedAuctionProposal_WithdrawResult
+      controller Set.toList auctionInfo.resolverId.authorities
+      do pure SealedAuctionProposal_WithdrawResult {}
+
+
+data SealedAuctionProposal_AcceptResult = SealedAuctionProposal_AcceptResult
+  with
+    auctionCid : ContractId SealedAuction
+  deriving (Eq, Show)
+
+data SealedAuctionProposal_RejectResult = SealedAuctionProposal_RejectResult {}
+  deriving (Eq, Show)
+
+data SealedAuctionProposal_WithdrawResult = SealedAuctionProposal_WithdrawResult {}
+  deriving (Eq, Show)

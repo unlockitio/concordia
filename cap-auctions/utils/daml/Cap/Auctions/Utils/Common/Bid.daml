@@ -28,9 +28,8 @@ module Cap.Auctions.Utils.Common.Bid
 import DA.Action (void)
 import DA.List (unique)
 import DA.Map (Map)
-import qualified DA.Set as Set
 
-import Splice.Api.Token.MetadataV1 (ExtraArgs (..), emptyChoiceContext, emptyMetadata)
+import Splice.Api.Token.MetadataV1 (ExtraArgs)
 import qualified Splice.Api.Token.AllocationV2 as Alloc
 
 import Cap.Core.Checks (ContractFilter, Contracts, Unmet, ignoreFailing, require, requireMet)
@@ -38,7 +37,7 @@ import Cap.Core.Fetch (HasCheckedFetch (..), fetchChecked, validateSignedByIdAut
 import Cap.Exchange.ExchangeV1 (Accounts (..), Exchange, ExchangeId)
 import Cap.Exchange.Utils.Common.Accounts (accountsList)
 import Cap.Exchange.Utils.Common.Allocations (expectCancelAllocations, fetchAllocations)
-import Cap.Auctions.AuctionV1 (AuctionView (..), AuctionInfo (..))
+import Cap.Auctions.AuctionV1 (AuctionInfo (..), AuctionTerms)
 import Cap.Auctions.BidV1
 import Cap.Auctions.Utils.Common.Clearing (PricingRule, clearQuotes)
 
@@ -79,10 +78,7 @@ class HasCheckedFetch b AuctionInfo => IsBid b where
   -- close, so a direct archive fails.
   closeBid : ContractId b -> b -> Update ()
   default closeBid : HasToInterface b Bid => ContractId b -> b -> Update ()
-  closeBid bidCid bid =
-    void $ exercise (toInterfaceContractId @Bid bidCid) Bid_Close with
-      actors = Set.toList (view (toInterface @Bid bid)).auctionInfo.resolverId.authorities
-      extraArgs = ExtraArgs with context = emptyChoiceContext; meta = emptyMetadata
+  closeBid bidCid _ = void $ exercise (toInterfaceContractId @Bid bidCid) Bid_Close
 
 
 -- | A bid belongs to the auction its view names, so that fetchBids aborts on
@@ -98,7 +94,7 @@ instance IsBid Bid
 
 -- | Cancels, as the settlement's executors, each of the bid's former
 -- allocations that its new allocations do not list, and returns them. The
--- allocations are committed, so Bid_SetAllocations releases what it replaces
+-- allocations are committed, so a bid releases what it replaces
 -- (see Cap.Exchange.Utils.Common.Allocations). Needs the authority of every
 -- executor, which a bid has when the executors sign it.
 cancelReplacedAllocations
@@ -141,8 +137,8 @@ fetchBids auctionInfo cids = do
 --------------------
 -- Two allocations of one account under one admin cannot both settle, so no
 -- account is in two parties' accounts. The owner of an account must own the
--- bid that names it (validBidProposalAccept), so only that owner can make
--- its own bids conflict, and only its bids are ignored.
+-- bid that names it, as SealedBidProposal requires, so only that owner can
+-- make its own bids conflict, and only its bids are ignored.
 
 -- | Requires the bid to use none of the principal's accounts.
 validBidAccounts : IsBid t => Accounts -> t -> Unmet
@@ -177,11 +173,10 @@ ignoreConflictingBids principalAccounts =
 
 -- | Clears the auction's lot among the bids (clearQuotes), in the order
 -- that breaks ties, and returns the exchange of each bid awarded an amount,
--- keyed by its ExchangeId. The auction's view gives the terms and the
--- principal's accounts.
+-- keyed by its ExchangeId.
 clearBids
   : IsBid t
-  => PricingRule -> AuctionView -> Contracts t -> Map ExchangeId Exchange
-clearBids pricingRule auction bids =
-  clearQuotes pricingRule auction.terms auction.principalAccounts
+  => PricingRule -> AuctionTerms -> Accounts -> Contracts t -> Map ExchangeId Exchange
+clearBids pricingRule terms principalAccounts bids =
+  clearQuotes pricingRule terms principalAccounts
     [(bidAccounts bid, bidQuotes bid) | (_, bid) <- bids]

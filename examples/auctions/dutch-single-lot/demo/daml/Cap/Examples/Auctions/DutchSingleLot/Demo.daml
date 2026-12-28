@@ -16,7 +16,7 @@ import DA.Time (addRelTime, hours)
 import Daml.Script
 
 import Splice.TokenStandard.Utils (basicAccount)
-import Splice.Testing.Utils (discloseMany', emptyExtraArgs, queryDisclosure')
+import Splice.Testing.Utils (discloseMany', queryDisclosure')
 import Splice.Testing.TokenStandard.WalletClientV2 (checkBalance, listAllocationsV2, listUnlockedHoldingCidsFor)
 
 import Cap.Auctions.AuctionV1
@@ -24,7 +24,7 @@ import Cap.Auctions.BidV1 (Quote (..))
 import Cap.Auctions.Utils.Dutch (mkBidderReceiptAllocationSpecification, dutchClockPrice, mkPrincipalSendAllocationSpecification)
 
 import Cap.Auctions.Dutch.Auction
-import Cap.Auctions.Dutch.AuctionProposal (DutchAuctionProposal (..))
+import Cap.Auctions.Dutch.AuctionProposal (DutchAuctionProposal (..), DutchAuctionProposal_Accept (..))
 
 import Cap.Exchange.Testing.Wallet (allocateSpecifications)
 import Cap.Auctions.Testing.Backend.Dutch
@@ -59,12 +59,8 @@ dutchSingleLotPayAsBid = do
   principalAllocationCids <- allocateSpecifications env.registries env.principalP env.auctionInfo.settlement
     [mkPrincipalSendAllocationSpecification env.terms env.schedule principalAccounts]
   accepted <- submit env.principalP $
-    exerciseCmd (toInterfaceContractId @AuctionProposal auctionProposal) AuctionProposal_Accept with
-      actors = [env.principalP]
-      principalAccounts
-      principalAllocationCids
-      extraArgs = emptyExtraArgs
-  let auction = fromInterfaceContractId @DutchAuction accepted.auctionCid
+    exerciseCmd auctionProposal DutchAuctionProposal_Accept with principalAccounts; principalAllocationCids
+  let auction = accepted.auctionCid
 
   -- Bids: each bidder's wallet makes its open receipt of the lot, and
   -- collects its Amulet holdings. The backend requests the contexts of the

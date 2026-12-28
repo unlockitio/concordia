@@ -12,16 +12,16 @@ import DA.Foldable (forA_)
 import Daml.Script
 
 import Splice.TokenStandard.Utils (basicAccount)
-import Splice.Testing.Utils (discloseMany', emptyExtraArgs)
+import Splice.Testing.Utils (discloseMany')
 import Splice.Testing.TokenStandard.WalletClientV2 (checkBalance, listAllocationsV2)
 
 import Cap.Auctions.AuctionV1
 import Cap.Auctions.BidV1
 import Cap.Auctions.Utils.Sealed (mkBidSendAndReceiptAllocationSpecifications, mkPrincipalSendAndReceiptAllocationSpecifications, uniformPriceName)
 
-import Cap.Auctions.Sealed.Auction (SealedAuction, SealedAuction_Close (..))
-import Cap.Auctions.Sealed.AuctionProposal (SealedAuctionProposal (..))
-import Cap.Auctions.Sealed.Bid (SealedBid)
+import Cap.Auctions.Sealed.Auction (SealedAuction_Close (..))
+import Cap.Auctions.Sealed.AuctionProposal (SealedAuctionProposal (..), SealedAuctionProposal_Accept (..))
+import Cap.Auctions.Sealed.Bid (SealedBidProposal, SealedBidProposal_Accept (..), SealedBidProposal_Withdraw (..))
 
 import Cap.Exchange.Testing.Wallet (allocateSpecifications)
 import Cap.Auctions.Testing.Backend.Sealed
@@ -46,7 +46,7 @@ sealedSingleLotUniformPrice = do
 
   -- Setup: the operator proposes the auction. The principal makes its open
   -- allocations of the lot and of its receipt of the payment, and accepts,
-  -- which creates the auction and the bid proposal.
+  -- which creates the auction and one bid proposal for each bidder.
   auctionProposal <- submit operatorP $ createCmd SealedAuctionProposal with
     principal = env.principalP
     auctionInfo
@@ -56,30 +56,25 @@ sealedSingleLotUniformPrice = do
   principalAllocationCids <- allocateSpecifications env.registries env.principalP env.auctionInfo.settlement
     (mkPrincipalSendAndReceiptAllocationSpecifications env.terms env.schedule principalAccounts)
   accepted <- submit env.principalP $
-    exerciseCmd (toInterfaceContractId @AuctionProposal auctionProposal) AuctionProposal_Accept with
-      actors = [env.principalP]
-      principalAccounts
-      principalAllocationCids
-      extraArgs = emptyExtraArgs
-  let auction = fromInterfaceContractId @SealedAuction accepted.auctionCid
-  [(bidProposal, _)] <- queryInterface @BidProposal env.aliceP
+    exerciseCmd auctionProposal SealedAuctionProposal_Accept with principalAccounts; principalAllocationCids
+  let auction = accepted.auctionCid
 
   -- Bidding: each bidder makes its open allocations for its quote and
-  -- accepts the bid proposal with them.
+  -- accepts its bid proposal with them.
   setTime env.schedule.biddingOpensAt
   bids <- forA [(env.aliceP, 8.0, 6.0), (env.bobP, 7.0, 6.0), (env.carolP, 5.5, 3.0)] $
     \(bidderP, price, amount) -> do
       let accounts = mkAccounts bidderP
           quotes = [Quote with price; amount]
+      [(bidProposal, _)] <- query @SealedBidProposal bidderP
       allocationCids <- allocateSpecifications env.registries bidderP env.auctionInfo.settlement
         (mkBidSendAndReceiptAllocationSpecifications env.terms env.schedule accounts quotes)
       bidAccepted <- submit bidderP $
-        exerciseCmd bidProposal BidProposal_Accept with
+        exerciseCmd bidProposal SealedBidProposal_Accept with
           accounts
           allocationCids
           quotes
-          extraArgs = emptyExtraArgs
-      pure (fromInterfaceContractId @SealedBid bidAccepted.bidCid, (bidderP, allocationCids))
+      pure (bidAccepted.bidCid, (bidderP, allocationCids))
 
   -- The bids are sealed: no bidder reads another bidder's bid, and the
   -- principal reads none.
@@ -89,17 +84,17 @@ sealedSingleLotUniformPrice = do
   queryInterfaceContractId @Bid env.carolP (toInterfaceContractId aliceBid) >>= (=== None)
   queryInterfaceContractId @Bid env.principalP (toInterfaceContractId aliceBid) >>= (=== None)
 
-  -- Close: after biddingClosesAt, the operator withdraws the bid proposal and
+  -- Close: after biddingClosesAt, the operator withdraws the bid proposals and
   -- presents every bid. In one transaction the close clears, closes the
   -- bids, settles both batches, and cancels Carol's allocations.
   setTime env.schedule.biddingClosesAt
-  submit operatorP $ exerciseCmd bidProposal BidProposal_Withdraw with
-    actors = [operatorP]
-    extraArgs = emptyExtraArgs
+  bidProposals <- query @SealedBidProposal operatorP
+  forA_ bidProposals $ \(bidProposal, _) ->
+    submit operatorP $ exerciseCmd bidProposal SealedBidProposal_Withdraw
   -- The operator's backend clears the bids and requests the contexts to settle
   -- and to cancel. The registries disclose the holdings that the
   -- allocations lock, which the operator does not see.
-  Some auctionView <- queryInterfaceContractId @Auction operatorP accepted.auctionCid
+  Some auctionView <- queryInterfaceContractId @Auction operatorP (toInterfaceContractId accepted.auctionCid)
   bidContracts <- forA bids $ \(bidCid, _) -> do
     Some bid <- queryContractId operatorP bidCid
     pure bid
@@ -127,4 +122,4 @@ sealedSingleLotUniformPrice = do
     listAllocationsV2 (basicAccount partyP) partyP >>= (=== [])
   forA_ [aliceBid, bobBid, carolBid] $ \bid ->
     queryInterfaceContractId @Bid operatorP (toInterfaceContractId bid) >>= (=== None)
-  queryInterfaceContractId @Auction operatorP accepted.auctionCid >>= (=== None)
+  queryInterfaceContractId @Auction operatorP (toInterfaceContractId accepted.auctionCid) >>= (=== None)

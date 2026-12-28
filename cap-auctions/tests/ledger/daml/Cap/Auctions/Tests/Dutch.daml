@@ -14,7 +14,7 @@ import Splice.Api.Token.MetadataV1 (emptyMetadata)
 import qualified Splice.Api.Token.AllocationV2 as Alloc
 import Splice.TokenStandard.Utils (basicAccount)
 import Splice.Testing.Utils
-  ( Disclosures', emptyExtraArgs, expectMessageContains, queryDisclosure'
+  ( Disclosures', expectMessageContains, queryDisclosure', submitMustFail''
   , submitWithDisclosures', submitWithDisclosuresMustFail'' )
 import Splice.Testing.TokenStandard.MultiRegistry (MultiRegistry)
 import Splice.Testing.TokenStandard.WalletClientV2 (checkBalance, checkUnlockedBalance, listAllocationsV2, listUnlockedHoldingCidsFor)
@@ -29,7 +29,9 @@ import Cap.Exchange.Testing.Wallet (allocateSpecifications, discloseTokenAllocat
 import Cap.Auctions.Testing.Backend.Dutch
 import Cap.Auctions.Testing.Env
 import Cap.Auctions.Dutch.Auction
-import Cap.Auctions.Dutch.AuctionProposal (DutchAuctionProposal (..))
+import Cap.Auctions.Dutch.AuctionProposal
+  ( DutchAuctionProposal (..), DutchAuctionProposal_Accept (..), DutchAuctionProposal_Reject (..)
+  , DutchAuctionProposal_Withdraw (..) )
 
 
 -- | The clock starts at 10 and falls by 1 every hour, to the reserve price
@@ -55,17 +57,13 @@ setupDutchAuctionProposal name = do
 
 -- | The principal's wallet allocates the lot openly and accepts the
 -- proposal.
-acceptDutchAuctionProposal : AuctionEnv -> ContractId AuctionProposal -> Script ()
+acceptDutchAuctionProposal : AuctionEnv -> ContractId DutchAuctionProposal -> Script ()
 acceptDutchAuctionProposal env proposalCid = do
   let principalAccounts = mkAccounts env.principalP
   principalAllocationCids <- allocateSpecifications env.registries env.principalP env.auctionInfo.settlement
     [mkPrincipalSendAllocationSpecification env.terms env.schedule principalAccounts]
   _ <- submit env.principalP $
-    exerciseCmd proposalCid AuctionProposal_Accept with
-      actors = [env.principalP]
-      principalAccounts
-      principalAllocationCids
-      extraArgs = emptyExtraArgs
+    exerciseCmd proposalCid DutchAuctionProposal_Accept with principalAccounts; principalAllocationCids
   pure ()
 
 -- | SETUP: the Dutch auction of setupDutchAuctionProposal, which the
@@ -73,7 +71,7 @@ acceptDutchAuctionProposal env proposalCid = do
 setupOpenDutchAuction : Text -> Script AuctionEnv
 setupOpenDutchAuction name = do
   env <- setupDutchAuctionProposal name
-  [(proposalCid, _)] <- queryInterface @AuctionProposal env.principalP
+  [(proposalCid, _)] <- query @DutchAuctionProposal env.principalP
   acceptDutchAuctionProposal env proposalCid
   pure env
 
@@ -106,17 +104,49 @@ prepareBid registries operatorP bidderP auctionCid amount bidderReceiptAllocatio
   pure (bidArgument, auctionDisclosure <> bidContexts.disclosures)
 
 
--- | The principal's wallet reads the clock from the proposal's view before
--- it accepts, and the auction that the acceptance creates shows the same
--- clock.
-test_viewsShowTheClock : Script ()
-test_viewsShowTheClock = do
+-- | Only the principal accepts, with its own accounts, until bidding opens.
+test_proposalAcceptRefused : Script ()
+test_proposalAcceptRefused = do
+  env <- setupDutchAuctionProposal "dutch-accept-refused"
+  [(proposalCid, _)] <- query @DutchAuctionProposal env.principalP
+  let principalAccounts = mkAccounts env.principalP
+  principalAllocationCids <- allocateSpecifications env.registries env.principalP env.auctionInfo.settlement
+    [mkPrincipalSendAllocationSpecification env.terms env.schedule principalAccounts]
+  let accept = DutchAuctionProposal_Accept with principalAccounts; principalAllocationCids
+      refused message argument =
+        submitMustFail'' (expectMessageContains message) (actAs env.principalP) $ exerciseCmd proposalCid argument
+  submitMustFail env.authorityP $ exerciseCmd proposalCid accept
+  refused "the principal's accounts are not owned by" accept with principalAccounts = mkAccounts env.aliceP
+  setTime env.schedule.biddingOpensAt
+  refused "the acceptance window closed at" accept
+
+-- | The principal rejects a proposal, and the authorities withdraw one. The
+-- other party cannot.
+test_proposalRejectAndWithdraw : Script ()
+test_proposalRejectAndWithdraw = do
+  rejectedEnv <- setupDutchAuctionProposal "dutch-reject"
+  [(rejectedCid, _)] <- query @DutchAuctionProposal rejectedEnv.principalP
+  submitMustFail rejectedEnv.authorityP $ exerciseCmd rejectedCid DutchAuctionProposal_Reject
+  _ <- submit rejectedEnv.principalP $ exerciseCmd rejectedCid DutchAuctionProposal_Reject
+  query @DutchAuctionProposal rejectedEnv.principalP >>= (=== [])
+
+  withdrawnEnv <- setupDutchAuctionProposal "dutch-withdraw"
+  [(withdrawnCid, _)] <- query @DutchAuctionProposal withdrawnEnv.principalP
+  submitMustFail withdrawnEnv.principalP $ exerciseCmd withdrawnCid DutchAuctionProposal_Withdraw
+  _ <- submit withdrawnEnv.authorityP $ exerciseCmd withdrawnCid DutchAuctionProposal_Withdraw
+  query @DutchAuctionProposal withdrawnEnv.principalP >>= (=== [])
+
+
+-- | The principal reads the clock from the proposal before it accepts, and
+-- the auction that the acceptance creates shows the same clock.
+test_viewShowsTheClock : Script ()
+test_viewShowsTheClock = do
   env <- setupDutchAuctionProposal "dutch-views"
-  [(proposalCid, Some proposal)] <- queryInterface @AuctionProposal env.principalP
-  proposal.clock === Some dutchClock
+  [(proposalCid, proposal)] <- query @DutchAuctionProposal env.principalP
+  proposal.clock === dutchClock
   acceptDutchAuctionProposal env proposalCid
   [(_, Some auction)] <- queryInterface @Auction env.principalP
-  auction.clock === proposal.clock
+  auction.clock === Some proposal.clock
 
 
 -- | A bid settles the bidder's exchange, and the principal's open
