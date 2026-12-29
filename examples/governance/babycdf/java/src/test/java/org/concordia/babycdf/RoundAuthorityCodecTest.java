@@ -22,7 +22,9 @@ class RoundAuthorityCodecTest {
     @Test void everyKnownAuthorityRoundTripsAsAVariantWithATermsRecord() throws Exception {
         for (String authority : List.of(RoundAuthorityCodec.LEDGER, RoundAuthorityCodec.EXTERNAL,
                 RoundAuthorityCodec.ATTESTED)) {
-            var wire = RoundAuthorityCodec.encode(authority);
+            var wire = authority.equals(RoundAuthorityCodec.EXTERNAL)
+                    ? RoundAuthorityCodec.external("https://example.invalid", 101, java.time.Instant.EPOCH, null)
+                    : RoundAuthorityCodec.encode(authority);
             assertTrue(wire.hasVariant());
             assertEquals(authority, wire.getVariant().getConstructor());
             assertTrue(wire.getVariant().getValue().hasRecord(), "each constructor carries a terms record");
@@ -56,6 +58,8 @@ class RoundAuthorityCodecTest {
                 () -> RoundAuthorityCodec.decode(variant("SomethingElseV9", emptyRecord())));
         assertEquals("BLOCKED: unknown pinned round authority", failure.getMessage());
         assertThrows(IllegalArgumentException.class, () -> RoundAuthorityCodec.encode("SomethingElseV9"));
+        assertThrows(IllegalArgumentException.class, () -> RoundAuthorityCodec.encode(RoundAuthorityCodec.EXTERNAL),
+                "an External round never opens without its source terms");
     }
 
     @Test void theRetiredEnumEncodingFailsClosed() {

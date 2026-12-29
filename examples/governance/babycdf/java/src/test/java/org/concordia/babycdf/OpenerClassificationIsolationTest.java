@@ -103,7 +103,7 @@ class OpenerClassificationIsolationTest {
                 CatalogueLifecycle.classify(captured, NOW, false).route());
         String[] args = {"--ledger", "6865", "opener", PKG, PKG, "gov", "user", root.toRealPath().toString(),
                 "proposals", "--batch", "1", "--size", "50"};
-        RoundOpenerCli.run(args, Map.of("INTAKE_LIFECYCLE", "batch"), new RoundOpenerCli.Connections() {
+        org.junit.jupiter.api.function.Executable run = () -> RoundOpenerCli.run(args, Map.of("INTAKE_LIFECYCLE", "batch"), new RoundOpenerCli.Connections() {
             public Clock clock() { return Clock.fixed(NOW, ZoneOffset.UTC); }
             public SourceEvidenceCollector collector(Map<String, String> environment, Clock clock) { return collector; }
             public SourceCatalogueLedger catalogue(int p, String o, String i, String d, String u, Path j) {
@@ -126,13 +126,16 @@ class OpenerClassificationIsolationTest {
                 return factory.opener(o, i, g, u, rpc, proofs);
             }
         });
+        // Unavailable evidence for one source never stops a later one, and the run still fails.
+        if (incomplete) assertThrows(java.io.IOException.class, run);
+        else assertDoesNotThrow(run);
         assertEquals(0, server.sends, "opener must never mutate catalogue classification");
         assertEquals(1, submitted.size(), "only the later eligible source may submit any command");
         assertEquals("ProposeAgenda", submitted.getFirst().getCommands().getCommands(0).getExercise().getChoice());
         assertTrue(requested.stream().anyMatch(path -> path.endsWith("/4")), "later source must be processed");
         assertEquals(1, fixture.createdRows("AgendaProposal").size());
         assertEquals(1, fixture.createdRows("AgendaRoundReceipt").size());
-        assertTrue(IntakeLedger.text(fixture.createdRows("AgendaRoundReceipt").getFirst().getCreateArguments(), "roundId").endsWith("/4"));
+        assertTrue(IntakeLedger.text(fixture.createdRows("AgendaRoundReceipt").getFirst().getCreateArguments(), "roundId").endsWith("/pull/4/vote/102"));
         assertTrue(fixture.createdRows("CatalogueDisposition").isEmpty());
     }
 

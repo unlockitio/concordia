@@ -120,7 +120,7 @@ recording otherDelegate = do
         submit opener $ exerciseCmd governor ProposeAgenda with
           proposer = opener; roundId = round; agenda = Grant (GithubSubject "proposal" observation.sourceUrl fingerprint); authority = ledgerAuthority
           baseVersion = 0; source = Some (source with credentialCid = cid; expectedFingerprint = fingerprint; originalProposal = number)
-          closesAt = now `addRelTime` hours 1; primaryRights = rights
+          closesAt = Some (now `addRelTime` hours 1); primaryRights = rights
   proposal <- open "delegated-round"
   prepared <- query @AgendaBallot opener
   length prepared === 5
@@ -246,7 +246,7 @@ validityBoundaries = script do
   proposal <- submit opener $ exerciseCmd governor ProposeAgenda with
     proposer = opener; roundId = "expiry-cast"; agenda = Grant subject; baseVersion = 0
     authority = ledgerAuthority
-    source = Some source; closesAt = now `addRelTime` hours 6; primaryRights = rights
+    source = Some source; closesAt = Some (now `addRelTime` hours 6); primaryRights = rights
   ballots <- submit opener $ exerciseCmd proposal InviteBallots
   Some ballot <- queryContractId opener (head ballots)
   let consent = head [cid | (party,cid) <- zip voters consents, party == ballot.voter]

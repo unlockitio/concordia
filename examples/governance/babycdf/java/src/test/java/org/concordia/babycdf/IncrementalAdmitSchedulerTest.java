@@ -118,8 +118,9 @@ class IncrementalAdmitSchedulerTest extends AllEligibleSourceRoundsTest {
         var snapshot = lastQueue.snapshot();
         assertEquals(1, snapshot.size(), "no new row was admitted: " + snapshot);
         assertEquals(2001L, snapshot.getFirst().binding().number());
-        assertNotEquals(SourceOpenerQueue.State.queued, snapshot.getFirst().state(),
-                "the known row must have been ticked, not left untouched");
+        assertEquals(SourceOpenerQueue.State.queued, snapshot.getFirst().state(), "preparation failure stays retryable");
+    assertTrue(logs.stream().anyMatch(line -> line.contains(snapshot.getFirst().binding().roundId())
+            && line.contains("reason=preparation_failed")), "the known row must have reached preparation");
         assertEquals("blocked", tick, "this harness cannot prove a round; it blocks at validate");
         // The other three were reported as withheld, not lost.
         var summary = summaryOf(logs);
@@ -661,7 +662,9 @@ class IncrementalAdmitSchedulerTest extends AllEligibleSourceRoundsTest {
      * Returns the number of rows persisted.
      */
     private int seedConflictingRow(Path journal, List<String> logs) throws Exception {
-        var ready = collector(p -> { }).readyProposal(2000L, NOW).orElseThrow();
+        var source = collector(p -> { });
+        source.requireOpeningMatrix();
+        var ready = source.readyProposal(2000L, NOW).orElseThrow().rounds().getFirst();
         var conflicting = new SourceOpenerQueue.Binding(SourceEvidenceCollector.REPO, 2000L, "proposal",
                 "credential-" + SourceEvidenceCollector.REPO + "-2000", 1,
                 // A valid but different 64-hex fingerprint: immutable evidence that cannot match.

@@ -92,7 +92,7 @@ public final class DelegatedVoteLedger implements DelegatedVoteService.Ledger {
         return List.copyOf(result);
     }
     private static Instant time(ValueOuterClass.Record r) throws IOException {
-        return time(r, "closesAt");
+        return ServiceLedgerValues.deadline(r);
     }
     private static Instant time(ValueOuterClass.Record r, String name) throws IOException {
         var v = field(r,name); if (!v.hasTimestamp()) throw new IOException("expected timestamp");

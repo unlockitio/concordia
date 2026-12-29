@@ -83,20 +83,63 @@ class AllEligibleSourceRoundsTest {
   return matcher.find()?Long.parseLong(matcher.group(1)):0L;
  }
 
- SourceOpenerQueue lastQueue;
+ static List<EventOuterClass.CreatedEvent> settledGovernors(){
+   return List.of(PrimaryRightsFixtures.governor(event("gov",record("opener",party())),"test-cdf",HistoricalSelectionIntegrityTest.PRIMARIES));
+  }
+  /** Commits the submitted round: the proposal, receipt and action rows its proof reads. */
+  static void publish(Map<String,List<EventOuterClass.CreatedEvent>> rows,List<EventOuterClass.CreatedEvent> credentials,
+    CommandServiceOuterClass.SubmitAndWaitRequest r)throws java.io.IOException {
+    var args=r.getCommands().getCommands(0).getExercise().getChoiceArgument().getRecord();
+    String round=IntakeLedger.text(args,"roundId");
+    var source=IntakeLedger.field(args,"source").getOptional().getValue().getRecord();
+    String credentialCid=IntakeLedger.field(source,"credentialCid").getContractId();
+    var credential=credentials.stream().filter(c->c.getContractId().equals(credentialCid)).findFirst().orElseThrow();
+    var credentialArgs=credential.getCreateArguments();
+    long number=IntakeLedger.number(source,"originalProposal");
+    var copied=record("sourceCid",IntakeLedger.field(source,"credentialCid"),"opener",party(),
+      "observation",IntakeLedger.field(credentialArgs,"observation"),
+      "fingerprint",IntakeLedger.field(credentialArgs,"fingerprint"),"version",integer(1),
+      "previousDigest",ValueOuterClass.Value.newBuilder().setOptional(ValueOuterClass.Optional.newBuilder()).build(),
+      "evidenceDigest",text(SourceObservation.hash("body")),"pin",IntakeLedger.field(source,"pin"),
+      "roundId",text(round),"originalProposal",integer(number),
+      "previousRound",IntakeLedger.field(source,"previousRound"));
+    String suffix="-"+(rows.getOrDefault("AgendaRoundReceipt",List.of()).size()+1);
+    for(var entry:Map.of(
+      "AgendaProposal",event("pending"+suffix,record("opener",party(),"proposer",IntakeLedger.field(args,"proposer"),
+        "actionCid",cid("action"+suffix),"roundId",text(round),"closesAt",IntakeLedger.field(args,"closesAt"),"authority",IntakeLedger.field(args,"authority"),
+        "subject",record("url",text("https://github.com/"+SourceEvidenceCollector.REPO+"/pull/"+number),
+          "body",IntakeLedger.field(credentialArgs,"fingerprint")),"sourceSnapshot",some(copied))),
+      "AgendaRoundReceipt",event("receipt"+suffix,record("opener",party(),"proposer",party(),"roundId",text(round),
+        "baseVersion",integer(0),"agenda",IntakeLedger.field(args,"agenda"),"actionCid",cid("action"+suffix),
+        "sourceSnapshot",some(copied))),
+      "AgendaAction",event("action"+suffix,record("opener",party(),"baseVersion",integer(0),
+        "agenda",IntakeLedger.field(args,"agenda"),"sourceSnapshot",some(copied)))).entrySet()) {
+     var existing=new ArrayList<>(rows.getOrDefault(entry.getKey(),List.of()));
+     existing.add(entry.getValue());rows.put(entry.getKey(),existing);
+    }
+   }
+  SourceOpenerQueue lastQueue;
 
  SourceOpenerScheduler scheduler(List<EventOuterClass.CreatedEvent> rows,Path journal,
    List<String> logs,SourceEvidenceCollector collector)throws Exception {
+   return scheduler(rows,journal,logs,collector,false);
+  }
+  SourceOpenerScheduler scheduler(List<EventOuterClass.CreatedEvent> rows,Path journal,
+    List<String> logs,SourceEvidenceCollector collector,boolean settled)throws Exception {
   // Milestones open only once their parent proposal is approved on the demo ledger, and every
   // milestone credential here names parent 184, so the fixture publishes that one approval.
   var approvals=List.of(ParentApprovalFixtures.approval(184L,NOW));
+  var published=new HashMap<String,List<EventOuterClass.CreatedEvent>>();
   var rpc=new SourceOpenerLedger.Rpc(){
    public Instant now(){return NOW;}
    public List<EventOuterClass.CreatedEvent> active(String m,String e){
-    return e.equals("SourceObservationCredential")?rows:e.equals("ApprovedGrantProposal")?approvals:List.of();}
-   public void submit(CommandServiceOuterClass.SubmitAndWaitRequest r){ }
-  };
-  var proof=new IntakeLedger("opener",PKG,PKG,"gov","user",journal,r->{},(p,m,e)->List.of(),false);
+    if(published.containsKey(e))return published.get(e);
+    if(settled&&e.equals("AgendaGovernor"))return settledGovernors();
+     if(settled&&e.equals("RegisteredVotingRight"))return PrimaryRightsFixtures.rights("opener","test-cdf",HistoricalSelectionIntegrityTest.PRIMARIES,NOW);
+     return e.equals("SourceObservationCredential")?rows:e.equals("ApprovedGrantProposal")?approvals:List.of();}
+    public void submit(CommandServiceOuterClass.SubmitAndWaitRequest r)throws java.io.IOException { if(settled)publish(published,rows,r); }
+   };
+   var proof=new IntakeLedger("opener",PKG,PKG,"gov","user",journal,r->{},(p,m,e)->published.getOrDefault(e,List.of()),false);
   var ledger=new SourceOpenerLedger("opener",PKG,"gov","user",rpc,proof);
   var queue=new SourceOpenerQueue(journal,ledger,Duration.ofDays(21),Clock.fixed(NOW,ZoneOffset.UTC),logs::add);
   lastQueue=queue;
@@ -122,39 +165,11 @@ class AllEligibleSourceRoundsTest {
     "test-cdf",List.of("primary-a","primary-b","primary-c","primary-d","primary-e"))));
   rows.put("RegisteredVotingRight",PrimaryRightsFixtures.rights("opener","test-cdf",
     List.of("primary-a","primary-b","primary-c","primary-d","primary-e"),NOW));
-  var sent=new java.util.concurrent.atomic.AtomicInteger();
   var rpc=new SourceOpenerLedger.Rpc(){
    public Instant now(){return NOW;}
    public List<EventOuterClass.CreatedEvent> active(String m,String e){return rows.getOrDefault(e,List.of());}
    public void submit(CommandServiceOuterClass.SubmitAndWaitRequest r)throws java.io.IOException {
-    var args=r.getCommands().getCommands(0).getExercise().getChoiceArgument().getRecord();
-    String round=IntakeLedger.text(args,"roundId");
-    var source=IntakeLedger.field(args,"source").getOptional().getValue().getRecord();
-    String credentialCid=IntakeLedger.field(source,"credentialCid").getContractId();
-    var credential=credentials.stream().filter(c->c.getContractId().equals(credentialCid)).findFirst().orElseThrow();
-    var credentialArgs=credential.getCreateArguments();
-    long number=Long.parseLong(round.substring(round.lastIndexOf('/')+1));
-    var copied=record("sourceCid",IntakeLedger.field(source,"credentialCid"),"opener",party(),
-      "observation",IntakeLedger.field(credentialArgs,"observation"),
-      "fingerprint",IntakeLedger.field(credentialArgs,"fingerprint"),"version",integer(1),
-      "previousDigest",ValueOuterClass.Value.newBuilder().setOptional(ValueOuterClass.Optional.newBuilder()).build(),
-      "evidenceDigest",text(SourceObservation.hash("body")),"pin",IntakeLedger.field(source,"pin"),
-      "roundId",text(round),"originalProposal",integer(number),
-      "previousRound",IntakeLedger.field(source,"previousRound"));
-    String suffix="-"+sent.incrementAndGet();
-    for(var entry:Map.of(
-      "AgendaProposal",event("pending"+suffix,record("opener",party(),"proposer",IntakeLedger.field(args,"proposer"),
-        "actionCid",cid("action"+suffix),"roundId",text(round),"closesAt",IntakeLedger.field(args,"closesAt"),
-        "subject",record("url",text("https://github.com/"+SourceEvidenceCollector.REPO+"/pull/"+number),
-          "body",IntakeLedger.field(credentialArgs,"fingerprint")),"sourceSnapshot",some(copied))),
-      "AgendaRoundReceipt",event("receipt"+suffix,record("opener",party(),"proposer",party(),"roundId",text(round),
-        "baseVersion",integer(0),"agenda",IntakeLedger.field(args,"agenda"),"actionCid",cid("action"+suffix),
-        "sourceSnapshot",some(copied))),
-      "AgendaAction",event("action"+suffix,record("opener",party(),"baseVersion",integer(0),
-        "agenda",IntakeLedger.field(args,"agenda"),"sourceSnapshot",some(copied)))).entrySet()) {
-     var existing=new ArrayList<>(rows.getOrDefault(entry.getKey(),List.of()));
-     existing.add(entry.getValue());rows.put(entry.getKey(),existing);
-    }
+    publish(rows,credentials,r);
    }
   };
   Path journal=Files.createDirectory(root.resolve("proofbacked")).toRealPath();
@@ -209,7 +224,8 @@ class AllEligibleSourceRoundsTest {
   // Each proposal round pins its OWN head and its OWN file path and blob.
   var json=new com.fasterxml.jackson.databind.ObjectMapper();
   for(long n=2000;n<2060;n++) {
-   String round=SourceEvidenceCollector.REPO+"/pull/"+n;
+   // Each proposal fixture carries one active GitVote, whose creation comment names the round.
+   String round=SourceEvidenceCollector.REPO+"/pull/"+n+"/vote/"+(1900000+n);
    var binding=byRound.get(round);
    assertNotNull(binding,"missing proposal round "+n);
    var pin=json.readTree(binding.pinJson());

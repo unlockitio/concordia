@@ -15,6 +15,21 @@ class IndependentSourceRoundsAdapterTest {
  static ValueOuterClass.Value none(){return ValueOuterClass.Value.newBuilder().setOptional(ValueOuterClass.Optional.newBuilder()).build();}
  static ValueOuterClass.Value cid(String v){return ValueOuterClass.Value.newBuilder().setContractId(v).build();}
  static EventOuterClass.CreatedEvent event(String id,ValueOuterClass.Value value){return EventOuterClass.CreatedEvent.newBuilder().setContractId(id).setTemplateId(IntakeLedger.id(SourceCatalogueLedgerTest.PKG,"Cap.Examples.BabyCdf.RuleVote","AgendaProposal")).setCreateArguments(value.getRecord()).addSignatories("opener").addWitnessParties("opener").build();}
+ /** Two restarts over a tampered round: refused, logged by round id, nothing sent, journal untouched. */
+ static void assertRefused(Path journal,SourceOpenerLedger.Rpc rpc,java.util.concurrent.Callable<IntakeLedger> proofs,Instant now,
+   List<?> sent,byte[] before,String label)throws Exception {
+  String round=SourceEvidenceCollector.REPO+"/pull/473/vote/102";
+  for(int run=0;run<2;run++){
+   var refused=new ArrayList<String>();
+   try(var opener=new SourceOpenerLedger("opener",SourceCatalogueLedgerTest.PKG,"gov","user",rpc,proofs.call());var queue=new SourceOpenerQueue(journal,opener,Duration.ofDays(21),Clock.fixed(now,ZoneOffset.UTC),refused::add)){
+    assertEquals("blocked",queue.tick(),label);
+    assertTrue(refused.stream().anyMatch(line->line.contains("round="+round+" ")&&line.contains("reason=ledger_evidence_unreadable")),label+refused);
+    assertTrue(refused.stream().noneMatch(line->line.contains(round)&&!line.contains("reason=ledger_evidence_unreadable")),label+refused);
+    assertEquals(3,sent.size(),label);
+   }
+   assertArrayEquals(before,Files.readAllBytes(journal.resolve("source-opener-v1.json")),label);
+  }
+ }
  @Test void threeIndependentSubjectsRemainPendingAndRestartDoesNotResubmit()throws Exception {
   root=root.toRealPath();String pkg=SourceCatalogueLedgerTest.PKG,repo=SourceEvidenceCollector.REPO;
   Instant now=Instant.parse("2026-11-23T00:00:00.123456789Z");String content="same Concordia immutable proposal\n";String head="a".repeat(40),blob=EvidenceBundle.blob(content);
@@ -54,10 +69,10 @@ rows.put("RegisteredVotingRight",PrimaryRightsFixtures.rights("opener","test-cdf
     String credentialCid=IntakeLedger.field(source,"credentialCid").getContractId();
     var credential=rows.get("SourceObservationCredential").stream().filter(c->c.getContractId().equals(credentialCid)).findFirst().orElseThrow();
     var credentialArgs=credential.getCreateArguments();var wire=IntakeLedger.field(credentialArgs,"observation");
-    long number=round.contains("/issues/540/")?540:round.endsWith("/473")?473:475;
+    long number=round.contains("/issues/540/")?540:round.contains("/pull/473/")?473:475;
     var copied=record("sourceCid",IntakeLedger.field(source,"credentialCid"),"opener",party(),"observation",wire,"fingerprint",IntakeLedger.field(credentialArgs,"fingerprint"),"version",integer(1),"previousDigest",none(),"evidenceDigest",text(SourceObservation.hash("body")),"pin",IntakeLedger.field(source,"pin"),"roundId",text(round),"originalProposal",integer(number==540?184:number),"previousRound",IntakeLedger.field(source,"previousRound"));
     String suffix="-"+sent.size();
-    append("AgendaProposal",event("pending"+suffix,record("opener",party(),"proposer",IntakeLedger.field(args,"proposer"),"actionCid",cid("action"+suffix),"roundId",text(round),"closesAt",IntakeLedger.field(args,"closesAt"),"subject",record("url",text(observations.get(number).url()),"body",IntakeLedger.field(credentialArgs,"fingerprint")),"sourceSnapshot",some(copied))));
+    append("AgendaProposal",event("pending"+suffix,record("opener",party(),"proposer",IntakeLedger.field(args,"proposer"),"actionCid",cid("action"+suffix),"roundId",text(round),"closesAt",IntakeLedger.field(args,"closesAt"),"authority",IntakeLedger.field(args,"authority"),"subject",record("url",text(observations.get(number).url()),"body",IntakeLedger.field(credentialArgs,"fingerprint")),"sourceSnapshot",some(copied))));
     append("AgendaRoundReceipt",event("receipt"+suffix,record("opener",party(),"proposer",party(),"roundId",text(round),"baseVersion",integer(0),"agenda",IntakeLedger.field(args,"agenda"),"actionCid",cid("action"+suffix),"sourceSnapshot",some(copied))));
     append("AgendaAction",event("action"+suffix,record("opener",party(),"baseVersion",integer(0),"agenda",IntakeLedger.field(args,"agenda"),"sourceSnapshot",some(copied))));
    }
@@ -70,20 +85,17 @@ rows.put("RegisteredVotingRight",PrimaryRightsFixtures.rights("opener","test-cdf
   }
   byte[] before=Files.readAllBytes(journal.resolve("source-opener-v1.json"));
   var originals=List.copyOf(rows.get("AgendaProposal"));
-  for(String fieldName:List.of("actionCid","subject","subjectBody","sourceSnapshot","opener","proposer","closesAt")){
+  for(String fieldName:List.of("actionCid","subject","subjectBody","sourceSnapshot","opener","proposer","closesAt","authority")){
    var original=originals.getFirst();var changed=original.getCreateArguments().toBuilder();
    for(int index=0;index<changed.getFieldsCount();index++)if(changed.getFields(index).getLabel().equals(fieldName.equals("subjectBody")?"subject":fieldName)){
-    var bad=switch(fieldName){case "actionCid"->cid("wrong-action");case "subject"->record("url",text("https://wrong.invalid"),"body",text("wrong"));case "subjectBody"->record("url",text("https://github.com/"+repo+"/pull/473"),"body",text("wrong-fingerprint"));case "sourceSnapshot"->none();case "closesAt"->ValueOuterClass.Value.newBuilder().setTimestamp(1).build();default->ValueOuterClass.Value.newBuilder().setParty("wrong-party").build();};
+    var bad=switch(fieldName){case "actionCid"->cid("wrong-action");case "subject"->record("url",text("https://wrong.invalid"),"body",text("wrong"));case "subjectBody"->record("url",text("https://github.com/"+repo+"/pull/473"),"body",text("wrong-fingerprint"));case "sourceSnapshot"->none();case "authority"->RoundAuthorityCodec.external("https://github.com/"+repo+"/pull/473",999,Instant.parse("2026-01-02T00:00:00Z"),null);case "closesAt"->RoundAuthorityCodec.optional(ValueOuterClass.Value.newBuilder().setTimestamp(1).build());default->ValueOuterClass.Value.newBuilder().setParty("wrong-party").build();};
     changed.setFields(index,changed.getFields(index).toBuilder().setValue(bad));
    }
    var altered=new ArrayList<>(originals);altered.set(0,original.toBuilder().setCreateArguments(changed).build());rows.put("AgendaProposal",altered);
-   var rejectedLogs=new ArrayList<String>();
-   try(var opener=new SourceOpenerLedger("opener",pkg,"gov","user",rpc,proofs.call());var queue=new SourceOpenerQueue(journal,opener,Duration.ofDays(21),Clock.fixed(now,ZoneOffset.UTC),rejectedLogs::add)){
-    assertThrows(java.io.IOException.class,queue::tick,fieldName);assertTrue(rejectedLogs.isEmpty());assertEquals(3,sent.size());
-   }
+   assertRefused(journal,rpc,proofs,now,sent,before,fieldName);
   }
-  rows.put("AgendaProposal",List.of(originals.getFirst(),originals.getFirst()));
-  try(var opener=new SourceOpenerLedger("opener",pkg,"gov","user",rpc,proofs.call());var queue=new SourceOpenerQueue(journal,opener,Duration.ofDays(21),Clock.fixed(now,ZoneOffset.UTC),message->fail("ambiguous proof logged"))){assertThrows(java.io.IOException.class,queue::tick);}
+  var duplicated=new ArrayList<>(originals);duplicated.add(originals.getFirst());rows.put("AgendaProposal",duplicated);
+  assertRefused(journal,rpc,proofs,now,sent,before,"duplicate proposal");
   rows.put("AgendaProposal",originals);
   var legacyPath=Files.createDirectory(root.resolve("legacy-queue"));
   var legacyJson=(com.fasterxml.jackson.databind.node.ArrayNode)Advisory.JSON.readTree(before);legacyJson.set(0,Advisory.JSON.getNodeFactory().textNode("babycdf-opener/v2"));legacyJson.remove(3);Files.write(legacyPath.resolve("source-opener-v1.json"),Advisory.JSON.writeValueAsBytes(legacyJson));

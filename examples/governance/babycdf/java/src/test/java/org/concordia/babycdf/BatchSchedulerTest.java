@@ -402,7 +402,7 @@ class BatchSchedulerTest extends AllEligibleSourceRoundsTest {
         lastQueue.close();
     }
 
-    @Test void scopedTickIgnoresOutOfScopeRowsWhileTheUnscopedTickStillRaises() throws Exception {
+    @Test void scopedTickIgnoresOutOfScopeRowsAndTheUnscopedTickNeverSubmitsUnconfirmedVotes() throws Exception {
         var rows = new ArrayList<com.daml.ledger.api.v2.EventOuterClass.CreatedEvent>();
         for (long n = 2000; n < 2002; n++) rows.add(credential(n, true, SourceEvidenceCollector.REPO));
         Path journal = Files.createDirectory(root.resolve("batch-scoped-tick")).toRealPath();
@@ -425,8 +425,11 @@ class BatchSchedulerTest extends AllEligibleSourceRoundsTest {
                      java.time.Clock.fixed(NOW, java.time.ZoneOffset.UTC), logs::add)) {
             // An empty scope touches nothing at all, so no revalidation guard can fire.
             assertEquals("idle", queue.tickScoped(Set.of()));
-            // The unrestricted tick keeps its existing fail-closed behaviour for those same rows.
-            assertThrows(java.io.IOException.class, queue::tick);
+            assertTrue(logs.stream().noneMatch(line -> line.contains("vote_not_confirmed_this_run")), logs.toString());
+            // The unrestricted tick reports both unconfirmed votes and submits neither.
+            assertEquals("idle", queue.tick());
+            assertEquals(2, logs.stream().filter(line -> line.contains("reason=vote_not_confirmed_this_run")).count(), logs.toString());
+            assertTrue(queue.snapshot().stream().allMatch(row -> row.state() == SourceOpenerQueue.State.queued));
         }
     }
 }

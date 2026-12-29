@@ -25,6 +25,11 @@ public enum IntakeBatchOutcome {
     IDENTITY_MISMATCH(false, true),
     /** Submission result needs reconciliation; retryable, never an instruction to resubmit blindly. */
     SUBMISSION_UNCERTAIN(true, false),
+    /**
+     * The journal records no outstanding submission of this round. The ledger may still hold a record
+     * of it, so a later run sends it only after reconciliation and fresh validation; retryable.
+     */
+    NOT_SENT(true, false),
     /** Opening blocked and needs remediation; retryable failure. */
     BLOCKED(true, true),
     /** A parent round is open on the ledger with no resolution yet; retryable. */
@@ -151,7 +156,9 @@ public enum IntakeBatchOutcome {
          * could not be read is a real failure needing remediation, and {@code SKIPPED} is not a
          * failed outcome, so a chunk that read nothing would otherwise exit zero.
          */
-        EVIDENCE_FETCH_FAILED;
+        EVIDENCE_FETCH_FAILED,
+        /** The source was read and its GitVote history is coherent, but a vote has not settled yet. */
+        GITVOTE_WAITING;
 
         public String key() { return name().toLowerCase(Locale.ROOT); }
     }
@@ -184,6 +191,16 @@ public enum IntakeBatchOutcome {
         private final Set<Long> sources;
         private final Map<Long, SourceOutcome> outcomes = new HashMap<>();
         private final EnumMap<VoteSkipReason, Long> voteSkips = new EnumMap<>(VoteSkipReason.class);
+        private final Map<String, IntakeBatchOutcome> roundOutcomes = new HashMap<>();
+        private int partiallyOpened;
+        private long waiting;
+
+        void recordRound(String round, IntakeBatchOutcome outcome) { roundOutcomes.put(round, outcome); }
+        public Map<String, IntakeBatchOutcome> roundOutcomes() { return Map.copyOf(roundOutcomes); }
+        /** A source whose GitVote has not settled, counted even when another of its rounds is open. */
+        void markWaiting() { waiting++; }
+        void markPartiallyOpened() { partiallyOpened++; }
+
         private long votesFound;
         private long votesRegistered;
         private long votesAlreadyRecorded;
@@ -228,7 +245,7 @@ public enum IntakeBatchOutcome {
             voteSkips.put(reason, Math.addExact(voteSkips.getOrDefault(reason, 0L), count));
         }
 
-        /** 0: complete without uncertainty/failure (including all-skipped); 2: uncertain;
+        /** 0: complete without uncertainty/failure (including all-skipped); 2: uncertain or not sent;
          * 3: failed (takes precedence over uncertainty); 4: incomplete; 5: receipt identity mismatch,
          * which outranks the other failures because such a collision is never benign divergence.
          * Parent verdicts are not execution failures. */
@@ -236,7 +253,7 @@ public enum IntakeBatchOutcome {
             if (!complete()) return 4;
             if (count(IDENTITY_MISMATCH) > 0) return 5;
             if (outcomes.values().stream().anyMatch(value -> value.outcome().failed())) return 3;
-            return count(SUBMISSION_UNCERTAIN) > 0 ? 2 : 0;
+            return count(SUBMISSION_UNCERTAIN) + count(NOT_SENT) > 0 ? 2 : 0;
         }
 
         public String summaryLine() {
@@ -250,6 +267,8 @@ public enum IntakeBatchOutcome {
                 long count = outcomes.values().stream().filter(value -> value.reason() == reason).count();
                 line.append(" skipped_").append(reason.key()).append('=').append(count);
             }
+            if (waiting > 0) line.append(" gitvote_waiting=").append(waiting);
+            if (partiallyOpened > 0) line.append(" partially_opened=").append(partiallyOpened);
             line.append(" votes_found_on_github=").append(votesFound)
                 .append(" votes_registered_now=").append(votesRegistered)
                 .append(" votes_already_recorded=").append(votesAlreadyRecorded);

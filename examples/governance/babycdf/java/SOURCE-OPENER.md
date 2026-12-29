@@ -162,14 +162,32 @@ the existing incomplete-evidence mechanism, never as that exclusion. Catalogue i
 keeps every PR. Milestones and rounds already open or executed on the ledger are untouched;
 all other opening gates remain in force.
 
-Opening and decision eligibility are separate. OPEN selects `LedgerAuthority` only when
-its latest authenticated, coherent GitVote interval is active (created, with no closure
-or cancellation); a latest closed (passed or failed) interval is NO_OPEN
-`open_vote_closed` and a latest cancelled one is NO_OPEN `open_vote_cancelled`. MERGED
-with authenticated, coherent GitVote creation or closure selects `LedgerAuthority`. A
-creation needs no closed results table. MERGED with proven complete GitVote absence selects
-`AttestedAuthority`, with the explicitly provisioned exact identity and committed
-round binding. OPEN without GitVote and CLOSED unmerged never open a new round.
+Opening and decision eligibility are separate. GitVote rounds open under
+`ExternalAuthority`, but in this slice they are not yet imported or resolved: the ledger
+refuses ballots, resolution and action execution on them, the vote importer ignores them
+and the resolver logs and skips them. Before External resolution can be enabled, approval
+execution must enforce durable subject-level effect deduplication independently of the
+round identity, because one proposal can have several External rounds. The approved-parent
+check does not provide that guard.
+
+Each distinct trusted `## Vote created` opens its own `ExternalAuthority` round, whether
+the vote is still active or already closed and whether the PR is open or merged. The result
+of an earlier vote never blocks another. An amendment follows the same rules as any other
+proposal; each of its rounds also records the relation to the original.
+
+| Evidence | Round | Round id |
+| --- | --- | --- |
+| Trusted GitVote, active or closed, proposal | External, one per vote | `<repo>/pull/<n>/vote/<creation comment id>` |
+| Trusted GitVote, active or closed, milestone with an approved parent | External, one per vote | `<repo>/issues/<n>/comments/<vote command comment id>/vote/<creation comment id>` |
+| Vote already cancelled when discovered | none (`vote_cancelled`) | |
+| MERGED proposal, GitVote absence proven | Attested (historical) | `<repo>/pull/<n>` |
+| OPEN proposal without GitVote, or CLOSED unmerged without GitVote | none | |
+| Milestone with a vote command and no GitVote interval | Ledger, unchanged | `<repo>/issues/<n>/comments/<vote command comment id>` |
+
+The round's `closesAt` equals the source close time. It is empty while the vote is active,
+because GitVote publishes no close date in advance and none is invented. Proposals still
+need an assignee, including merged ones; only the historical route waives that. Active,
+cancelled or incomplete GitVote evidence never falls back to the historical route.
 Unknown, incomplete, contradictory, edited, spoofed, duplicate or wrong-subject
 evidence stays WAIT, never ordinary fallback; a `## Vote cancelled` not posted by the
 trusted bot is `untrusted_gitvote` WAIT, like a spoofed closure. An edited non-GitVote comment is
@@ -185,25 +203,37 @@ WAIT (`ambiguous_event_history`). The bot close must carry actor type `Bot`. The
 at the merge instant belongs to the merge, not to this rule; who merged is decided by
 the existing historical decider rule (`decided_by_other`). GitVote evidence is ordered by time into intervals
 of one `/vote`, one trusted creation within 5 minutes and at most one terminator: a
-trusted `## Vote closed` or `## Vote cancelled`. Every earlier interval must be complete
-and failed or cancelled; the last one selects the ballot, and is active when it has no
-terminator. A MERGED proposal with a cancelled earlier interval followed by a new
-creation now selects `LedgerAuthority` as a re-vote; it formerly waited
-(`ambiguous_gitvote_interval`) because cancellation was not recognised. A passed earlier interval, an incomplete or overlapping
-interval or an unpaired command stays WAIT. A re-vote binds round
-`<repo>/pull/<n>/vote/<creation comment id>`, so it cannot deduplicate against the
-earlier vote, and the vote importer reads only that interval's closure table, and
-only when every earlier trusted interval failed or was cancelled. In the opener journal a later re-vote
-supersedes an earlier round of the same proposal: a still `queued` earlier row is
-blocked before submission as `superseded_round_identity: later round <id>`. An earlier
-`proven_open` or `submission_uncertain` row holds the re-vote in `queued` without
-failing the tick and is never resent. An earlier `completed` row blocks the re-vote
-before submission as `superseded_round_identity: prior round <id> completed`, so a
-round the ledger already decided is never resubmitted and never retried each tick.
-Without that journal row, a ledger rejection follows the existing no-replay rule: the
-row stays `submission_uncertain` for reconciliation and is not resent. An amendment
-binds whatever round its capability carries, including a re-vote round, and finds its
-original by number in the active receipts; `amendmentEntry` evidence keeps the
+trusted `## Vote closed` or `## Vote cancelled`. Every interval except the last must be
+complete, whatever its result. An incomplete earlier or overlapping interval, or an
+unpaired command, stays WAIT.
+
+All queued External rounds of one subject are submitted in the same opener run. A sibling
+that is open, completed, uncertain or blocked never holds back another. Replay opens
+nothing new, and an uncertain submission is reconciled from the ledger, never resent. If a
+submission fails, the opener reports the failure and continues with eligible siblings.
+The command is prepared, including the worker's role check, before uncertainty is persisted.
+Preparation failures remain retryable; ambiguous submissions are never resent. A submission the
+ledger definitely rejected returns to `queued` and is sent at most once per run, after its vote is
+confirmed again. A round whose ledger evidence cannot be read or does not match is logged as
+`ledger_evidence_unreadable`, keeps its state and is not sent; the other rounds continue. A failing native (not GitVote)
+round still fails the run, but only after the queued GitVote rounds were handled.
+A native round whose ledger read is unavailable stays `queued` and is not sent in that tick; a real
+mismatch blocks it. A milestone whose head changed is retried at most three times, then blocked.
+Rounds opened in the same tick never hide a failure or a pending retry. An uncertain native
+round is reported once the queued GitVote rounds have been handled.
+`round-opener` processes every selected source and then exits non-zero if any round was blocked,
+uncertain or not sent, if evidence was unavailable, if an eligible round has an unusable pin or
+identity, or if a source changed during the run. A native round of an earlier revision, an uncertain
+one, or an existing ledger attempt never stops it from finding GitVotes; an unsent native round that
+a GitVote replaced is retired. Cancelled, completed, waiting and ineligible sources do not fail the
+run. FULL does not complete while a round is blocked, uncertain or not sent, or while a source could
+not be read. INCREMENTAL logs `blocked_rounds`, `uncertain_rounds` and `unsent_rounds` every cycle. A collection miss leaves the vote
+queued and logs `vote_not_confirmed_this_run`. Trusted cancellation terminates a queued,
+never-dispatched vote; a possibly dispatched vote still needs reconciliation. Cancellation
+or closure after opening does not change the ledger round. A still `queued`
+native `/pull/<n>` row for a proposal that has GitVotes is blocked before submission as
+`superseded_round_identity: later round <id>`. An amendment whose original has several
+GitVote rounds links to the earliest receipt that matches the verified original pin. Submission and reconciliation use that committed receipt. `amendmentEntry` evidence keeps the
 `/pull/<n>` subject and does not bind a round. Pagination must actually terminate;
 `per_page=100` is not completeness evidence. The capability pins and revalidates the
 source head and proposal/events/comments capture. Historical decisions have no calendar

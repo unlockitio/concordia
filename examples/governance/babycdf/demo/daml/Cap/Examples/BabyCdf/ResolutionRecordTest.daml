@@ -7,7 +7,13 @@ import Daml.Script
 import DA.Assert
 import DA.Foldable (forA_)
 import DA.Time
+import qualified DA.Map as Map
 import qualified DA.Set as Set
+import Splice.Api.Token.MetadataV1
+import Cap.Core.Types (ExecutionAction (..), ExecutionCore (..))
+import Cap.Core.Utils (IsAnyValue (..))
+import Cap.Governance.ActionV1
+import qualified Cap.Examples.BabyCdf.SourceObservationCredential as S
 import qualified Cap.Governance.Utils.Count as Count
 import Cap.Examples.BabyCdf.RuleVote
 import Cap.Examples.BabyCdf.HistoricalDecider
@@ -42,7 +48,7 @@ ledgerWindowEndRecordsQuorumNotMet = script do
   let closesAt = addRelTime now (hours 1)
   proposal <- submit opener $ exerciseCmd governor ProposeAgenda with
     authority = ledgerAuthority; proposer = opener; roundId = "lapsed"; source = Some request
-    agenda = Grant subject; baseVersion = 0; closesAt; primaryRights = rights
+    agenda = Grant subject; baseVersion = 0; closesAt = Some closesAt; primaryRights = rights
   [(_, receipt)] <- query @AgendaRoundReceipt opener
   receipt.authority === ledgerAuthority
   receipt.counting === QuorumCount (QuorumTerms with minPresent = 3; earlyYesAt = Some 3; earlyNoAt = Some 3)
@@ -71,7 +77,7 @@ ledgerWindowEndRecordsQuorumMet = script do
   let closesAt = addRelTime now (hours 1)
   proposal <- submit opener $ exerciseCmd governor ProposeAgenda with
     authority = ledgerAuthority; proposer = opener; roundId = "quorate"; source = Some request
-    agenda = Grant subject; baseVersion = 0; closesAt; primaryRights = rights
+    agenda = Grant subject; baseVersion = 0; closesAt = Some closesAt; primaryRights = rights
   ballots <- submit opener $ exerciseCmd proposal InviteBallots
   loaded <- mapA (queryContractId opener) ballots
   let abstainers = take 3 (Set.toList (Set.fromList (take 5 members)))
@@ -92,7 +98,7 @@ ledgerEarlyYesRecordsEarlyTrigger = script do
   now <- getTime
   proposal <- submit opener $ exerciseCmd governor ProposeAgenda with
     authority = ledgerAuthority; proposer = opener; roundId = "early"; source = Some request
-    agenda = Grant subject; baseVersion = 0; closesAt = addRelTime now (hours 1); primaryRights = rights
+    agenda = Grant subject; baseVersion = 0; closesAt = Some (addRelTime now (hours 1)); primaryRights = rights
   ballots <- submit opener $ exerciseCmd proposal InviteBallots
   loaded <- mapA (queryContractId opener) ballots
   let voters = take 3 (Set.toList (Set.fromList (take 5 members)))
@@ -123,7 +129,7 @@ historicalSetup roundId = do
   _ <- submit opener $ createCmd (HistoricalRoundBinding opener roundId (HistoricalRoundIdentity decider authorization.deciderGithubId credential))
   proposal <- submit opener $ exerciseCmd governor ProposeAgenda with
     proposer = opener; roundId; agenda = Grant subject; baseVersion = 0
-    closesAt = addRelTime now (hours 1); authority = attestedAuthority; source = Some source; primaryRights = rights
+    closesAt = Some (addRelTime now (hours 1)); authority = attestedAuthority; source = Some source; primaryRights = rights
   pure (opener, governor, proposal, source, auth, delegate, authorization)
 
 historicalResolutionCopiesAttestation : Script ()
@@ -175,40 +181,155 @@ architectureDraft = RuleDraft with
 externalAuthorityActionIsRefused : Script ()
 externalAuthorityActionIsRefused = script do
   opener <- allocateParty "external-action"
+  now <- getTime
   submitMustFail opener $ createCmd
-    (AgendaAction opener Set.empty (Architecture architectureDraft) 0 externalAuthority None)
+    (AgendaAction opener Set.empty (Architecture architectureDraft) 0
+      (gitVote "https://example.invalid" "1" (addRelTime now (days (-1))) None) None)
   _ <- submit opener $ createCmd
     (AgendaAction opener Set.empty (Architecture architectureDraft) 0 ledgerAuthority None)
   pure ()
 
-externalAuthorityIsNotOpenable : Script ()
-externalAuthorityIsNotOpenable = script do
-  (opener, _, governor, request, subject, rights) <- ballotSetup "record-external"
-  now <- getTime
-  let open authority roundId = exerciseCmd governor ProposeAgenda with
-        authority; proposer = opener; roundId; source = Some request
-        agenda = Grant subject; baseVersion = 0; closesAt = addRelTime now (hours 1); primaryRights = rights
-  submitMustFail opener $ open externalAuthority "external"
-  before <- query @AgendaRoundReceipt opener
-  before === []
-  _ <- submit opener $ open ledgerAuthority "ledger-control"
-  after <- query @AgendaRoundReceipt opener
-  map (\(_, r) -> r.roundId) after === ["ledger-control"]
+gitVote : Text -> Text -> Time -> Optional Time -> RoundAuthority
+gitVote url creation sourceOpenedAt sourceClosedAt = ExternalAuthority (ExternalTerms with
+  source = SourceRef with
+    system = "gitvote"; instanceId = S.repository; subject = url; externalRoundId = Some creation
+  sourceOpenedAt; sourceClosedAt)
 
--- The receipt itself refuses an External authority. Every cast reads the round
--- receipt by key, so with no External receipt no External ballot can be cast.
-externalReceiptAndBallotAreRefused : Script ()
-externalReceiptAndBallotAreRefused = script do
+proposalVote : Text -> Text
+proposalVote creation = S.repository <> "/pull/184/vote/" <> creation
+
+-- One vote already closed on the source and one still active, open together.
+externalRoundsOfOneProposalAreIndependent : Script ()
+externalRoundsOfOneProposalAreIndependent = script do
+  (opener, _, governor, request, subject, rights) <- ballotSetup "external-proposal"
+  now <- getTime
+  let firstOpened = addRelTime now (days (-9))
+      firstClosed = Some (addRelTime now (days (-5)))
+      secondOpened = addRelTime now (days (-2))
+      open roundId authority closesAt = exerciseCmd governor ProposeAgenda with
+        authority; proposer = opener; roundId; source = Some request
+        agenda = Grant subject; baseVersion = 0; closesAt; primaryRights = rights
+      first = open (proposalVote "101") (gitVote subject.url "101" firstOpened firstClosed) firstClosed
+      second = open (proposalVote "202") (gitVote subject.url "202" secondOpened None) None
+  firstCid <- submit opener first
+  secondCid <- submit opener second
+  Some p1 <- queryContractId opener firstCid
+  Some p2 <- queryContractId opener secondCid
+  p1.closesAt === firstClosed
+  p2.closesAt === None
+  receipts <- query @AgendaRoundReceipt opener
+  Set.fromList (map (\(_, r) -> r.roundId) receipts) === Set.fromList [proposalVote "101", proposalVote "202"]
+  attempts <- query @SourceAttemptLifecycle opener
+  map snd attempts === []
+  submitMustFail opener first
+  submitMustFail opener second
+  -- Native rounds keep the one-live-attempt rule, whatever the External rounds do.
+  let native roundId = open roundId ledgerAuthority (Some (addRelTime now (hours 1)))
+  _ <- submit opener $ native "ledger-control"
+  submitMustFail opener $ native "ledger-second"
+
+externalRoundsOfOneMilestoneAreIndependent : Script ()
+externalRoundsOfOneMilestoneAreIndependent = script do
+  (opener, _, governor, _, _, rights) <- ballotSetup "external-milestone"
+  (request, subject) <- fixtureSource opener True
+  now <- getTime
+  let opened = addRelTime now (days (-2))
+      roundOf command creation = S.repository <> "/issues/540/comments/" <> command <> "/vote/" <> creation
+      open roundId creation closed = exerciseCmd governor ProposeAgenda with
+        authority = gitVote subject.url creation opened closed; proposer = opener; roundId
+        source = Some request; agenda = Milestone subject; baseVersion = 0; closesAt = closed
+        primaryRights = rights
+      closed = Some (addRelTime now (days (-1)))
+  submitMustFail opener $ open (S.repository <> "/issues/540/comments/100") "101" None
+  submitMustFail opener $ open (roundOf "0" "101") "101" None
+  _ <- submit opener $ open (roundOf "100" "101") "101" closed
+  _ <- submit opener $ open (roundOf "200" "201") "201" None
+  proposals <- query @AgendaProposal opener
+  length proposals === 2
+  submitMustFail opener $ open (roundOf "100" "101") "101" closed
+  heads <- query @SourceRoundHead opener
+  map snd heads === []
+
+externalOpeningRefusesInconsistentVotes : Script ()
+externalOpeningRefusesInconsistentVotes = script do
+  (opener, _, governor, request, subject, rights) <- ballotSetup "external-refusals"
+  now <- getTime
+  let opened = addRelTime now (days (-2))
+      closed = Some (addRelTime now (days (-1)))
+      future = addRelTime now (hours 1)
+      open roundId authority closesAt = exerciseCmd governor ProposeAgenda with
+        authority; proposer = opener; roundId; source = Some request
+        agenda = Grant subject; baseVersion = 0; closesAt; primaryRights = rights
+      round = proposalVote "101"
+      valid = gitVote subject.url "101" opened closed
+      noId = ExternalAuthority (ExternalTerms with
+        source = SourceRef with
+          system = "gitvote"; instanceId = S.repository; subject = subject.url; externalRoundId = None
+        sourceOpenedAt = opened; sourceClosedAt = closed)
+  submitMustFail opener $ open (S.repository <> "/pull/185/vote/101") valid closed
+  submitMustFail opener $ open (S.repository <> "/pull/184") valid closed
+  submitMustFail opener $ open (proposalVote "102") valid closed
+  submitMustFail opener $ open round (gitVote (subject.url <> "5") "101" opened closed) closed
+  submitMustFail opener $ open round noId closed
+  submitMustFail opener $ open round (gitVote subject.url "101" future None) None
+  submitMustFail opener $ open round (gitVote subject.url "101" opened (Some future)) (Some future)
+  submitMustFail opener $ open round (gitVote subject.url "101" opened (Some (addRelTime opened (hours (-1))))) (Some (addRelTime opened (hours (-1))))
+  -- The round's own close time is exactly the source's, never a separate one.
+  submitMustFail opener $ open round valid None
+  submitMustFail opener $ open round (gitVote subject.url "101" opened None) (Some future)
+  _ <- submit opener $ open round valid closed
+  pure ()
+
+externalRoundCannotBeCastResolvedOrExecuted : Script ()
+externalRoundCannotBeCastResolvedOrExecuted = script do
+  (opener, _, governor, request, subject, rights) <- ballotSetup "external-effects"
+  now <- getTime
+  let open roundId authority closesAt = exerciseCmd governor ProposeAgenda with
+        authority; proposer = opener; roundId; source = Some request
+        agenda = Grant subject; baseVersion = 0; closesAt; primaryRights = rights
+      authorize action = exerciseCmd action Action_AuthorizeExecution with
+        actors = [opener]
+        executionCore = ExecutionCore with
+          authorities = Set.singleton opener
+          availableActions = Map.fromList [(EA_Execute, [[opener]])]
+          opensAt = now; cancelAfter = addRelTime now (hours 1); expiresAt = None; meta = emptyMetadata
+        outcome = Some (toAnyValue True)
+        snapshots = Map.empty
+        extraArgs = ExtraArgs with context = emptyChoiceContext; meta = emptyMetadata
+  externalCid <- submit opener $ open (proposalVote "101")
+    (gitVote subject.url "101" (addRelTime now (days (-2))) None) None
+  Some external <- queryContractId opener externalCid
+  ballots <- query @AgendaBallot opener
+  length ballots === 5
+  submitMustFail opener $ exerciseCmd externalCid InviteBallots
+  forA_ ballots $ \(cid, ballot) ->
+    submitMustFail ballot.voter $ exerciseCmd cid CastAgendaVote with option = Count.Voted Yes
+  submitMustFail opener $ exerciseCmd governor ResolveAgenda with
+    proposalCid = externalCid; ballotCids = map fst ballots; closure = BallotClosure
+  submitMustFail opener $ exerciseCmd governor ResolveAgenda with
+    proposalCid = externalCid; ballotCids = []; closure = HistoricalClosure None
+  submitMustFail opener $ authorize external.actionCid
+  -- The same authorization works on a native round, so the refusal is about External.
+  ledgerCid <- submit opener $ open "ledger-control" ledgerAuthority (Some (addRelTime now (hours 1)))
+  Some native <- queryContractId opener ledgerCid
+  _ <- submit opener $ authorize native.actionCid
+  pure ()
+
+-- The receipt itself refuses External terms that do not match its round. Every
+-- cast reads the round receipt by key, so a native round cannot be relabelled.
+mismatchedExternalReceiptIsRefused : Script ()
+mismatchedExternalReceiptIsRefused = script do
   (opener, _, governor, request, subject, rights) <- ballotSetup "record-external-receipt"
   now <- getTime
   proposal <- submit opener $ exerciseCmd governor ProposeAgenda with
     authority = ledgerAuthority; proposer = opener; roundId = "ledger-receipt"; source = Some request
-    agenda = Grant subject; baseVersion = 0; closesAt = addRelTime now (hours 1); primaryRights = rights
+    agenda = Grant subject; baseVersion = 0; closesAt = Some (addRelTime now (hours 1)); primaryRights = rights
   ballots <- submit opener $ exerciseCmd proposal InviteBallots
   [(receiptCid, receipt)] <- query @AgendaRoundReceipt opener
   submit opener $ archiveCmd receiptCid
+  let mismatched = gitVote subject.url "101" (addRelTime now (days (-1))) None
   submitMustFail opener $ createCmd receipt with
-    authority = externalAuthority; counting = pinnedCounting externalAuthority
+    authority = mismatched; counting = pinnedCounting mismatched
   -- With the round's receipt gone and no External one creatable, casting fails.
   forA_ ballots $ \cid -> do
     Some ballot <- queryContractId opener cid
@@ -239,7 +360,7 @@ ledgerSplitAtDeadlineRecordsTally = script do
   let closesAt = addRelTime now (hours 1)
   proposal <- submit opener $ exerciseCmd governor ProposeAgenda with
     authority = ledgerAuthority; proposer = opener; roundId = "split"; source = Some request
-    agenda = Grant subject; baseVersion = 0; closesAt; primaryRights = rights
+    agenda = Grant subject; baseVersion = 0; closesAt = Some closesAt; primaryRights = rights
   ballots <- submit opener $ exerciseCmd proposal InviteBallots
   loaded <- mapA (queryContractId opener) ballots
   let primaries = Set.toList (Set.fromList (take 5 members))
@@ -270,7 +391,7 @@ ledgerThreeYesAtDeadlineRecordsLedgerClose = script do
   let closesAt = addRelTime now (hours 1)
   proposal <- submit opener $ exerciseCmd governor ProposeAgenda with
     authority = ledgerAuthority; proposer = opener; roundId = "yes-late"; source = Some request
-    agenda = Grant subject; baseVersion = 0; closesAt; primaryRights = rights
+    agenda = Grant subject; baseVersion = 0; closesAt = Some closesAt; primaryRights = rights
   ballots <- submit opener $ exerciseCmd proposal InviteBallots
   loaded <- mapA (queryContractId opener) ballots
   let voters = take 3 (Set.toList (Set.fromList (take 5 members)))

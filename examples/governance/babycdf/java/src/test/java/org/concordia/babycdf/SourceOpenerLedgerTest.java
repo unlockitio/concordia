@@ -18,7 +18,7 @@ class SourceOpenerLedgerTest {
    String pin="[\""+"b".repeat(40)+"\",[[\"proposals/x\",\"added\",\""+"c".repeat(40)+"\",\"\"]]]";
    var binding=new SourceOpenerQueue.Binding(REPOSITORY,184,"proposal","credential",1,fingerprint,proposal.bodySha256(),"round",now,184,pin,"","");
    ledger.open(binding,120);assertEquals(1,sent.size());var command=sent.getFirst().getCommands();assertEquals(List.of(party),command.getActAsList());
-   var ex=command.getCommands(0).getExercise();assertEquals("ProposeAgenda",ex.getChoice());assertEquals(now.plusSeconds(120),timestamp(IntakeLedger.field(ex.getChoiceArgument().getRecord(),"closesAt")));
+   var ex=command.getCommands(0).getExercise();assertEquals("ProposeAgenda",ex.getChoice());assertEquals(now.plusSeconds(120),ServiceLedgerValues.deadline(ex.getChoiceArgument().getRecord()));
    rows.put("SourceObservationCredential",List.of());assertThrows(java.io.IOException.class,()->ledger.validate(binding));
   }
  }

@@ -29,67 +29,71 @@ class OpeningActiveVoteTest {
         f.closed(7895085721L, DID_NOT_PASS, "2026-12-19T10:00:08Z");
     }
 
+    static java.util.List<Long> creations(OpeningPolicySelection.Selection selection) {
+        return selection.eligible().stream().map(OpeningPolicySelection.GitVoteInterval::creationId).toList();
+    }
+
     @Test void openWithActiveVoteOpensBallot() {
         f.number = 91;
         f.command(6881230000L, "2026-11-20T10:00:00Z");
         f.created(6881232025L, "2026-11-20T10:00:04Z");
         var selection = f.classify("open", null);
         assertEquals(OpeningPolicySelection.Route.BALLOT, selection.route());
-        assertEquals(0L, selection.revoteCreation());
+        assertEquals(java.util.List.of(6881232025L), creations(selection));
     }
 
-    @Test void openWhoseLatestVoteFailedDoesNotOpen() {
+    @Test void openWithTwoFailedVotesOpensBoth() {
         pr270();
         var selection = f.classify("open", null);
-        assertEquals(OpeningPolicySelection.Route.NO_OPEN, selection.route());
-        assertEquals("open_vote_closed", selection.reason());
+        assertEquals(OpeningPolicySelection.Route.BALLOT, selection.route());
+        assertEquals(java.util.List.of(6645808910L, 7263065022L), creations(selection));
     }
 
-    @Test void openWhoseLatestVotePassedDoesNotOpen() {
+    @Test void openWhoseOnlyVotePassedOpensIt() {
         f.number = 270;
         f.command(6645800000L, "2026-11-01T10:00:00Z");
         f.created(6645808910L, "2026-11-01T10:00:04Z");
         f.closed(7100000000L, OpeningReopenRevoteTest.PASSED, "2026-11-22T10:00:08Z");
         var selection = f.classify("open", null);
-        assertEquals(OpeningPolicySelection.Route.NO_OPEN, selection.route());
-        assertEquals("open_vote_closed", selection.reason());
+        assertEquals(OpeningPolicySelection.Route.BALLOT, selection.route());
+        assertEquals(java.util.List.of(6645808910L), creations(selection));
     }
 
     @Test void openWhoseLatestVoteWasCancelledDoesNotOpen() {
         pr91();
         var selection = f.classify("open", null);
         assertEquals(OpeningPolicySelection.Route.NO_OPEN, selection.route());
-        assertEquals("open_vote_cancelled", selection.reason());
+        assertEquals("vote_cancelled", selection.reason());
     }
 
     @Test void cancellationBodyIsNotAVoteCommand() {
         assertFalse(SourceEvidence.voteCommand(CANCELLED));
     }
 
-    @Test void newVoteAfterFailedVotesOpensRevote() {
+    @Test void newVoteAfterFailedVotesOpensBesideThem() {
         pr270();
         f.command(7900000000L, "2026-12-20T10:00:00Z");
         f.created(7900000100L, "2026-12-20T10:00:04Z");
         var selection = f.classify("open", null);
         assertEquals(OpeningPolicySelection.Route.BALLOT, selection.route());
-        assertEquals(7900000100L, selection.revoteCreation());
+        assertEquals(java.util.List.of(6645808910L, 7263065022L, 7900000100L), creations(selection));
     }
 
-    @Test void newVoteAfterCancellationOpensRevote() {
+    @Test void newVoteAfterCancellationOpensAlone() {
         pr91();
         f.command(7400000000L, "2026-12-04T10:00:00Z");
         f.created(7400000100L, "2026-12-04T10:00:04Z");
         var selection = f.classify("open", null);
         assertEquals(OpeningPolicySelection.Route.BALLOT, selection.route());
-        assertEquals(7400000100L, selection.revoteCreation());
+        assertEquals(java.util.List.of(7400000100L), creations(selection));
     }
 
-    @Test void mergedRoutesAreUnchanged() {
+    @Test void mergedVotesOpenUnlessCancelledAndOnlyAbsenceIsHistorical() {
         pr270();
         assertEquals(OpeningPolicySelection.Route.BALLOT, f.classify("closed", "2026-12-20T00:00:00Z").route());
         var cancelled = new OpeningActiveVoteTest();
         cancelled.pr91();
-        assertEquals(OpeningPolicySelection.Route.BALLOT, cancelled.f.classify("closed", "2026-12-04T00:00:00Z").route());
+        assertEquals(OpeningPolicySelection.Route.NO_OPEN, cancelled.f.classify("closed", "2026-12-04T00:00:00Z").route());
         var absent = new OpeningActiveVoteTest();
         absent.f.number = 91;
         assertEquals(OpeningPolicySelection.Route.HISTORICAL, absent.f.classify("closed", "2026-12-04T00:00:00Z").route());
@@ -149,7 +153,7 @@ class OpeningActiveVoteTest {
         f.command(6881230000L, "2026-11-20T10:00:00Z");
         f.created(6881232025L, "2026-11-20T10:00:04Z");
         f.closed(7379628061L, CANCELLED, "2026-11-20T10:00:04Z");
-        assertEquals("open_vote_cancelled", f.classify("open", null).reason());
+        assertEquals("vote_cancelled", f.classify("open", null).reason());
         var reversed = new OpeningActiveVoteTest();
         reversed.f.number = 91;
         reversed.f.command(6881230000L, "2026-11-20T10:00:00Z");
@@ -158,21 +162,21 @@ class OpeningActiveVoteTest {
         assertEquals("incoherent_vote_interval", reversed.f.classify("open", null).reason());
     }
 
-    @Test void mergedCancelledThenCreationOpensRevoteBallot() {
+    @Test void mergedCancelledThenCreationOpensOnlyTheNewVote() {
         pr91();
         f.command(7400000000L, "2026-12-04T10:00:00Z");
         f.created(7400000100L, "2026-12-04T10:00:04Z");
         var selection = f.classify("closed", "2026-12-05T00:00:00Z");
         assertEquals(OpeningPolicySelection.Route.BALLOT, selection.route());
-        assertEquals(7400000100L, selection.revoteCreation());
+        assertEquals(java.util.List.of(7400000100L), creations(selection));
     }
 
-    @Test void mergedFailedThenFinalClosureKeepsRevoteIdentity() {
+    @Test void mergedFailedThenPassedOpensEveryVote() {
         f.issue453Intervals();
         f.closed(7400000000L, OpeningReopenRevoteTest.PASSED, "2026-12-18T00:00:00Z");
         var selection = f.classify("closed", "2026-12-18T12:00:00Z");
         assertEquals(OpeningPolicySelection.Route.BALLOT, selection.route());
-        assertEquals(7322010821L, selection.revoteCreation());
+        assertEquals(java.util.List.of(6220312019L, 6750732289L, 7322010821L), creations(selection));
     }
 
     @Test void cancellationWithoutCreationWaits() {

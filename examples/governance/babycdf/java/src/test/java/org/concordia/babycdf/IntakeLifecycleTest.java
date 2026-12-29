@@ -378,6 +378,21 @@ class IntakeLifecycleTest {
         assertTrue(adapters.closed);
         productionState().requireCompleted();
     }
+    @Test void productionWiringIncrementalFailsOnABlockedOrUncertainCycle() throws Exception {
+        for (String result : java.util.List.of("blocked", "proof-pending")) {
+            var adapters=wiring(java.util.List.of(result));
+            var failure=assertThrows(IOException.class,()->Intake.explicitLifecycle(lifecycleArgs(),lifecycleEnv("incremental"),
+                    config->adapters,millis->{ throw new InterruptedException("a clean cycle would pause"); }));
+            assertTrue(failure.getMessage().contains(result),failure.getMessage());
+        }
+    }
+    @Test void productionWiringFullDoesNotCheckpointOnAPendingHeadRetry() throws Exception {
+        var adapters=wiring(java.util.List.of("head-retry"));
+        assertThrows(IOException.class,()->Intake.explicitLifecycle(lifecycleArgs(),lifecycleEnv("full"),
+                config->adapters,millis->fail("FULL must not pause")));
+        assertThrows(IOException.class,()->productionState().requireCompleted());
+        assertTrue(adapters.closed,"adapters must close on failure");
+    }
     @Test void productionWiringFullDoesNotCheckpointWhenOpeningIsIncomplete() throws Exception {
         var adapters=wiring(java.util.List.of("proof-pending"));
         var failure=assertThrows(IOException.class,()->Intake.explicitLifecycle(lifecycleArgs(),lifecycleEnv("full"),

@@ -60,13 +60,13 @@ class ServiceLifecycleTest {
                 var right = variant("RegisteredRight", ServiceLedgerValues.cid("right-"+i));
                 rights.addEntries(ValueOuterClass.GenMap.Entry.newBuilder().setKey(party(MEMBERS.get(i))).setValue(right));
                 ballots.add(created("ballot-"+i,"AgendaBallot",record("opener",party(OPENER),"voter",party(MEMBERS.get(i)),"roundId",text("round"),
-                        "actionCid",ServiceLedgerValues.cid("action"),"closesAt",time(closes),"consortiumId",text("cdf"),"right",right,
+                        "actionCid",ServiceLedgerValues.cid("action"),"closesAt",RoundAuthorityCodec.optional(time(closes)),"consortiumId",text("cdf"),"right",right,
                         "vote",i<yes?variant("Voted",enumeration("Yes")):variant("Absent",ValueOuterClass.Value.getDefaultInstance()))));
             }
             acs.put("AgendaGovernor",List.of(created("governor","AgendaGovernor",record("opener",party(OPENER),"consortiumId",text("cdf"),"permanent",members))));
             acs.put("AgendaAction",List.of(created("action","AgendaAction",record("opener",party(OPENER),"members",members,"agenda",agenda,"baseVersion",integer(0),"sourceSnapshot",optional(snapshot)))));
             acs.put("AgendaProposal",List.of(created("proposal","AgendaProposal",record("opener",party(OPENER),"members",members,"roundId",text("round"),"actionCid",ServiceLedgerValues.cid("action"),
-                    "closesAt",time(closes),"sourceSnapshot",optional(snapshot),"consortiumId",text("cdf"),"primaryRights",ValueOuterClass.Value.newBuilder().setGenMap(rights).build(),RoundAuthorityCodec.FIELD,RoundAuthorityCodec.encode(RoundAuthorityCodec.LEDGER)))));
+                    "closesAt",RoundAuthorityCodec.optional(time(closes)),"sourceSnapshot",optional(snapshot),"consortiumId",text("cdf"),"primaryRights",ValueOuterClass.Value.newBuilder().setGenMap(rights).build(),RoundAuthorityCodec.FIELD,RoundAuthorityCodec.encode(RoundAuthorityCodec.LEDGER)))));
             acs.put("AgendaBallot",ballots);
             var parentObservation = IntakeLedger.field(snapshot.getRecord(), "observation").getRecord().toBuilder();
             for (int i=0;i<parentObservation.getFieldsCount();i++) {

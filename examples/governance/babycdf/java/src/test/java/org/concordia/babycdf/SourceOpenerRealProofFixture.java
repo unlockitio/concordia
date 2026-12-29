@@ -27,6 +27,8 @@ final class SourceOpenerRealProofFixture {
     private final Map<String,List<EventOuterClass.CreatedEvent>> rows=new HashMap<>();
     private final List<CommandServiceOuterClass.SubmitAndWaitRequest> sent=new ArrayList<>();
     private SourceOpenerQueue.Binding opened;
+    /** Opens the evidence's GitVote round instead of the plain capability. */
+    private boolean openVote;
     private Instant persistedDeadline;
     /** Codec-encoded observation and its digests, shared by the credential and the snapshot. */
     private ValueOuterClass.Value wire;
@@ -60,7 +62,7 @@ final class SourceOpenerRealProofFixture {
                     var source=IntakeLedger.field(args,"source").getOptional().getValue().getRecord();
                     pin=IntakeLedger.field(source,"pin");
                     previousRound=IntakeLedger.field(source,"previousRound");
-                    number=sourceNumber == 184 ? (round.endsWith("/185")?185:184) : sourceNumber;
+                    number=IntakeLedger.number(source,"originalProposal");
                 } else {
                     throw new IOException("unexpected choice: "+exercise.getChoice());
                 }
@@ -88,7 +90,7 @@ final class SourceOpenerRealProofFixture {
                         "proposer",IntakeLedger.field(args,"proposer"),"actionCid",cid(action),
                         "subject",record("url",text("https://github.com/"+SourceEvidenceCollector.REPO+"/pull/"+number),"body",IntakeLedger.field(sourceArguments,"fingerprint")),
                         "sourceSnapshot",some(snapshot),"roundId",text(round),
-                        "closesAt",IntakeLedger.field(args,"closesAt"))));
+                        "closesAt",IntakeLedger.field(args,"closesAt"),"authority",IntakeLedger.field(args,"authority"))));
             }
         };
     }
@@ -116,6 +118,7 @@ final class SourceOpenerRealProofFixture {
             return new SourceEvidenceFetch.Response(200,body.getBytes(java.nio.charset.StandardCharsets.UTF_8),"","",Map.of());
         },Clock.fixed(NOW,ZoneOffset.UTC));
         collector=new SourceEvidenceCollector(fetch);
+        if(openVote)collector.requireOpeningMatrix();
         ready=collector.readyProposal(sourceNumber,NOW).orElseThrow();
         return ready;
     }
@@ -124,7 +127,7 @@ final class SourceOpenerRealProofFixture {
     private void open() throws Exception {
         if (opened!=null) return;
         initialize();
-        var evidence=ready();
+        var evidence=openVote?ready().rounds().getFirst():ready();
         execute(evidence);
     }
     void initialize() throws Exception {
@@ -189,6 +192,11 @@ final class SourceOpenerRealProofFixture {
         }
     }
 
+    /** Comments served for the amending proposal; when set, each of its GitVotes is opened. */
+    private String amendingVotes;
+    SourceOpenerRealProofFixture amendedVotes(String comments) throws Exception { amendingVotes=comments; return amended(); }
+    List<CommandServiceOuterClass.SubmitAndWaitRequest> submissions() { return List.copyOf(sent); }
+
     SourceOpenerRealProofFixture amended() throws Exception {
         String head="b".repeat(40), blob="c".repeat(40), repo=SourceEvidenceCollector.REPO;
         var file=new SourceEvidence.FilePin("proposals/p.md","added",blob,"");
@@ -201,14 +209,16 @@ final class SourceOpenerRealProofFixture {
         var verified=VerifiedAmendment.parse(manifest.getBytes(java.nio.charset.StandardCharsets.UTF_8),
                 Map.of(184L,original,475L,amending),Set.of(123L)).getFirst();
         var fetch=new SourceEvidenceFetch((uri,etag)->{
-            String body=uri.getPath().endsWith("comments") ? OpenerClassificationIsolationTest.openingVoteComments(Long.parseLong(uri.getPath().split("/")[5])) : uri.getPath().endsWith("events") ? "[]" : uri.getPath().endsWith("files")
+            String body=uri.getPath().endsWith("comments") ? amendingVotes!=null ? amendingVotes : OpenerClassificationIsolationTest.openingVoteComments(Long.parseLong(uri.getPath().split("/")[5])) : uri.getPath().endsWith("events") ? "[]" : uri.getPath().endsWith("files")
                     ? "[{\"filename\":\"proposals/p.md\",\"status\":\"added\",\"sha\":\""+blob+"\"}]"
                     : uri.getPath().contains("trees")
                     ? "{\"truncated\":false,\"tree\":[{\"type\":\"blob\",\"path\":\"proposals/p.md\",\"sha\":\""+blob+"\"}]}"
-                    : "{\"created_at\":\"2026-01-01T00:00:00Z\",\"assignees\":[{\"login\":\"champion\"}],\"head\":{\"sha\":\""+head+"\"}}";
+                    : "{\"number\":"+Long.parseLong(uri.getPath().split("/")[5])+",\"state\":\"open\",\"merged_at\":null,\"created_at\":\"2026-01-01T00:00:00Z\",\"assignees\":[{\"login\":\"champion\"}],\"head\":{\"sha\":\""+head+"\"}}";
             return new SourceEvidenceFetch.Response(200,body.getBytes(java.nio.charset.StandardCharsets.UTF_8),"","",Map.of());
         },Clock.fixed(NOW,ZoneOffset.UTC));
-        var evidence=new SourceEvidenceCollector(fetch).readyAmendment(verified,NOW).orElseThrow();
+        var amendingCollector=new SourceEvidenceCollector(fetch);
+        if(amendingVotes!=null)amendingCollector.requireOpeningMatrix();
+        var evidence=amendingCollector.readyAmendment(verified,NOW).orElseThrow();
         bodyDigest=SourceObservation.hash("");
         wire=observation(new SourceObservation(475,SourceObservation.Kind.PROPOSAL,
                 "https://github.com/"+repo+"/pull/475","proposal",bodyDigest,"open",
@@ -223,15 +233,29 @@ final class SourceOpenerRealProofFixture {
                 List.of("primary-a","primary-b","primary-c","primary-d","primary-e"),NOW));
         var originalBinding=new SourceOpenerQueue.Binding(repo,184,"proposal","old",1,"a".repeat(64),
                 "a".repeat(64),"original-round",NOW,184,evidence.pinJson(),"","");
-        rows.put("AgendaRoundReceipt",List.of(event("original-receipt",record("opener",party(),
-                "roundId",text("original-round"),"sourceSnapshot",some(record("observation",record("number",integer(184)),
-                "pin",SourceOpenerLedger.pin(originalBinding)))))));
+        String originalRound=amendingVotes==null?"original-round":repo+"/pull/184/vote/200";
+        var matchingReceipt=event("original-receipt",record("opener",party(),"roundId",text(originalRound),
+                "authority",RoundAuthorityCodec.external("https://github.com/"+repo+"/pull/184",200,NOW,null),
+                "sourceSnapshot",some(record("observation",record("number",integer(184)),"pin",SourceOpenerLedger.pin(originalBinding)))));
+        var originalReceipts=new ArrayList<EventOuterClass.CreatedEvent>();
+        if(amendingVotes!=null){
+            String earlierRound=repo+"/pull/184/vote/100";
+            var earlier=new SourceOpenerQueue.Binding(repo,184,"proposal","old",1,"a".repeat(64),
+                    "a".repeat(64),earlierRound,NOW,184,"[\""+"0".repeat(40)+"\""+evidence.pinJson().substring(43),"","");
+            originalReceipts.add(event("earlier-receipt",record("opener",party(),"roundId",text(earlierRound),
+                    "authority",RoundAuthorityCodec.external("https://github.com/"+repo+"/pull/184",100,NOW,null),
+                    "sourceSnapshot",some(record("observation",record("number",integer(184)),"pin",SourceOpenerLedger.pin(earlier))))));
+        }
+        originalReceipts.add(matchingReceipt);
+        rows.put("AgendaRoundReceipt",List.copyOf(originalReceipts));
         var proofs=new IntakeLedger("opener",PKG,PKG,"gov","user",root,r->{},(p,m,e)->rows.getOrDefault(e,List.of()),false);
         try (var ledger=new SourceOpenerLedger("opener",PKG,"gov","user",rpc(),proofs);
              var queue=new SourceOpenerQueue(root,ledger,WINDOW,Clock.fixed(NOW,ZoneOffset.UTC))) {
-            opened=ledger.bindAmendment(evidence,verified);
-            queue.commitAmendment(opened.roundId(),ledger.commitment(opened.roundId()));
-            queue.enqueue(evidence,opened);
+            for(var round:amendingVotes==null?List.of(evidence):evidence.rounds()) {
+                opened=ledger.bindAmendment(round,verified);
+                queue.commitAmendment(opened.roundId(),ledger.commitment(opened.roundId()));
+                queue.enqueue(round,opened);
+            }
             String result=queue.tick();
             if (queue.snapshot().getFirst().state()!=SourceOpenerQueue.State.proven_open)
                 throw new IOException("amended round did not open: "+result+" "+queue.snapshot());
@@ -298,6 +322,7 @@ final class SourceOpenerRealProofFixture {
     }
 
     SourceOpenerQueue.Binding reobserveAfterFull(boolean renew) throws Exception {
+        openVote=true;
         open();
         var anchor=Intake.ledgerAnchor(restartedCatalogueState(true));
         var lifecycle=new IntakeLifecycleState(root,"restart-test",anchor);
@@ -312,7 +337,7 @@ final class SourceOpenerRealProofFixture {
             new JavaSourceIngestion(ingestionLedger,checkpoint->new JavaSourceIngestion.Page(List.of(observation),"",true),line->{}).completeSweep();
             var credential=rows.get("SourceObservationCredential").getFirst();
             rows.put("SourceObservationCredential",List.of(renew?credential.toBuilder().setContractId("renewed-credential").build():credential));
-            var rebound=ledger.bind(ready());
+            var rebound=ledger.bind(ready().rounds().getFirst());
             if(!SourceOpenerQueue.differingFields(opened,rebound).equals(renew?List.of("credentialCid"):List.of()))
                 throw new AssertionError("unexpected restart binding fields");
             var other=new SourceObservation(185,observation.kind(),"https://github.com/"+SourceEvidenceCollector.REPO+"/pull/185",
@@ -334,8 +359,8 @@ final class SourceOpenerRealProofFixture {
             if(queue.snapshot().stream().noneMatch(r->r.binding().number()==185&&r.state()==SourceOpenerQueue.State.proven_open))throw new AssertionError("independent round did not open");
             // The catalogue now also reports inventory size, chunk progress and a skip summary on
             // the same log consumer. Those lines are progress, not conflicts, so the conflict
-            // assertions below select the diagnostics only; their semantics are unchanged: exactly
-            // one conflict diagnostic when the credential was renewed, and none otherwise.
+            // assertions below select the diagnostics only. An opened GitVote round is identified by
+            // its vote, so a renewed credential is not a conflict and neither case reports one.
             //
             // Informational LINEAGE lines are excluded for the same reason, and this fixture does
             // emit one: proposal 185 is added below with the same pinned path as 184, so it is
@@ -343,9 +368,8 @@ final class SourceOpenerRealProofFixture {
             // the conflict assertions stay exactly as strict.
             var conflicts=logs.stream().filter(line->!line.startsWith("[Intake] catalogue ")
                 &&!line.startsWith("[Intake] LINEAGE ")).toList();
-            if(renew) {
-                if(conflicts.size()!=1||!conflicts.getFirst().contains("round="+opened.roundId())||!conflicts.getFirst().contains("fields=[credentialCid]"))throw new AssertionError("missing conflict diagnostic: "+conflicts);
-            } else if(!conflicts.isEmpty())throw new AssertionError("unchanged source conflicted: "+conflicts);
+            if(!conflicts.isEmpty())throw new AssertionError("opened vote conflicted: "+conflicts);
+            if(sent.size()!=2)throw new AssertionError("opened vote was resubmitted: "+sent.size());
             return rebound;
         }
     }

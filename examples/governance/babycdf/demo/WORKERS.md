@@ -39,10 +39,12 @@ in the catalogue; milestones and already-open or executed rounds are untouched. 
 
 There is no automatic conversion of historical rounds. Proposal opening uses the
 [source-state/GitVote matrix](../java/SOURCE-OPENER.md#proposal-opening-routes):
-OPEN with a trusted coherent active GitVote, whose latest interval is not closed or
-cancelled, and MERGED with trusted coherent GitVote use ballot policy; MERGED with proven
-complete absence requires historical identity and binding; OPEN without GitVote and
-CLOSED unmerged do not open. Uncertain evidence waits. Historical decisions have no
+each distinct trusted GitVote, active or already closed, opens its own ExternalAuthority
+round on an OPEN or MERGED proposal, all in the same run; one already cancelled opens nothing.
+GitVote rounds open but are not yet imported or resolved in this
+slice; the ledger refuses ballots, resolution and execution on them.
+MERGED with proven complete absence requires historical identity and binding; OPEN without
+GitVote and CLOSED unmerged without GitVote do not open. Uncertain evidence waits. Historical decisions have no
 calendar cutoff and existing receipt policies never change. Credential/authorization
 lifetimes, future-evidence checks and voting deadlines remain. Revised authority requires
 fresh bootstrap; old deployed contracts retain the old bound and need a separately
@@ -131,7 +133,8 @@ Ledger lifecycle contracts, not journal membership, authorize an attempt.
 Fresh bootstrap explicitly creates an opener-signed `FreshSourceOpeningScope`.
 It is a trusted opener declaration for a fresh scope, not proof of legacy absence.
 Legacy scopes without initialization fail closed; automatic migration is unsupported.
-`SourceAttemptLifecycle` serializes attempts by opener, source kind and number.
+`SourceAttemptLifecycle` serializes attempts by opener, source kind and number for
+ledger and historical rounds. External rounds are unique by round id and do not use it.
 Live attempts and affirmative or explicit negative decisions block another opening.
 `Undecided` and `Lapsed` retain their exact verdict and permit one linked successor;
 a further successor requires that attempt also close without a decision.

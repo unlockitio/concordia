@@ -29,19 +29,26 @@ class IntakeLineageSchedulerTest extends AllEligibleSourceRoundsTest {
     private static class CountingRpc implements SourceOpenerLedger.Rpc {
         private final List<EventOuterClass.CreatedEvent> credentials;
         private final List<EventOuterClass.CreatedEvent> receipts;
+        boolean settleExternal;
+        final java.util.Map<String, List<EventOuterClass.CreatedEvent>> published = new java.util.HashMap<>();
         int receiptReads;
         CountingRpc(List<EventOuterClass.CreatedEvent> credentials, List<EventOuterClass.CreatedEvent> receipts) {
             this.credentials = credentials; this.receipts = receipts;
         }
         public Instant now() { return NOW; }
         public List<EventOuterClass.CreatedEvent> active(String module, String entity) throws java.io.IOException {
+            if (published.containsKey(entity)) return published.get(entity);
+            if (settleExternal && entity.equals("AgendaGovernor")) return AllEligibleSourceRoundsTest.settledGovernors();
+            if (settleExternal && entity.equals("RegisteredVotingRight")) return PrimaryRightsFixtures.rights("opener", "test-cdf", HistoricalSelectionIntegrityTest.PRIMARIES, NOW);
             if (entity.equals("SourceObservationCredential")) return credentials;
             if (entity.equals("AgendaRoundReceipt")) { receiptReads++; return receipts(); }
             return List.of();
         }
         /** Overridden to make the receipt read fail. */
         List<EventOuterClass.CreatedEvent> receipts() throws java.io.IOException { return receipts; }
-        public void submit(CommandServiceOuterClass.SubmitAndWaitRequest request) { }
+        public void submit(CommandServiceOuterClass.SubmitAndWaitRequest request) throws java.io.IOException {
+            if (settleExternal) AllEligibleSourceRoundsTest.publish(published, credentials, request);
+        }
     }
 
     /**
@@ -90,7 +97,7 @@ class IntakeLineageSchedulerTest extends AllEligibleSourceRoundsTest {
             List<EventOuterClass.CreatedEvent> receipts, Path journal, List<String> logs,
             SourceEvidenceCollector collector) throws Exception {
         var rpc = new CountingRpc(credentials, receipts);
-        var proof = new IntakeLedger("opener", PKG, PKG, "gov", "user", journal, r -> { }, (p, m, e) -> List.of(), false);
+        var proof = new IntakeLedger("opener", PKG, PKG, "gov", "user", journal, r -> { }, (p, m, e) -> rpc.published.getOrDefault(e, List.of()), false);
         var ledger = new SourceOpenerLedger("opener", PKG, "gov", "user", rpc, proof);
         var queue = new SourceOpenerQueue(journal, ledger, Duration.ofDays(21), Clock.fixed(NOW, ZoneOffset.UTC), logs::add);
         var scheduler = new SourceOpenerScheduler(collector, ledger, queue, Clock.fixed(NOW, ZoneOffset.UTC),
@@ -509,6 +516,7 @@ class IntakeLineageSchedulerTest extends AllEligibleSourceRoundsTest {
         var credentials = List.of(credential(2010, true, SourceEvidenceCollector.REPO));
         var receipts = List.of(receipt(2000, "round-2000", path(2010), true));
         var wired = wired(credentials, receipts, journal, logs, collector(p -> { }));
+        wired.rpc().settleExternal = true;
         wired.scheduler().automaticCycle(null);
         assertEquals(1, lineageLines(logs).size(), logs.toString());
         // The journal holds a single-writer lock, so the first queue must close before a second

@@ -4,6 +4,19 @@ import java.nio.file.*;import java.time.*;import java.util.*;import java.io.*;
 import static org.junit.jupiter.api.Assertions.*;import static org.concordia.babycdf.SourceCatalogueCodec.*;
 class SourceOpenerAmendmentAdapterTest {
  @TempDir Path root;
+ @Test void everyGitVoteOfAnAmendmentOpensItsOwnLinkedExternalRound()throws Exception{
+  var source=new OpeningReopenRevoteTest();source.number=475;source.issue453Intervals();
+  source.comments.remove(source.comments.size()-1);source.comments.remove(source.comments.size()-1);
+  var fixture=new SourceOpenerRealProofFixture(root.toRealPath()).amendedVotes(source.comments.toString());
+  var rounds=new ArrayList<String>();
+  for(var request:fixture.submissions()){
+   var exercise=request.getCommands().getCommands(0).getExercise();assertEquals("ProposeAmendment",exercise.getChoice());
+   var args=exercise.getChoiceArgument().getRecord();rounds.add(IntakeLedger.text(args,"roundId"));
+   assertEquals(RoundAuthorityCodec.EXTERNAL,RoundAuthorityCodec.of(args));
+   assertEquals(184,IntakeLedger.number(IntakeLedger.field(args,"relation").getRecord(),"originalNumber"));
+  }
+  assertEquals(List.of(SourceEvidenceCollector.REPO+"/pull/475/vote/6220312019",SourceEvidenceCollector.REPO+"/pull/475/vote/6750732289"),rounds);
+ }
  @Test void exactProductionProposeAmendmentBindsBothPinsAndManifest()throws Exception {
   String pkg="a".repeat(64),repo=SourceEvidenceCollector.REPO,head="b".repeat(40),blob="c".repeat(40);Instant now=Instant.parse("2026-11-23T00:00:00Z");
   var collector=new SourceEvidenceCollector(new SourceEvidenceFetch((u,e)->{String body=u.getPath().endsWith("files")?"[{\"filename\":\"proposals/p.md\",\"status\":\"added\",\"sha\":\""+blob+"\"}]":u.getPath().contains("trees")?"{\"truncated\":false,\"tree\":[{\"path\":\"proposals/p.md\",\"type\":\"blob\",\"sha\":\""+blob+"\"}]}":"{\"body\":\"body\",\"created_at\":\"2026-01-01T00:00:00Z\",\"assignees\":[{\"login\":\"champion\"}],\"head\":{\"sha\":\""+head+"\"}}";return new SourceEvidenceFetch.Response(200,body.getBytes(),"","",Map.of());},Clock.fixed(now,ZoneOffset.UTC)));
@@ -26,7 +39,7 @@ class SourceOpenerAmendmentAdapterTest {
    var openedReceipt=event("new-receipt",record("opener",party(),"proposer",party(),"roundId",text(binding.roundId()),"baseVersion",integer(0),"agenda",SourceOpenerLedger.agenda(binding),"actionCid",ValueOuterClass.Value.newBuilder().setContractId("action").build(),"sourceSnapshot",some(copied)));
    var action=event("action",record("opener",party(),"baseVersion",integer(0),"agenda",SourceOpenerLedger.agenda(binding),"sourceSnapshot",some(copied)));
    var relationEvent=event("relation",record("opener",party(),"roundId",text(binding.roundId()),"relation",ValueOuterClass.Value.newBuilder().setRecord(relation).build()));
-   rows.put("AgendaRoundReceipt",List.of(receipt,openedReceipt));rows.put("AgendaAction",List.of(action));rows.put("AgendaProposal",List.of(event("proposal",record("opener",party(),"proposer",IntakeLedger.field(args,"proposer"),"actionCid",ValueOuterClass.Value.newBuilder().setContractId("action").build(),"subject",record("url",text("https://github.com/"+binding.repo()+"/pull/"+binding.number()),"body",text(binding.fingerprint())),"sourceSnapshot",some(copied),"roundId",text(binding.roundId()),"closesAt",IntakeLedger.field(args,"closesAt")))));rows.put("SourceAmendmentRound",List.of(relationEvent));
+   rows.put("AgendaRoundReceipt",List.of(receipt,openedReceipt));rows.put("AgendaAction",List.of(action));rows.put("AgendaProposal",List.of(event("proposal",record("opener",party(),"proposer",IntakeLedger.field(args,"proposer"),"actionCid",ValueOuterClass.Value.newBuilder().setContractId("action").build(),"subject",record("url",text("https://github.com/"+binding.repo()+"/pull/"+binding.number()),"body",text(binding.fingerprint())),"sourceSnapshot",some(copied),"roundId",text(binding.roundId()),"closesAt",IntakeLedger.field(args,"closesAt"),"authority",IntakeLedger.field(args,"authority")))));rows.put("SourceAmendmentRound",List.of(relationEvent));
    var actualProof=new IntakeLedger("opener",pkg,pkg,"gov","user",root.toRealPath(),r->fail("recovery must not submit"),(p,m,e)->rows.getOrDefault(e,List.of()),false);
    var history=new ArrayList<EventOuterClass.CreatedEvent>();actualProof.historicalActions(id->List.copyOf(history));
    try(var restarted=new SourceOpenerLedger("opener",pkg,"gov","user",rpc,actualProof)){

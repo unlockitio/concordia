@@ -30,13 +30,27 @@ public final class SourceOpenerQueue implements AutoCloseable {
   */
  /** Reason prefix for the liveness hold a historical-only row takes without current evidence. */
  static final String HISTORICAL_EVIDENCE_REQUIRED="historical_evidence_required";
+ static final String MILESTONE_HAS_VOTE="milestone already has a vote; comment retained as evidence";
  static final String SUPERSEDED_ROUND_IDENTITY="superseded_round_identity";
  private static long voteRank(Binding b) {
   var m=java.util.regex.Pattern.compile(java.util.regex.Pattern.quote(b.repo()+"/pull/"+b.number())+"/vote/([1-9][0-9]{0,17})(?:/|$)").matcher(b.roundId());
   return m.lookingAt()?Long.parseLong(m.group(1)):0L;
  }
+ /**
+  * The GitVote creation comment id of an External round, or 0 for every other round. An amendment
+  * is a proposal like any other, so its votes are External rounds too.
+  */
+ static long externalVote(Binding b) {
+  String base=b.kind().equals("milestone")?b.repo()+"/issues/"+b.number()+"/comments/"+b.sourceId()
+    :b.repo()+"/pull/"+b.number();
+  if(!b.roundId().startsWith(base+"/vote/"))return 0L;
+  String creation=b.roundId().substring(base.length()+6);
+  return creation.matches("[1-9][0-9]{0,17}")?Long.parseLong(creation):0L;
+ }
+ static boolean external(Binding b){return externalVote(b)>0;}
+ private static boolean sameSubject(Binding a,Binding b){return a.repo().equals(b.repo())&&a.kind().equals(b.kind())&&a.number()==b.number();}
  private String superseded(Binding candidate) {
-  if(!candidate.kind().equals("proposal"))return null;
+  if(!candidate.kind().equals("proposal")||external(candidate))return null;
   long own=voteRank(candidate);
   for(var other:rows.values()) {
    var b=other.binding();
@@ -84,8 +98,16 @@ public final class SourceOpenerQueue implements AutoCloseable {
   /** Exactly one submission; caller durably latched uncertainty before invoking. */
   void open(Binding binding,int windowSeconds)throws IOException;
   default void openAt(Binding binding,Instant deadline)throws IOException {throw new IOException("absolute deadline submission unsupported");}
+  /** Opens one External round; an empty close time is a source vote that is still active. */
+  default ExternalDispatch prepareExternal(Binding b,Optional<Instant> close)throws IOException {
+    validate(b);
+    return ()->openExternal(b,close);
+   }
+   default void openExternal(Binding binding,Optional<Instant> sourceClosedAt)throws IOException {throw new IOException("external submission unsupported");}
  }
- private static final ObjectMapper JSON=new ObjectMapper(com.fasterxml.jackson.core.JsonFactory.builder()
+ static final class DefiniteExternalRejection extends IOException { }
+  @FunctionalInterface interface ExternalDispatch { void submit()throws IOException; }
+  private static final ObjectMapper JSON=new ObjectMapper(com.fasterxml.jackson.core.JsonFactory.builder()
    .enable(com.fasterxml.jackson.core.StreamReadFeature.STRICT_DUPLICATE_DETECTION).build())
    .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
  private final Path root;private final Ledger ledger;
@@ -93,6 +115,16 @@ public final class SourceOpenerQueue implements AutoCloseable {
  private final LinkedHashMap<String,Row> rows=new LinkedHashMap<>();
  private final Set<String> verifiedThisProcess=new HashSet<>();
   void withdrawVerification(long number){for(var row:rows.values())if(row.binding().number()==number)verifiedThisProcess.remove(row.binding().roundId());}
+  void withdrawExternal(long number){for(var row:rows.values())if(row.binding().number()==number&&external(row.binding()))verifiedThisProcess.remove(row.binding().roundId());}
+ static final String SOURCE_VOTE_CANCELLED="source_vote_cancelled";
+  synchronized boolean cancelQueuedExternal(String id)throws IOException {
+   var row=rows.get(id);
+   if(row==null||row.state()!=State.queued||!external(row.binding()))return false;
+   rows.put(id,new Row(row.binding(),State.blocked,SOURCE_VOTE_CANCELLED,row.origin()));
+   verifiedThisProcess.remove(id);
+   persist();return true;
+  }
+  /** Ledger close time per round; for an External round, the source close time, absent while active. */
  private final Map<String,Instant> deadlines=new HashMap<>();
  private final Map<String,Integer> headRetries=new HashMap<>();
  Runnable migrationDurableCheckpoint=()->{};
@@ -105,7 +137,15 @@ public final class SourceOpenerQueue implements AutoCloseable {
  private void proven(Row row,Proof proof)throws IOException {
   boolean adopted=row.state()==State.queued;
   boolean recovered=false;
-  if(!proof.closesAt().isEmpty()){
+  boolean external=external(row.binding());
+  // The ledger's close time is the one fixed at opening. A source vote that closed after its round
+  // opened does not change that round, so the ledger value replaces whatever was collected.
+  if(external&&!proof.completed()) {
+   var actual=proof.closesAt().isEmpty()?null:Instant.parse(proof.closesAt());
+   if(row.state()==State.proven_open&&!Objects.equals(actual,deadlines.get(row.binding().roundId())))throw new IOException("external round close time changed after opening");
+   recovered=!Objects.equals(actual,actual==null?deadlines.remove(row.binding().roundId()):deadlines.put(row.binding().roundId(),actual));
+  }
+  else if(!proof.closesAt().isEmpty()){
    Instant actual;
    try{actual=Instant.parse(proof.closesAt());if(!actual.equals(actual.truncatedTo(java.time.temporal.ChronoUnit.MICROS)))throw new IllegalArgumentException();}catch(RuntimeException invalid){throw new IOException("invalid authoritative deadline",invalid);}
    Instant expected=deadlines.get(row.binding().roundId());
@@ -117,6 +157,8 @@ public final class SourceOpenerQueue implements AutoCloseable {
   if(transition)rows.put(row.binding().roundId(),new Row(row.binding(),next,adopted?"adopted_existing_receipt":row.reason(),row.origin()));
   if(transition||recovered)persist();
   if(transition&&adopted)log.accept("[Intake] ALREADY OPEN round="+row.binding().roundId()+" subject="+row.binding().number()+" (adopted existing receipt; not submitted by this process)");
+  else if(transition&&external&&!proof.completed()&&!proof.proposalCid().isEmpty())
+   log.accept("[Intake] PROVEN external round opened subject="+row.binding().repo()+"/"+row.binding().kind()+"/"+row.binding().number()+" round="+row.binding().roundId()+" proposal="+proof.proposalCid().substring(0,Math.min(18,proof.proposalCid().length()))+" sourceClosedAt="+(proof.closesAt().isEmpty()?"none":proof.closesAt()));
   else if(transition&&!proof.completed()&&!proof.proposalCid().isEmpty()&&!proof.closesAt().isEmpty())
    log.accept("[Intake] PROVEN round opened subject="+row.binding().repo()+"/"+row.binding().kind()+"/"+row.binding().number()+" round="+row.binding().roundId()+" proposal="+proof.proposalCid().substring(0,Math.min(18,proof.proposalCid().length()))+" closesAt="+proof.closesAt());
  }
@@ -181,7 +223,7 @@ public final class SourceOpenerQueue implements AutoCloseable {
    if(b.kind().equals("milestone")){if(pin.isObject()){
      // The BlockedPin opening policy is available to every milestone, not a fixed issue-number
      // range: the policy itself, the round identity and the lineage below remain enforced.
-     requirePin(pin.size()==3&&pin.path("version").isIntegralNumber()&&pin.path("version").asInt()==1&&pin.path("constructor").asText().equals("BlockedPin")&&pin.path("reason").isTextual()&&!pin.path("reason").asText().isBlank()&&pin.path("reason").asText().length()<=512&&(b.roundId().equals(b.repo()+"/issues/"+b.number()+"/comments/"+b.sourceId())||(!b.previousRound().isEmpty()&&b.roundId().equals(b.repo()+"/issues/"+b.number()+"/comments/"+b.sourceId()+"/retry/"+SourceObservation.hash(b.previousRound())))),"milestone.blocked_pin");return;
+     requirePin(pin.size()==3&&pin.path("version").isIntegralNumber()&&pin.path("version").asInt()==1&&pin.path("constructor").asText().equals("BlockedPin")&&pin.path("reason").isTextual()&&!pin.path("reason").asText().isBlank()&&pin.path("reason").asText().length()<=512&&(b.roundId().equals(b.repo()+"/issues/"+b.number()+"/comments/"+b.sourceId())||(external(b)&&b.previousRound().isEmpty())||(!b.previousRound().isEmpty()&&b.roundId().equals(b.repo()+"/issues/"+b.number()+"/comments/"+b.sourceId()+"/retry/"+SourceObservation.hash(b.previousRound())))),"milestone.blocked_pin");return;
     }
     requirePin(pin.isArray()&&pin.size()==4,"milestone.tuple");
     requirePin(pin.get(0).asText().matches("[0-9a-f]{40}"),"milestone.delivery_commit");
@@ -303,6 +345,19 @@ public final class SourceOpenerQueue implements AutoCloseable {
  public static final class LineageMismatch extends IOException {
   public LineageMismatch(String message){super(message);}
  }
+ /** A ledger read failed, so nothing was learned about the round. Never raised by a submission. */
+ static final class LedgerUnavailable extends IOException {
+  LedgerUnavailable(String message){super(message);}
+ }
+ /** The ledger holds contradictory votes for one milestone, unlike a read that merely failed. */
+ static final class MilestoneConflict extends IOException {
+  MilestoneConflict(String message){super(message);}
+ }
+ /** A blocked row that still needs attention, unlike a cancelled, replaced or redundant one. */
+ static boolean needsAttention(Row row) {
+  return row.state()==State.blocked&&!row.reason().equals(SOURCE_VOTE_CANCELLED)&&!row.reason().startsWith(SUPERSEDED_ROUND_IDENTITY)
+    &&!row.reason().equals(MILESTONE_HAS_VOTE);
+ }
  static List<String> differingFields(Binding a,Binding b) {
   var fields=new ArrayList<String>();
   for(var component:Binding.class.getRecordComponents())try {
@@ -312,7 +367,18 @@ public final class SourceOpenerQueue implements AutoCloseable {
  }
  public synchronized void enqueue(SourceEvidenceCollector.Ready ready,Binding binding)throws IOException {
   valid(binding);if(!ready.matches(binding))throw new IOException("collector capability/binding mismatch");verifiedThisProcess.add(binding.roundId());
+  if(ready.external()!=external(binding))throw new IOException("collector capability/round identity mismatch");
   var old=rows.get(binding.roundId());if(old!=null){
+    // The vote's creation comment identifies an External round; the source around it is revised by
+    // every later comment. Before submission the round follows the current source, afterwards the
+    // opened round stays exactly as it is.
+    if(ready.external()&&old.state()!=State.blocked&&sameSubject(old.binding(),binding)&&old.binding().sourceId()==binding.sourceId()&&old.binding().eventAt().equals(binding.eventAt())) {
+     if(old.state()==State.queued&&(!old.binding().equals(binding)||!Objects.equals(deadlines.get(binding.roundId()),ready.sourceClosedAt()))) {
+      if(ready.sourceClosedAt()==null)deadlines.remove(binding.roundId());else deadlines.put(binding.roundId(),ready.sourceClosedAt());
+      rows.put(binding.roundId(),new Row(binding,State.queued,old.reason(),old.origin()));persist();
+     }
+     return;
+    }
     // SAFE RESUME of a row blocked solely for want of current historical evidence.
     //
     // That block is a liveness hold, not a verdict: nothing was submitted and the evidence simply
@@ -349,12 +415,16 @@ public final class SourceOpenerQueue implements AutoCloseable {
       rows.put(binding.roundId(),new Row(binding,State.queued,"opening_policy:recognized-milestone-comment/v1"));persist();return;
      }
     }
-    if(!old.binding().equals(binding)&&!(binding.kind().equals("milestone")&&sameEvidence(old.binding(),binding)))
+    if(!old.binding().equals(binding)&&!(binding.kind().equals("milestone")&&sameEvidence(old.binding(),binding))) {
+     // The collector just contradicted the stored evidence, so it is not confirmed for sending.
+     verifiedThisProcess.remove(binding.roundId());
      throw new RoundEvidenceConflict("round evidence conflict: round="+binding.roundId()+" fields="+differingFields(old.binding(),binding));
+    }
     return;}
   if(rows.size()>=10000)throw new IOException("opener queue bound");
   // The capability ORIGIN travels with the row. A historical-only capability must stay marked so a
   // later cycle, or a restart, cannot open it under the ballot policy once the intent is gone.
+  if(ready.sourceClosedAt()!=null)deadlines.put(binding.roundId(),ready.sourceClosedAt());
   rows.put(binding.roundId(),new Row(binding,State.queued,"",
     ready.historicalOnly()?Origin.historical_only:Origin.ordinary));persist();
  }
@@ -377,17 +447,22 @@ public final class SourceOpenerQueue implements AutoCloseable {
   SourceCollectionJournal collectionJournal()throws IOException{return new SourceCollectionJournal(root,"source-collection-v1.json");}
  /** Persisted closing deadline for a round, so callers can run the deadline-bound proof path. */
  public synchronized Optional<Instant> persistedDeadline(String roundId){return Optional.ofNullable(deadlines.get(roundId));}
- private boolean retryHead(Row row)throws IOException {
-  if(!row.binding().kind().equals("milestone"))return false;
+ /** What a head check did to an uncertain milestone round. */
+ private enum HeadRetry { unchanged,settled,requeued,blocked }
+ private HeadRetry retryHead(Row row)throws IOException {
+  if(!row.binding().kind().equals("milestone"))return HeadRetry.unchanged;
   Binding prepared;
   try{prepared=ledger.prepare(row.binding());}
-  catch(LineageMismatch mismatch){rows.put(row.binding().roundId(),new Row(row.binding(),State.blocked,"milestone_lineage_mismatch",row.origin()));persist();return true;}
-  if(prepared.equals(row.binding()))return false;
+  catch(LineageMismatch mismatch){rows.put(row.binding().roundId(),new Row(row.binding(),State.blocked,"milestone_lineage_mismatch",row.origin()));persist();return HeadRetry.blocked;}
+  if(prepared.equals(row.binding()))return HeadRetry.unchanged;
   if(!sameEvidence(prepared,row.binding()))throw new IOException("prepare altered immutable evidence");
+  // The new head may be this very round. Otherwise the earlier submission linked a replaced head
+  // and can no longer land, so requeueing it is not a resend.
+  if(reconcile(row))return HeadRetry.settled;
   int count=headRetries.getOrDefault(prepared.roundId(),0);
-  if(count>=3){rows.put(prepared.roundId(),new Row(row.binding(),State.blocked,"milestone_head_contention",row.origin()));persist();return true;}
+  if(count>=3){rows.put(prepared.roundId(),new Row(row.binding(),State.blocked,"milestone_head_contention",row.origin()));persist();return HeadRetry.blocked;}
   headRetries.put(prepared.roundId(),count+1);
-  rows.put(prepared.roundId(),new Row(prepared,State.queued,"",row.origin()));persist();return true;
+  rows.put(prepared.roundId(),new Row(prepared,State.queued,"",row.origin()));persist();return HeadRetry.requeued;
  }
  private boolean reconcile(Row row)throws IOException {
   var result=ledger.classify(row.binding(),Optional.ofNullable(deadlines.get(row.binding().roundId())));
@@ -442,6 +517,9 @@ public final class SourceOpenerQueue implements AutoCloseable {
   */
  public synchronized String tickScoped(Set<String> scope)throws IOException {
   Objects.requireNonNull(scope,"tick scope");
+   boolean failed=false,pending=false;var held=new HashSet<String>();
+   // A failing native round still fails the tick, but only after every GitVote round was handled.
+   Exception nativeFailure=null;boolean nativeStopped=false,headRetry=false;
   for(var row:ordered()) {
    if(!inScope(scope,row.binding().roundId()))continue;
    if(row.state()==State.blocked||row.state()==State.opened_elsewhere||row.state()==State.opened_elsewhere_diverged)continue;
@@ -455,47 +533,85 @@ public final class SourceOpenerQueue implements AutoCloseable {
     // Never submitted: this row cannot be opened from this evidence, so block it and move on.
     // Already submitted: the submission may have landed, so uncertainty and the no-replay
     // protection are KEPT; only the whole-tick abort is dropped so sibling rows still progress.
-    if(row.state()==State.queued){rows.put(row.binding().roundId(),new Row(row.binding(),State.blocked,"malformed ledger evidence: "+malformed.getMessage(),row.origin()));persist();}
-    continue;
-   }
-   if(reconciled)continue;
+    // A GitVote round stays as it is instead, so it can open once the evidence is corrected.
+     if(external(row.binding())){unreadable(row,held,malformed);failed=true;}
+     else if(row.state()==State.queued){rows.put(row.binding().roundId(),new Row(row.binding(),State.blocked,"malformed ledger evidence: "+malformed.getMessage(),row.origin()));persist();failed=true;}
+     else pending=failed=true;
+     continue;
+    }
+    catch(IOException|RuntimeException unreadable) {
+     // One unreadable GitVote round never stops the others. Its receipt may exist, so it is not sent.
+     if(!external(row.binding())){held.add(row.binding().roundId());if(nativeFailure==null)nativeFailure=unreadable;continue;}
+      unreadable(row,held,unreadable);failed=true;continue;
+     }
+     if(reconciled){failed|=rows.get(row.binding().roundId()).state()==State.blocked;continue;}
   }
-   if(row.state()==State.submission_uncertain&&retryHead(row))continue;
-   if(row.state()==State.queued&&row.binding().kind().equals("milestone")) {
-    try {if(ledger.milestoneAlreadyOpened(row.binding())) {rows.put(row.binding().roundId(),new Row(row.binding(),State.blocked,"milestone already has a vote; comment retained as evidence"));persist();continue;}}
-    catch(IOException unavailable) {rows.put(row.binding().roundId(),new Row(row.binding(),State.blocked,"milestone receipt reconciliation required"));persist();continue;}
+   try{if(row.state()==State.submission_uncertain) {
+      var head=retryHead(row);
+      if(head!=HeadRetry.unchanged){failed|=rows.get(row.binding().roundId()).state()==State.blocked;continue;}
+     }}
+   catch(IOException|RuntimeException failure){if(nativeFailure==null)nativeFailure=failure;continue;}
+   if(row.state()==State.queued&&row.binding().kind().equals("milestone")&&!external(row.binding())) {
+    try {if(ledger.milestoneAlreadyOpened(row.binding())) {rows.put(row.binding().roundId(),new Row(row.binding(),State.blocked,MILESTONE_HAS_VOTE));persist();continue;}}
+    catch(MilestoneConflict conflict) {rows.put(row.binding().roundId(),new Row(row.binding(),State.blocked,"milestone receipt reconciliation required"));persist();failed=true;continue;}
+    catch(IOException|RuntimeException unavailable) {unreadable(row,held,unavailable);failed=true;continue;}
    }
-   if(row.state()==State.completed){var completedProof=ledger.proof(row.binding(),Optional.ofNullable(deadlines.get(row.binding().roundId())));if(completedProof.isEmpty()||!completedProof.get().roundId().equals(row.binding().roundId())||!completedProof.get().bindingDigest().equals(digest(row.binding())))throw new IOException("completed receipt reset/dangling: reconciliation blocked");continue;}
+   try {
+    if(row.state()==State.completed){var completedProof=ledger.proof(row.binding(),Optional.ofNullable(deadlines.get(row.binding().roundId())));if(completedProof.isEmpty()||!completedProof.get().roundId().equals(row.binding().roundId())||!completedProof.get().bindingDigest().equals(digest(row.binding())))throw new IOException("completed receipt reset/dangling: reconciliation blocked");continue;}
    if(row.state()==State.queued||row.state()==State.submission_uncertain)continue;
    // Production computes this digest from our binding; retain the guard for generic Ledger implementations.
    var proof=ledger.proof(row.binding(),Optional.ofNullable(deadlines.get(row.binding().roundId())));
    if(proof.isPresent()) {
     var p=proof.get();if(!p.roundId().equals(row.binding().roundId())||!p.bindingDigest().equals(digest(row.binding())))throw new IOException("receipt/action binding mismatch");
     proven(row,p);
-    continue;
-   }
-   if(row.state()==State.submission_uncertain||row.state()==State.proven_open)continue;
+     continue;
+    }
+     if(row.state()==State.proven_open)throw new IOException("opened round has no ledger proof");
+     }catch(IOException|RuntimeException unreadable) {
+      if(!external(row.binding())){nativeStopped=true;if(nativeFailure==null)nativeFailure=unreadable;continue;}
+     unreadable(row,held,unreadable);failed=true;continue;
+    }
   }
   // Each submission remains serialized; pending independent subjects do not gate the queue.
-  for(var row:ordered())if(row.state()==State.queued&&inScope(scope,row.binding().roundId())) {
-    Binding candidate=row.binding();
+  // One tick opens one round, except that every queued External round of the same subject opens
+  // with it: sibling source votes are independent and never wait for each other.
+  Binding subject=null;boolean opened=false;
+   // A row of another subject is passed over, and visited once more only if something failed: the
+   // caller stops draining then. Nothing is passed over after a failure, so this always ends.
+   var work=new ArrayDeque<Row>();var passedOver=new ArrayList<Row>();
+   for(var row:ordered())if(row.state()==State.queued&&inScope(scope,row.binding().roundId())&&!held.contains(row.binding().roundId()))work.add(row);
+  while(true) {
+     if(work.isEmpty()&&failed){work.addAll(passedOver);passedOver.clear();}
+     if(work.isEmpty())break;
+     var row=work.removeFirst();
+     Binding candidate=row.binding();
+     if(nativeStopped&&!external(candidate))continue;
+     try {
+     if(subject!=null&&!failed&&nativeFailure==null&&(!external(candidate)||!sameSubject(subject,candidate))){passedOver.add(row);continue;}
      String superseded=superseded(candidate);
      if(superseded!=null){rows.put(candidate.roundId(),new Row(candidate,State.blocked,SUPERSEDED_ROUND_IDENTITY+": "+superseded,row.origin()));persist();continue;}
-    if(rows.values().stream().anyMatch(other->!other.binding().roundId().equals(candidate.roundId())&&other.binding().repo().equals(candidate.repo())&&other.binding().number()==candidate.number()&&other.binding().kind().equals(candidate.kind())&&(other.state()==State.submission_uncertain||other.state()==State.proven_open||(candidate.kind().equals("milestone")&&other.state()==State.completed))))continue;
+    if(!external(candidate)&&rows.values().stream().anyMatch(other->!other.binding().roundId().equals(candidate.roundId())&&other.binding().repo().equals(candidate.repo())&&other.binding().number()==candidate.number()&&other.binding().kind().equals(candidate.kind())&&(other.state()==State.submission_uncertain||other.state()==State.proven_open||(candidate.kind().equals("milestone")&&other.state()==State.completed))))continue;
    if(!verifiedThisProcess.contains(row.binding().roundId())) {
      if(row.origin()==Origin.historical_only&&!ledger.historicalIntentHeld(row.binding().roundId())) {
-      rows.put(row.binding().roundId(),new Row(row.binding(),State.blocked,HISTORICAL_EVIDENCE_REQUIRED+": no current proof for this historical-only round",row.origin()));persist();return "blocked";
+      rows.put(row.binding().roundId(),new Row(row.binding(),State.blocked,HISTORICAL_EVIDENCE_REQUIRED+": no current proof for this historical-only round",row.origin()));persist();failed=true;continue;
+     }
+     // Its vote was not re-established this cycle, for example because it was cancelled while queued.
+     // It stays unsubmitted and never holds up its siblings.
+     if(external(candidate)) {
+      log.accept("[Intake] external round not submitted round="+candidate.roundId()+" reason=vote_not_confirmed_this_run");
+      continue;
      }
      throw new IOException("queued evidence needs collector revalidation, not deserialized ready trust");
     }
-   if(candidate.kind().equals("milestone")) {
+   if(candidate.kind().equals("milestone")&&!external(candidate)) {
     try {
-     if(ledger.milestoneAlreadyOpened(candidate)) {rows.put(candidate.roundId(),new Row(candidate,State.blocked,"milestone already has a vote; comment retained as evidence"));persist();continue;}
-    } catch(IOException unavailable) {rows.put(candidate.roundId(),new Row(candidate,State.blocked,"milestone receipt reconciliation required"));persist();continue;}
+     if(ledger.milestoneAlreadyOpened(candidate)) {rows.put(candidate.roundId(),new Row(candidate,State.blocked,MILESTONE_HAS_VOTE));persist();continue;}
+    } catch(MilestoneConflict conflict) {rows.put(candidate.roundId(),new Row(candidate,State.blocked,"milestone receipt reconciliation required"));persist();failed=true;continue;}
+     catch(IOException|RuntimeException unavailable) {unreadable(row,held,unavailable);failed=true;continue;}
    }
    Binding prepared;
    try{prepared=ledger.prepare(row.binding());}
-   catch(LineageMismatch mismatch){rows.put(row.binding().roundId(),new Row(row.binding(),State.blocked,"milestone_lineage_mismatch",row.origin()));persist();continue;}
+   catch(LineageMismatch mismatch){rows.put(row.binding().roundId(),new Row(row.binding(),State.blocked,"milestone_lineage_mismatch",row.origin()));persist();failed=true;continue;}
    if(!prepared.equals(row.binding())){if(!prepared.kind().equals("milestone")||!sameEvidence(prepared,row.binding()))throw new IOException("prepare altered immutable evidence");rows.put(prepared.roundId(),new Row(prepared,State.queued,"",row.origin()));persist();row=new Row(prepared,State.queued,"",row.origin());}
    // Pre-submit: nothing has been sent for this row, so a failure here is NOT uncertainty.
   // It is blocked, which is the existing vocabulary for "a real opening failure needing
@@ -509,22 +625,96 @@ public final class SourceOpenerQueue implements AutoCloseable {
   if(row.origin()==Origin.historical_only&&!ledger.historicalIntentHeld(row.binding().roundId())) {
    rows.put(row.binding().roundId(),new Row(row.binding(),State.blocked,
      HISTORICAL_EVIDENCE_REQUIRED+": no current proof for this historical-only round",
-     row.origin()));persist();return "blocked";}
-  try{ledger.validate(row.binding());}catch(IOException invalid){rows.put(row.binding().roundId(),new Row(row.binding(),State.blocked,"exact credential/pin/head validation failed",row.origin()));persist();return "blocked";}
-   Instant deadline=deadlines.computeIfAbsent(row.binding().roundId(),ignored->clock.instant().truncatedTo(java.time.temporal.ChronoUnit.MICROS).plus(votingWindow));
-    if(!clock.instant().isBefore(deadline)){rows.put(row.binding().roundId(),new Row(row.binding(),State.blocked,"persisted deadline expired; no extension",row.origin()));persist();return "blocked";}
-    try{ledger.validateWindow(row.binding(),deadline);}catch(IOException invalid){rows.put(row.binding().roundId(),new Row(row.binding(),State.blocked,"renewal_required: primary credentials must cover the persisted closing deadline",row.origin()));persist();return "blocked";}
+     row.origin()));persist();failed=true;continue;}
+  if(external(row.binding())) {
+    String id=row.binding().roundId();
+    ExternalDispatch dispatch;
+    try{dispatch=ledger.prepareExternal(row.binding(),Optional.ofNullable(deadlines.get(id)));}
+    catch(IOException|RuntimeException failure){
+     log.accept("[Intake] external round="+oneLine(id)+" reason=preparation_failed");failed=true;continue;
+    }
+    rows.put(id,new Row(row.binding(),State.submission_uncertain,"",row.origin()));persist();
+    try{dispatch.submit();}
+    catch(DefiniteExternalRejection rejected){
+     // Nothing was sent, so the vote stays openable. It needs a fresh confirmation first, which
+     // limits it to one dispatch per run.
+     verifiedThisProcess.remove(id);
+     rows.put(id,new Row(row.binding(),State.queued,"external_submission_rejected",row.origin()));persist();
+     log.accept("[Intake] external round="+oneLine(id)+" reason=submission_rejected");failed=true;continue;
+    }
+    catch(IOException|RuntimeException failure){
+     log.accept("[Intake] external round="+oneLine(id)+" reason=dispatch_failed");
+    }
+    try{if(reconcile(rows.get(id))) {
+     var state=rows.get(id).state();
+     if(state==State.proven_open||state==State.completed){subject=row.binding();opened=true;}
+     else failed|=state==State.blocked;
+     continue;
+    }}
+    catch(IOException|RuntimeException failure){log.accept("[Intake] external round="+oneLine(id)+" reason=reconciliation_failed");}
+    log.accept("[Intake] external round="+oneLine(id)+" reason=submission_uncertain");
+    pending=true;failed=true;continue;
+   }
+   try{ledger.validate(row.binding());}catch(LedgerUnavailable unavailable){unreadable(row,held,unavailable);failed=true;continue;}catch(IOException invalid){rows.put(row.binding().roundId(),new Row(row.binding(),State.blocked,"exact credential/pin/head validation failed",row.origin()));persist();failed=true;continue;}
+   boolean newDeadline=!deadlines.containsKey(row.binding().roundId());
+    Instant deadline=deadlines.computeIfAbsent(row.binding().roundId(),ignored->clock.instant().truncatedTo(java.time.temporal.ChronoUnit.MICROS).plus(votingWindow));
+    if(!clock.instant().isBefore(deadline)){rows.put(row.binding().roundId(),new Row(row.binding(),State.blocked,"persisted deadline expired; no extension",row.origin()));persist();failed=true;continue;}
+    try{ledger.validateWindow(row.binding(),deadline);}
+     catch(LedgerUnavailable unavailable){
+      // Nothing was sent, so the voting window does not start counting yet.
+      if(newDeadline)deadlines.remove(row.binding().roundId());
+      unreadable(row,held,unavailable);failed=true;continue;
+     }
+     catch(IOException invalid){rows.put(row.binding().roundId(),new Row(row.binding(),State.blocked,"renewal_required: primary credentials must cover the persisted closing deadline",row.origin()));persist();failed=true;continue;}
      rows.put(row.binding().roundId(),new Row(row.binding(),State.submission_uncertain,"",row.origin()));persist();
-   try{ledger.openAt(row.binding(),deadline);}catch(IOException failure){
+   try{ledger.openAt(row.binding(),deadline);}
+    catch(LedgerUnavailable unavailable){
+     // openAt reads the ledger before it submits, so this round was not sent.
+     if(newDeadline)deadlines.remove(row.binding().roundId());
+     rows.put(row.binding().roundId(),new Row(row.binding(),State.queued,"",row.origin()));persist();
+     unreadable(row,held,unavailable);failed=true;continue;
+    }
+    catch(IOException failure){
     if(reconcile(rows.get(row.binding().roundId())))throw failure;
-    if(retryHead(rows.get(row.binding().roundId())))return "head-retry";
-    throw failure;
+    switch(retryHead(rows.get(row.binding().roundId()))) {
+      case requeued -> {headRetry=true;continue;}
+      case blocked -> {failed=true;continue;}
+      default -> throw failure;
+     }
    }
    if(!reconcile(rows.get(row.binding().roundId())))throw new IOException("submission uncertain; authoritative receipt/action proof required");
-   return "opened";
-  }return rows.values().stream().filter(row->inScope(scope,row.binding().roundId())).anyMatch(row->row.state()==State.submission_uncertain)?"proof-pending":rows.values().stream().filter(row->inScope(scope,row.binding().roundId())).anyMatch(row->row.state()==State.proven_open)?"proven-open":"idle";
+    var settled=rows.get(row.binding().roundId()).state();
+    if(settled!=State.proven_open&&settled!=State.completed){failed|=settled==State.blocked;continue;}
+    subject=row.binding();opened=true;
+    if(!failed&&nativeFailure==null&&!headRetry)return "opened";
+     }catch(IOException|RuntimeException failure) {
+       if(external(candidate))throw failure;
+       if(nativeFailure==null)nativeFailure=failure;
+       nativeStopped|=rows.get(candidate.roundId()).state()==State.submission_uncertain;
+     }
+   }
+   if(nativeFailure instanceof IOException io)throw io;
+   if(nativeFailure instanceof RuntimeException runtime)throw runtime;
+   if(failed)return pending?"proof-pending":"blocked";
+    if(headRetry)return "head-retry";
+    if(subject!=null)return opened?"opened":"blocked";
+  return rows.values().stream().filter(row->inScope(scope,row.binding().roundId())).anyMatch(row->row.state()==State.submission_uncertain)?"proof-pending":rows.values().stream().filter(row->inScope(scope,row.binding().roundId())).anyMatch(row->row.state()==State.proven_open)?"proven-open":"idle";
  }
- /**
+ /** Rounds recorded as open or completed whose ledger evidence does not prove it now; changes no row. */
+  public synchronized Set<String> unprovenOpen(Set<String> scope) {
+   var refused=new HashSet<String>();
+   for(var row:ordered())if(scope.contains(row.binding().roundId())&&(row.state()==State.proven_open||row.state()==State.completed))try {
+    var proof=ledger.proof(row.binding(),Optional.ofNullable(deadlines.get(row.binding().roundId())));
+    if(proof.isEmpty()||!proof.get().roundId().equals(row.binding().roundId())||!proof.get().bindingDigest().equals(digest(row.binding())))
+     throw new IOException("opened round has no matching ledger proof");
+   }catch(IOException|RuntimeException failure){unreadable(row,refused,failure);}
+   return refused;
+  }
+  private void unreadable(Row row,Set<String> held,Exception failure) {
+   held.add(row.binding().roundId());
+   log.accept("[Intake] "+(external(row.binding())?"external ":"")+"round="+oneLine(row.binding().roundId())+" reason=ledger_evidence_unreadable cause="+failure.getClass().getSimpleName());
+  }
+  /**
   * Pure scope filter. {@link #ALL_ROUNDS} short-circuits on identity before any set membership is
   * consulted, so an unrestricted tick behaves exactly as it did before the scope existed.
   */

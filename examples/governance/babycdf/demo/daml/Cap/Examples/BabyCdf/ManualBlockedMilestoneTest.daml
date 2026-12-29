@@ -24,7 +24,7 @@ manualBlockedMilestone = script do
   grant <- submit state.opener $ exerciseCmd state.governor ProposeAgenda with
     authority = ledgerAuthority
     proposer = state.opener; roundId = runId <> ":pr184"; agenda = Grant grantSubject
-    baseVersion = 0; closesAt = addRelTime now (seconds 60); source = Some grantSource
+    baseVersion = 0; closesAt = Some (addRelTime now (seconds 60)); source = Some grantSource
     primaryRights = presentedRights state.core state.credentials
   _ <- proposalVote runId
   resolveAndExecuteFixture state
@@ -35,7 +35,7 @@ manualBlockedMilestone = script do
   milestone <- submit state.opener $ exerciseCmd state.governor ProposeAgenda with
     authority = ledgerAuthority
     proposer = state.opener; roundId = runId <> ":milestone540"; agenda = Milestone subject
-    baseVersion = 0; closesAt = addRelTime now (hours 2); source = Some source
+    baseVersion = 0; closesAt = Some (addRelTime now (hours 2)); source = Some source
     primaryRights = presentedRights state.core state.credentials
   receiptsBefore <- query @AgendaRoundReceipt state.opener
   sourcesBefore <- query @Source.SourceObservationCredential state.opener

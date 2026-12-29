@@ -218,8 +218,9 @@ class IncrementalAdmitNewSchedulerTest extends AllEligibleSourceRoundsTest {
         assertTrue(subjects(requests).contains(2001L), "the known row must be revalidated: " + requests);
         // It was ticked, not left untouched, exactly as the none test asserts.
         var row = lastQueue.snapshot().stream().filter(r -> r.binding().number() == 2001L).findFirst().orElseThrow();
-        assertNotEquals(SourceOpenerQueue.State.queued, row.state(),
-                "the known row must have been ticked");
+        assertEquals(SourceOpenerQueue.State.queued, row.state(), "preparation failure stays retryable");
+    assertTrue(logs.stream().anyMatch(line -> line.contains(row.binding().roundId())
+            && line.contains("reason=preparation_failed")), "the known row must have reached preparation");
         assertEquals("blocked", tick, "this harness cannot prove a round; it blocks at validate");
         // The remaining three old proposals (2000, 2002, 2003) stayed withheld, while the new one
         // was admitted: maintenance and bounded opening in the same cycle.
@@ -264,7 +265,7 @@ class IncrementalAdmitNewSchedulerTest extends AllEligibleSourceRoundsTest {
         var evidenceCounts = new ArrayList<Long>();
         for (int cycle = 0; cycle < 3; cycle++) {
             var requests = new ArrayList<String>();
-            var scheduler = scheduler(rows, journal, logs, collector(requests::add))
+            var scheduler = scheduler(rows, journal, logs, collector(requests::add), true)
                     .admit(IntakeIncrementalAdmit.NEW).admissionBoundary(BOUNDARY);
             scheduler.automaticCycle(null);
             perCycle.add(subjects(requests));

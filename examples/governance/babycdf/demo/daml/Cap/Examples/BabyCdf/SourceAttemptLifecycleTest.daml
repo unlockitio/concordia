@@ -21,7 +21,7 @@ independentOpeningClientsShareLedgerGuard = script do
   now <- getTime
   let propose roundId source deadline = exerciseCmd governor ProposeAgenda with
         authority = ledgerAuthority; proposer = opener; roundId; source = Some source
-        agenda = Grant subject; baseVersion = 0; closesAt = deadline; primaryRights
+        agenda = Grant subject; baseVersion = 0; closesAt = Some deadline; primaryRights
   submitMustFail opener $ propose "legacy-without-fresh-declaration" request (addRelTime now (hours 1))
   submitMustFail outsider $ createCmd (FreshSourceOpeningScope opener)
   _ <- submit opener $ createCmd (FreshSourceOpeningScope opener)
@@ -73,7 +73,7 @@ approvalAndUndecidedLifecycle = script do
   now <- getTime
   let propose roundId source deadline = exerciseCmd governor ProposeAgenda with
         authority = ledgerAuthority; proposer = opener; roundId; source = Some source
-        agenda = Grant subject; baseVersion = 0; closesAt = deadline; primaryRights
+        agenda = Grant subject; baseVersion = 0; closesAt = Some deadline; primaryRights
   first <- submit opener $ propose "undecided" request (addRelTime now (hours 1))
   ballots <- submit opener $ exerciseCmd first InviteBallots
   loaded <- mapA (queryContractId opener) ballots
@@ -109,7 +109,7 @@ milestoneRetryKeepsSourceAndHead = script do
   now <- getTime
   let propose roundId source deadline = exerciseCmd governor ProposeAgenda with
         authority = ledgerAuthority; proposer = opener; roundId; source = Some source
-        agenda = Milestone subject; baseVersion = 0; closesAt = deadline; primaryRights
+        agenda = Milestone subject; baseVersion = 0; closesAt = Some deadline; primaryRights
   first <- submit opener $ propose "milestone-first" request (addRelTime now (hours 1))
   submitMustFail opener $ propose "milestone-competing" (request with previousRound = Some "milestone-first") (addRelTime now (hours 1))
   ballots <- submit opener $ exerciseCmd first InviteBallots

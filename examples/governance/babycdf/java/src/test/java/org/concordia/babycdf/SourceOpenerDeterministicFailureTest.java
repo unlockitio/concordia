@@ -94,8 +94,8 @@ class SourceOpenerDeterministicFailureTest {
         try (var queue = new SourceOpenerQueue(root.toRealPath(), ledger)) {
             queue.enqueue(first, firstBinding);
             queue.enqueue(second, binding(second));
-            // The bad row no longer aborts the tick, so the same tick opens the healthy row.
-            assertEquals("opened", queue.tick());
+            // The bad row no longer aborts the tick: the same tick opens the healthy row and reports the failure.
+            assertEquals("blocked", queue.tick());
             assertEquals(SourceOpenerQueue.State.blocked, row(queue, 1).state());
             assertTrue(row(queue, 1).reason().contains("malformed"), row(queue, 1).reason());
             assertEquals(SourceOpenerQueue.State.proven_open, row(queue, 2).state());

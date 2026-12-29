@@ -75,7 +75,7 @@ class OpeningReopenRevoteTest {
         created(2, "2026-08-01T00:00:04Z");
         var ballot = classify("open", null);
         assertEquals(OpeningPolicySelection.Route.BALLOT, ballot.route());
-        assertEquals(0L, ballot.revoteCreation());
+        assertEquals(List.of(2L), OpeningActiveVoteTest.creations(ballot));
     }
 
     @Test void humanLateDeletedOrUnpairedReopenHistoryStillWaits() {
@@ -138,23 +138,24 @@ class OpeningReopenRevoteTest {
         assertEquals("decided_by_other", decided.skipped().orElseThrow().reason());
     }
 
-    @Test void revoteAfterFailedIntervalsSelectsTheLastIntervalIdentity() {
+    @Test void everyIntervalIsEligibleWhateverTheEarlierResults() {
         issue453Intervals();
         var selection = classify("open", null);
         assertEquals(OpeningPolicySelection.Route.BALLOT, selection.route());
-        assertEquals(7322010821L, selection.revoteCreation());
+        var votes = List.of(6220312019L, 6750732289L, 7322010821L);
+        assertEquals(votes, OpeningActiveVoteTest.creations(selection));
         closed(7400000000L, PASSED, "2026-12-18T00:00:00Z");
-        assertEquals(OpeningPolicySelection.Route.NO_OPEN, classify("open", null).route());
-        assertEquals("open_vote_closed", classify("open", null).reason());
+        assertEquals(OpeningPolicySelection.Route.BALLOT, classify("open", null).route());
+        assertEquals(votes, OpeningActiveVoteTest.creations(classify("open", null)));
     }
 
-    @Test void priorPassedIncompleteOrOverlappingIntervalStillWaits() {
+    @Test void aPassedVoteNeverHidesALaterOneButIncoherentIntervalsStillWait() {
         command(1, "2026-10-01T00:00:00Z");
         created(2, "2026-10-01T00:00:04Z");
         closed(3, PASSED, "2026-10-22T00:00:00Z");
         command(4, "2026-11-01T00:00:00Z");
         created(5, "2026-11-01T00:00:04Z");
-        assertWaits(classify("open", null));
+        assertEquals(List.of(2L, 5L), OpeningActiveVoteTest.creations(classify("open", null)));
 
         comments.removeAll();
         command(1, "2026-10-01T00:00:00Z");
@@ -227,13 +228,18 @@ class OpeningReopenRevoteTest {
         assertEquals(7322010821L, ((Number) result.get(7)).longValue());
     }
 
-    @Test void readyProposalBindsTheRevoteRoundIdentity() throws Exception {
+    @Test void readyProposalYieldsOneRoundPerVote() throws Exception {
         issue453Intervals();
-        assertEquals(REPO + "/pull/" + number + "/vote/7322010821", ready().roundId());
+        assertEquals(List.of(REPO + "/pull/453/vote/6220312019", REPO + "/pull/453/vote/6750732289",
+                REPO + "/pull/453/vote/7322010821"), rounds());
         comments.removeAll();
         command(7322008469L, "2026-12-01T19:01:07Z");
         created(7322010821L, "2026-12-01T19:01:11Z");
-        assertEquals(REPO + "/pull/" + number, ready().roundId());
+        assertEquals(List.of(REPO + "/pull/453/vote/7322010821"), rounds());
+    }
+
+    List<String> rounds() throws Exception {
+        return ready().rounds().stream().map(SourceEvidenceCollector.Ready::roundId).toList();
     }
 
     SourceEvidenceCollector.VoteCapture capture(AttributedVoteInputs.Subject subject, String round) {

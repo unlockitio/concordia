@@ -248,7 +248,10 @@ ledger, never to our own pin, so a round classified `opened_elsewhere_diverged` 
 on the winner's ledger proposal. Duplicate casts across processes are prevented by the deterministic
 command ID plus the reconcile-before-cast step, so a second run of the same batch casts nothing new.
 
-**Outcome accounting.** Every chunk source maps to exactly one outcome:
+**Outcome accounting.** Every chunk source maps to exactly one outcome. For sources with
+multiple rounds, the batch also reports each round's outcome. If an open round has a
+failed or uncertain sibling, the source counts toward `partially_opened`; its primary
+outcome and the exit code still reflect the unresolved sibling.
 
 | Queue or gate result | Outcome |
 | --- | --- |
@@ -257,17 +260,31 @@ command ID plus the reconcile-before-cast step, so a second run of the same batc
 | `opened_elsewhere` | `OPENED_ELSEWHERE` |
 | `opened_elsewhere_diverged` | `OPENED_ELSEWHERE_DIVERGED` |
 | `identityMismatches()` | `IDENTITY_MISMATCH` |
-| `submission_uncertain`, or still queued after the drain | `SUBMISSION_UNCERTAIN` |
-| `blocked`, any reason | `BLOCKED` |
+| `submission_uncertain` | `SUBMISSION_UNCERTAIN` |
+| still queued after the drain: never sent, or definitely rejected | `NOT_SENT` |
+| `blocked` with `source_vote_cancelled` | left out; a source with only such rounds is `SKIPPED` |
+| `blocked` because a GitVote round replaced it, beside that round | left out |
+| `blocked`, any other reason | `BLOCKED` |
+| recorded as open, but the ledger does not prove it now | `BLOCKED` |
+| the source could not be read, whatever its known rounds | `BLOCKED` |
+| an eligible round has an unusable pin or identity, whatever its known rounds | `BLOCKED` |
+| the source was read, but its GitVote has not settled | `SKIPPED(gitvote_waiting)`, or the outcome of its known rounds |
 | parent gate skip reason | `PARENT_PENDING`, `PARENT_ABSENT`, `PARENT_REJECTED` |
 | any other collector skip | `SKIPPED(reason)` |
 
 A gated milestone creates no queue row, so the parent verdicts arrive as per-source skip reasons
-from the collection phase and are mapped to their own outcomes there. A `blocked` row is therefore
-always a real opening failure, whatever its reason text says.
+from the collection phase and are mapped to their own outcomes there. Apart from a vote cancelled
+before it was sent and a round its GitVote replaced, a `blocked` row is therefore always a real
+opening failure. `NOT_SENT` means the journal records no outstanding submission of the round. It
+does not mean the ledger has no matching record: a later run sends the round only after
+reconciliation and fresh validation.
+
+`gitvote_waiting=<n>` counts the sources whose GitVote has not settled, for example two votes open at
+once, also when another of their rounds is already open. Waiting alone exits 0. `round-opener` prints
+the same count as `waiting=<n>`. Failed reads and unusable pins are never counted as waiting.
 
 The run prints `summaryLine()` once at the end and exits with `summary.exitCode()`: 0 complete
-without uncertainty or failure, including an all-skipped batch and reported divergence; 2 uncertain;
+without uncertainty or failure, including an all-skipped batch and reported divergence; 2 uncertain or not sent;
 3 failed; 4 incomplete; 5 receipt identity mismatch, which outranks the other failures. Parent
 verdicts are gate results, not execution failures, and do not fail the run.
 
@@ -277,9 +294,9 @@ verdicts are gate results, not execution failures, and do not fail the run.
 fresh collector revalidation before any resubmission, so a deserialized `queued` row can never be
 trusted as ready on its own.
 
-The qualifier matters. That revalidation gate covers `queued` rows, not `proven_open` ones, and the
-journal records no ledger identity, so the same reuse across a `down`/`up` would report
-`ALREADY_OPEN` against a ledger that never opened those rounds. See
+The qualifier matters. The journal records no ledger identity. Every round recorded as open or
+completed is therefore checked against the current ledger, so the same reuse across a `down`/`up`
+reports those rounds as `BLOCKED`, never `ALREADY_OPEN`, and does not open them again. See
 [Batch journals live for ONE live network](#batch-journals-live-for-one-live-network); the runner
 clears batch journals on `down` for exactly this reason.
 
@@ -993,16 +1010,14 @@ the round does **not** open: a proposal unchampioned at the moment its evidence 
 opened. The opposite race is harmless, because a proposal that gains an assignee simply opens on a
 later cycle.
 
-**Opening route and decision eligibility are separate.** OPEN requires a trusted,
-coherent active GitVote: the latest creation has no subsequent closure or cancellation.
-A latest closed vote (passed or failed) or cancelled vote does not open a new round.
-A new vote after a failed or cancelled interval can open through the revote path.
-MERGED with trusted coherent GitVote still selects `LedgerAuthority`, including failed
-or cancelled votes. Deliberately, a cancelled earlier interval followed by a new creation
-now selects the ledger authority for MERGED too, rather than the former ambiguous-interval WAIT.
+**Opening route and decision eligibility are separate.** Each distinct trusted, coherent
+GitVote opens its own `ExternalAuthority` round, active or already closed, on an OPEN or
+MERGED proposal. An earlier vote's result never blocks another, and a vote already
+cancelled when discovered opens nothing. GitVote rounds open but are not yet imported or resolved in this
+slice; the ledger refuses ballots, resolution and execution on them.
 Normal authenticated creation does not require a closed results table. MERGED with proven complete GitVote
 absence selects `AttestedAuthority` only with the provisioned exact identity and
-committed binding. OPEN without GitVote and CLOSED unmerged do not open new rounds.
+committed binding. OPEN without GitVote and CLOSED unmerged without GitVote do not open new rounds.
 Unknown, incomplete, contradictory, edited, spoofed, duplicate or wrong-subject evidence
 stays WAIT, never ordinary fallback. A human `## Vote cancelled`, like an untrusted
 closure, is `untrusted_gitvote` WAIT. An edited human comment counts only when its

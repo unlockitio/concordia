@@ -50,6 +50,8 @@ public final class IntakeBatchDriver {
          * the per-source skip reasons the collector produced.
          */
         Map<Long, IntakeBatchOutcome.SkipReason> collect(List<Long> chunk) throws IOException;
+        /** Sources of the last collection whose eligible round could not be queued; each one is a failure. */
+        default java.util.Set<Long> unusable() { return java.util.Set.of(); }
     }
 
     /** Narrow view of the opener queue: the row snapshot and one proof-backed transition. */
@@ -66,6 +68,8 @@ public final class IntakeBatchDriver {
          * own persisted state rather than parsed out of diagnostic log lines.
          */
         default List<SourceOpenerQueue.Row> identityMismatches() { return List.of(); }
+        /** Rounds recorded as open that the ledger does not prove now; they are never counted as open. */
+        default Set<String> unprovenOpen(Set<String> roundScope) { return Set.of(); }
     }
 
     /** Delegated vote registration restricted to the chunk's rounds. */
@@ -141,7 +145,7 @@ public final class IntakeBatchDriver {
                 + " sources=[" + join(chunk) + "]");
 
         // Rows already terminal before this run: recorded as-is and never resubmitted.
-        var before = statesByNumber();
+        var before = statesByRound();
         // A collection-phase failure must still produce a summary and a non-zero exit. The chunk
         // sources that never reached a row are then reported from the failure, not silently lost.
         Map<Long, IntakeBatchOutcome.SkipReason> skips = Map.of();
@@ -158,16 +162,18 @@ public final class IntakeBatchDriver {
                     + " " + diagnostic(failure)
                     + "; reporting persisted state for the chunk");
         }
-        drain(chunk.size(), roundScope(chunk));
-        var after = statesByNumber();
+        var scope = roundScope(chunk);
+        drain(scope.size(), scope);
+        var after = statesByRound();
         var mismatched = new java.util.HashSet<String>();
         for (var row : queue.identityMismatches()) mismatched.add(row.binding().roundId());
+        var unproven = queue.unprovenOpen(scope);
 
         // A failed collection casts no votes: the chunk's state is unknown, so nothing is registered.
         var voteResult = collectionFailure == null ? registerVotes(chunk)
                 : new DelegatedVoteScanner.Result(List.of());
         for (long number : chunk)
-            summary.record(number, outcomeOf(number, before, after, skips, mismatched, collectionFailure));
+            summary.record(number, outcomeOf(number, before, after, skips, mismatched, unproven, collectionFailure, summary));
         tallyVotes(summary, voteResult);
         return summary;
     }
@@ -190,14 +196,17 @@ public final class IntakeBatchDriver {
      * is still {@code queued}. It never resubmits a terminal row, because progress is decided by the
      * persisted row state rather than by the return value of the call that failed.
      *
-     * <p>The loop is bounded at one tick per chunk entry plus {@link #TICK_SLACK}. On exhaustion it
+     * <p>The loop is bounded at one tick per scoped round plus {@link #TICK_SLACK}. On exhaustion it
      * stops and leaves the remaining rows to be reported from their actual persisted state, which
-     * yields SUBMISSION_UNCERTAIN or BLOCKED rather than a retry.
+     * yields NOT_SENT, SUBMISSION_UNCERTAIN or BLOCKED rather than a retry.
      */
-    private void drain(int chunkSize, Set<String> roundScope) {
-        int budget = chunkSize + TICK_SLACK;
+    private void drain(int roundCount, Set<String> roundScope) {
+        int budget = roundCount + TICK_SLACK;
         for (int attempt = 0; attempt < budget; attempt++) {
-            if (queue.snapshot().stream().noneMatch(row -> row.state() == SourceOpenerQueue.State.queued
+            // An uncertain round is reconciled from the ledger even when nothing is queued; one tick does it.
+            boolean first = attempt == 0;
+            if (queue.snapshot().stream().noneMatch(row -> (row.state() == SourceOpenerQueue.State.queued
+                    || first && row.state() == SourceOpenerQueue.State.submission_uncertain)
                     && roundScope.contains(row.binding().roundId()))) return;
             try {
                 String result = queue.tick(roundScope);
@@ -256,42 +265,26 @@ public final class IntakeBatchDriver {
         for (var entry : skips.entrySet()) summary.addVoteSkips(entry.getKey(), entry.getValue());
     }
 
-    /** Persisted queue state per source number, for the rounds this opener knows. */
-    private Map<Long, SourceOpenerQueue.Row> statesByNumber() {
-        var rows = new LinkedHashMap<Long, SourceOpenerQueue.Row>();
-        for (var row : queue.snapshot()) {
-            var existing = rows.get(row.binding().number());
-            // A later round for the same source supersedes an earlier one for reporting purposes.
-            if (existing == null || rank(row.state()) >= rank(existing.state()))
-                rows.put(row.binding().number(), row);
-        }
+    private Map<String, SourceOpenerQueue.Row> statesByRound() {
+        var rows = new LinkedHashMap<String, SourceOpenerQueue.Row>();
+        for (var row : queue.snapshot()) rows.put(row.binding().roundId(), row);
         return rows;
     }
 
-    /** Reporting precedence when one source has several rows; terminal success ranks highest. */
-    private static int rank(SourceOpenerQueue.State state) {
-        return switch (state) {
-            case completed, proven_open -> 4;
-            case opened_elsewhere, opened_elsewhere_diverged -> 3;
-            case blocked -> 2;
-            case submission_uncertain -> 1;
-            case queued -> 0;
-        };
-    }
-
-    /**
-     * Maps one chunk source to exactly one outcome.
-     *
-     * <p>A source already proven open BEFORE this run is ALREADY_OPEN, which is what distinguishes
-     * an idempotent re-run from a first pass: the second run of the same batch opens nothing and
-     * reports the same rounds as already open.
-     */
     private IntakeBatchOutcome.SourceOutcome outcomeOf(long number,
-            Map<Long, SourceOpenerQueue.Row> before, Map<Long, SourceOpenerQueue.Row> after,
+            Map<String, SourceOpenerQueue.Row> before, Map<String, SourceOpenerQueue.Row> after,
             Map<Long, IntakeBatchOutcome.SkipReason> skips, Set<String> mismatched,
-            String collectionFailure) {
-        var row = after.get(number);
-        if (row == null) {
+            Set<String> unproven, String collectionFailure, IntakeBatchOutcome.Summary summary) {
+        if (skips.get(number) == IntakeBatchOutcome.SkipReason.GITVOTE_WAITING) summary.markWaiting();
+        var rounds = after.values().stream().filter(row -> row.binding().number() == number)
+                // A trusted cancellation before dispatch is not a failure; every other blocked row is.
+                .filter(row -> row.state() != SourceOpenerQueue.State.blocked
+                        || !SourceOpenerQueue.SOURCE_VOTE_CANCELLED.equals(row.reason())).toList();
+        var current = rounds.stream().filter(row -> row.reason() == null
+                || !row.reason().startsWith(SourceOpenerQueue.SUPERSEDED_ROUND_IDENTITY)
+                && !row.reason().equals(SourceOpenerQueue.MILESTONE_HAS_VOTE)).toList();
+        if (!current.isEmpty()) rounds = current;
+        if (rounds.isEmpty()) {
             var reason = skips.get(number);
             // C5: the parent gate reports through the skip map, so the dedicated PARENT_* outcomes
             // are produced HERE. They were previously unreachable in production.
@@ -303,21 +296,65 @@ public final class IntakeBatchDriver {
                 // the documented exit 3 for a partially failed batch.
                 if (reason == IntakeBatchOutcome.SkipReason.CLOSED_WITHOUT_VOTE)
                     return IntakeBatchOutcome.SourceOutcome.of(IntakeBatchOutcome.CLOSED_WITHOUT_VOTE);
-                if (reason == IntakeBatchOutcome.SkipReason.EVIDENCE_FETCH_FAILED)
+                if (reason == IntakeBatchOutcome.SkipReason.EVIDENCE_FETCH_FAILED || chunkCycle.unusable().contains(number))
                     return IntakeBatchOutcome.SourceOutcome.of(IntakeBatchOutcome.BLOCKED);
                 var parent = PARENT_OUTCOMES.get(reason);
                 return parent != null ? IntakeBatchOutcome.SourceOutcome.of(parent)
                         : IntakeBatchOutcome.SourceOutcome.skipped(reason);
             }
+            if (chunkCycle.unusable().contains(number))
+                return IntakeBatchOutcome.SourceOutcome.of(IntakeBatchOutcome.BLOCKED);
             // No row and no skip reason: if collection failed, this source is genuinely unknown
             // rather than skipped, so it must not be reported as a benign skip.
             return collectionFailure == null
                     ? IntakeBatchOutcome.SourceOutcome.skipped(IntakeBatchOutcome.SkipReason.NO_COMPLETE_READY_PIN)
                     : IntakeBatchOutcome.SourceOutcome.of(IntakeBatchOutcome.BLOCKED);
         }
+        IntakeBatchOutcome best = null;
+        boolean opened = false, unresolved = false;
+        for (var row : rounds) {
+            String id = row.binding().roundId();
+            var status = unproven.contains(id) ? IntakeBatchOutcome.BLOCKED
+                    : roundOutcome(row, before.get(id), mismatched).outcome();
+            opened |= status == IntakeBatchOutcome.OPENED || status == IntakeBatchOutcome.ALREADY_OPEN
+                    || status == IntakeBatchOutcome.OPENED_ELSEWHERE;
+            unresolved |= priority(status) >= 5;
+            if (best == null || priority(status) > priority(best)) best = status;
+            if (rounds.size() > 1) {
+                summary.recordRound(id, status);
+                log.accept("[Intake] batch source=" + number + " round=" + SourceOpenerQueue.oneLine(id)
+                        + " outcome=" + status.name().toLowerCase(java.util.Locale.ROOT));
+            }
+        }
+        // The source could not be read, so a vote without a row may be missing here.
+        if (collectionFailure != null || skips.get(number) == IntakeBatchOutcome.SkipReason.EVIDENCE_FETCH_FAILED
+                || chunkCycle.unusable().contains(number)) {
+            unresolved = true;
+            if (priority(best) < priority(IntakeBatchOutcome.BLOCKED)) best = IntakeBatchOutcome.BLOCKED;
+        }
+        if (opened && unresolved) summary.markPartiallyOpened();
+        return IntakeBatchOutcome.SourceOutcome.of(best);
+    }
+
+    private static int priority(IntakeBatchOutcome status) {
+        return switch (status) {
+            case IDENTITY_MISMATCH -> 8;
+            case BLOCKED -> 7;
+            case SUBMISSION_UNCERTAIN -> 6;
+            case NOT_SENT -> 5;
+            case OPENED_ELSEWHERE_DIVERGED -> 4;
+            case OPENED -> 3;
+            case ALREADY_OPEN -> 2;
+            case OPENED_ELSEWHERE -> 1;
+            default -> 0;
+        };
+    }
+
+    private static IntakeBatchOutcome.SourceOutcome roundOutcome(SourceOpenerQueue.Row row,
+            SourceOpenerQueue.Row prior, Set<String> mismatched) {
         if (mismatched.contains(row.binding().roundId()))
             return IntakeBatchOutcome.SourceOutcome.of(IntakeBatchOutcome.IDENTITY_MISMATCH);
-        var priorState = before.containsKey(number) ? before.get(number).state() : null;
+        var priorState = prior == null ? null : prior.state();
         boolean openedBefore = priorState == SourceOpenerQueue.State.proven_open
                 || priorState == SourceOpenerQueue.State.completed;
         return switch (row.state()) {
@@ -328,11 +365,11 @@ public final class IntakeBatchDriver {
                     IntakeBatchOutcome.SourceOutcome.of(IntakeBatchOutcome.OPENED_ELSEWHERE_DIVERGED);
             case submission_uncertain ->
                     IntakeBatchOutcome.SourceOutcome.of(IntakeBatchOutcome.SUBMISSION_UNCERTAIN);
-            // A row still queued after the bounded drain never opened and was never proven: it is
-            // reported as uncertain rather than silently retried or called a skip.
-            case queued -> IntakeBatchOutcome.SourceOutcome.of(IntakeBatchOutcome.SUBMISSION_UNCERTAIN);
-            // A gated milestone creates no queue row at all, so a blocked row is always a real
-            // opening failure. The parent verdicts arrive through the skip map above.
+            // A row still queued after the bounded drain has no outstanding submission in the journal: it was
+            // never sent, or was definitely rejected, and a later run may send it.
+            case queued -> IntakeBatchOutcome.SourceOutcome.of(IntakeBatchOutcome.NOT_SENT);
+            // A gated milestone creates no queue row at all, and a cancelled vote is left out before
+            // this, so a blocked row is always a real opening failure. The parent verdicts arrive through the skip map above.
             case blocked -> IntakeBatchOutcome.SourceOutcome.of(IntakeBatchOutcome.BLOCKED);
         };
     }

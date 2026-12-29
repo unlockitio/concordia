@@ -3,10 +3,19 @@
 Source-dated rounds S1: the round `policy` enum is replaced by an `authority` variant
 (`LedgerAuthority`, `ExternalAuthority`, `AttestedAuthority`, each with a terms record) plus a
 `counting` rule pinned on the receipt. A missing or unknown authority now fails closed and
-blocks the resolver scan; nothing defaults to the ledger count. `ExternalAuthority` is not
-openable in S1 and no External receipt can exist. Resolutions and `SourceAttemptOutcome` now
+blocks the resolver scan; nothing defaults to the ledger count. `ExternalAuthority` was not
+openable in S1. Resolutions and `SourceAttemptOutcome` now
 record `tally`, `closeReason`, `trigger` and `resolvedAt`. The wire encoding changed, so a fresh
 ledger is required.
+
+Independent GitVote rounds: every distinct trusted GitVote now opens its own
+`ExternalAuthority` round, with id `<repo>/pull/<n>/vote/<creation comment id>` for proposals
+and `<repo>/issues/<n>/comments/<vote command comment id>/vote/<creation comment id>` for
+milestones. `closesAt` is now `Optional Time`: it equals the source close time, and is empty
+while the source vote is active. These rounds are not yet imported or resolved; the ledger
+refuses ballots, resolution and execution on them. The wire encoding changed again, so this
+also requires a fresh ledger. Durable subject-level effect deduplication is a prerequisite
+for enabling External resolution later.
 
 New ballot and historical openings require an `added` or `modified` Markdown file (`.md`,
 case-insensitive) at any depth under `proposals/` or `rfps/`, with no `template` in its basename
@@ -18,12 +27,11 @@ summary; incomplete or malformed lists fail closed, never as that exclusion. Cat
 still keeps every PR. Milestones and already-open or executed rounds are unchanged; other gates remain.
 
 Proposal opening now uses a separate evidence-bound capability, not the historical
-decision classifier's evidence proof. OPEN requires an active latest trusted coherent
-GitVote interval (no closure or cancellation) to use LedgerAuthority. Earlier failed or
-cancelled intervals permit revoting. MERGED keeps LedgerAuthority for trusted coherent
-GitVote; cancelled-then-creation now selects it as a revote rather than the former WAIT; MERGED with complete proven absence uses AttestedAuthority
+decision classifier's evidence proof. Each distinct trusted GitVote on an OPEN or MERGED
+proposal, active or already closed, uses ExternalAuthority; one already cancelled when
+discovered opens nothing. MERGED with complete proven absence uses AttestedAuthority
 with exact provisioned identity and committed binding. OPEN without GitVote and
-CLOSED unmerged do not open; uncertain evidence waits. Already-opened policies are unchanged.
+CLOSED unmerged without GitVote do not open; uncertain evidence waits. Already-opened policies are unchanged.
 
 Historical calendar cutoffs are removed from Java decisions and the revised Daml authority
 schemas. New provisioning JSON has no `historicalBound`; bound-bearing legacy artifacts are

@@ -36,7 +36,7 @@ class RequestBudgetSchedulerTest extends AllEligibleSourceRoundsTest {
    String body=uri.getPath().endsWith("/comments")?OpenerClassificationIsolationTest.openingVoteComments(2000):uri.getPath().endsWith("/events")?"[]":uri.getPath().endsWith("/files")?"[{\"filename\":\""+path(2000)+"\",\"status\":\"added\",\"sha\":\""+blob(2000)+"\"}]":uri.getPath().contains("/trees/")?"{\"truncated\":false,\"tree\":[{\"path\":\""+path(2000)+"\",\"type\":\"blob\",\"sha\":\""+blob(2000)+"\"}]}":"{\"number\":2000,\"merged_at\":null,\"body\":\"body\",\"updated_at\":\"2026-11-21T00:00:00Z\",\"created_at\":\"2026-01-01T00:00:00Z\",\"state\":\"open\",\"assignees\":[{\"login\":\"champion\"}],\"head\":{\"sha\":\""+head(2000)+"\"}}";
    return new SourceEvidenceFetch.Response(200,body.getBytes(java.nio.charset.StandardCharsets.UTF_8),"","",Map.of());
   },java.time.Clock.fixed(NOW,java.time.ZoneOffset.UTC)));
-  var scheduler=scheduler(rows,journal,logs,collector);scheduler.automaticCycle(null);
+  var scheduler=scheduler(rows,journal,logs,collector,true);scheduler.automaticCycle(null);
   assertTrue(logs.stream().anyMatch(line->line.contains("unchanged_skipped=0")),logs.toString());
   paths.clear();logs.clear();scheduler.automaticCycle(null);
   assertTrue(paths.stream().anyMatch(path->path.endsWith("/pulls/2000")),"a partial collection must be retried");
@@ -50,7 +50,7 @@ class RequestBudgetSchedulerTest extends AllEligibleSourceRoundsTest {
   Path journal=Files.createDirectory(root.resolve("manifest-scope")).toRealPath();
   Path manifest=journal.resolve("amendments.json");
   Files.writeString(manifest,"{\"scheme\":\"babycdf-amendments/v1\",\"amendments\":[]}");
-  var scheduler=scheduler(rows,journal,logs,collector(paths::add));
+  var scheduler=scheduler(rows,journal,logs,collector(paths::add),true);
   scheduler.automaticCycle(manifest);paths.clear();
   scheduler.automaticCycle(manifest);assertTrue(paths.isEmpty(),"unchanged manifest and source stay skipped");
   Files.writeString(manifest,"{\"amendments\":[],\"scheme\":\"babycdf-amendments/v1\"}");
@@ -72,9 +72,10 @@ class RequestBudgetSchedulerTest extends AllEligibleSourceRoundsTest {
   assertTrue(logs.contains("[Intake] opening 5/5"));assertTrue(logs.stream().anyMatch(line->line.contains("opened=5")));
   paths.clear();scheduler.automaticCycle(null);assertTrue(paths.isEmpty());
   credentials.add(credential(2005,true,SourceEvidenceCollector.REPO));
-  var ready=collector(p->{}).readyProposal(2005,NOW).orElseThrow();queue.enqueue(ready,opener.bind(ready));queue.close();
+  var source=collector(p->{});source.requireOpeningMatrix();var ready=source.readyProposal(2005,NOW).orElseThrow().rounds().getFirst();queue.enqueue(ready,opener.bind(ready));queue.close();
   queue=new SourceOpenerQueue(journal,submissions,java.time.Duration.ofDays(21),java.time.Clock.fixed(NOW,java.time.ZoneOffset.UTC),logs::add);
-  assertThrows(java.io.IOException.class,queue::tick);
+  assertEquals("proven-open",queue.tick());assertEquals(5,submissions.opens);
+  assertTrue(logs.stream().anyMatch(line->line.contains("reason=vote_not_confirmed_this_run")),logs.toString());
   scheduler=new SourceOpenerScheduler(collector(paths::add),opener,queue,java.time.Clock.fixed(NOW,java.time.ZoneOffset.UTC),SourceOpenerScheduler.Scope.GENERIC,logs::add);
   assertEquals("opened",scheduler.automaticCycle(null));assertEquals(6,submissions.opens);
   assertTrue(paths.stream().anyMatch(path->path.endsWith("/pulls/2005")));assertFalse(paths.stream().anyMatch(path->path.matches(".*/pulls/200[0-4](?:/files)?")));
@@ -85,7 +86,8 @@ class RequestBudgetSchedulerTest extends AllEligibleSourceRoundsTest {
   var updatedArgs=args.toBuilder().clearFields();for(var field:args.getFieldsList())updatedArgs.addFields(field.getLabel().equals("observation")?field.toBuilder().setValue(com.daml.ledger.api.v2.ValueOuterClass.Value.newBuilder().setRecord(revised)).build():field.getLabel().equals("fingerprint")?field.toBuilder().setValue(com.daml.ledger.api.v2.ValueOuterClass.Value.newBuilder().setText(SourceCatalogueDigest.digest(revised.build()))).build():field);
   credentials.set(0,old.toBuilder().setCreateArguments(updatedArgs).build());
   scheduler.automaticCycle(null);assertTrue(paths.stream().anyMatch(path->path.endsWith("/pulls/2000")));
-  assertTrue(logs.stream().anyMatch(line->line.contains("round evidence conflict")),logs.toString());assertEquals(6,submissions.opens);
+  // A revised source does not alter or repeat the round its GitVote already opened.
+  assertTrue(logs.stream().noneMatch(line->line.contains("round evidence conflict")),logs.toString());assertEquals(6,submissions.opens);
   queue.close();opener.close();
  }
 
@@ -110,7 +112,7 @@ class RequestBudgetSchedulerTest extends AllEligibleSourceRoundsTest {
   scheduler(rows,journal,logs,collector(requests::add,Set.of(2000L))).automaticCycle(null);
   assertTrue(requests.isEmpty(),"skip survives restart");lastQueue.close();
  }
- @Test void fullCollectsEachProposalOnceBeforeBlockedValidationStopsDrain()throws Exception {
+ @Test void fullCollectsEachProposalOnceDespiteRetryablePreparationFailures()throws Exception {
   var rows=new ArrayList<com.daml.ledger.api.v2.EventOuterClass.CreatedEvent>();
   for(long n=2000;n<2003;n++)rows.add(credential(n,true,SourceEvidenceCollector.REPO));
   var requests=new ArrayList<String>();var logs=new ArrayList<String>();
@@ -122,7 +124,8 @@ class RequestBudgetSchedulerTest extends AllEligibleSourceRoundsTest {
    assertEquals(3,requests.stream().filter(path->path.endsWith("/pulls/"+source)).count(),"selection metadata plus collection metadata and fresh reread");
    assertEquals(1,requests.stream().filter(path->path.endsWith("/pulls/"+source+"/files")).count());
   }
-  assertEquals(1,lastQueue.snapshot().stream().filter(row->row.state()==SourceOpenerQueue.State.blocked).count());
+  assertEquals(3,lastQueue.snapshot().stream().filter(row->row.state()==SourceOpenerQueue.State.queued).count());
+   assertEquals(3,logs.stream().filter(line->line.contains("reason=preparation_failed")).count());
   lastQueue.close();
  }
 }

@@ -129,7 +129,7 @@ class IntakeBatchFreshLedgerTest {
         var log = new ArrayList<String>();
         var summary = driver(queue, catalogue, log, 50).run();
         assertEquals(0, summary.count(IntakeBatchOutcome.OPENED), "the live symptom: nothing opened");
-        assertEquals(8, summary.count(IntakeBatchOutcome.SUBMISSION_UNCERTAIN));
+        assertEquals(8, summary.count(IntakeBatchOutcome.NOT_SENT));
         assertEquals(2, summary.exitCode());
         assertEquals(0, queue.submissions, "no row was ever submitted");
         // Budget is chunk size plus the fixed slack: exactly the 58 repeats seen live for size 50.

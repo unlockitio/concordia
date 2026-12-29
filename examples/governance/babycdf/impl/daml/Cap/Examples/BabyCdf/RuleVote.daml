@@ -4,6 +4,7 @@ module Cap.Examples.BabyCdf.RuleVote where
 import qualified DA.Text
 
 import Prelude hiding (Action)
+import DA.Action (unless)
 import qualified DA.Map as Map
 import DA.Map (Map)
 import DA.List (unique, sortOn)
@@ -204,12 +205,17 @@ data Agenda = Architecture RuleDraft | Grant GithubSubject | Milestone GithubSub
 -- Who decides a round, pinned per round at creation, so a round can never be
 -- reinterpreted under a rule it was not opened with. LedgerAuthority counts
 -- ledger ballots; AttestedAuthority replays an already decided committee-era
--- Foundation decision; ExternalAuthority is reserved for source-system rounds
--- and is not openable yet. The terms records are deliberately empty for now.
+-- Foundation decision; ExternalAuthority mirrors one vote held on the source
+-- system. An External round can be opened, but not cast on, resolved or executed.
 data LedgerTerms = LedgerTerms {}
   deriving (Eq, Show)
 
-data ExternalTerms = ExternalTerms {}
+-- sourceClosedAt is None while the source vote is still active: the source
+-- publishes no close date in advance, so none is ever invented here.
+data ExternalTerms = ExternalTerms with
+    source : SourceRef
+    sourceOpenedAt : Time
+    sourceClosedAt : Optional Time
   deriving (Eq, Show)
 
 data AttestedTerms = AttestedTerms {}
@@ -234,8 +240,38 @@ data CountingRule = QuorumCount QuorumTerms
 ledgerAuthority : RoundAuthority
 ledgerAuthority = LedgerAuthority LedgerTerms
 
-externalAuthority : RoundAuthority
-externalAuthority = ExternalAuthority ExternalTerms
+gitVoteSystem : Text
+gitVoteSystem = "gitvote"
+
+positiveId : Text -> Bool
+positiveId t = case DA.Text.parseInt t of
+  Some n -> n > 0 && show n == t
+  None -> False
+
+-- An External round is identified by its subject and the source system's own
+-- round id, so two votes on one subject are always two different rounds.
+externalTermsConsistent : ExternalTerms -> Text -> SourceAgendaSnapshot -> Bool
+externalTermsConsistent terms roundId copied =
+  terms.source.system == gitVoteSystem && terms.source.instanceId == Source.repository
+    && terms.source.subject == copied.observation.sourceUrl
+    && copied.previousRound == None
+    && optional True (\closed -> terms.sourceOpenedAt < closed) terms.sourceClosedAt
+    && (case terms.source.externalRoundId of
+      None -> False
+      Some creation -> positiveId creation && (case copied.observation.kind of
+        Source.SourceProposal ->
+          roundId == Source.repository <> "/pull/" <> show copied.observation.number <> "/vote/" <> creation
+        Source.SourceMilestone ->
+          case DA.Text.stripPrefix (Source.repository <> "/issues/" <> show copied.observation.number <> "/comments/") roundId of
+            None -> False
+            Some rest -> case DA.Text.splitOn "/" rest of
+              [command, "vote", suffix] -> positiveId command && suffix == creation
+              _ -> False))
+
+-- Only External rounds may lack a deadline.
+requireDeadline : Optional Time -> Update Time
+requireDeadline (Some deadline) = pure deadline
+requireDeadline None = abort "round has no ledger deadline"
 
 attestedAuthority : RoundAuthority
 attestedAuthority = AttestedAuthority AttestedTerms
@@ -258,10 +294,12 @@ isExternal (ExternalAuthority _) = True
 isExternal _ = False
 
 -- A replayed historical decision only ever concerns a Foundation grant proposal.
--- External rounds fit no agenda yet, so they cannot be opened.
+-- An External round mirrors a vote held on a source proposal or milestone.
 policyAgendaCompatible : RoundAuthority -> Agenda -> Bool
 policyAgendaCompatible (LedgerAuthority _) _ = True
-policyAgendaCompatible (ExternalAuthority _) _ = False
+policyAgendaCompatible (ExternalAuthority _) agenda = case agenda of
+  Architecture _ -> False
+  _ -> True
 policyAgendaCompatible (AttestedAuthority _) agenda = case agenda of
   Grant _ -> True
   _ -> False
@@ -605,8 +643,10 @@ template AgendaRoundReceipt
     ensure roundId /= "" && baseVersion >= 0 && validAgenda agenda
       && agendaSnapshotConsistent opener agenda sourceSnapshot
       && counting == pinnedCounting authority
-      -- External rounds cannot exist until S2 deliberately admits them.
-      && not (isExternal authority)
+      && (case (authority, sourceSnapshot) of
+        (ExternalAuthority terms, Some copied) -> externalTermsConsistent terms roundId copied
+        (ExternalAuthority _, None) -> False
+        _ -> True)
       && (case sourceSnapshot of
         None -> case agenda of Architecture _ -> True; _ -> False
         Some copied -> validSnapshot copied && copied.roundId == roundId && copied.opener == opener)
@@ -628,7 +668,9 @@ template AgendaAction
           Some copied -> copied.observation.kind == Source.SourceProposal
           None -> False
         LedgerAuthority _ -> True
-        ExternalAuthority _ -> False)
+        ExternalAuthority _ -> case sourceSnapshot of
+          Some _ -> True
+          None -> False)
     interface instance Action for AgendaAction where
       view = ActionView with
         authorizers = [[opener]]
@@ -638,6 +680,7 @@ template AgendaAction
         | key == registryKey opener = readState @RuleRegistry key cid
         | otherwise = abort "not an action target"
       action_authorizeExecutionImpl _ arg = do
+        assertMsg "external round cannot be executed yet" (not (isExternal authority))
         assertMsg "agenda snapshot mismatch" (agendaSnapshotConsistent opener agenda sourceSnapshot)
         assertMsg "blocked_pin: no executable approval" (case agenda of
           Architecture _ -> True
@@ -700,7 +743,7 @@ template AgendaExecution
 -- Casts validate the opening-bound right; resolution consumes durable votes.
 template AgendaBallot
   with opener : Party; voter : Party; roundId : Text
-       actionCid : ContractId Action; closesAt : Time
+       actionCid : ContractId Action; closesAt : Optional Time
        consortiumId : Text; right : RightRef
        vote : Count.Vote RuleVote
   where
@@ -721,7 +764,7 @@ template AgendaBallot
         assertMsg "historical round is decided by recorded evidence, not by member votes"
           (isLedgerAuthority receipt.authority)
         now <- getTime
-        assertMsg "voting closed" (now < closesAt)
+        assertMsg "voting closed" (Some now < closesAt)
         assertMsg "already cast" (vote == Count.Absent)
         assertMsg "absence is not a cast" (option /= Count.Absent)
         checkRight opener consortiumId voter now right
@@ -789,6 +832,7 @@ resolveHistorically opener members proposalCid proposal attestationCid = do
       && agendaSnapshotConsistent opener receipt.agenda (Some copied)
       && proposal.subject == Reason copied.observation.sourceUrl copied.fingerprint)
   now <- getTime
+  deadline <- requireDeadline proposal.closesAt
   (verdict, trigger, closeReason) <- case attestationCid of
     -- No evidence supplied: remain undecided without execution.
     None -> pure (Count.Undecided, TriggeredByAttestationMissing {}, AttestationMissing {})
@@ -830,7 +874,7 @@ resolveHistorically opener members proposalCid proposal attestationCid = do
           authorities = Set.singleton opener
           availableActions = Map.fromList [(EA_Execute, [[opener]])]
           opensAt = now
-          cancelAfter = proposal.closesAt
+          cancelAfter = deadline
           expiresAt = None
           meta = emptyMetadata
         outcome = Some (toAnyValue True)
@@ -846,7 +890,7 @@ resolveHistorically opener members proposalCid proposal attestationCid = do
 
 template AgendaProposal
   with opener : Party; members : Set Party; roundId : Text
-       actionCid : ContractId Action; closesAt : Time
+       actionCid : ContractId Action; closesAt : Optional Time
        proposer : Party; subject : Reason
        authority : RoundAuthority
        sourceSnapshot : Optional SourceAgendaSnapshot
@@ -860,8 +904,8 @@ template AgendaProposal
         proposer = partyAsOwnerId proposer
         subject
         action = Some actionCid
-        voteBefore = Some closesAt
-        effectiveAt = Some closesAt
+        voteBefore = closesAt
+        effectiveAt = closesAt
         meta = emptyMetadata
       voteTopic_castVoteImpl _ arg = do
         -- Same refusal as the direct choice, and for the same reason: a
@@ -871,7 +915,7 @@ template AgendaProposal
         assertMsg "caster owns the vote" (arg.ownerId == partyAsOwnerId arg.caster)
         assertMsg "not an eligible voter" (arg.caster `Set.member` members)
         now <- getTime
-        assertMsg "voting closed" (now < closesAt)
+        assertMsg "voting closed" (Some now < closesAt)
         option <- case decodeRuleVote arg.vote of
           Some Absent -> abort "absence is not a cast"
           Some option -> pure option
@@ -894,7 +938,7 @@ template AgendaProposal
       controller opener
       do
         now <- getTime
-        assertMsg "voting closed" (now < closesAt)
+        assertMsg "voting closed" (not (isExternal authority) && Some now < closesAt)
         forA (Set.toList members) $ \voter -> do
           (cid, ballot) <- fetchByKey @AgendaBallot (opener, roundId, voter)
           assertMsg "prepared ballot matches this topic"
@@ -975,7 +1019,7 @@ template AgendaGovernor
 
     nonconsuming choice ProposeAgenda : ContractId AgendaProposal
       with proposer : Party; roundId : Text; agenda : Agenda
-           baseVersion : Int; closesAt : Time
+           baseVersion : Int; closesAt : Optional Time
            authority : RoundAuthority
            source : Optional SourceAgendaRequest
            primaryRights : [(Party, RightRef)]
@@ -984,7 +1028,11 @@ template AgendaGovernor
         now <- getTime
         assertMsg "not opener or eligible member"
           (proposer == opener || proposer `Set.member` Set.union permanent alternates)
-        assertMsg "invalid agenda or window" (validAgenda agenda && now < closesAt)
+        assertMsg "invalid agenda or window" (validAgenda agenda && (case authority of
+          ExternalAuthority terms -> closesAt == terms.sourceClosedAt
+            && terms.sourceOpenedAt <= now
+            && optional True (\closed -> terms.sourceOpenedAt < closed && closed <= now) closesAt
+          _ -> Some now < closesAt))
         -- A historical round is now openable, but only as a grant replay. The
         -- replayed decision's identity is not a new argument: it is exactly the
         -- (repository, proposal number, fingerprint) already pinned by the
@@ -993,7 +1041,7 @@ template AgendaGovernor
         assertMsg "outcome policy does not fit this agenda" (policyAgendaCompatible authority agenda)
         historicalIdentity <- case authority of
           LedgerAuthority _ -> pure None
-          ExternalAuthority _ -> abort "external round authority is not openable yet"
+          ExternalAuthority _ -> pure None
           AttestedAuthority _ -> do
             (_, binding) <- fetchByKey @HistoricalRoundBinding (opener, roundId)
             let identity = binding.deciderIdentity
@@ -1013,7 +1061,9 @@ template AgendaGovernor
             && length primaryRights == Set.size permanent)
         forA_ primaryRights $ \(member, right) -> do
           checkRight opener consortiumId member now right
-          checkRight opener consortiumId member closesAt right
+          case closesAt of
+            Some deadline | not (isExternal authority) -> checkRight opener consortiumId member deadline right
+            _ -> pure ()
         existing <- lookupByKey @AgendaRoundReceipt (opener,roundId)
         assertMsg "round already opened" (existing == None)
         snapshot <- case (agenda,source) of
@@ -1032,7 +1082,13 @@ template AgendaGovernor
               Milestone subject -> subject.url == copied.observation.sourceUrl && subject.contentVersion == request.expectedFingerprint
               _ -> False)
             assertMsg "agenda snapshot mismatch" (agendaSnapshotConsistent opener agenda (Some copied))
-            case copied.observation.kind of
+            -- External rounds are unique per roundId only. They never enter the
+            -- latest-round head or the one-live-attempt lifecycle.
+            case authority of
+              ExternalAuthority terms -> assertMsg "external round does not match its source vote"
+                (externalTermsConsistent terms roundId copied)
+              _ -> pure ()
+            unless (isExternal authority) $ case copied.observation.kind of
               Source.SourceMilestone -> do
                 head <- lookupByKey @SourceRoundHead (opener,copied.observation.number)
                 case head of
@@ -1053,7 +1109,7 @@ template AgendaGovernor
                     && prior.observation.kind == copied.observation.kind
                     && prior.observation.number == copied.observation.number
                   None -> False)
-            openSourceAttempt opener copied
+            unless (isExternal authority) $ openSourceAttempt opener copied
             pure (Some copied)
         action <- create AgendaAction with
           opener; members = eligible permanent alternates; agenda; baseVersion; authority
@@ -1077,7 +1133,7 @@ template AgendaGovernor
             Grant proposal -> Reason with url = proposal.url; body = proposal.contentVersion
             Milestone milestone -> Reason with url = milestone.url; body = milestone.contentVersion
     nonconsuming choice ProposeAmendment : ContractId AgendaProposal
-      with proposer : Party; roundId : Text; agenda : Agenda; baseVersion : Int; closesAt : Time
+      with proposer : Party; roundId : Text; agenda : Agenda; baseVersion : Int; closesAt : Optional Time
            authority : RoundAuthority
            source : SourceAgendaRequest
            relation : AmendmentRelation
@@ -1091,7 +1147,9 @@ template AgendaGovernor
             && length primaryRights == Set.size permanent)
         forA_ primaryRights $ \(member, right) -> do
           checkRight opener consortiumId member now right
-          checkRight opener consortiumId member closesAt right
+          case closesAt of
+            Some deadline | not (isExternal authority) -> checkRight opener consortiumId member deadline right
+            _ -> pure ()
         assertMsg "amendment manifest commitment missing" (Source.validDigest relation.manifestDigest && relation.evidenceId > 0)
         assertMsg "amendment opener/repository/source mismatch" (relation.repo == Source.repository
           && relation.amendingNumber /= relation.originalNumber && source.originalProposal == relation.amendingNumber
@@ -1133,6 +1191,7 @@ template AgendaGovernor
             resolveHistorically opener members proposalCid proposal attestationCid
           BallotClosure -> do
             now <- getTime
+            deadline <- requireDeadline proposal.closesAt
             presented <- fetchGroup (agendaResolution opener proposal.roundId) ballotCids
             let (cids, ballots) = unzip presented
             assertMsg "ballots do not cover exactly this electorate"
@@ -1161,17 +1220,17 @@ template AgendaGovernor
                   None -> const False
                 yesCount = length [() | cast <- Map.values casts, cast.vote == Count.Voted Yes]
             assertMsg "voting still open without three primary YES votes"
-              (now >= proposal.closesAt || earlyYes yesCount)
+              (now >= deadline || earlyYes yesCount)
             let counted = Count.decide (Count.atLeastPresent minPresent) (Count.shareOfVotes 1 2) casts
                 verdict = if earlyYes yesCount then Count.Decided Yes else case counted of
                   Count.Decided Yes -> Count.Undecided
                   other -> other
                 summary = tallyOf minPresent casts
-                (trigger, closeReason) = if earlyYes yesCount && now < proposal.closesAt
+                (trigger, closeReason) = if earlyYes yesCount && now < deadline
                   then ((TriggeredByEarlyQuorum with side = Yes; count = yesCount), (EarlyDecision with side = Yes))
-                  else ((TriggeredByLedgerClose with closesAt = proposal.closesAt),
-                    if summary.quorumMet then (DeadlineReachedQuorumMet with closesAt = proposal.closesAt)
-                    else (DeadlineReachedQuorumNotMet with closesAt = proposal.closesAt))
+                  else ((TriggeredByLedgerClose with closesAt = deadline),
+                    if summary.quorumMet then (DeadlineReachedQuorumMet with closesAt = deadline)
+                    else (DeadlineReachedQuorumNotMet with closesAt = deadline))
             consumeVoteRecords cids
             let actionDataCid = fromInterfaceContractId @AgendaAction @Action proposal.actionCid
             actionData <- fetch actionDataCid
@@ -1186,7 +1245,7 @@ template AgendaGovernor
                     authorities = Set.singleton opener
                     availableActions = Map.fromList [(EA_Execute, [[opener]])]
                     opensAt = now
-                    cancelAfter = proposal.closesAt
+                    cancelAfter = deadline
                     expiresAt = None
                     meta = emptyMetadata
                   outcome = Some (toAnyValue True)

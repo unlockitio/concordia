@@ -305,7 +305,8 @@ public final class Intake {
                             && establishAdmissionBoundary(state,admitMode,narrate,adapters))
                         pendingBoundary.set(false);
                     String result=lifecycle==IntakeLifecycle.FULL?adapters.fullOpenCycle():adapters.openCycle();
-                    if (result.equals("proof-pending") || result.equals("blocked"))
+                    if (result.equals("proof-pending") || result.equals("blocked")
+                            || lifecycle==IntakeLifecycle.FULL && result.equals("head-retry"))
                         throw new IOException("catalogue opening incomplete: "+result+"; reconcile existing queue before FULL completion");
                     return result;
                 };
@@ -614,12 +615,21 @@ public final class Intake {
             public java.util.Map<Long,SourceOpenerLedger.ParentState> parentStates(java.util.Set<Long> parents)
                     throws IOException { return opener.parentStates(parents); }
         };
-        IntakeBatchDriver.ChunkCycle chunk=numbers->
-                scheduler.batchCycleOfKind(numbers,config.amendmentManifest(),batchConfig.milestones()).skips();
+        var chunk=new IntakeBatchDriver.ChunkCycle() {
+            private java.util.Set<Long> unusable=java.util.Set.of();
+            public java.util.Map<Long,IntakeBatchOutcome.SkipReason> collect(java.util.List<Long> numbers) throws IOException {
+                unusable=java.util.Set.of();
+                var collection=scheduler.batchCycleOfKind(numbers,config.amendmentManifest(),batchConfig.milestones());
+                unusable=collection.unusable();
+                return collection.skips();
+            }
+            public java.util.Set<Long> unusable() { return unusable; }
+        };
         var queueView=new IntakeBatchDriver.Queue() {
             public List<SourceOpenerQueue.Row> snapshot() { return queue.snapshot(); }
             public String tick(java.util.Set<String> roundScope) throws IOException { return queue.tickScoped(roundScope); }
             public List<SourceOpenerQueue.Row> identityMismatches() { return queue.identityMismatches(); }
+            public java.util.Set<String> unprovenOpen(java.util.Set<String> roundScope) { return queue.unprovenOpen(roundScope); }
         };
         IntakeBatchDriver.Votes votes=members->{
             if(!batchConfig.milestones() && "true".equals(config.environment().get(HistoricalDecisionReplay.ENABLED))) {

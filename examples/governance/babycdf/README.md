@@ -10,13 +10,14 @@ incomplete or malformed evidence fails closed, never as that exclusion. Every PR
 catalogue; milestones and already-open or executed rounds are untouched. Other gates still apply.
 
 Proposal opening uses source state and complete trusted GitVote evidence, not the
-historical decision cutoff. OPEN requires an active latest authenticated interval, with
-no closure or cancellation, to use LedgerAuthority. Earlier failed or cancelled intervals
-permit revoting. MERGED keeps LedgerAuthority for coherent authenticated GitVote, with
-cancelled-then-creation now admitted as a revote rather than the former WAIT; MERGED with proven complete GitVote absence uses
-AttestedAuthority only with the provisioned exact identity and committed binding.
-OPEN without GitVote and CLOSED unmerged do not open. Unresolved evidence waits.
-Existing rounds and milestone rules are unchanged. See
+historical decision cutoff. Each distinct trusted GitVote opens its own ExternalAuthority
+round, active or already closed, on an OPEN or MERGED proposal (amendments included) or on
+a milestone with an approved parent. An earlier vote's result never blocks another; a vote
+already cancelled when discovered opens nothing. GitVote rounds open but are not yet imported or resolved in this
+slice; the ledger refuses ballots, resolution and execution on them.
+MERGED with proven complete GitVote absence uses AttestedAuthority only with the
+provisioned exact identity and committed binding. OPEN without GitVote and CLOSED unmerged
+without GitVote do not open. Unresolved evidence waits. Existing rounds are unchanged. See
 [java/SOURCE-OPENER.md](java/SOURCE-OPENER.md#proposal-opening-routes) for the matrix
 and evidence requirements. Historical decisions have no calendar cutoff. Credential and
 authorization lifetimes, observed-at future-evidence checks and voting deadlines remain independent.

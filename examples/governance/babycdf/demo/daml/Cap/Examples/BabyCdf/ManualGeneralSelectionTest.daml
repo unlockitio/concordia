@@ -42,7 +42,7 @@ manualGeneralSelection = script do
   proposal <- submit state.opener $ exerciseCmd state.governor ProposeAgenda with
     authority = ledgerAuthority
     proposer = state.opener; roundId = "general/proposal/817"; agenda = Grant subject
-    baseVersion = 0; closesAt = addRelTime now (hours 2); source = Some source
+    baseVersion = 0; closesAt = Some (addRelTime now (hours 2)); source = Some source
     primaryRights = presentedRights state.core state.credentials
   candidates <- manualRoundCandidates (ManualSelectionInput runId False)
   length [c | c <- candidates, c.reason == "ELIGIBLE"] === 1
@@ -54,7 +54,7 @@ manualGeneralSelection = script do
   milestone <- submit state.opener $ exerciseCmd state.governor ProposeAgenda with
     authority = ledgerAuthority
     proposer = state.opener; roundId = "general/milestone/918"; agenda = Milestone milestoneSubject
-    baseVersion = 0; closesAt = addRelTime now (hours 2); source = Some milestoneSource
+    baseVersion = 0; closesAt = Some (addRelTime now (hours 2)); source = Some milestoneSource
     primaryRights = presentedRights state.core state.credentials
   ready <- manualRoundCandidates (ManualSelectionInput runId True)
   length [c | c <- ready, c.roundId == "general/milestone/918", c.reason == "ELIGIBLE"] === 1
@@ -76,7 +76,7 @@ manualGeneralMissingOriginalApproval = script do
   _ <- submit state.opener $ exerciseCmd state.governor ProposeAgenda with
     authority = ledgerAuthority
     proposer = state.opener; roundId = "general/milestone/919"; agenda = Milestone subject
-    baseVersion = 0; closesAt = addRelTime now (hours 2); source = Some source
+    baseVersion = 0; closesAt = Some (addRelTime now (hours 2)); source = Some source
     primaryRights = presentedRights state.core state.credentials
   candidates <- manualRoundCandidates (ManualSelectionInput runId True)
   let [selected] = [c | c <- candidates, c.roundId == "general/milestone/919"]
@@ -91,7 +91,7 @@ manualGeneralClosedRound = script do
   _ <- submit state.opener $ exerciseCmd state.governor ProposeAgenda with
     authority = ledgerAuthority
     proposer = state.opener; roundId = "general/proposal/820"; agenda = Grant subject
-    baseVersion = 0; closesAt = addRelTime now (seconds 1); source = Some source
+    baseVersion = 0; closesAt = Some (addRelTime now (seconds 1)); source = Some source
     primaryRights = presentedRights state.core state.credentials
   setTime (addRelTime now (seconds 2))
   candidates <- manualRoundCandidates (ManualSelectionInput runId False)
@@ -120,7 +120,7 @@ manualGeneralDelegatedReceipt = script do
   proposal <- submit state.opener $ exerciseCmd state.governor ProposeAgenda with
     authority = ledgerAuthority
     proposer = state.opener; roundId = "general/proposal/821"; agenda = Grant subject
-    baseVersion = 0; closesAt = addRelTime now (hours 2); source = Some source
+    baseVersion = 0; closesAt = Some (addRelTime now (hours 2)); source = Some source
     primaryRights = presentedRights state.core state.credentials
   ballots <- submit state.opener $ exerciseCmd proposal InviteBallots
   let voter :: _ = Set.toList governor.permanent

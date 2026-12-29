@@ -18,7 +18,7 @@ sourcePendingAcrossExistingStep2 = script do
  proposal <- submit state.opener $ exerciseCmd state.governor ProposeAgenda with
    authority = ledgerAuthority
    proposer = state.opener; roundId = runId <> ":source"; agenda = Grant subject
-   baseVersion = 0; closesAt = addRelTime now (seconds 120); source = Some source; primaryRights = presentedRights state.core state.credentials
+   baseVersion = 0; closesAt = Some (addRelTime now (seconds 120)); source = Some source; primaryRights = presentedRights state.core state.credentials
  Some before <- queryContractId state.opener proposal
  assert (before.sourceSnapshot /= None)
  -- Existing step2 retains its own Architecture ballots and member controllers.

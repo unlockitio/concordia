@@ -30,7 +30,45 @@ public final class SourceOpenerScheduler {
   catch(SourceOpenerQueue.RoundEvidenceConflict conflict){log.accept("[Intake] skipped round="+binding.roundId()+" subject="+binding.number()+" reason=round_evidence_conflict "+conflict.getMessage());return Admission.conflict;}
   catch(SourceOpenerQueue.PinSchemaRejection invalid){log.accept("[Intake] skipped round="+binding.roundId()+" subject="+binding.number()+" reason=invalid_pin_schema rule="+invalid.getMessage());return Admission.invalid_pin_schema;}
  }
- /** Sources catalogued between progress logs. A reporting granularity, never a scope restriction. */
+ /** Whether this round was submitted, or is recorded as opened by anyone. */
+ private boolean sent(String round) {
+  return queue.snapshot().stream().anyMatch(row->row.binding().roundId().equals(round)
+    &&row.state()!=SourceOpenerQueue.State.queued&&row.state()!=SourceOpenerQueue.State.blocked);
+ }
+ private void unusable(long number,String reason,Set<Long> unusable) {
+  unusable.add(number);
+  log.accept("[Intake] eligible round cannot be queued subject=#"+number+" reason="+reason);
+ }
+ /** Sources of the latest cycle whose eligible round could not be queued: a failure, whatever the skip reason. */
+ private Set<Long> unusableSources=Set.of();
+ private static final Set<String> UNREADABLE=Set.of("incomplete_capture","malformed_capture","invalid_comment_identity","mutable_comment_evidence","wrong_comment_subject","invalid_event_evidence","contradictory_source","missing_source_head",
+   "opening_capture_unavailable","edit_history_unavailable","edit_history_inconsistent");
+ private static final Set<String> UNSETTLED=Set.of("unresolved_vote_command","ambiguous_vote_trigger","ambiguous_gitvote_interval");
+ /** Separates evidence that was not fully read, a vote that has not settled, and evidence that opens nothing. */
+ private static IntakeBatchOutcome.SkipReason withheldVote(OpeningPolicySelection.Selection selection) {
+  boolean waits=selection.route()==OpeningPolicySelection.Route.WAIT;
+  if(waits&&UNREADABLE.contains(selection.reason()))return IntakeBatchOutcome.SkipReason.EVIDENCE_FETCH_FAILED;
+  return waits&&UNSETTLED.contains(selection.reason())?IntakeBatchOutcome.SkipReason.GITVOTE_WAITING
+    :IntakeBatchOutcome.SkipReason.HISTORICAL_EVIDENCE_CHANGED;
+ }
+ /** An opened GitVote round keeps the evidence and amendment commitment it was opened with. */
+ private boolean submitted(SourceEvidenceCollector.Ready round) {
+  return round.external()&&queue.snapshot().stream().anyMatch(row->row.binding().roundId().equals(round.roundId())&&row.state()!=SourceOpenerQueue.State.queued);
+ }
+ /** A GitVote cancelled after its round opened is reported only: the ledger round and its siblings stay as they are. */
+ private void reportCancelled(long number,String kind,OpeningPolicySelection.Selection selection)throws IOException {
+   for(var vote:selection.intervals())if(vote.cancelledAt()!=null)for(var row:queue.snapshot()) {
+    if(row.binding().number()!=number||!row.binding().kind().equals(kind)||SourceOpenerQueue.externalVote(row.binding())!=vote.creationId())continue;
+    if(queue.cancelQueuedExternal(row.binding().roundId()))
+     log.accept("[Intake] source vote cancelled before dispatch round="+row.binding().roundId());
+    else if(row.state()==SourceOpenerQueue.State.submission_uncertain)
+     log.accept("[Intake] source vote cancelled; reconciliation pending round="+row.binding().roundId());
+    else if(row.state()!=SourceOpenerQueue.State.blocked)
+     log.accept(SourceOpenerQueue.oneLine("[Intake] source vote cancelled after opening round="+row.binding().roundId()
+       +" cancelledAt="+vote.cancelledAt()+"; the ledger round is unchanged"));
+   }
+  }
+  /** Sources catalogued between progress logs. A reporting granularity, never a scope restriction. */
  static final int INVENTORY_CHUNK=50;
  /** Hard safety bound aligned with the opener queue bound; larger inventories fail closed. */
  static final int INVENTORY_HARD_BOUND=1000;
@@ -338,8 +376,8 @@ public final class SourceOpenerScheduler {
   return knownRounds.contains(roundId)||beyondBoundary(number);
  }
  /** One batch collection: the tick result plus why each chunk source produced no openable round. */
- public record BatchCollection(String tick,Map<Long,IntakeBatchOutcome.SkipReason> skips) {
-  public BatchCollection {skips=Map.copyOf(skips);}
+ public record BatchCollection(String tick,Map<Long,IntakeBatchOutcome.SkipReason> skips,Set<Long> unusable) {
+  public BatchCollection {skips=Map.copyOf(skips);unusable=Set.copyOf(unusable);}
  }
  /**
   * Collects and admits ONE CHUNK of the catalogue. It does NOT drain.
@@ -365,8 +403,9 @@ public final class SourceOpenerScheduler {
  public BatchCollection batchCycleOfKind(Collection<Long> chunk,java.nio.file.Path manifest,boolean milestonesOnly)throws IOException {
   var restriction=Set.copyOf(chunk);
   var skips=new LinkedHashMap<Long,IntakeBatchOutcome.SkipReason>();
+  unusableSources=Set.of();
   String tick=automaticCycle(manifest,false,restriction,skips,milestonesOnly);
-  return new BatchCollection(tick,skips);
+  return new BatchCollection(tick,skips,unusableSources);
  }
  /** Bounded reason-string to batch skip-reason mapping; an unknown reason is an incomplete pin. */
  static IntakeBatchOutcome.SkipReason skipReason(String reason) {
@@ -683,6 +722,8 @@ public final class SourceOpenerScheduler {
   // Per-source evidence isolation for BOTH loops below. Only a GitHub EVIDENCE fetch failure is
   // isolated here; a ledger, journal or catalogue failure still propagates and still ends the
   // cycle, so the catalogue_single_writer and INCREMENTAL fatal/deferral semantics are untouched.
+  // Rounds each source is known to be eligible for, and the sources whose eligible round cannot be queued.
+  var eligibleRounds=new HashMap<Long,List<String>>();var unusable=new java.util.TreeSet<Long>();unusableSources=unusable;
   var evidenceFailures=new EvidenceFailures(evidenceFailureBound,log,this::evidenceStop);
   int seenProposals=0;
   // Historical state is process-lived, so it must be invalidated for EVERY proposal this cycle
@@ -738,17 +779,24 @@ public final class SourceOpenerScheduler {
       ()->(openingSelection==null?new OpeningPolicySelection(collector.openingSource(),null):openingSelection).selectCaptured(number));
     if(selected.isEmpty()){collected--;continue;}
     var chosen=selected.get();
+    reportCancelled(number,"proposal",chosen);
     if(chosen.route()==OpeningPolicySelection.Route.WAIT||chosen.route()==OpeningPolicySelection.Route.NO_OPEN) {
-     recordReason(perSource,number,IntakeBatchOutcome.SkipReason.HISTORICAL_EVIDENCE_CHANGED);
-     log.accept(SourceOpenerQueue.oneLine("[Intake] opening withheld subject=#"+number+" reason="+chosen.reason()));
+      var withheldReason=withheldVote(chosen);
+      if(withheldReason==IntakeBatchOutcome.SkipReason.GITVOTE_WAITING)skipped(proposalSkips,"gitvote_waiting");
+      if(withheldReason==IntakeBatchOutcome.SkipReason.EVIDENCE_FETCH_FAILED)unusable.add(number);
+      recordReason(perSource,number,withheldReason);
+      log.accept(SourceOpenerQueue.oneLine("[Intake] opening withheld subject=#"+number+" reason="+chosen.reason()));
      continue;
     }
     if(chosen.route()==OpeningPolicySelection.Route.HISTORICAL&&openingSelection==null) {
      log.accept("[Intake] historical opening identity not configured subject=#"+number);
      continue;
     }
-    if(chosen.route()==OpeningPolicySelection.Route.HISTORICAL) {
-     collector.exemptHistorical(number,chosen.proof());
+     String base=SourceEvidenceCollector.REPO+"/pull/"+number;
+     eligibleRounds.put(number,chosen.route()==OpeningPolicySelection.Route.HISTORICAL?List.of(base)
+       :chosen.eligible().stream().map(vote->base+"/vote/"+vote.creationId()).toList());
+     if(chosen.route()==OpeningPolicySelection.Route.HISTORICAL) {
+      collector.exemptHistorical(number,chosen.proof());
      historicalNumbers.put(number,chosen.proof());
      log.accept(SourceOpenerQueue.oneLine("[Intake] historical policy selected subject=#"+number
        +" policy="+HistoricalPolicySelection.HISTORICAL+"; champion requirement exempt for this replay only"));
@@ -786,7 +834,10 @@ public final class SourceOpenerScheduler {
     // it would let a later cycle, or a later stage, act on a verdict no bound snapshot supports.
     collector.withdrawHistorical(number);
     historicalNumbers.remove(number);
-    String reason=collector.proposalRejection(number);skipped(proposalSkips,reason);recordReason(perSource,number,skipReason(reason));if(reason.equals("pin_too_large")||reason.equals("unsafe_pin_path")||reason.equals("not_a_proposal_change"))log.accept("[Intake] skipped round="+SourceEvidenceCollector.REPO+"/pull/"+number+" subject="+number+" reason="+reason+" rule="+(reason.equals("pin_too_large")?"pin.max_length_131072":reason.equals("not_a_proposal_change")?"proposal.changed_file":"proposal.file_path"));}
+    String reason=collector.proposalRejection(number);skipped(proposalSkips,reason);recordReason(perSource,number,skipReason(reason));
+     if((Set.of("no_complete_ready_pin","pin_too_large","unsafe_pin_path").contains(reason)||reason.equals("historical_evidence_changed")&&eligibleRounds.getOrDefault(number,List.of()).stream().anyMatch(round->round.contains("/vote/")))
+       &&!eligibleRounds.getOrDefault(number,List.of()).stream().allMatch(this::sent))unusable(number,reason,unusable);
+     if(reason.equals("pin_too_large")||reason.equals("unsafe_pin_path")||reason.equals("not_a_proposal_change"))log.accept("[Intake] skipped round="+SourceEvidenceCollector.REPO+"/pull/"+number+" subject="+number+" reason="+reason+" rule="+(reason.equals("pin_too_large")?"pin.max_length_131072":reason.equals("not_a_proposal_change")?"proposal.changed_file":"proposal.file_path"));}
    if(++seenProposals%INVENTORY_CHUNK==0||seenProposals==proposals.size())log.accept("[Intake] catalogue "+seenProposals+"/"+proposals.size()+" proposals");}
   List<VerifiedAmendment> amendments=List.of();
   // CHAMPION + AMENDMENTS: VerifiedAmendment.parse requires a ready pin for BOTH sides of every
@@ -859,7 +910,7 @@ public final class SourceOpenerScheduler {
   else if(withheld)amendments=amendments.stream()
     .filter(a->knownAdmissible.contains(a.original())&&knownAdmissible.contains(a.amending())).toList();
   var amended=amendments.stream().map(VerifiedAmendment::amending).collect(java.util.stream.Collectors.toSet());
-  for(var amendment:amendments){if(!ready.containsKey(amendment.amending()))continue;
+  for(var amendment:amendments){if(!ready.containsKey(amendment.amending())||ready.get(amendment.amending()).historicalOnly())continue;
    // readyAmendment calls readyProposal internally (SourceEvidenceCollector.java:67), so it issues
    // GitHub requests and goes through fetchEvidence like every other network surface. The stop is
    // re-checked per amendment: an EARLIER amendment can arm it, and the later ones must not fetch.
@@ -867,13 +918,13 @@ public final class SourceOpenerScheduler {
      ()->collector.readyAmendment(amendment,clock.instant()));
    if(fetchedAmendment.isEmpty())continue;
    java.util.Optional<SourceEvidenceCollector.Ready> capability=fetchedAmendment.get();
-   var batch=collector.lastProposalBatch(amendment.amending());if(batch!=null)queue.retainEvidence(batch);if(capability.isPresent()){var binding=ledger.bindAmendment(capability.get(),amendment);
+   var batch=collector.lastProposalBatch(amendment.amending());if(batch!=null)queue.retainEvidence(batch);if(capability.isPresent())for(var round:capability.get().rounds()){if(submitted(round)){alreadyKnown++;continue;}var binding=ledger.bindAmendment(round,amendment);
    if(withheld&&!admissibleRound(amendment.amending(),binding.roundId(),knownRounds)){
     skipped(proposalSkips,"incremental_admit_disabled");
     recordReason(perSource,amendment.amending(),IntakeBatchOutcome.SkipReason.INCREMENTAL_ADMIT_DISABLED);
     continue;
    }
-   queue.commitAmendment(binding.roundId(),ledger.commitment(binding.roundId()));var admission=enqueueObserved(capability.get(),binding);if(admission==Admission.accepted)acceptedForOpening++;else if(admission==Admission.already_known)alreadyKnown++;else if(admission==Admission.invalid_pin_schema){skipped(proposalSkips,"invalid_pin_schema");recordReason(perSource,amendment.amending(),IntakeBatchOutcome.SkipReason.INVALID_PIN_SCHEMA);}else if(admission==Admission.conflict){skipped(proposalSkips,"round_evidence_conflict");recordReason(perSource,amendment.amending(),IntakeBatchOutcome.SkipReason.ROUND_EVIDENCE_CONFLICT);}}}
+   queue.commitAmendment(binding.roundId(),ledger.commitment(binding.roundId()));var admission=enqueueObserved(round,binding);if(admission==Admission.accepted)acceptedForOpening++;else if(admission==Admission.already_known)alreadyKnown++;else if(admission==Admission.invalid_pin_schema){skipped(proposalSkips,"invalid_pin_schema");recordReason(perSource,amendment.amending(),IntakeBatchOutcome.SkipReason.INVALID_PIN_SCHEMA);if(!sent(binding.roundId()))unusable(amendment.amending(),"invalid_pin_schema",unusable);}else if(admission==Admission.conflict){skipped(proposalSkips,"round_evidence_conflict");recordReason(perSource,amendment.amending(),IntakeBatchOutcome.SkipReason.ROUND_EVIDENCE_CONFLICT);if(SourceOpenerQueue.external(binding))unusable(amendment.amending(),"round_evidence_conflict",unusable);}}}
   // Informational lineage, computed ONCE per cycle from one bounded receipt read, and only when
   // this cycle actually enqueues a proposal. Lazy on purpose: a cycle with nothing to report
   // performs no read at all, so an idle cycle costs nothing extra. Zero GitHub requests either
@@ -884,7 +935,8 @@ public final class SourceOpenerScheduler {
   // opening decision in this method is byte-identical.
   List<SourceLineage.Receipt> lineageReceipts=null;boolean lineageRead=false;
   for(var r:ready.values()){
-   if(amended.contains(r.number()))continue;
+   // An amendment without any GitVote replays its historical decision like every other proposal.
+   if(amended.contains(r.number())&&!r.historicalOnly())continue;
    // A reserved amending side is skipped rather than opened as a plain proposal, so the amendment
    // round stays openable later instead of being permanently blocked by an evidence conflict.
    if(reservedAmending.contains(r.number())){
@@ -943,12 +995,14 @@ public final class SourceOpenerScheduler {
    }
    // Admission withheld: this round is neither known nor new, so opening it is a batch's job. The
    // evidence stays collected and the source is reported, never silently dropped.
-   if(withheld&&!admissibleRound(r.number(),proposalBinding.roundId(),knownRounds)){
+   for(var round:r.rounds()) {
+   var roundBinding=round==r?proposalBinding:ledger.bind(round);
+   if(withheld&&!admissibleRound(r.number(),roundBinding.roundId(),knownRounds)){
     skipped(proposalSkips,"incremental_admit_disabled");
     recordReason(perSource,r.number(),IntakeBatchOutcome.SkipReason.INCREMENTAL_ADMIT_DISABLED);
     continue;
    }
-   var admission=enqueueObserved(r,proposalBinding);if(admission==Admission.accepted)acceptedForOpening++;else if(admission==Admission.already_known)alreadyKnown++;else if(admission==Admission.invalid_pin_schema){skipped(proposalSkips,"invalid_pin_schema");recordReason(perSource,r.number(),IntakeBatchOutcome.SkipReason.INVALID_PIN_SCHEMA);}else if(admission==Admission.conflict){skipped(proposalSkips,"round_evidence_conflict");recordReason(perSource,r.number(),IntakeBatchOutcome.SkipReason.ROUND_EVIDENCE_CONFLICT);}
+   var admission=enqueueObserved(round,roundBinding);if(admission==Admission.accepted)acceptedForOpening++;else if(admission==Admission.already_known)alreadyKnown++;else if(admission==Admission.invalid_pin_schema){skipped(proposalSkips,"invalid_pin_schema");recordReason(perSource,r.number(),IntakeBatchOutcome.SkipReason.INVALID_PIN_SCHEMA);if(!sent(roundBinding.roundId()))unusable(r.number(),"invalid_pin_schema",unusable);}else if(admission==Admission.conflict){skipped(proposalSkips,"round_evidence_conflict");recordReason(perSource,r.number(),IntakeBatchOutcome.SkipReason.ROUND_EVIDENCE_CONFLICT);if(SourceOpenerQueue.external(roundBinding))unusable(r.number(),"round_evidence_conflict",unusable);}
    // Informational only, and only for a proposal this cycle actually took on. Reported for an
    // accepted OR already-known row, because the operator wants the relation stated for the round
    // that is open, not only on the single cycle that first enqueued it.
@@ -970,7 +1024,7 @@ public final class SourceOpenerScheduler {
         +"; no relation is reported this cycle and opening is unaffected"));}}
     var report=SourceLineage.relations(r.number(),SourceLineage.paths(pins.get(r.number()).files()),lineageReceipts);
     if(report.present())log.accept(SourceOpenerQueue.oneLine(SourceLineage.line(r.number(),report)));
-   }}
+   }}}
   int seenMilestones=0;int eligibleMilestones=0;
   var completeMilestones=new HashSet<Long>();
   // The parent gate runs off two bounded ledger reads, BEFORE any milestone GitHub request, so a
@@ -1015,7 +1069,22 @@ public final class SourceOpenerScheduler {
    SourceEvidenceCollector.MilestoneCollection collection=fetchedMilestone.get();
    queue.retainEvidence(collection.batch());ledger.retainMilestoneEvidence(collection.batch());
    if(collection.batch().gaps().isEmpty())completeMilestones.add(number);
-   if(collection.ready().isEmpty()){skipped(milestoneSkips,"no_recognized_milestone_vote_comment");recordReason(perSource,number,IntakeBatchOutcome.SkipReason.NO_RECOGNIZED_MILESTONE_VOTE_COMMENT);}
+   queue.withdrawExternal(number);
+   if(collection.votes()!=null)reportCancelled(number,"milestone",collection.votes());
+    if(collection.votes()!=null&&collection.votes().route()==OpeningPolicySelection.Route.BALLOT)for(var vote:collection.votes().eligible()) {
+     String round=SourceEvidenceCollector.REPO+"/issues/"+number+"/comments/"+vote.commandId()+"/vote/"+vote.creationId();
+     if(collection.ready().stream().noneMatch(capability->capability.roundId().equals(round))&&!sent(round)){completeMilestones.remove(number);unusable(number,"vote_command_unusable",unusable);}
+    }
+    if(collection.votes()!=null&&collection.ready().isEmpty()) {
+    // An unsettled GitVote reading stays retryable; a cancelled one is final until the issue changes.
+    if(collection.votes().route()==OpeningPolicySelection.Route.WAIT)completeMilestones.remove(number);
+     var withheldReason=withheldVote(collection.votes());
+     skipped(milestoneSkips,withheldReason.key());
+     if(withheldReason==IntakeBatchOutcome.SkipReason.EVIDENCE_FETCH_FAILED)unusable.add(number);
+     recordReason(perSource,number,withheldReason);
+     log.accept(SourceOpenerQueue.oneLine("[Intake] opening withheld subject=#"+number+" reason="+collection.votes().reason()));
+   }
+   else if(collection.ready().isEmpty()){skipped(milestoneSkips,"no_recognized_milestone_vote_comment");recordReason(perSource,number,IntakeBatchOutcome.SkipReason.NO_RECOGNIZED_MILESTONE_VOTE_COMMENT);}
    for(var capability:collection.ready()){var binding=ledger.bind(capability);
     // The approved-parent admission must reach the enqueue site too. This backstop is round-level
     // and a newly admitted milestone has no known round id and no number beyond the boundary, so
@@ -1033,7 +1102,7 @@ public final class SourceOpenerScheduler {
      completeMilestones.remove(number);
      continue;
     }
-    if(scope==Scope.GENERIC||ConcordiaDemoScope.milestone(binding.repo(),Long.parseLong(binding.amendmentOriginal()))){eligibleMilestones++;var admission=enqueueObserved(capability,binding);if(admission==Admission.accepted)acceptedForOpening++;else if(admission==Admission.already_known)alreadyKnown++;else if(admission==Admission.invalid_pin_schema){skipped(milestoneSkips,"invalid_pin_schema");recordReason(perSource,number,IntakeBatchOutcome.SkipReason.INVALID_PIN_SCHEMA);}else if(admission==Admission.conflict){skipped(milestoneSkips,"round_evidence_conflict");recordReason(perSource,number,IntakeBatchOutcome.SkipReason.ROUND_EVIDENCE_CONFLICT);}}
+    if(scope==Scope.GENERIC||ConcordiaDemoScope.milestone(binding.repo(),Long.parseLong(binding.amendmentOriginal()))){eligibleMilestones++;var admission=enqueueObserved(capability,binding);if(admission==Admission.accepted)acceptedForOpening++;else if(admission==Admission.already_known)alreadyKnown++;else if(admission==Admission.invalid_pin_schema){skipped(milestoneSkips,"invalid_pin_schema");recordReason(perSource,number,IntakeBatchOutcome.SkipReason.INVALID_PIN_SCHEMA);if(!sent(binding.roundId()))unusable(number,"invalid_pin_schema",unusable);}else if(admission==Admission.conflict){skipped(milestoneSkips,"round_evidence_conflict");recordReason(perSource,number,IntakeBatchOutcome.SkipReason.ROUND_EVIDENCE_CONFLICT);if(SourceOpenerQueue.external(binding))unusable(number,"round_evidence_conflict",unusable);}}
     else skipped(milestoneSkips,"outside_curated_demo_scope");}
    if(++seenMilestones%INVENTORY_CHUNK==0||seenMilestones==milestones.size())log.accept("[Intake] catalogue "+seenMilestones+"/"+milestones.size()+" milestones");}
   // "Complete" here means ONLY "this cycle finished deciding about every proposal", which is what
@@ -1101,7 +1170,7 @@ public final class SourceOpenerScheduler {
    if(!entry.getValue().retryable()&&updates.containsKey(entry.getKey()))watermarks.collected(entry.getKey(),updates.get(entry.getKey()));
   // tick() performs the proof-backed transitions, so "opened" can only be counted after it, and
   // only as the transitions made in this cycle. FULL drains without recollection;
-  // automaticCycle retains its single-tick return contract.
+  // automaticCycle retains its single-tick return contract. The queue caps head retries per round.
   var openBeforeTick=queue.snapshot().stream()
     .filter(row->row.state()==SourceOpenerQueue.State.proven_open)
     .map(row->row.binding().roundId()).collect(java.util.stream.Collectors.toSet());
@@ -1113,7 +1182,7 @@ public final class SourceOpenerScheduler {
    // bounded and scoped to the chunk's rounds.
    tick=queue.snapshot().stream().anyMatch(row->row.state()==SourceOpenerQueue.State.queued)?"collected":"idle";
   }
-  else do{tick=queue.tick();if(tick.equals("opened")){opened++;if(drain)log.accept("[Intake] opening "+opened+"/"+total);}}while(drain&&tick.equals("opened"));
+  else do{tick=queue.tick();if(tick.equals("opened")){opened++;if(drain)log.accept("[Intake] opening "+opened+"/"+total);}}while(drain&&(tick.equals("opened")||tick.equals("head-retry")));
   long provenOpen=queue.snapshot().stream()
     .filter(row->row.state()==SourceOpenerQueue.State.proven_open)
     .filter(row->!openBeforeTick.contains(row.binding().roundId())).count();
@@ -1131,6 +1200,14 @@ public final class SourceOpenerScheduler {
     +" skipped_milestones="+(milestoneSkips.isEmpty()?"none":milestoneSkips.toString()));
   // One aggregate per cycle, printed only when evidence actually failed, so an untouched healthy
   // cycle keeps its existing output byte-identical.
+  long blocked=queue.snapshot().stream().filter(SourceOpenerQueue::needsAttention).count();
+  long uncertain=queue.snapshot().stream().filter(row->row.state()==SourceOpenerQueue.State.submission_uncertain).count();
+  long unsent=queue.snapshot().stream().filter(row->row.state()==SourceOpenerQueue.State.queued).count();
+  if(blocked>0)log.accept("[Intake] blocked_rounds="+blocked+" need attention");
+  if(uncertain>0)log.accept("[Intake] uncertain_rounds="+uncertain+" await reconciliation");
+  if(unsent>0&&restriction==null)log.accept("[Intake] unsent_rounds="+unsent);
+  // FULL never completes over a blocked or unsent round, an eligible round it could not queue, or a source it could not read.
+  if(drain&&(blocked>0||unsent>0||!unusable.isEmpty()||evidenceFailures.any())&&!tick.equals("proof-pending"))tick="blocked";
   if(evidenceFailures.any())log.accept("[Intake] evidence_failures="+evidenceFailures.total
     +" unreached="+evidenceFailures.unreached+" stopped="+evidenceFailures.stopToken());
   return tick;
@@ -1139,7 +1216,7 @@ public final class SourceOpenerScheduler {
   if(inventory.size()>50)throw new IOException("amendment inventory bound");
    collector.requireOpeningMatrix();
    for(var amendment:inventory){queue.withdrawVerification(amendment.amending());collector.withdrawHistorical(amendment.amending());}
-  for(var amendment:inventory){var ready=collector.readyAmendment(amendment,clock.instant());if(ready.isPresent()){var binding=ledger.bindAmendment(ready.get(),amendment);queue.commitAmendment(binding.roundId(),ledger.commitment(binding.roundId()));queue.enqueue(ready.get(),binding);}}
+  for(var amendment:inventory){var ready=collector.readyAmendment(amendment,clock.instant());if(ready.isPresent()){for(var round:ready.get().rounds()){if(submitted(round))continue;var binding=ledger.bindAmendment(round,amendment);queue.commitAmendment(binding.roundId(),ledger.commitment(binding.roundId()));queue.enqueue(round,binding);}}}
   return queue.tick();
  }
  /**
@@ -1176,7 +1253,7 @@ public final class SourceOpenerScheduler {
    collector.requireOpeningMatrix();
    for(var amendment:amendments){queue.withdrawVerification(amendment.amending());collector.withdrawHistorical(amendment.amending());}
   var amended=amendments.stream().map(VerifiedAmendment::amending).collect(java.util.stream.Collectors.toSet());
-  for(var amendment:amendments){var ready=collector.readyAmendment(amendment,clock.instant());if(ready.isPresent()){var binding=ledger.bindAmendment(ready.get(),amendment);queue.commitAmendment(binding.roundId(),ledger.commitment(binding.roundId()));queue.enqueue(ready.get(),binding);}}
+  for(var amendment:amendments){var ready=collector.readyAmendment(amendment,clock.instant());if(ready.isPresent()){for(var round:ready.get().rounds()){if(submitted(round))continue;var binding=ledger.bindAmendment(round,amendment);queue.commitAmendment(binding.roundId(),ledger.commitment(binding.roundId()));queue.enqueue(round,binding);}}}
   for(long number:proposals.stream().sorted().toList())if(!amended.contains(number))enqueueProposal(number);
   for(long number:milestones.stream().sorted().toList()){var collection=collector.collectMilestones(number,clock.instant());queue.retainEvidence(collection.batch());ledger.retainMilestoneEvidence(collection.batch());for(var ready:collection.ready())queue.enqueue(ready,ledger.bind(ready));}
   return queue.tick();
@@ -1200,7 +1277,7 @@ public final class SourceOpenerScheduler {
    if(selection.proof()==null||!selection.proof().matches(capability.historicalProof()))return;
    ledger.selectHistorical(binding.roundId(),capability.historicalProof());
   }
-  enqueueObserved(capability,binding);
+  for(var round:capability.rounds())enqueueObserved(round,round==capability?binding:ledger.bind(round));
  }
  public String cycle(List<Long> inventory)throws IOException {
   if(inventory.size()>50||inventory.stream().distinct().count()!=inventory.size())throw new IOException("bounded unique source inventory required");

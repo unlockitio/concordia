@@ -266,10 +266,11 @@ automatic eligible catalogue candidates; explicitly blank selects none; a
 nonempty numeric filter optionally narrows selection and malformed values refuse.
 No externally approved proposal list is required. Opening follows the source-state
 and trusted-GitVote matrix in [SOURCE-OPENER.md](../java/SOURCE-OPENER.md#proposal-opening-routes),
-without a calendar cutoff. An OPEN PR opens only while its latest trusted GitVote is
-active, not closed or cancelled. Earlier failed or cancelled intervals permit revoting.
-MERGED retains ballot routing for trusted GitVote; deliberately, a cancelled earlier
-interval followed by a new creation now selects BALLOT instead of the former WAIT.
+without a calendar cutoff. Each distinct trusted GitVote, active or already closed, opens its
+own External round on an OPEN or MERGED PR; one already cancelled opens nothing.
+GitVote rounds open but are not yet imported or resolved in this
+slice; the ledger refuses ballots, resolution and execution on them.
+MERGED with proven complete GitVote absence uses historical routing.
 Historical decision attestation has no calendar bound;
 actual identity and authority checks still apply to opening. Opening identity reaches only
 round-opener and historical-attestor; authorization CID/delegate reach only the
@@ -1616,7 +1617,7 @@ Use `BABYCDF_HTTP_VIA=host ./ledger.sh http contracts` or `BABYCDF_HTTP_VIA=host
 
 ### What this is
 
-Steps 3 and 4 select existing open, published, unresolved proposal and milestone rounds respectively, without curated subject numbers. Selection requires a fresh Intake journal observation of a correlated pending GitVote and no delegated-vote receipt. Unknown evidence is ineligible. A read-only ledger candidate query and offline journal selector run before the attempt marker; several eligible rounds list round IDs, subject URLs, closing times and exact selector commands. Step 3 now accepts the same explicit round selector as step 4. The milestone requires an actual pinned approval of its own original proposal. Live acceptance remains pending.
+Steps 3 and 4 select existing open, published, unresolved proposal and milestone rounds respectively, without curated subject numbers. External GitVote rounds are never offered, because they take no ledger ballots in this slice. Selection requires a fresh Intake journal observation of a correlated pending GitVote and no delegated-vote receipt. Unknown evidence is ineligible. A read-only ledger candidate query and offline journal selector run before the attempt marker; several eligible rounds list round IDs, subject URLs, closing times and exact selector commands. Step 3 now accepts the same explicit round selector as step 4. The milestone requires an actual pinned approval of its own original proposal. Live acceptance remains pending.
 
 Before either ballot or historical opening, the existing files evidence must show at least one
 `added` or `modified` Markdown file (`.md`, case-insensitive), at any depth under `proposals/`

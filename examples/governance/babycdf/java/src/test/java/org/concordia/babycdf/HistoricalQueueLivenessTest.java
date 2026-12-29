@@ -210,7 +210,7 @@ class HistoricalQueueLivenessTest {
                 "subject", record("url", text("https://github.com/" + SourceEvidenceCollector.REPO
                         + "/pull/" + number), "body", text(fingerprint)),
                 "sourceSnapshot", some, "roundId", text(roundId),
-                "closesAt", IntakeLedger.field(args, "closesAt"))));
+                "closesAt", IntakeLedger.field(args, "closesAt"),"authority",IntakeLedger.field(args,"authority"))));
     }
 
     void append(String entity, EventOuterClass.CreatedEvent e) {

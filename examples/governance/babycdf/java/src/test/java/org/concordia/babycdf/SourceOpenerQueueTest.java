@@ -15,7 +15,8 @@ class SourceOpenerQueueTest {
   public boolean anyActiveRound(){return active;}
   public void validate(SourceOpenerQueue.Binding b)throws IOException{if(invalid)throw new IOException("revision/archive");}
   public void openAt(SourceOpenerQueue.Binding b,Instant deadline)throws IOException{assertNotNull(deadline);open(b,120);}
- public void open(SourceOpenerQueue.Binding b,int seconds)throws IOException{assertEquals(120,seconds);opens++;if(landed){proofs.put(b.roundId(),new SourceOpenerQueue.Proof(b.roundId(),SourceOpenerQueue.digest(b),false));active=true;}if(lose)throw new IOException("lostack");}
+ public void openExternal(SourceOpenerQueue.Binding b,Optional<Instant> sourceClosedAt)throws IOException{open(b,120);}
+  public void open(SourceOpenerQueue.Binding b,int seconds)throws IOException{assertEquals(120,seconds);opens++;if(landed){proofs.put(b.roundId(),new SourceOpenerQueue.Proof(b.roundId(),SourceOpenerQueue.digest(b),false));active=true;}if(lose)throw new IOException("lostack");}
  }
  @Test void uncertainSubjectDoesNotBlockIndependentSubject()throws Exception {
   var first=ready(1);var second=ready(2);var ledger=new Ledger();ledger.lose=true;
@@ -127,4 +128,45 @@ class SourceOpenerQueueTest {
  @Test void blockedRowsNeverUpgradeAndPersistNoRawBody()throws Exception{var r=ready(1);var l=new Ledger();var q=new SourceOpenerQueue(root.toRealPath(),l);q.retainBlocked(binding(r),"unresolved");q.enqueue(r,binding(r));assertEquals("idle",q.tick());assertEquals(0,l.opens);String saved=Files.readString(root.resolve("source-opener-v1.json"));assertFalse(saved.contains("raw body"));assertFalse(saved.contains("Bearer"));}
  @Test void completedReceiptResetBlocksAndQueuedDeserializationCannotExecute()throws Exception{var r=ready(1);var l=new Ledger();var q=new SourceOpenerQueue(root.toRealPath(),l);q.enqueue(r,binding(r));assertThrows(IOException.class,()->new SourceOpenerQueue(root.toRealPath(),l).tick());l.landed=true;l.complete=true;q.tick();l.proofs.clear();assertThrows(IOException.class,q::tick);assertEquals(1,l.opens);}
  @Test void malformedLegacyAndConflictsRejected()throws Exception{Files.writeString(root.resolve("source-opener-v1.json"),"{\"legacy\":true}");assertThrows(IOException.class,()->new SourceOpenerQueue(root.toRealPath(),new Ledger()));}
+ @Test void aCompletedNativeRoundWhoseReceiptVanishedFailsAndOpensNothingNative()throws Exception {
+  var ledger=new Ledger();ledger.landed=true;var first=ready(1);var second=ready(2);
+  try(var queue=new SourceOpenerQueue(root.toRealPath(),ledger,Duration.ofDays(21),Clock.fixed(now,ZoneOffset.UTC))) {
+   queue.enqueue(first,binding(first));assertEquals("opened",queue.tick());ledger.complete=true;queue.tick();
+   assertEquals(SourceOpenerQueue.State.completed,queue.snapshot().getFirst().state());
+   ledger.proofs.clear();queue.enqueue(second,binding(second));
+   for(int i=0;i<2;i++)assertThrows(IOException.class,queue::tick);
+   assertEquals(1,ledger.opens);assertEquals(SourceOpenerQueue.State.queued,queue.snapshot().getLast().state());
+  }
+ }
+ @Test void anUnconfirmedNativeRoundFailsStaysQueuedAndOpensOnceConfirmed()throws Exception {
+  var ledger=new Ledger();ledger.landed=true;var source=ready(1);
+  try(var queue=new SourceOpenerQueue(root.toRealPath(),ledger)){queue.enqueue(source,binding(source));}
+  try(var queue=new SourceOpenerQueue(root.toRealPath(),ledger)) {
+   assertThrows(IOException.class,queue::tick);assertEquals(0,ledger.opens);
+   assertEquals(SourceOpenerQueue.State.queued,queue.snapshot().getFirst().state());
+   queue.enqueue(source,binding(source));assertEquals("opened",queue.tick());assertEquals(1,ledger.opens);
+  }
+ }
+ @Test void aSecondNativeRoundWaitsUnsentWhileTheFirstIsUncertainOrOpen()throws Exception {
+  var ledger=new Ledger();ledger.lose=true;var first=ready(1);var retry=first.forAttempt(first.roundId()+"/retry/"+"c".repeat(64),first.roundId());
+  var base=binding(first);var second=new SourceOpenerQueue.Binding(base.repo(),base.number(),base.kind(),base.credentialCid(),base.version(),base.fingerprint(),base.evidenceDigest(),retry.roundId(),base.eventAt(),base.sourceId(),base.pinJson(),first.roundId(),"");
+  try(var queue=new SourceOpenerQueue(root.toRealPath(),ledger,Duration.ofDays(21),Clock.fixed(now,ZoneOffset.UTC))) {
+   queue.enqueue(first,base);assertThrows(IOException.class,queue::tick);queue.enqueue(retry,second);
+   assertEquals("proof-pending",queue.tick());
+   ledger.proofs.put(base.roundId(),new SourceOpenerQueue.Proof(base.roundId(),SourceOpenerQueue.digest(base),false));
+   assertEquals("proven-open",queue.tick());assertEquals("proven-open",queue.tick());
+   assertEquals(1,ledger.opens);
+   assertEquals(List.of(SourceOpenerQueue.State.proven_open,SourceOpenerQueue.State.queued),queue.snapshot().stream().map(SourceOpenerQueue.Row::state).toList());
+  }
+ }
+ @Test void evidenceTheCollectorContradictedIsNeverSent()throws Exception {
+  var ledger=new Ledger();ledger.landed=true;var source=ready(1);var b=binding(source);
+  var older=new SourceOpenerQueue.Binding(b.repo(),b.number(),b.kind(),"older-credential",b.version(),b.fingerprint(),b.evidenceDigest(),b.roundId(),b.eventAt(),b.sourceId(),b.pinJson(),b.previousRound(),b.amendmentOriginal());
+  try(var queue=new SourceOpenerQueue(root.toRealPath(),ledger)) {
+   queue.enqueue(source,older);
+   assertThrows(SourceOpenerQueue.RoundEvidenceConflict.class,()->queue.enqueue(source,b));
+   assertThrows(IOException.class,queue::tick);assertEquals(0,ledger.opens);
+   assertEquals(SourceOpenerQueue.State.queued,queue.snapshot().getFirst().state());
+  }
+ }
 }

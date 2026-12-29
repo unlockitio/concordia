@@ -93,10 +93,12 @@ class SourceOpenerChampionGateTest {
    List<String> logs,SourceEvidenceCollector collector,Clock clock)throws Exception {
   var rows=new HashMap<String,List<EventOuterClass.CreatedEvent>>();
   rows.put("SourceObservationCredential",credentials);
+   rows.put("AgendaGovernor",AllEligibleSourceRoundsTest.settledGovernors());
+   rows.put("RegisteredVotingRight",PrimaryRightsFixtures.rights("opener","test-cdf",HistoricalSelectionIntegrityTest.PRIMARIES,clock.instant()));
   var rpc=new SourceOpenerLedger.Rpc(){
    public Instant now(){return clock.instant();}
    public List<EventOuterClass.CreatedEvent> active(String m,String e){return rows.getOrDefault(e,List.of());}
-   public void submit(CommandServiceOuterClass.SubmitAndWaitRequest r){ }
+   public void submit(CommandServiceOuterClass.SubmitAndWaitRequest r)throws java.io.IOException { AllEligibleSourceRoundsTest.publish(rows,credentials,r); }
   };
   var proof=new IntakeLedger("opener",AllEligibleSourceRoundsTest.PKG,AllEligibleSourceRoundsTest.PKG,
     "gov","user",journal,r->{},(p,m,e)->rows.getOrDefault(e,List.of()),false);

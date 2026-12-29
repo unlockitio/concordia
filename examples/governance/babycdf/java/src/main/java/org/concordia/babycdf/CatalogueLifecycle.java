@@ -92,6 +92,9 @@ final class CatalogueLifecycle {
             if(current==null || !HistoricalDecisionReplay.canonicallyEqual(current,stored))
                 return IntakeBatchOutcome.SkipReason.LIFECYCLE_PENDING;
         }
+        // Every GitVote opens its own round, so an earlier round never hides a later vote. Opening
+        // selection decides from the same evidence.
+        if(!OpeningPolicySelection.classify(number,capture).intervals().isEmpty()) return null;
         var disposition=classify(capture,observedAt,existing);
         if(disposition.route()==Route.CLOSED_WITHOUT_VOTE) {
             writer.record(number,SourceObservation.hash("catalogue-admin-proof/v1|"+stored.fingerprint()

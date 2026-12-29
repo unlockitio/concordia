@@ -229,7 +229,7 @@ public final class Reviewer {
             ValueOuterClass.Record subject = record(field(event.getCreateArguments(), "subject"));
             String url = text(field(subject, "url"));
             String body = text(field(subject, "body"));
-            ValueOuterClass.Value closes = field(event.getCreateArguments(), "closesAt");
+            ValueOuterClass.Value closes = field(event.getCreateArguments(), "closesAt").getOptional().getValue();
             String closesAt = closes.hasTimestamp() ? String.valueOf(closes.getTimestamp()) : "";
             return new OpenAgenda(event.getContractId(), roundId, url, body, closesAt);
         }
@@ -375,7 +375,8 @@ public final class Reviewer {
             for (OpenAgenda agenda : agendaSnapshot) {
                 long closes = agenda.closesAt().isBlank() ? 0L : Long.parseLong(agenda.closesAt());
                 // Recommending on a closed agenda would be advice nobody can act on.
-                if (closes > 0L && closes <= nowMicros) continue;
+                // A round without a ledger deadline mirrors a source vote and accepts no ballots here.
+                if (closes <= nowMicros) continue;
                 agendas.add(Advisory.JSON.createObjectNode()
                         .put("contract_id", agenda.contractId()).put("round_id", agenda.roundId())
                         .put("subject_url", agenda.subjectUrl()).put("subject_body", agenda.subjectBody())

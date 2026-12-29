@@ -9,7 +9,9 @@ import static org.concordia.babycdf.SourceCatalogueCodec.*;
 /** Production Ledger API adapter; all reads bounded, no receipt/head archive operation. */
 public final class SourceOpenerLedger implements SourceOpenerQueue.Ledger,AutoCloseable {
  static final String RULE="Cap.Examples.BabyCdf.RuleVote",CREDENTIAL="Cap.Examples.BabyCdf.SourceObservationCredential";
- interface Rpc {List<EventOuterClass.CreatedEvent> active(String module,String entity)throws IOException;void submit(CommandServiceOuterClass.SubmitAndWaitRequest request)throws IOException;Instant now();}
+ interface Rpc {List<EventOuterClass.CreatedEvent> active(String module,String entity)throws IOException;void submit(CommandServiceOuterClass.SubmitAndWaitRequest request)throws IOException;Instant now();
+   /** Refuses a command this worker may not submit, before the round is marked as possibly sent. */
+   default void authorize(CommandsOuterClass.Commands commands)throws IOException {}}
  private final String party,impl,governor,user;private Rpc rpc;private final ManagedChannel channel;private final IntakeLedger proofLedger;
  public SourceOpenerLedger(int port,String party,String impl,String demo,String governor,String user,Path journal) {
   if(!impl.matches("[0-9a-f]{64}")||party.isBlank()||governor.isBlank())throw new IllegalArgumentException("explicit opener ledger configuration required");
@@ -22,7 +24,7 @@ public final class SourceOpenerLedger implements SourceOpenerQueue.Ledger,AutoCl
      var filters=TransactionFilterOuterClass.Filters.newBuilder().addCumulative(TransactionFilterOuterClass.CumulativeFilter.newBuilder().setTemplateFilter(TransactionFilterOuterClass.TemplateFilter.newBuilder().setTemplateId(IntakeLedger.id(IntakeLedger.IMPL_PACKAGE_NAME,module,entity))));
      var stream=service.getActiveContracts(StateServiceOuterClass.GetActiveContractsRequest.newBuilder().setActiveAtOffset(offset).setEventFormat(TransactionFilterOuterClass.EventFormat.newBuilder().putFiltersByParty(party,filters.build()).setVerbose(true)).build());
      var out=new ArrayList<EventOuterClass.CreatedEvent>();int count=0,bytes=0;
-     while(stream.hasNext()){var row=stream.next();bytes+=row.getSerializedSize();if(++count>10000||bytes>20_000_000||row.hasIncompleteAssigned()||row.hasIncompleteUnassigned())throw new IOException("bounded opener ACS unavailable");
+     while(stream.hasNext()){var row=stream.next();bytes+=row.getSerializedSize();if(++count>10000||bytes>20_000_000||row.hasIncompleteAssigned()||row.hasIncompleteUnassigned())throw new SourceOpenerQueue.LedgerUnavailable("bounded opener ACS unavailable");
       if(row.hasActiveContract()){var e=row.getActiveContract().getCreatedEvent();IntakeLedger.verifyActiveEvent(e,IntakeLedger.id(impl,module,entity),party);if("Cap.Examples.BabyCdf.Rights".equals(module)&&"RegisteredVotingRight".equals(entity)){
         var fields=e.getCreateArguments().getFieldsList();
         var members=fields.stream().filter(f->"member".equals(f.getLabel())).toList();
@@ -32,9 +34,9 @@ public final class SourceOpenerLedger implements SourceOpenerQueue.Ledger,AutoCl
           ||e.getSignatoriesCount()!=2||!new java.util.HashSet<>(e.getSignatoriesList()).equals(java.util.Set.of(party,members.get(0).getValue().getParty())))throw new IOException("foreign registered-right signatory");
        }else if(!e.getSignatoriesList().equals(List.of(party)))throw new IOException("foreign opener signatory");out.add(e);}}
      return out;
-    }catch(io.grpc.StatusRuntimeException failure){throw new IOException("opener ACS unavailable");}
+    }catch(io.grpc.StatusRuntimeException failure){throw new SourceOpenerQueue.LedgerUnavailable("opener ACS unavailable");}
    }
-   public void submit(CommandServiceOuterClass.SubmitAndWaitRequest request)throws IOException {try{CommandServiceGrpc.newBlockingStub(channel).withDeadlineAfter(15,TimeUnit.SECONDS).submitAndWait(request);}catch(io.grpc.StatusRuntimeException failure){System.err.println("Automatic source submission status="+failure.getStatus().getCode().name());throw new IOException("opener submission uncertain; proof only");}}
+   public void submit(CommandServiceOuterClass.SubmitAndWaitRequest request)throws IOException {try{CommandServiceGrpc.newBlockingStub(channel).withDeadlineAfter(15,TimeUnit.SECONDS).submitAndWait(request);}catch(io.grpc.StatusRuntimeException failure){System.err.println("Automatic source submission status="+failure.getStatus().getCode().name());throw new IOException("opener submission uncertain; proof only",failure);}}
   };
  }
  SourceOpenerLedger(String party,String impl,String governor,String user,Rpc rpc,IntakeLedger proofLedger){this.party=party;this.impl=impl;this.governor=governor;this.user=user;this.rpc=rpc;this.proofLedger=proofLedger;channel=null;}
@@ -115,11 +117,29 @@ public final class SourceOpenerLedger implements SourceOpenerQueue.Ledger,AutoCl
  private final Map<String,SourceOpenerQueue.AmendmentCommitment> commitments=new HashMap<>();
  public SourceOpenerQueue.AmendmentCommitment commitment(String round)throws IOException {var c=commitments.get(round);if(c==null)throw new IOException("amendment commitment unavailable");return c;}
  public void restoreCommitment(String round,SourceOpenerQueue.AmendmentCommitment c)throws IOException {var old=commitments.putIfAbsent(round,c);if(old!=null&&!old.equals(c))throw new IOException("amendment commitment conflict");}
+ /**
+  * An amended proposal with several GitVotes has one External receipt per vote. The earliest vote
+  * stands for the original, because a later vote can never change that choice. Any other set of
+  * receipts is returned unchanged, so the caller's uniqueness check still applies.
+  */
+ private static List<EventOuterClass.CreatedEvent> earliestVote(List<EventOuterClass.CreatedEvent> receipts)throws IOException {
+  if(receipts.size()<2)return receipts;
+  EventOuterClass.CreatedEvent earliest=null;long lowest=Long.MAX_VALUE;
+  for(var receipt:receipts) {
+   String creation=safe(receipt,"roundId").replaceFirst("^.*/vote/","");
+   if(!RoundAuthorityCodec.of(receipt.getCreateArguments()).equals(RoundAuthorityCodec.EXTERNAL)||!creation.matches("[1-9][0-9]{0,17}"))return receipts;
+   if(Long.parseLong(creation)<lowest){lowest=Long.parseLong(creation);earliest=receipt;}
+  }
+  return List.of(earliest);
+ }
  public SourceOpenerQueue.Binding bindAmendment(SourceEvidenceCollector.Ready ready,VerifiedAmendment verified)throws IOException {
   if(verified.amending()!=ready.number())throw new IOException("amendment source mismatch");
   var b=bind(ready);amendments.put(b.roundId(),verified);
-  var originals=rpc.active(RULE,"AgendaRoundReceipt").stream().filter(e->{try{var s=IntakeLedger.field(e.getCreateArguments(),"sourceSnapshot").getOptional().getValue().getRecord();return IntakeLedger.number(IntakeLedger.field(s,"observation").getRecord(),"number")==verified.original();}catch(IOException invalid){return false;}}).toList();
-  if(originals.size()!=1)throw new IOException("unique active original receipt required");String originalRound=IntakeLedger.text(originals.getFirst().getCreateArguments(),"roundId");
+  var matches=new ArrayList<EventOuterClass.CreatedEvent>();
+   for(var receipt:rpc.active(RULE,"AgendaRoundReceipt"))
+    if(matchesOriginal(receipt,verified))matches.add(receipt);
+   var originals=earliestVote(matches);
+   if(originals.size()!=1)throw new IOException("unique active original receipt required");String originalRound=IntakeLedger.text(originals.getFirst().getCreateArguments(),"roundId");
   var originalSnapshot=IntakeLedger.field(originals.getFirst().getCreateArguments(),"sourceSnapshot").getOptional().getValue().getRecord();
   String originalEncoded=Base64.getEncoder().encodeToString(normalized(IntakeLedger.field(originalSnapshot,"pin")).toByteArray());String amendingEncoded=Base64.getEncoder().encodeToString(normalized(pin(b)).toByteArray());
   var c=new SourceOpenerQueue.AmendmentCommitment(verified.repo(),verified.original(),verified.amending(),originalRound,originalEncoded,amendingEncoded,verified.manifestDigest(),verified.evidenceId());restoreCommitment(b.roundId(),c);
@@ -447,11 +467,16 @@ public final class SourceOpenerLedger implements SourceOpenerQueue.Ledger,AutoCl
     var subject=IntakeLedger.field(proposal.getCreateArguments(),"subject").getRecord();
     String expectedUrl="https://github.com/"+b.repo()+(b.kind().equals("proposal")?"/pull/":"/issues/")+b.number();
     if(!expectedUrl.equals(IntakeLedger.text(subject,"url"))||!b.fingerprint().equals(IntakeLedger.text(subject,"body")))throw new IOException("active proposal subject mismatch");
+    var closesAt=ServiceLedgerValues.closesAt(proposal.getCreateArguments());
+    if(SourceOpenerQueue.external(b)) {
+     if(!RoundAuthorityCodec.of(proposal.getCreateArguments()).equals(RoundAuthorityCodec.EXTERNAL))throw new IOException("active proposal is not an external round");
+     // The pinned terms must be exactly this vote, closed exactly when the round says it closed.
+     var terms=RoundAuthorityCodec.external(expectedUrl,SourceOpenerQueue.externalVote(b),b.eventAt(),closesAt.orElse(null));
+     if(!ServiceLedgerValues.sameValue(terms,IntakeLedger.field(proposal.getCreateArguments(),RoundAuthorityCodec.FIELD)))throw new IOException("active proposal source vote mismatch");
+     return Optional.of(new SourceOpenerQueue.Proof(b.roundId(),SourceOpenerQueue.digest(b),false,proposal.getContractId(),closesAt.map(Instant::toString).orElse("")));
+    }
     if(expectedDeadline.isEmpty())throw new IOException("active proposal deadline provenance unavailable");
-    var closesAt=IntakeLedger.field(proposal.getCreateArguments(),"closesAt");
-    if(!closesAt.hasTimestamp())throw new IOException("active proposal lacks authoritative deadline");
-    long micros=closesAt.getTimestamp();
-    var deadline=java.time.Instant.ofEpochSecond(Math.floorDiv(micros,1_000_000L),Math.floorMod(micros,1_000_000L)*1000L);
+    var deadline=closesAt.orElseThrow(()->new IOException("active proposal lacks authoritative deadline"));
     if(!deadline.equals(expectedDeadline.get()))throw new IOException("active proposal persisted deadline mismatch");
     return Optional.of(new SourceOpenerQueue.Proof(b.roundId(),SourceOpenerQueue.digest(b),false,proposal.getContractId(),deadline.toString()));
    }
@@ -538,12 +563,12 @@ public final class SourceOpenerLedger implements SourceOpenerQueue.Ledger,AutoCl
    if(!subject.hasRecord())throw new IOException("milestone receipt subject unavailable");
    if(url.equals(IntakeLedger.text(subject.getRecord(),"url")))matches++;
   }
-  if(matches>1){System.err.println("[Intake] BLOCKED milestone="+url+" existingVotes="+matches+"; reconciliation required; no automatic changes");throw new IOException("multiple votes already exist for milestone; reconciliation required");}
+  if(matches>1){System.err.println("[Intake] BLOCKED milestone="+url+" existingVotes="+matches+"; reconciliation required; no automatic changes");throw new SourceOpenerQueue.MilestoneConflict("multiple votes already exist for milestone; reconciliation required");}
   if(matches>0)return true;
   for(var proposal:rpc.active(RULE,"AgendaProposal")) {
    var subject=IntakeLedger.field(proposal.getCreateArguments(),"subject");
    if(!subject.hasRecord())throw new IOException("proposal subject unavailable");
-   if(url.equals(IntakeLedger.text(subject.getRecord(),"url")))throw new IOException("milestone proposal without receipt; reconciliation required");
+   if(url.equals(IntakeLedger.text(subject.getRecord(),"url")))throw new SourceOpenerQueue.MilestoneConflict("milestone proposal without receipt; reconciliation required");
   }
   return false;
  }
@@ -559,6 +584,7 @@ public final class SourceOpenerLedger implements SourceOpenerQueue.Ledger,AutoCl
   return matches.isEmpty()?"":IntakeLedger.field(matches.getFirst().getCreateArguments(),"state").getEnum().getConstructor();
  }
  SourceEvidenceCollector.Ready attemptCapability(SourceEvidenceCollector.Ready ready)throws IOException {
+  if(ready.external())return ready;
   var rows=rpc.active(RULE,"SourceAttemptLifecycle").stream().filter(event->{try{return IntakeLedger.number(event.getCreateArguments(),"number")==ready.number()
     && IntakeLedger.text(event.getCreateArguments(),"kind").equals(ready.kind())
     && IntakeLedger.field(event.getCreateArguments(),"opener").getParty().equals(party);}catch(IOException invalid){throw new java.io.UncheckedIOException(invalid);}}).toList();
@@ -578,11 +604,12 @@ public final class SourceOpenerLedger implements SourceOpenerQueue.Ledger,AutoCl
   }catch(IOException bad){return false;}}).toList();
   if(candidates.size()!=1)throw new IOException("exact registered source unavailable");var e=candidates.getFirst();var r=e.getCreateArguments();var observation=SourceCatalogueCodec.observation(IntakeLedger.field(r,"observation").getRecord());
   String previous=ready.attemptPrevious(),original="";
-  if(ready.kind().equals("milestone")){if(observation.parentPR()==null)throw new IOException("milestone original proposal missing");original=Long.toString(observation.parentPR());var heads=rpc.active(RULE,"SourceRoundHead").stream().filter(h->{try{return IntakeLedger.number(h.getCreateArguments(),"number")==ready.number();}catch(IOException bad){return false;}}).toList();if(heads.size()>1)throw new IOException("duplicate milestone head");if(!heads.isEmpty())previous=IntakeLedger.text(heads.getFirst().getCreateArguments(),"latest");retainMilestoneEvidence(new SourceEvidenceCollector.Batch(List.of(),List.of(),Instant.EPOCH,Instant.EPOCH));}
+  if(ready.kind().equals("milestone")){if(observation.parentPR()==null)throw new IOException("milestone original proposal missing");original=Long.toString(observation.parentPR());}
+  if(ready.kind().equals("milestone")&&!ready.external()){var heads=rpc.active(RULE,"SourceRoundHead").stream().filter(h->{try{return IntakeLedger.number(h.getCreateArguments(),"number")==ready.number();}catch(IOException bad){return false;}}).toList();if(heads.size()>1)throw new IOException("duplicate milestone head");if(!heads.isEmpty())previous=IntakeLedger.text(heads.getFirst().getCreateArguments(),"latest");retainMilestoneEvidence(new SourceEvidenceCollector.Batch(List.of(),List.of(),Instant.EPOCH,Instant.EPOCH));}
   return new SourceOpenerQueue.Binding(SourceEvidenceCollector.REPO,ready.number(),ready.kind(),e.getContractId(),IntakeLedger.number(r,"version"),IntakeLedger.text(r,"fingerprint"),observation.bodySha256(),ready.roundId(),ready.eventAt(),ready.sourceId(),ready.pinJson(),previous,original);
  }
  public SourceOpenerQueue.Binding prepare(SourceOpenerQueue.Binding b)throws IOException {
-  if(!b.kind().equals("milestone"))return b;
+  if(!b.kind().equals("milestone")||SourceOpenerQueue.external(b))return b;
   retainMilestoneEvidence(new SourceEvidenceCollector.Batch(List.of(),List.of(),Instant.EPOCH,Instant.EPOCH));
   var heads=rpc.active(RULE,"SourceRoundHead").stream().filter(h->{try{return IntakeLedger.number(h.getCreateArguments(),"number")==b.number();}catch(IOException invalid){return false;}}).toList();if(heads.size()>1)throw new IOException("duplicate milestone head");String previous=heads.isEmpty()?"":IntakeLedger.text(heads.getFirst().getCreateArguments(),"latest");
   if(!previous.isEmpty()){
@@ -614,7 +641,7 @@ public final class SourceOpenerLedger implements SourceOpenerQueue.Ledger,AutoCl
    }
    if(!retry)throw new IOException("proposal predecessor is not the latest retryable ledger attempt");
   }
-  if(b.kind().equals("milestone")){var heads=rpc.active(RULE,"SourceRoundHead").stream().filter(h->{try{return IntakeLedger.number(h.getCreateArguments(),"number")==b.number();}catch(IOException invalid){return false;}}).toList();String latest=heads.isEmpty()?"":IntakeLedger.text(heads.getFirst().getCreateArguments(),"latest");if(heads.size()>1||!latest.equals(b.previousRound()))throw new IOException("milestone latest head changed/reset");retainMilestoneEvidence(new SourceEvidenceCollector.Batch(List.of(),List.of(),Instant.EPOCH,Instant.EPOCH));}
+  if(b.kind().equals("milestone")&&!SourceOpenerQueue.external(b)){var heads=rpc.active(RULE,"SourceRoundHead").stream().filter(h->{try{return IntakeLedger.number(h.getCreateArguments(),"number")==b.number();}catch(IOException invalid){return false;}}).toList();String latest=heads.isEmpty()?"":IntakeLedger.text(heads.getFirst().getCreateArguments(),"latest");if(heads.size()>1||!latest.equals(b.previousRound()))throw new IOException("milestone latest head changed/reset");retainMilestoneEvidence(new SourceEvidenceCollector.Batch(List.of(),List.of(),Instant.EPOCH,Instant.EPOCH));}
   if(rpc.active(RULE,"AgendaGovernor").stream().noneMatch(e->e.getContractId().equals(governor)&&party.equals(e.getSignatories(0))))throw new IOException("governor unavailable");
  }
  public void open(SourceOpenerQueue.Binding b,int seconds)throws IOException {
@@ -626,7 +653,83 @@ public final class SourceOpenerLedger implements SourceOpenerQueue.Ledger,AutoCl
   if(governors.size()!=1)throw new IOException("BLOCKED: governor unavailable for primary credential coverage");
   PrimaryRights.references(governors.getFirst(),rpc.active("Cap.Examples.BabyCdf.Rights","RegisteredVotingRight"),party,rpc.now(),deadline);
  }
- public void openAt(SourceOpenerQueue.Binding b,java.time.Instant deadline)throws IOException {
+ private static boolean amendment(SourceOpenerQueue.Binding b){return b.kind().equals("proposal")&&!b.amendmentOriginal().isEmpty();}
+  private static boolean matchesOriginal(EventOuterClass.CreatedEvent receipt,VerifiedAmendment verified) {
+   try {
+    var args=receipt.getCreateArguments();
+    var snapshot=IntakeLedger.field(args,"sourceSnapshot").getOptional().getValue().getRecord();
+    if(IntakeLedger.number(IntakeLedger.field(snapshot,"observation").getRecord(),"number")!=verified.original())return false;
+    String subject="https://github.com/"+verified.repo()+"/pull/"+verified.original();
+    if(args.getFieldsList().stream().anyMatch(f->f.getLabel().equals("agenda"))) {
+     var agenda=IntakeLedger.field(args,"agenda").getVariant();
+     if(!agenda.getConstructor().equals("Grant")||!subject.equals(IntakeLedger.text(agenda.getValue().getRecord(),"url")))return false;
+    } else if(safe(receipt,"roundId").contains("/vote/")&&!safe(receipt,"roundId").startsWith(verified.repo()+"/pull/"+verified.original()+"/vote/"))return false;
+    var originalPin=IntakeLedger.field(snapshot,"pin");var fieldsPin=originalPin.getVariant().getValue().getRecord();var filePins=new ArrayList<SourceEvidence.FilePin>();for(var file:IntakeLedger.field(fieldsPin,"files").getList().getElementsList())filePins.add(new SourceEvidence.FilePin(IntakeLedger.text(file.getRecord(),"path"),"modified",IntakeLedger.text(file.getRecord(),"blob"),""));
+   // S2 pin commits statuses as well. A receipt without matching full pin metadata
+   // cannot establish the checked original; do not silently weaken the commitment.
+   String receiptHead=IntakeLedger.text(fieldsPin,"headCommit");
+   if(!receiptHead.equals(verified.originalProposal().head())||!VerifiedAmendment.pin(verified.originalProposal()).equals(verified.originalPin()))return false;
+   var expectedFiles=verified.originalProposal().files().stream().map(f->f.path()+":"+f.blob()).sorted().toList();var receiptFiles=filePins.stream().map(f->f.path()+":"+f.blob()).sorted().toList();if(!expectedFiles.equals(receiptFiles))return false;
+   return true;
+   }catch(IOException invalid){return false;}
+  }
+
+ /** ProposeAmendment arguments: those of ProposeAgenda plus the verified relation to the original. */
+ private ValueOuterClass.Value amendmentArguments(SourceOpenerQueue.Binding b,ValueOuterClass.Value args)throws IOException {
+   var verified=amendments.get(b.roundId());if(verified==null)throw new IOException("verified amendment must be restored, never journal assertion");
+   var committed=commitment(b.roundId());
+    var originals=rpc.active(RULE,"AgendaRoundReceipt").stream().filter(e->committed.originalRound().equals(safe(e,"roundId"))).toList();
+    if(originals.size()!=1||!matchesOriginal(originals.getFirst(),verified))throw new IOException("committed original receipt missing or mismatched");
+    var original=originals.getFirst();
+    var snapshot=IntakeLedger.field(original.getCreateArguments(),"sourceSnapshot").getOptional().getValue().getRecord();
+    if(!committed.originalPin().equals(Base64.getEncoder().encodeToString(normalized(IntakeLedger.field(snapshot,"pin")).toByteArray())))throw new IOException("committed original pin changed");
+    var relation=record("repo",text(b.repo()),"originalNumber",integer(verified.original()),"amendingNumber",integer(b.number()),"originalRound",text(IntakeLedger.text(original.getCreateArguments(),"roundId")),"originalPin",IntakeLedger.field(snapshot,"pin"),"amendingPin",pin(b),"manifestDigest",text(verified.manifestDigest()),"evidenceId",integer(verified.evidenceId()));
+   var fields=args.getRecord().toBuilder();for(int i=0;i<fields.getFieldsCount();i++)if(fields.getFields(i).getLabel().equals("source"))fields.setFields(i,fields.getFields(i).toBuilder().setValue(source(b)));
+   fields.addFields(ValueOuterClass.RecordField.newBuilder().setLabel("relation").setValue(relation));return ValueOuterClass.Value.newBuilder().setRecord(fields).build();
+ }
+ /**
+  * Opens one GitVote as an ExternalAuthority round. The rights are checked at the current time: the
+  * source fixes the close time, if there is one, so no ledger deadline or voting window applies.
+  */
+ public void openExternal(SourceOpenerQueue.Binding b,Optional<Instant> sourceClosedAt)throws IOException {
+   prepareExternal(b,sourceClosedAt).submit();
+  }
+  public SourceOpenerQueue.ExternalDispatch prepareExternal(SourceOpenerQueue.Binding b,Optional<Instant> sourceClosedAt)throws IOException {
+  long creation=SourceOpenerQueue.externalVote(b);
+  if(creation==0L)throw new IOException("round is not an external source vote");
+  validate(b);
+  var governors=rpc.active(RULE,"AgendaGovernor").stream().filter(e->e.getContractId().equals(governor)).toList();
+  if(governors.size()!=1)throw new IOException("BLOCKED: governor unavailable for primary credential coverage");
+  var now=rpc.now();
+  var primaryRights=PrimaryRights.references(governors.getFirst(),rpc.active("Cap.Examples.BabyCdf.Rights","RegisteredVotingRight"),party,now,now);
+  String url="https://github.com/"+b.repo()+(b.kind().equals("proposal")?"/pull/":"/issues/")+b.number();
+  var args=record("primaryRights",primaryRights,"proposer",ValueOuterClass.Value.newBuilder().setParty(party).build(),"roundId",text(b.roundId()),"agenda",agenda(b),"baseVersion",integer(0),
+    "closesAt",RoundAuthorityCodec.optional(sourceClosedAt.map(RoundAuthorityCodec::time).orElse(null)),"source",RoundAuthorityCodec.optional(source(b)),
+    RoundAuthorityCodec.FIELD,RoundAuthorityCodec.external(url,creation,b.eventAt(),sourceClosedAt.orElse(null)));
+  var command=CommandsOuterClass.Command.newBuilder().setExercise(CommandsOuterClass.ExerciseCommand.newBuilder().setTemplateId(IntakeLedger.id(impl,RULE,"AgendaGovernor")).setContractId(governor).setChoice(amendment(b)?"ProposeAmendment":"ProposeAgenda").setChoiceArgument(amendment(b)?amendmentArguments(b,args):args));
+  var request=CommandServiceOuterClass.SubmitAndWaitRequest.newBuilder().setCommands(CommandsOuterClass.Commands.newBuilder().setUserId(user).addActAs(party).setCommandId("babycdf-auto-"+SourceOpenerQueue.digest(b)).addCommands(command)).build();
+   rpc.authorize(request.getCommands());
+   return ()->{
+    try{submitScoped(request);}
+    catch(IOException|io.grpc.StatusRuntimeException failure){
+     if(definiteExternalRejection(failure))throw new SourceOpenerQueue.DefiniteExternalRejection();
+     throw failure;
+    }
+   };
+ }
+ private static boolean definiteExternalRejection(Throwable failure) {
+   try {
+    var trailers=io.grpc.Status.trailersFromThrowable(failure);
+    if(trailers==null||io.grpc.Status.fromThrowable(failure).getCode()!=io.grpc.Status.Code.DEADLINE_EXCEEDED)return false;
+    var bytes=trailers.get(io.grpc.Metadata.Key.of("grpc-status-details-bin",io.grpc.Metadata.BINARY_BYTE_MARSHALLER));
+    if(bytes==null)return false;
+    var status=com.google.rpc.Status.parseFrom(bytes);
+    if(status==null||status.getCode()!=io.grpc.Status.Code.DEADLINE_EXCEEDED.value())return false;
+    var details=status.getDetailsList().stream().filter(d->d.is(com.google.rpc.ErrorInfo.class)).toList();
+    return details.size()==1&&details.getFirst().unpack(com.google.rpc.ErrorInfo.class).getReason().equals("REQUEST_DEADLINE_EXCEEDED");
+   }catch(com.google.protobuf.InvalidProtocolBufferException|IllegalArgumentException malformed){return false;}
+  }
+  public void openAt(SourceOpenerQueue.Binding b,java.time.Instant deadline)throws IOException {
    if(deadline==null||!deadline.equals(deadline.truncatedTo(java.time.temporal.ChronoUnit.MICROS))||!rpc.now().isBefore(deadline))throw new IOException("invalid/expired absolute voting deadline");
    validate(b);
   var governors=rpc.active("Cap.Examples.BabyCdf.RuleVote","AgendaGovernor").stream().filter(e->e.getContractId().equals(governor)).toList();
@@ -651,22 +754,8 @@ public final class SourceOpenerLedger implements SourceOpenerQueue.Ledger,AutoCl
    bindings.ensure(b.roundId(),electorate());
    policy=HistoricalPolicySelection.HISTORICAL;
   }
-  var args=record("primaryRights",primaryRights,"proposer",ValueOuterClass.Value.newBuilder().setParty(party).build(),"roundId",text(b.roundId()),"agenda",agenda(b),"baseVersion",integer(0),"closesAt",timestamp(deadline),"source",ValueOuterClass.Value.newBuilder().setOptional(ValueOuterClass.Optional.newBuilder().setValue(source(b))).build(),RoundAuthorityCodec.FIELD,RoundAuthorityCodec.encode(policy));
-  String choice="ProposeAgenda";
-  if(b.kind().equals("proposal")&&!b.amendmentOriginal().isEmpty()) {
-   var verified=amendments.get(b.roundId());if(verified==null)throw new IOException("verified amendment must be restored, never journal assertion");
-   var originals=rpc.active(RULE,"AgendaRoundReceipt").stream().filter(e->{try{var s=IntakeLedger.field(e.getCreateArguments(),"sourceSnapshot").getOptional().getValue().getRecord();return IntakeLedger.number(IntakeLedger.field(s,"observation").getRecord(),"number")==verified.original();}catch(IOException invalid){return false;}}).toList();
-   if(originals.size()!=1)throw new IOException("amendment original receipt ambiguous/missing");var original=originals.getFirst();var snapshot=IntakeLedger.field(original.getCreateArguments(),"sourceSnapshot").getOptional().getValue().getRecord();
-   var originalPin=IntakeLedger.field(snapshot,"pin");var fieldsPin=originalPin.getVariant().getValue().getRecord();var filePins=new ArrayList<SourceEvidence.FilePin>();for(var file:IntakeLedger.field(fieldsPin,"files").getList().getElementsList())filePins.add(new SourceEvidence.FilePin(IntakeLedger.text(file.getRecord(),"path"),"modified",IntakeLedger.text(file.getRecord(),"blob"),""));
-   // S2 pin commits statuses as well. A receipt without matching full pin metadata
-   // cannot establish the checked original; do not silently weaken the commitment.
-   String receiptHead=IntakeLedger.text(fieldsPin,"headCommit");
-   if(!receiptHead.equals(verified.originalProposal().head())||!VerifiedAmendment.pin(verified.originalProposal()).equals(verified.originalPin()))throw new IOException("original receipt head/manifest mismatch");
-   var expectedFiles=verified.originalProposal().files().stream().map(f->f.path()+":"+f.blob()).sorted().toList();var receiptFiles=filePins.stream().map(f->f.path()+":"+f.blob()).sorted().toList();if(!expectedFiles.equals(receiptFiles))throw new IOException("original receipt files differ from checked manifest");
-   var relation=record("repo",text(b.repo()),"originalNumber",integer(verified.original()),"amendingNumber",integer(b.number()),"originalRound",text(IntakeLedger.text(original.getCreateArguments(),"roundId")),"originalPin",IntakeLedger.field(snapshot,"pin"),"amendingPin",pin(b),"manifestDigest",text(verified.manifestDigest()),"evidenceId",integer(verified.evidenceId()));
-   var fields=args.getRecord().toBuilder();for(int i=0;i<fields.getFieldsCount();i++)if(fields.getFields(i).getLabel().equals("source"))fields.setFields(i,fields.getFields(i).toBuilder().setValue(source(b)));
-   fields.addFields(ValueOuterClass.RecordField.newBuilder().setLabel("relation").setValue(relation));args=ValueOuterClass.Value.newBuilder().setRecord(fields).build();choice="ProposeAmendment";
-  }
+  var args=record("primaryRights",primaryRights,"proposer",ValueOuterClass.Value.newBuilder().setParty(party).build(),"roundId",text(b.roundId()),"agenda",agenda(b),"baseVersion",integer(0),"closesAt",RoundAuthorityCodec.optional(timestamp(deadline)),"source",ValueOuterClass.Value.newBuilder().setOptional(ValueOuterClass.Optional.newBuilder().setValue(source(b))).build(),RoundAuthorityCodec.FIELD,RoundAuthorityCodec.encode(policy));
+  boolean amendment=amendment(b);String choice=amendment?"ProposeAmendment":"ProposeAgenda";if(amendment)args=amendmentArguments(b,args);
   var command=CommandsOuterClass.Command.newBuilder().setExercise(CommandsOuterClass.ExerciseCommand.newBuilder().setTemplateId(IntakeLedger.id(impl,RULE,"AgendaGovernor")).setContractId(governor).setChoice(choice).setChoiceArgument(args));
   submitScoped(CommandServiceOuterClass.SubmitAndWaitRequest.newBuilder().setCommands(CommandsOuterClass.Commands.newBuilder().setUserId(user).addActAs(party).setCommandId("babycdf-auto-"+SourceOpenerQueue.digest(b)).addCommands(command)).build());
  }

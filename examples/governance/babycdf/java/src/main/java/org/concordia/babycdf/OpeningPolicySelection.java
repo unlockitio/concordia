@@ -22,8 +22,15 @@ final class OpeningPolicySelection {
             return value != null && value.matches("[0-9a-f]{64}");
         }
     }
-    record Selection(Route route, String reason, Proof proof, long revoteCreation) {
-        Selection(Route route, String reason, Proof proof) { this(route, reason, proof, 0L); }
+    record GitVoteInterval(long creationId, long commandId, Instant createdAt, Instant closedAt, Instant cancelledAt) {}
+
+    record Selection(Route route, String reason, Proof proof, java.util.List<GitVoteInterval> intervals) {
+        Selection(Route route, String reason, Proof proof) { this(route, reason, proof, java.util.List.of()); }
+        Selection { intervals = java.util.List.copyOf(intervals); }
+        /** Every interval that opens its own round; one cancelled before discovery opens nothing. */
+        java.util.List<GitVoteInterval> eligible() {
+            return intervals.stream().filter(interval -> interval.cancelledAt() == null).toList();
+        }
     }
     static final String ACTIONS_BOT_LOGIN = "github-actions[bot]";
     static final long ACTIONS_BOT_ID = 41898282L;
@@ -70,6 +77,40 @@ final class OpeningPolicySelection {
                 || (state.equals("open") && merged != null)) return waitFor("contradictory_source");
         if (state.equals("closed") && merged == null)
             return new Selection(Route.NO_OPEN, "closed_unmerged", null);
+        var votes = gitVotes(number, comments, edits, false);
+        if (votes.route() == Route.WAIT) return votes;
+        boolean vote = !votes.intervals().isEmpty();
+        var eventIds = new HashSet<Long>();
+        var ordered = new ArrayList<JsonNode>();
+        for (var event : events) {
+            String kind = event.path("event").asText("");
+            var eventId = event.path("id");
+            if (!eventId.isIntegralNumber() || !eventId.canConvertToLong() || eventId.longValue() <= 0
+                    || !eventIds.add(eventId.longValue()) || timestamp(event.path("created_at")) == null) return waitFor("invalid_event_evidence");
+            if (kind.isEmpty() || kind.equals("comment_deleted"))
+                return waitFor("ambiguous_event_history");
+            if ((kind.equals("labeled") || kind.equals("unlabeled"))
+                    && event.path("label").path("name").asText("").equalsIgnoreCase("vote")
+                    && !vote) return waitFor("unresolved_vote_history");
+            ordered.add(event);
+        }
+        Instant cutoff = vote ? votes.intervals().getFirst().createdAt() : merged != null ? merged : Instant.MAX;
+        if (!automaticReopensOnly(ordered, cutoff, merged)) return waitFor("ambiguous_event_history");
+        if (vote) return votes;
+        if (state.equals("open")) return new Selection(Route.NO_OPEN, "open_without_gitvote", null);
+        String head = proposal.path("head").path("sha").asText("");
+        if (!head.matches("[0-9a-f]{40}")) return waitFor("missing_source_head");
+        return new Selection(Route.HISTORICAL, "complete_gitvote_absence",
+                new Proof(number, head, SourceObservation.hash(proposal.toString()),
+                        SourceObservation.hash(events.toString()), SourceObservation.hash(comments.toString()),
+                        SourceObservation.hash(edits == null ? "{}" : edits.toString())));
+    }
+
+    /**
+     * The trusted GitVote intervals of one proposal or milestone, oldest first. BALLOT when at least
+     * one was not cancelled; NO_OPEN with no intervals only when no GitVote comment exists at all.
+     */
+    static Selection gitVotes(long number, JsonNode comments, JsonNode edits, boolean milestone) {
         var ids = new HashSet<Long>();
         boolean vote = false;
         boolean commandPresent = false;
@@ -111,15 +152,13 @@ final class OpeningPolicySelection {
             if (creation && !body.contains("(#" + number + ")")) return waitFor("missing_vote_interval");
             vote = true;
         }
-        if (commandPresent && !vote) return waitFor("unresolved_vote_command");
-        long revoteCreation = 0L;
-        Instant firstCreation = null;
-        JsonNode latestTerminator = null;
+        if (commandPresent && !vote && !milestone) return waitFor("unresolved_vote_command");
+        var observedIntervals = new ArrayList<GitVoteInterval>();
         if (vote) {
             var timeline = new ArrayList<JsonNode>();
             for (var comment : comments) {
                 String body = comment.path("body").asText("");
-                if (voteEvidence(body)) timeline.add(comment);
+                if (voteEvidence(body) || milestone && SourceEvidence.milestoneVoteCommand(body)) timeline.add(comment);
             }
             timeline.sort(Comparator.comparing((JsonNode c) -> timestamp(c.path("created_at")))
                     .thenComparingLong(c -> c.path("id").longValue()));
@@ -147,41 +186,19 @@ final class OpeningPolicySelection {
                     intervals.add(current);
                 }
             }
-            for (int i = 0; i < intervals.size() - 1; i++)
-                if (!failedClosure(intervals.get(i)[2]) && !cancelled(intervals.get(i)[2]))
-                    return waitFor("ambiguous_gitvote_interval");
-            var last = intervals.getLast();
-            if (last[1] == null) return waitFor("ambiguous_vote_trigger");
-            firstCreation = timestamp(intervals.getFirst()[1].path("created_at"));
-            if (intervals.size() > 1) revoteCreation = last[1].path("id").longValue();
-            latestTerminator = last[2];
+            if (intervals.getLast()[1] == null) return waitFor("ambiguous_vote_trigger");
+            for (var interval : intervals) {
+                var end = interval[2];
+                var endedAt = end == null ? null : timestamp(end.path("created_at"));
+                observedIntervals.add(new GitVoteInterval(interval[1].path("id").longValue(),
+                        interval[0].path("id").longValue(), timestamp(interval[1].path("created_at")),
+                        cancelled(end) ? null : endedAt, cancelled(end) ? endedAt : null));
+            }
         }
-        var eventIds = new HashSet<Long>();
-        var ordered = new ArrayList<JsonNode>();
-        for (var event : events) {
-            String kind = event.path("event").asText("");
-            var eventId = event.path("id");
-            if (!eventId.isIntegralNumber() || !eventId.canConvertToLong() || eventId.longValue() <= 0
-                    || !eventIds.add(eventId.longValue()) || timestamp(event.path("created_at")) == null) return waitFor("invalid_event_evidence");
-            if (kind.isEmpty() || kind.equals("comment_deleted"))
-                return waitFor("ambiguous_event_history");
-            if ((kind.equals("labeled") || kind.equals("unlabeled"))
-                    && event.path("label").path("name").asText("").equalsIgnoreCase("vote")
-                    && !vote) return waitFor("unresolved_vote_history");
-            ordered.add(event);
-        }
-        Instant cutoff = firstCreation != null ? firstCreation : merged != null ? merged : Instant.MAX;
-        if (!automaticReopensOnly(ordered, cutoff, merged)) return waitFor("ambiguous_event_history");
-        if (vote && state.equals("open") && latestTerminator != null)
-            return new Selection(Route.NO_OPEN, cancelled(latestTerminator) ? "open_vote_cancelled" : "open_vote_closed", null);
-        if (vote) return new Selection(Route.BALLOT, "trusted_gitvote", null, revoteCreation);
-        if (state.equals("open")) return new Selection(Route.NO_OPEN, "open_without_gitvote", null);
-        String head = proposal.path("head").path("sha").asText("");
-        if (!head.matches("[0-9a-f]{40}")) return waitFor("missing_source_head");
-        return new Selection(Route.HISTORICAL, "complete_gitvote_absence",
-                new Proof(number, head, SourceObservation.hash(proposal.toString()),
-                        SourceObservation.hash(events.toString()), SourceObservation.hash(comments.toString()),
-                        SourceObservation.hash(edits == null ? "{}" : edits.toString())));
+        if (observedIntervals.isEmpty()) return new Selection(Route.NO_OPEN, "no_gitvote", null);
+        boolean eligible = observedIntervals.stream().anyMatch(interval -> interval.cancelledAt() == null);
+        return new Selection(eligible ? Route.BALLOT : Route.NO_OPEN,
+                eligible ? "trusted_gitvote" : "vote_cancelled", null, observedIntervals);
     }
 
     private static String editedCommentVerdict(JsonNode comment, String body, JsonNode edits) {
@@ -202,13 +219,6 @@ final class OpeningPolicySelection {
             if (voteEvidence(revision.textValue())) return "edited_vote_evidence";
         }
         return null;
-    }
-
-    private static boolean failedClosure(JsonNode closure) {
-        if (closure == null) return false;
-        String body = closure.path("body").asText("");
-        return !body.contains("**passed**")
-                && (body.contains("**failed**") || body.toLowerCase(java.util.Locale.ROOT).contains("not pass"));
     }
 
     private static boolean cancelled(JsonNode terminator) {

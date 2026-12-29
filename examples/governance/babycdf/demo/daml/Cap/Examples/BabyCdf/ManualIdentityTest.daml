@@ -31,7 +31,7 @@ manualIdentityRejectsWrongSubjectAndPin = script do
   ref <- submit state.opener $ exerciseCmd state.governor ProposeAgenda with
     authority = ledgerAuthority
     proposer = state.opener; roundId = runId <> ":existing"; agenda = Grant subject
-    baseVersion = 0; closesAt = addRelTime now (hours 2); source = Some source; primaryRights = presentedRights state.core state.credentials
+    baseVersion = 0; closesAt = Some (addRelTime now (hours 2)); source = Some source; primaryRights = presentedRights state.core state.credentials
   Some proposal <- queryContractId state.opener ref
   let Some snapshot = proposal.sourceSnapshot
   actions <- query @AgendaAction state.opener
@@ -79,7 +79,7 @@ manualIdentityRejectsWrongSubjectAndPin = script do
   manualRefuses (proposalVote runId)
   _ <- submit state.opener $ createCmd (proposal with
     roundId = runId <> ":blocked"
-    closesAt = addRelTime now (hours 3)
+    closesAt = Some (addRelTime now (hours 3))
     sourceSnapshot = Some (snapshot with roundId = runId <> ":blocked"; pin = BlockedPin "missing executable pin"))
   manualRefuses (proposalVote runId)
   ballots <- query @AgendaBallot state.opener

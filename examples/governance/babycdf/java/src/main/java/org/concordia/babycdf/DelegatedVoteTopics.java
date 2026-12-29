@@ -100,10 +100,8 @@ public final class DelegatedVoteTopics implements DelegatedVoteScanner.Topics {
                 var args = event.getCreateArguments();
                 String round = IntakeLedger.text(args, "roundId");
                 if (!rounds.contains(round)) throw new IOException("out-of-cohort proposal lookup");
-                var closes = IntakeLedger.field(args, "closesAt");
-                long micros = closes.getTimestamp();
-                var deadline = java.time.Instant.ofEpochSecond(Math.floorDiv(micros, 1000000L), Math.floorMod(micros, 1000000L) * 1000L);
-                if (rpc.now().isBefore(deadline)) result.add(new DelegatedVoteScanner.Topic(event.getContractId(), round,
+                var deadline = ServiceLedgerValues.closesAt(args);
+                if (deadline.isPresent() && rpc.now().isBefore(deadline.get())) result.add(new DelegatedVoteScanner.Topic(event.getContractId(), round,
                         authorization.get(), decoder.subjectOf(args)));
             }
             return List.copyOf(result);
@@ -130,7 +128,7 @@ public final class DelegatedVoteTopics implements DelegatedVoteScanner.Topics {
                     var receipt = receipts.get(round);
                     if (receipt == null || !IntakeLedger.field(proposal, "opener").getParty().equals(opener)
                             || !IntakeLedger.field(proposal, "actionCid").equals(IntakeLedger.field(receipt, "actionCid"))) continue;
-                    var deadline = ServiceLedgerValues.time(proposal, "closesAt");
+                    var deadline = ServiceLedgerValues.deadline(proposal);
                     if (!rpc.now().isBefore(deadline)) continue;
                     var pinned = com.daml.ledger.api.v2.ValueOuterClass.Record.newBuilder(proposal)
                             .clearFields();
@@ -157,13 +155,9 @@ public final class DelegatedVoteTopics implements DelegatedVoteScanner.Topics {
             var args = event.getCreateArguments();
             try {
                 if (!IntakeLedger.field(args, "opener").getParty().equals(opener)) continue;
-                var closesAt = IntakeLedger.field(args, "closesAt");
-                if (!closesAt.hasTimestamp()) continue;
-                long micros = closesAt.getTimestamp();
-                var deadline = java.time.Instant.ofEpochSecond(Math.floorDiv(micros, 1_000_000L),
-                        Math.floorMod(micros, 1_000_000L) * 1000L);
+                var deadline = ServiceLedgerValues.closesAt(args);
                 // Closed topics receive no casts. Daml re-checks closure inside the transaction.
-                if (!observedNow.isBefore(deadline)) continue;
+                if (deadline.isEmpty() || !observedNow.isBefore(deadline.get())) continue;
                 topics.add(new DelegatedVoteScanner.Topic(event.getContractId(),
                         IntakeLedger.text(args, "roundId"), authorization.get(), ledger.subjectOf(args)));
             } catch (IOException malformed) {

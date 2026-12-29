@@ -19,7 +19,7 @@ manualExistingProposalPending = script do
   proposal <- submit state.opener $ exerciseCmd state.governor ProposeAgenda with
     authority = ledgerAuthority
     proposer = state.opener; roundId = runId <> ":existing-pr184"; agenda = Grant subject
-    baseVersion = 0; closesAt = addRelTime now (hours 2); source = Some source
+    baseVersion = 0; closesAt = Some (addRelTime now (hours 2)); source = Some source
     primaryRights = presentedRights state.core state.credentials
   Some selected <- queryContractId state.opener proposal
   topicsBefore <- queryInterface @VoteTopic state.opener

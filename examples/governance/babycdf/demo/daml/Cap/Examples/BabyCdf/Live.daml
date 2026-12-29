@@ -762,7 +762,7 @@ ruleVoteWith closeWindow runId = do
         created <- submit (actAs state.member <> readAs state.opener) $ exerciseCmd state.governor ProposeAgenda with
           authority = ledgerAuthority
           proposer = state.member; roundId; agenda = Architecture (RuleDraft "architecture-review" 2 "live v2" state.proposedRuleRef)
-          baseVersion = 1; source = None; closesAt; primaryRights = presentedRights state.core state.credentials
+          baseVersion = 1; source = None; closesAt = Some closesAt; primaryRights = presentedRights state.core state.credentials
         action 2 (who state.member <> " exercises AgendaGovernor.ProposeAgenda (round " <> roundId
           <> ", architecture-review v2, baseVersion 1)") ("AgendaProposal " <> cid created)
         pure created
@@ -923,7 +923,7 @@ staleRuleChange runId = do
         authority = ledgerAuthority
         proposer = state.member; roundId = runId <> ":opt-stale"
         agenda = Architecture (RuleDraft "architecture-review" 2 "stale v2 attempt" state.proposedRuleRef)
-        baseVersion = 1; source = None; closesAt; primaryRights = presentedRights state.core state.credentials
+        baseVersion = 1; source = None; closesAt = Some closesAt; primaryRights = presentedRights state.core state.credentials
       action 0 (who state.member <> " exercises AgendaGovernor.ProposeAgenda (round " <> runId
         <> ":opt-stale, architecture-review v2, baseVersion 1 while live registry is v"
         <> show registry.version <> ")") ("AgendaProposal " <> cid proposal)
@@ -987,7 +987,7 @@ staleRuleChange runId = do
 validateIntake : Party -> Text -> Agenda -> Time -> [AgendaProposal] -> [(ContractId AgendaAction, AgendaAction)] -> Bool
 validateIntake opener roundId agenda now proposals actions = case proposals of
   [p] -> p.roundId == roundId && p.opener == opener && p.proposer == opener
-    && addRelTime now (seconds 10) <= p.closesAt
+    && Some (addRelTime now (seconds 10)) <= p.closesAt
     && case [a | (cid,a) <- actions, toInterfaceContractId cid == p.actionCid] of
       [a] -> a.opener == opener && a.agenda == agenda && a.baseVersion == 0
       _ -> False
@@ -1007,7 +1007,9 @@ awaitIntake opener roundId agenda remaining = do
       now <- getTime
       assertMsg "Intake evidence mismatch or less than 10 seconds remain before voting"
         (validateIntake opener roundId agenda now [p] actions)
-      pure (proposal,p.closesAt)
+      case p.closesAt of
+        Some closesAt -> pure (proposal,closesAt)
+        None -> abort "Intake opened a round without a ledger deadline"
     [] -> if intakeTimedOut remaining [] then abort "Java Intake did not open requested round within bounded wait"
       else do
         sleep (seconds 1)
@@ -1118,7 +1120,7 @@ data ManualRoundCandidate = ManualRoundCandidate with
     candidateCid : Text
     candidateReason : Text
     candidateUrl : Text
-    candidateClosesAt : Time
+    candidateClosesAt : Optional Time
   deriving (Eq, Show)
 
 -- The first failing check for one candidate round, in the same order the
@@ -1181,7 +1183,7 @@ manualCandidateLine c = "  round " <> c.candidateRound
   <> "; " <> c.candidateTrigger
   <> "; proposal " <> c.candidateCid
   <> "; subject " <> c.candidateUrl
-  <> "; closesAt " <> show c.candidateClosesAt
+  <> "; closesAt " <> optional "none" show c.candidateClosesAt
   <> "; " <> c.candidateReason
 
 -- Two phase signals that together prove whether this run reached the ledger.
@@ -1258,7 +1260,7 @@ data ManualSelectionInput = ManualSelectionInput with
 data ManualSelectionCandidate = ManualSelectionCandidate with
     roundId : Text
     subjectUrl : Text
-    closesAt : Time
+    closesAt : Optional Time
     reason : Text
   deriving (Eq, Show)
 
@@ -1267,7 +1269,9 @@ manualRoundCandidates input = do
   (_,state) <- findAnchorAtLeast input.runId 1
   Some governor <- queryContractId state.opener state.governor
   now <- getTime
-  proposals <- query @AgendaProposal state.opener
+  openProposals <- query @AgendaProposal state.opener
+  -- External rounds mirror a source vote and take no manual ballots.
+  let proposals = [(ref,p) | (ref,p) <- openProposals, not (isExternal p.authority)]
   topics <- queryInterface @VoteTopic state.opener
   actions <- query @AgendaAction state.opener
   receipts <- query @AgendaRoundReceipt state.opener
@@ -1276,7 +1280,7 @@ manualRoundCandidates input = do
   let topicPublished ref p = any (\(topicCid,view) ->
         topicCid == toInterfaceContractId @VoteTopic ref && case view of
           Some topic -> topic.subject == p.subject && topic.action == Some p.actionCid
-            && topic.voteBefore == Some p.closesAt
+            && topic.voteBefore == p.closesAt
           None -> False) topics
       approvalPresent s = any (\(_,a) -> a.opener == state.opener
         && a.proposal.url == "https://github.com/canton-foundation/canton-dev-fund/pull/" <> show s.originalProposal
@@ -1288,7 +1292,7 @@ manualRoundCandidates input = do
         roundId = p.roundId
         subjectUrl = p.subject.url
         closesAt = p.closesAt
-        reason = if now >= p.closesAt then "closed"
+        reason = if Some now >= p.closesAt then "closed"
           else if any (\(_,e) -> e.roundId == p.roundId) delegated then "delegated vote receipt exists"
           else case p.sourceSnapshot of
             Some s | input.milestone && not (approvalPresent s) ->
@@ -1312,7 +1316,8 @@ manualExistingRoundFor runId step milestone selector = do
   let electorate = governor.permanent
   now <- getTime
   do
-    proposals <- query @AgendaProposal opener
+    openProposals <- query @AgendaProposal opener
+    let proposals = [(ref,p) | (ref,p) <- openProposals, not (isExternal p.authority)]
     publicTopics <- queryInterface @VoteTopic opener
     actions <- query @AgendaAction opener
     receipts <- query @AgendaRoundReceipt opener
@@ -1320,13 +1325,13 @@ manualExistingRoundFor runId step milestone selector = do
     qualified <- manualRoundCandidates (ManualSelectionInput runId milestone)
     let eligible = [(ref,p,s) | (ref,p) <- proposals, p.opener == opener,
           let expectedUrl = p.subject.url,
-          p.proposer == opener, p.members == electorate, now < p.closesAt,
+          p.proposer == opener, p.members == electorate, Some now < p.closesAt,
           not (any (\(_,e) -> e.roundId == p.roundId) delegated),
           any (\c -> c.roundId == p.roundId && c.reason == "ELIGIBLE") qualified,
           (topicCid,Some topic) <- publicTopics,
           topicCid == toInterfaceContractId @VoteTopic ref,
           topic.subject == p.subject, topic.action == Some p.actionCid,
-          topic.voteBefore == Some p.closesAt,
+          topic.voteBefore == p.closesAt,
           Some s <- [p.sourceSnapshot], s.observation.sourceUrl == expectedUrl,
           validSnapshot s, (milestone || executablePin s.pin),
           p.subject.body == s.fingerprint,
@@ -1361,7 +1366,7 @@ manualExistingRoundFor runId step milestone selector = do
           [() | (topicCid,Some topic) <- publicTopics,
             topicCid == toInterfaceContractId @VoteTopic ref,
             topic.subject == p.subject, topic.action == Some p.actionCid,
-            topic.voteBefore == Some p.closesAt])
+            topic.voteBefore == p.closesAt])
         subjectProposals = [(ref,p) | (ref,p) <- proposals]
         candidates = [(manualCandidateOf opener electorate p.subject.url milestone
           topicPublished actions (map snd receipts) (ref,p)) with
@@ -1397,8 +1402,8 @@ manualExistingRoundFor runId step milestone selector = do
     business 4 (if not milestone then "" else ("Source: " <> proposal.subject.url))
     business 3 (if milestone then "" else ("Round: " <> proposal.roundId <> "; source pin: " <> show snapshot.pin))
     business 4 (if not milestone then "" else ("Round: " <> proposal.roundId <> "; source pin: " <> show snapshot.pin))
-    business 3 (if milestone then "" else ("Voting window closes at " <> show proposal.closesAt <> ". Intake is already open; this vote does not open another round."))
-    business 4 (if not milestone then "" else ("Voting window closes at " <> show proposal.closesAt <> ". Intake is already open; this vote does not open another round."))
+    business 3 (if milestone then "" else ("Voting window closes at " <> optional "none" show proposal.closesAt <> ". Intake is already open; this vote does not open another round."))
+    business 4 (if not milestone then "" else ("Voting window closes at " <> optional "none" show proposal.closesAt <> ". Intake is already open; this vote does not open another round."))
     business 3 (if milestone then "" else ("Electorate: " <> show (Set.size proposal.members) <> " primary members; reserves are outside this electorate. Selected primary credential holders: " <> show (length voters) <> "."))
     business 4 (if not milestone then "" else ("Electorate: " <> show (Set.size proposal.members) <> " primary members; reserves are outside this electorate. Selected primary credential holders: " <> show (length voters) <> "."))
     beforeMutation <- getTime
@@ -1410,23 +1415,23 @@ manualExistingRoundFor runId step milestone selector = do
             None -> abort "Selected registered voting right is missing."
             Some r -> assertMsg "Selected registered voting right does not cover this holder and round."
               (r.cdf == opener && r.consortiumId == governor.consortiumId && r.member == holder
-                && r.issuedAt <= beforeMutation && r.expiresAt > proposal.closesAt
+                && r.issuedAt <= beforeMutation && Some r.expiresAt > proposal.closesAt
                 && r.registryAdmin == opener && r.registeredAt <= beforeMutation
                 && case r.registrationExpiresAt of
                   None -> False
-                  Some expiry -> expiry > beforeMutation && expiry > proposal.closesAt)
+                  Some expiry -> expiry > beforeMutation && Some expiry > proposal.closesAt)
         DirectRight ref -> do
           credential <- queryContractId opener ref
           case credential of
             None -> abort "Selected direct voting right is missing."
             Some r -> assertMsg "Selected direct voting right does not cover this holder and round."
               (r.cdf == opener && r.consortiumId == governor.consortiumId && r.member == holder
-                && r.issuedAt <= beforeMutation && r.expiresAt > proposal.closesAt)
+                && r.issuedAt <= beforeMutation && Some r.expiresAt > proposal.closesAt)
     existingBallots <- query @AgendaBallot opener
     let existingRound = [(ref,b) | (ref,b) <- existingBallots,
           b.roundId == proposal.roundId || b.actionCid == proposal.actionCid]
     assertMsg "Existing round has expired; no invitation or cast was created."
-      (beforeMutation < proposal.closesAt)
+      (Some beforeMutation < proposal.closesAt)
     if null existingRound then pure ()
     else do
       _ <- validateManualRoundBallots proposal existingRound
@@ -1920,13 +1925,13 @@ credentialRefusalsWith closeWindow runId = do
         authority = ledgerAuthority
         proposer = state.member; roundId = runId <> round
         agenda = Grant blockedSubject; baseVersion = 0; source = Some blockedSource
-        closesAt = closes1; primaryRights = substitute right
+        closesAt = Some closes1; primaryRights = substitute right
   submitMultiMustFail [state.member] [state.opener] $ invalidOpening ":wrong-consortium" (DirectRight wrongRight)
   submitMultiMustFail [state.member] [state.opener, foreignCdf] $ invalidOpening ":foreign-issuer" (DirectRight foreignRight)
   p1 <- submit (actAs state.member <> readAs state.opener) $ exerciseCmd state.governor ProposeAgenda with
     authority = ledgerAuthority
     proposer = state.member; roundId = runId <> ":blocked-foreign"
-    agenda = Grant blockedSubject; baseVersion = 0; source = Some blockedSource; closesAt = closes1
+    agenda = Grant blockedSubject; baseVersion = 0; source = Some blockedSource; closesAt = Some closes1
     primaryRights = presentedRights state.core state.credentials
   action 6 (who state.member <> " exercises AgendaGovernor.ProposeAgenda (round " <> runId
     <> ":blocked-foreign)") ("AgendaProposal " <> cid p1)
@@ -1975,7 +1980,7 @@ noQuorumWith closeWindow runId = do
   p2 <- submit (actAs state.member <> readAs state.opener) $ exerciseCmd state.governor ProposeAgenda with
     authority = ledgerAuthority
     proposer = state.member; roundId = runId <> ":blocked-quorum"
-    agenda = Grant blockedSubject; baseVersion = 0; source = Some blockedSource; closesAt = closes2
+    agenda = Grant blockedSubject; baseVersion = 0; source = Some blockedSource; closesAt = Some closes2
     primaryRights = presentedRights state.core state.credentials
   action 6 (who state.member <> " exercises AgendaGovernor.ProposeAgenda (round " <> runId
     <> ":blocked-quorum)") ("AgendaProposal " <> cid p2)
@@ -2024,7 +2029,7 @@ doubleVote runId = do
   p3 <- submit (actAs state.member <> readAs state.opener) $ exerciseCmd state.governor ProposeAgenda with
     authority = ledgerAuthority
     proposer = state.member; roundId = runId <> ":blocked-double"
-    agenda = Grant blockedSubject; baseVersion = 0; source = Some blockedSource; closesAt = closes3
+    agenda = Grant blockedSubject; baseVersion = 0; source = Some blockedSource; closesAt = Some closes3
     primaryRights = presentedRights state.core state.credentials
   action 6 (who state.member <> " exercises AgendaGovernor.ProposeAgenda (round " <> runId
     <> ":blocked-double)") ("AgendaProposal " <> cid p3)
@@ -2072,7 +2077,7 @@ outsiderRefusals runId = do
     authority = ledgerAuthority
     proposer = state.member; roundId = runId <> ":blocked-outsider-ballot"
     agenda = Grant blockedSubject; baseVersion = 0; source = Some blockedSource
-    closesAt = now3 `addRelTime` seconds state.windowSeconds
+    closesAt = Some (now3 `addRelTime` seconds state.windowSeconds)
     primaryRights = presentedRights state.core state.credentials
   b3 <- inviteBallotsFor 6 state.opener p3
   debug "[STEP 6] case 4: non-member attempts to take part"
@@ -2085,7 +2090,7 @@ outsiderRefusals runId = do
     authority = ledgerAuthority
     proposer = outsider; roundId = runId <> ":blocked-nonmember"
     agenda = Grant blockedSubject; baseVersion = 0; source = Some blockedSource
-    closesAt = now3 `addRelTime` seconds state.windowSeconds
+    closesAt = Some (now3 `addRelTime` seconds state.windowSeconds)
     primaryRights = presentedRights state.core state.credentials
   case stranger of
     Left err -> do
@@ -2123,7 +2128,7 @@ outsiderRefusals runId = do
     authority = ledgerAuthority
     proposer = outsider; roundId = runId <> ":blocked-unauthorized-proposer"
     agenda = Grant blockedSubject; baseVersion = 0; source = Some blockedSource
-    closesAt = now3 `addRelTime` seconds state.windowSeconds
+    closesAt = Some (now3 `addRelTime` seconds state.windowSeconds)
     primaryRights = presentedRights state.core state.credentials
   case unauthorized of
     Left err -> do

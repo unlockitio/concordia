@@ -87,6 +87,7 @@ final class WorkerRoleFactory {
                 return rpc.active(module, entity);
             }
             public java.time.Instant now() { return rpc.now(); }
+            public void authorize(CommandsOuterClass.Commands commands) throws IOException { policy.authorize(commands); }
             public void submit(CommandServiceOuterClass.SubmitAndWaitRequest request) throws IOException { policy.authorize(request.getCommands()); rpc.submit(request); }
         };
     }

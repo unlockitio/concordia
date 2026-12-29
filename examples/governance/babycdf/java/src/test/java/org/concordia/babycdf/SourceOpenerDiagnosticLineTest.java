@@ -155,9 +155,10 @@ class SourceOpenerDiagnosticLineTest {
    // The corrupted row must not make tick() throw, and the sound rows must still progress.
    // The first tick must block the corrupted row AND still open a sound round, because the catch
    // continues the loop instead of returning. With a `return` this first tick opens nothing.
-   assertEquals("opened",assertDoesNotThrow(queue::tick),
-     "the first tick must block the corrupted row and still open a sound round");
-   assertEquals("opened",assertDoesNotThrow(queue::tick),"the second sound round must also open");
+   // It also reports the failure, so an opened round never hides the blocked one.
+   assertEquals("blocked",assertDoesNotThrow(queue::tick),
+     "the first tick must report the corrupted row");
+   assertEquals(Set.of(good1.roundId(),good2.roundId()),ledger.opened,"and still open every sound round");
    for(int i=0;i<4;i++)assertDoesNotThrow(queue::tick,"a corrupted head must never be fatal for the queue");
    var byRound=new HashMap<String,SourceOpenerQueue.Row>();
    for(var row:queue.snapshot())byRound.put(row.binding().roundId(),row);

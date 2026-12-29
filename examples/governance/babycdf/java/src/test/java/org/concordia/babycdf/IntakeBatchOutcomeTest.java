@@ -71,16 +71,16 @@ class IntakeBatchOutcomeTest {
     }
 
     @Test void classificationAndExitTableCoverEveryConstant() {
-        var retryable = EnumSet.of(SUBMISSION_UNCERTAIN, BLOCKED, PARENT_PENDING, PARENT_ABSENT, SKIPPED);
+        var retryable = EnumSet.of(SUBMISSION_UNCERTAIN, NOT_SENT, BLOCKED, PARENT_PENDING, PARENT_ABSENT, SKIPPED);
         var failed = EnumSet.of(BLOCKED, IDENTITY_MISMATCH);
-        assertEquals(12, values().length);
+        assertEquals(13, values().length);
         for (var outcome : values()) {
             assertEquals(retryable.contains(outcome), outcome.retryable(), outcome.name());
             assertEquals(!retryable.contains(outcome), outcome.terminal(), outcome.name());
             assertEquals(failed.contains(outcome), outcome.failed(), outcome.name());
             var summary = new Summary(partition(1), 1);
             summary.record(1, source(outcome));
-            assertEquals(outcome == IDENTITY_MISMATCH ? 5 : failed.contains(outcome) ? 3 : outcome == SUBMISSION_UNCERTAIN ? 2 : 0,
+            assertEquals(outcome == IDENTITY_MISMATCH ? 5 : failed.contains(outcome) ? 3 : outcome == SUBMISSION_UNCERTAIN || outcome == NOT_SENT ? 2 : 0,
                 summary.exitCode(), outcome.name());
         }
         var both = new Summary(partition(2), 1);
@@ -98,7 +98,7 @@ class IntakeBatchOutcomeTest {
         summary.addVotes(5, 2, 1);
         summary.addVoteSkips(VoteSkipReason.UNMAPPED, 2);
         String expected = "[Intake] batch kind=proposal index=1/2 size=2 digest=45d6ba6d5c500c2c13672bbea765b5b0e15bcc3d86d77fb8f3107a4de4d70003"
-            + " opened=1 closed_without_vote=0 already_open=0 opened_elsewhere=0 opened_elsewhere_diverged=0 identity_mismatch=0 submission_uncertain=0 blocked=0"
+            + " opened=1 closed_without_vote=0 already_open=0 opened_elsewhere=0 opened_elsewhere_diverged=0 identity_mismatch=0 submission_uncertain=0 not_sent=0 blocked=0"
             + " parent_pending=0 parent_rejected=0 parent_absent=0 skipped=1"
             + " skipped_no_complete_ready_pin=0 skipped_not_a_proposal_change=0 skipped_closed_without_vote=0 skipped_lifecycle_pending=0 skipped_invalid_pin_schema=1 skipped_unsafe_pin_path=0 skipped_pin_too_large=0"
             + " skipped_no_recognized_milestone_vote_comment=0 skipped_round_evidence_conflict=0"
@@ -108,7 +108,7 @@ class IntakeBatchOutcomeTest {
             + " skipped_incremental_admit_disabled=0"
             + " skipped_no_champion=0"
             + " skipped_parent_pending=0 skipped_parent_absent=0 skipped_parent_rejected=0"
-            + " skipped_evidence_fetch_failed=0"
+            + " skipped_evidence_fetch_failed=0 skipped_gitvote_waiting=0"
             + " votes_found_on_github=5 votes_registered_now=2 votes_already_recorded=1"
             + " votes_skipped_unmapped=2 votes_skipped_no_evidence=0 votes_skipped_already_voted=0 votes_skipped_blocked=0 votes_skipped_uncertain=0";
         assertEquals(expected, summary.summaryLine());

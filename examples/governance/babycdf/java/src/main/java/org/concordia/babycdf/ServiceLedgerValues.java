@@ -55,6 +55,17 @@ final class ServiceLedgerValues {
         long micros = value.getTimestamp();
         return java.time.Instant.ofEpochSecond(Math.floorDiv(micros, 1_000_000L), Math.floorMod(micros, 1_000_000L) * 1000L);
     }
+    /** The round's ledger deadline, or empty for an External round whose source vote is still active. */
+    static java.util.Optional<java.time.Instant> closesAt(ValueOuterClass.Record record) throws IOException {
+        var value = value(record, "closesAt");
+        if (!value.hasOptional()) throw new IOException("BLOCKED: expected optional time closesAt");
+        if (!value.getOptional().hasValue()) return java.util.Optional.empty();
+        return java.util.Optional.of(time(ValueOuterClass.Record.newBuilder()
+                .addFields(IntakeLedger.f("closesAt", value.getOptional().getValue())).build(), "closesAt"));
+    }
+    static java.time.Instant deadline(ValueOuterClass.Record record) throws IOException {
+        return closesAt(record).orElseThrow(() -> new IOException("BLOCKED: round has no ledger deadline"));
+    }
     static ValueOuterClass.Value cid(String cid) {
         return ValueOuterClass.Value.newBuilder().setContractId(cid).build();
     }

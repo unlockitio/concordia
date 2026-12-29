@@ -19,7 +19,7 @@ crossPrAmendments = script do
  primaryRights <- fixturePrimaryRights opener governor
  (original,subject) <- fixtureSource opener False
  now <- getTime
- _ <- submit opener $ exerciseCmd governor ProposeAgenda with proposer = opener; roundId = "original"; agenda = Grant subject; baseVersion = 0; closesAt = addRelTime now (hours 1); source = Some original; primaryRights; authority = ledgerAuthority
+ _ <- submit opener $ exerciseCmd governor ProposeAgenda with proposer = opener; roundId = "original"; agenda = Grant subject; baseVersion = 0; closesAt = Some (addRelTime now (hours 1)); source = Some original; primaryRights; authority = ledgerAuthority
  Some originalSource <- queryContractId opener original.credentialCid
  _ <- mapA (\number -> do
    let o = originalSource.observation with number; sourceUrl = "https://github.com/" <> S.repository <> "/pull/" <> show number
@@ -28,20 +28,57 @@ crossPrAmendments = script do
    let source = SourceAgendaRequest cid fingerprint 1 proposalPin number None
        relation = AmendmentRelation S.repository 184 number "original" proposalPin proposalPin (Text.sha256 "checked amendment manifest") number
        agenda = Grant (GithubSubject "proposal" o.sourceUrl fingerprint)
-   _ <- mapA (\bad -> submitMustFail opener $ exerciseCmd governor ProposeAmendment with proposer = opener; roundId = "bad-" <> show number; agenda; baseVersion = 0; closesAt = addRelTime now (hours 1); source; relation = bad; primaryRights; authority = ledgerAuthority)
+   _ <- mapA (\bad -> submitMustFail opener $ exerciseCmd governor ProposeAmendment with proposer = opener; roundId = "bad-" <> show number; agenda; baseVersion = 0; closesAt = Some (addRelTime now (hours 1)); source; relation = bad; primaryRights; authority = ledgerAuthority)
      [(relation with repo = "wrong/repo"), (relation with originalNumber = number), (relation with originalRound = "missing"),
       (relation with manifestDigest = ""), (relation with amendingNumber = 999),
       (relation with originalPin = ProposalPin "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" [FilePin "wrong" "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"])]
-   proposal <- submit opener $ exerciseCmd governor ProposeAmendment with proposer = opener; roundId = "amendment-" <> show number; agenda; baseVersion = 0; closesAt = addRelTime now (hours 1); source; relation; primaryRights; authority = ledgerAuthority
+   proposal <- submit opener $ exerciseCmd governor ProposeAmendment with proposer = opener; roundId = "amendment-" <> show number; agenda; baseVersion = 0; closesAt = Some (addRelTime now (hours 1)); source; relation; primaryRights; authority = ledgerAuthority
    prepared <- query @AgendaBallot opener
    length [() | (_, ballot) <- prepared, ballot.roundId == "amendment-" <> show number] === 5
    ballots <- submit opener $ exerciseCmd proposal InviteBallots
    recovered <- submit opener $ exerciseCmd proposal InviteBallots
    recovered === ballots
-   submitMustFail opener $ exerciseCmd governor ProposeAmendment with proposer = opener; roundId = "amendment-" <> show number; agenda; baseVersion = 0; closesAt = addRelTime now (hours 1); source; relation; primaryRights; authority = ledgerAuthority
+   submitMustFail opener $ exerciseCmd governor ProposeAmendment with proposer = opener; roundId = "amendment-" <> show number; agenda; baseVersion = 0; closesAt = Some (addRelTime now (hours 1)); source; relation; primaryRights; authority = ledgerAuthority
    afterRetry <- query @AgendaBallot opener
    length afterRetry === length prepared
    pure ()) [473,475]
  rounds <- query @SourceAmendmentRound opener
  length rounds === 2
  pure ()
+
+-- An amendment is a proposal like any other: each source vote opens its own round.
+externalAmendmentVotesAreIndependent : Script ()
+externalAmendmentVotesAreIndependent = script do
+ opener <- allocateParty "external-amendment-opener"
+ members <- mapA allocateParty ["ea","eb","ec","ed","ee","ef","eg"]
+ governor <- submit opener $ createCmd (AgendaGovernor opener "external-amendments" (Set.fromList (take 5 members)) (Set.fromList (drop 5 members)))
+ _ <- submit opener $ createCmd (FreshSourceOpeningScope opener)
+ primaryRights <- fixturePrimaryRights opener governor
+ (original,subject) <- fixtureSource opener False
+ now <- getTime
+ _ <- submit opener $ exerciseCmd governor ProposeAgenda with proposer = opener; roundId = "original"; agenda = Grant subject; baseVersion = 0; closesAt = Some (addRelTime now (hours 1)); source = Some original; primaryRights; authority = ledgerAuthority
+ Some originalSource <- queryContractId opener original.credentialCid
+ let number = 473
+     o = originalSource.observation with number; sourceUrl = "https://github.com/" <> S.repository <> "/pull/473"
+     fingerprint = S.contentDigest o
+ cid <- submit opener $ createCmd (S.SourceObservationCredential opener S.repository o fingerprint 1 None)
+ let source = SourceAgendaRequest cid fingerprint 1 proposalPin number None
+     relation = AmendmentRelation S.repository 184 number "original" proposalPin proposalPin (Text.sha256 "checked amendment manifest") number
+     agenda = Grant (GithubSubject "proposal" o.sourceUrl fingerprint)
+     open creation closesAt = exerciseCmd governor ProposeAmendment with
+       proposer = opener; roundId = S.repository <> "/pull/473/vote/" <> creation
+       agenda; baseVersion = 0; closesAt; source; relation; primaryRights
+       authority = ExternalAuthority (ExternalTerms with
+         source = SourceRef with
+           system = "gitvote"; instanceId = S.repository; subject = o.sourceUrl; externalRoundId = Some creation
+         sourceOpenedAt = addRelTime now (days (-9)); sourceClosedAt = closesAt)
+     closed = open "101" (Some (addRelTime now (days (-5))))
+     active = open "202" None
+ _ <- submit opener closed
+ _ <- submit opener active
+ submitMustFail opener closed
+ submitMustFail opener active
+ rounds <- query @SourceAmendmentRound opener
+ length rounds === 2
+ proposals <- query @AgendaProposal opener
+ length [() | (_, p) <- proposals, isExternal p.authority] === 2

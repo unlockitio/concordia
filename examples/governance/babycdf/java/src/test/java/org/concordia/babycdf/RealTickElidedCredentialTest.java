@@ -130,7 +130,7 @@ class RealTickElidedCredentialTest {
                 append("AgendaProposal", event("pending" + suffix, "AgendaProposal",
                         record("opener", party(), "proposer", IntakeLedger.field(args, "proposer"),
                                 "actionCid", cid("action" + suffix), "roundId", text(round),
-                                "closesAt", IntakeLedger.field(args, "closesAt"),
+                                "closesAt", IntakeLedger.field(args, "closesAt"),"authority",IntakeLedger.field(args,"authority"),
                                 "subject", record("url", text(observations.get(number).url()), "body",
                                         IntakeLedger.field(credentialArgs, "fingerprint")),
                                 "sourceSnapshot", some(copied))));

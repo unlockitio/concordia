@@ -39,7 +39,7 @@ ballotQuorumRoundPinsPolicyOnEveryContract = script do
   now <- getTime
   proposalCid <- submit opener $ exerciseCmd governor ProposeAgenda with
     proposer = opener; roundId = "policy-ballot-round"; agenda = Grant subject
-    baseVersion = 0; closesAt = addRelTime now (hours 1)
+    baseVersion = 0; closesAt = Some (addRelTime now (hours 1))
     authority = ledgerAuthority
     source = Some request; primaryRights = rights
 
@@ -64,7 +64,7 @@ historicalDeciderWithoutEvidenceIsUndecided = script do
   now <- getTime
   let open authority roundId = exerciseCmd governor ProposeAgenda with
         proposer = opener; roundId; agenda = Grant subject
-        baseVersion = 0; closesAt = addRelTime now (hours 1); authority
+        baseVersion = 0; closesAt = Some (addRelTime now (hours 1)); authority
         source = Some request; primaryRights = rights
   decider <- allocateParty "policy-decider-holder"
   credential <- submitMulti [opener, decider] [] $ createCmd HistoricalDeciderCredential with
@@ -80,7 +80,7 @@ historicalDeciderWithoutEvidenceIsUndecided = script do
   executions === []
   _ <- submit opener $ exerciseCmd governor ProposeAgenda with
     proposer = opener; roundId = "policy-ballot-control"; agenda = Grant subject
-    baseVersion = 0; closesAt = addRelTime now (hours 1); authority = ledgerAuthority
+    baseVersion = 0; closesAt = Some (addRelTime now (hours 1)); authority = ledgerAuthority
     source = Some (request with previousRound = Some "policy-decider-round"); primaryRights = rights
   pure ()
 

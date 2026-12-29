@@ -33,4 +33,4 @@ template IntakeRequest
         exercise governorCid ProposeAgenda with
           proposer = opener; roundId; agenda; baseVersion; source = Some source; primaryRights
           authority = ledgerAuthority
-          closesAt = addRelTime now (seconds windowSeconds)
+          closesAt = Some (addRelTime now (seconds windowSeconds))

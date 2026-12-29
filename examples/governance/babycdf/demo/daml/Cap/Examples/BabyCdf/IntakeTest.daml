@@ -38,7 +38,7 @@ bridgeUsesLedgerTime = script do
   now <- getTime
   proposalCid <- submit opener $ exerciseCmd request (OpenAgenda governorCid primaryRights)
   Some proposal <- queryContractId opener proposalCid
-  proposal.closesAt === addRelTime now (seconds 60)
+  proposal.closesAt === Some (addRelTime now (seconds 60))
   actions <- query @AgendaAction opener
   assert (Live.validateIntake opener "bridge:round" (Grant subject) now [proposal] actions)
   assert (not (Live.validateIntake opener "bridge:round" (Grant subject) now [proposal] []))

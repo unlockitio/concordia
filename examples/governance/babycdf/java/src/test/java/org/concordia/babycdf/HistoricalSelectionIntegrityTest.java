@@ -284,7 +284,7 @@ class HistoricalSelectionIntegrityTest {
                 "subject", record("url", text("https://github.com/" + SourceEvidenceCollector.REPO
                         + "/pull/" + PROPOSAL), "body", text(fingerprint)),
                 "sourceSnapshot", some, "roundId", text(roundId),
-                "closesAt", IntakeLedger.field(args, "closesAt")))));
+                "closesAt", IntakeLedger.field(args, "closesAt"),"authority",IntakeLedger.field(args,"authority")))));
     }
 
     /** The policy enum of every ProposeAgenda this cycle submitted. */
@@ -832,7 +832,7 @@ class HistoricalSelectionIntegrityTest {
         var proposal = new Github();
         if (!historical) { proposal.mergedAt = null; proposal.assignees = 1; }
         cycle(proposal, proposal.collector());
-        assertEquals(List.of(historical ? HistoricalPolicySelection.HISTORICAL : HistoricalPolicySelection.BALLOT),
+        assertEquals(List.of(historical ? HistoricalPolicySelection.HISTORICAL : RoundAuthorityCodec.EXTERNAL),
                 openedPolicies(), "control: the same route opens a proposal file");
         int baseline = proposal.seen.size();
         sent.clear(); logs.clear();
@@ -924,23 +924,93 @@ class HistoricalSelectionIntegrityTest {
         }
     }
 
-    @Test void anAmendmentOpensUnderTheBallotPolicy() throws Exception {
+    @Test void anAmendmentWithAGitVoteOpensAsAnExternalRound() throws Exception {
         var github = new Github();
         github.mergedAt = null;
         github.assignees = 1;
         github.files = fileRows("proposals/p.md", "modified");
         cycle(github, github.collector());
-        assertEquals(List.of(HistoricalPolicySelection.BALLOT), openedPolicies());
+        assertEquals(List.of(RoundAuthorityCodec.EXTERNAL), openedPolicies());
     }
 
-    @Test void anOrdinaryChampionedProposalOpensUnderTheBallotPolicy() throws Exception {
+    @Test void aMergedAmendmentWithoutAGitVoteKeepsTheHistoricalRoute() throws Exception {
+        var github = new Github();
+        github.files = fileRows("proposals/p.md", "modified");
+        cycle(github, github.collector());
+        assertEquals(List.of(HistoricalPolicySelection.HISTORICAL), openedPolicies());
+    }
+
+    @Test void aManifestAmendmentWithoutAGitVoteKeepsTheHistoricalRoute() throws Exception {
+        long original = 184L;
+        var amending = new Github();
+        var source = new Github();
+        source.mergedAt = null;
+        source.assignees = 1;
+        String repo = SourceEvidenceCollector.REPO, blob = "b".repeat(40);
+        var collector = new SourceEvidenceCollector(new SourceEvidenceFetch((uri, etag) -> {
+            String p = uri.getPath();
+            long number = p.contains("/" + original) ? original : PROPOSAL;
+            String declaration = "{\"id\":123,\"body\":\"amends:184\",\"created_at\":\"2026-01-01T00:00:00Z\""
+                    + ",\"updated_at\":\"2026-01-01T00:00:00Z\",\"issue_url\":\"https://api.github.com/repos/" + repo
+                    + "/issues/" + number + "\",\"html_url\":\"https://github.com/" + repo + "/issues/" + number
+                    + "#issuecomment-123\"}";
+            String body;
+            if (p.contains("/trees/")) body = "{\"truncated\":false,\"tree\":[{\"path\":\"proposals/p.md\""
+                    + ",\"type\":\"blob\",\"sha\":\"" + blob + "\"}]}";
+            else if (p.endsWith("/files")) body = fileRows("proposals/p.md", "modified");
+            else if (p.endsWith("/events")) body = number == original ? "[]" : amending.events();
+            else if (p.endsWith("/comments")) body = "[" + declaration + (number == original
+                    ? "," + OpenerClassificationIsolationTest.openingVoteComments(original).substring(1) : "]");
+            else body = number == original ? source.pull().replace("\"number\":" + PROPOSAL, "\"number\":" + original)
+                    .replace("/pull/" + PROPOSAL, "/pull/" + original) : amending.pull();
+            return new SourceEvidenceFetch.Response(200,
+                    body.getBytes(java.nio.charset.StandardCharsets.UTF_8), "", "", Map.of());
+        }, Clock.fixed(NOW, ZoneOffset.UTC)));
+        var file = List.of(new SourceEvidence.FilePin("proposals/p.md", "modified", blob, ""));
+        var manifest = root.resolve("amendments.json");
+        java.nio.file.Files.writeString(manifest, "{\"scheme\":\"babycdf-amendments/v1\",\"amendments\":[{\"repo\":\""
+                + repo + "\",\"evidenceId\":123,\"original\":{\"number\":184,\"pin\":\""
+                + VerifiedAmendment.pin(new SourceEvidence.Proposal(original, SHA, file, true, "ready"))
+                + "\"},\"amending\":{\"number\":" + PROPOSAL + ",\"pin\":\""
+                + VerifiedAmendment.pin(new SourceEvidence.Proposal(PROPOSAL, SHA, file, true, "ready"))
+                + "\"},\"declaration\":\"amends:184\"}]}");
+        try (var harness = new Harness(collector, selectionOver(collector))) {
+            var wire = observation(new SourceObservation(original, SourceObservation.Kind.PROPOSAL,
+                    "https://github.com/" + repo + "/pull/184", "Proposal", SourceObservation.hash("proposal body"),
+                    "open", Instant.parse("2026-04-20T10:00:00Z"), NOW, null, "", false, SourceObservation.hash(""), false));
+            var credentials = new ArrayList<>(rows.get("SourceObservationCredential"));
+            credentials.add(event("credential-184", record("opener", party(OPENER), "repo", text(repo),
+                    "observation", wire, "version", integer(1), "fingerprint",
+                    text(SourceCatalogueDigest.digest(wire.getRecord())), "previousDigest", SourceOpenerLedger.none())));
+            rows.put("SourceObservationCredential", credentials);
+            harness.scheduler.automaticCycle(manifest);
+            assertEquals(List.of(HistoricalPolicySelection.HISTORICAL), openedPolicies());
+            var opened = sent.getLast().getCommands().getCommands(0).getExercise();
+            assertEquals("ProposeAgenda", opened.getChoice());
+            assertEquals(repo + "/pull/" + PROPOSAL, IntakeLedger.text(opened.getChoiceArgument().getRecord(), "roundId"));
+            assertTrue(harness.queue.snapshot().stream().anyMatch(row ->
+                    row.binding().roundId().equals(repo + "/pull/184/vote/102")), "the original keeps its own GitVote round");
+        }
+    }
+
+    @Test void anExistingRoundNeverHidesALaterGitVoteFromTheOpener() throws Exception {
+        var source = new OpeningReopenRevoteTest();
+        source.issue453Intervals();
+        var pull = (com.fasterxml.jackson.databind.node.ObjectNode) source.pull("open", null);
+        pull.put("html_url", "https://github.com/" + SourceEvidenceCollector.REPO + "/pull/453");
+        var capture = new HistoricalDecisionInputs.Capture(pull, source.events, source.comments, true, null);
+        assertNull(CatalogueLifecycle.route(453, SourceObservation.parse(pull, true, OpeningReopenRevoteTest.NOW), capture,
+                OpeningReopenRevoteTest.NOW, true, (number, digest) -> fail("a voted source is never catalogue-only")));
+    }
+
+    @Test void anOrdinaryChampionedProposalWithAGitVoteOpensAsAnExternalRound() throws Exception {
         var github = new Github();
         github.mergedAt = null;
         github.assignees = 1;
         var collector = github.collector();
         cycle(github, collector);
-        assertEquals(List.of(HistoricalPolicySelection.BALLOT), openedPolicies(),
-                "an ordinary championed proposal still opens as a ballot round");
+        assertEquals(List.of(RoundAuthorityCodec.EXTERNAL), openedPolicies(),
+                "an ordinary championed proposal opens its GitVote as an External round");
         assertFalse(bindingSubmitted(), "an ordinary round binds no decider identity");
     }
 }

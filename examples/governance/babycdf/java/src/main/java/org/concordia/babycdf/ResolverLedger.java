@@ -9,9 +9,16 @@ import static org.concordia.babycdf.ServiceLedgerValues.*;
 final class ResolverLedger implements Resolver.Transport {
     private final ServiceLedgerRpc rpc;
     private final String opener, impl, governor, user;
+    private final java.util.function.Consumer<String> log;
 
     ResolverLedger(ServiceLedgerRpc rpc, String opener, String impl, String governor, String user) {
+        this(rpc, opener, impl, governor, user, System.out::println);
+    }
+
+    ResolverLedger(ServiceLedgerRpc rpc, String opener, String impl, String governor, String user,
+                   java.util.function.Consumer<String> log) {
         this.rpc = rpc; this.opener = opener; this.impl = impl; this.governor = governor; this.user = user;
+        this.log = Objects.requireNonNull(log);
     }
 
     @Override public List<Resolver.Candidate> discover() throws IOException {
@@ -32,6 +39,12 @@ final class ResolverLedger implements Resolver.Transport {
             var action = matching.getFirst().getCreateArguments();
             var agenda = value(action, "agenda");
             if (!agenda.hasVariant() || !Set.of("Architecture", "Grant", "Milestone").contains(agenda.getVariant().getConstructor())) continue;
+            String policy = RoundAuthorityCodec.of(proposal);
+            if (policy.equals(RoundAuthorityCodec.EXTERNAL)) {
+                log.accept(SourceOpenerQueue.oneLine("[Resolver] skipped round=" + round
+                        + " reason=external_authority_not_resolvable"));
+                continue;
+            }
             // `sourceSnapshot` is the LAST declared field of AgendaAction and is None for an
             // Architecture agenda, so the Ledger API elides it there. An absent label is that
             // None; reading it strictly aborted the Resolver on a valid rules round.
@@ -79,11 +92,8 @@ final class ResolverLedger implements Resolver.Transport {
             // It is never inferred from how many ballots happen to exist: opening a historical
             // round also creates five Absent ballots, so a ballot count proves nothing here.
             // A missing or unknown authority fails closed; nothing defaults to the ledger count.
-            String policy = RoundAuthorityCodec.of(proposal);
             ValueOuterClass.Value closure;
             var ballotValues = ValueOuterClass.List.newBuilder();
-            if (policy.equals(RoundAuthorityCodec.EXTERNAL))
-                throw new IOException("BLOCKED: external round authority has no resolver closure yet");
             if (policy.equals(RoundAuthorityCodec.ATTESTED)) {
                 // A historical round carries NO ballots at all and never counts members. Missing
                 // evidence stays None, which RuleVote.daml:792-794 resolves to Undecided without
@@ -109,7 +119,7 @@ final class ResolverLedger implements Resolver.Transport {
             var command = CommandServiceOuterClass.SubmitAndWaitRequest.newBuilder().setCommands(CommandsOuterClass.Commands.newBuilder()
                     .setUserId(user).addActAs(opener).setCommandId(ServiceOperationJournal.resolveIdentity(event.getContractId(), governor, opener))
                     .addCommands(CommandsOuterClass.Command.newBuilder().setExercise(exercise))).build();
-            result.add(new Resolver.Candidate(event.getContractId(), governor, opener, yes, time(proposal, "closesAt"), command.toByteArray()));
+            result.add(new Resolver.Candidate(event.getContractId(), governor, opener, yes, deadline(proposal), command.toByteArray()));
         }
         return List.copyOf(result);
     }

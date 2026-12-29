@@ -35,7 +35,7 @@ openingCoverage = script do
   issued <- getTime
   let open roundId closesAt primaryRights = exerciseCmd governor ProposeAgenda with
         authority = ledgerAuthority
-        proposer = opener; roundId; agenda = Grant subject; baseVersion = 0; source = Some source; closesAt; primaryRights
+        proposer = opener; roundId; agenda = Grant subject; baseVersion = 0; source = Some source; closesAt = Some closesAt; primaryRights
   _ <- submit opener $ open "fresh-21d" (addRelTime issued (days 21)) rights
   submitMustFail opener $ open "missing-primary" (addRelTime issued (days 21)) (take 4 rights)
   submitMustFail opener $ open "duplicate-primary" (addRelTime issued (days 21)) (take 4 rights ++ take 1 rights)
@@ -49,7 +49,7 @@ openingCoverage = script do
     authority = ledgerAuthority; proposer = opener; roundId = "aged-eight-days"
     agenda = Grant (GithubSubject "proposal" observation.sourceUrl fingerprint); baseVersion = 0
     source = Some (source with credentialCid = otherSource; expectedFingerprint = fingerprint; originalProposal = 185)
-    closesAt = addRelTime issued (days 29); primaryRights = rights
+    closesAt = Some (addRelTime issued (days 29)); primaryRights = rights
   before <- query @AgendaProposal opener
   setTime (addRelTime issued (days 9))
   submitMustFail opener $ open "exclusive-boundary" (addRelTime issued (days 30)) rights
@@ -72,7 +72,7 @@ castRevokedRightIsRejected = script do
   proposal <- submit opener $ exerciseCmd governor ProposeAgenda with
     authority = ledgerAuthority
     proposer = opener; roundId = "revoked-cast"; agenda = Grant subject; baseVersion = 0
-    source = Some source; closesAt = addRelTime now (days 21); primaryRights = rights
+    source = Some source; closesAt = Some (addRelTime now (days 21)); primaryRights = rights
   ballots <- submit opener $ exerciseCmd proposal InviteBallots
   let (member, right) = head rights
   forA_ [cid | cid <- ballots] $ \cid -> do
@@ -109,7 +109,7 @@ castChecksBoundCredential = script do
   proposal <- submit opener $ exerciseCmd governor ProposeAgenda with
     authority = ledgerAuthority
     proposer = opener; roundId = "cast-check"; agenda = Grant subject; baseVersion = 0
-    source = Some source; closesAt = addRelTime now (days 21); primaryRights = rights
+    source = Some source; closesAt = Some (addRelTime now (days 21)); primaryRights = rights
   Some topic <- queryContractId opener proposal
   let voter = fst (head rights)
       other = fst (head (drop 1 rights))
@@ -149,7 +149,7 @@ threeYesExecution afterDeadline = script do
   proposal <- submit opener $ exerciseCmd governor ProposeAgenda with
     authority = ledgerAuthority
     proposer = opener; roundId = "early-three"; agenda = Grant subject; baseVersion = 0
-    source = Some source; closesAt = addRelTime now (days 21); primaryRights = rights
+    source = Some source; closesAt = Some (addRelTime now (days 21)); primaryRights = rights
   prepared <- query @AgendaBallot opener
   length prepared === 5
   ballots <- submit opener $ exerciseCmd proposal InviteBallots
@@ -173,7 +173,7 @@ threeYesExecution afterDeadline = script do
     authority = ledgerAuthority
     proposer = opener; roundId = "foreign-round"; agenda = Grant (GithubSubject "proposal" observation.sourceUrl fingerprint); baseVersion = 0
     source = Some (source with credentialCid = otherSource; expectedFingerprint = fingerprint; originalProposal = 185)
-    closesAt = addRelTime now (days 21); primaryRights = rights
+    closesAt = Some (addRelTime now (days 21)); primaryRights = rights
   otherBallots <- submit opener $ exerciseCmd other InviteBallots
   submitMustFail opener $ exerciseCmd governor ResolveAgenda with
     proposalCid = proposal; ballotCids = take 4 cast ++ take 1 otherBallots; closure = BallotClosure
@@ -207,7 +207,7 @@ noEarlyRejection = script do
   proposal <- submit opener $ exerciseCmd governor ProposeAgenda with
     authority = ledgerAuthority
     proposer = opener; roundId = "three-no"; agenda = Grant subject; baseVersion = 0
-    source = Some source; closesAt = addRelTime now (days 21); primaryRights = rights
+    source = Some source; closesAt = Some (addRelTime now (days 21)); primaryRights = rights
   ballots <- submit opener $ exerciseCmd proposal InviteBallots
   loaded <- mapA (queryContractId opener) ballots
   let voters = take 3 (Set.toList (Set.fromList (take 5 members)))
@@ -233,7 +233,7 @@ primaryThreshold = script do
   proposal <- submit opener $ exerciseCmd governor ProposeAgenda with
     authority = ledgerAuthority
     proposer = opener; roundId = "two-yes"; agenda = Grant subject; baseVersion = 0
-    source = Some source; closesAt = addRelTime now (days 21); primaryRights = rights
+    source = Some source; closesAt = Some (addRelTime now (days 21)); primaryRights = rights
   prepared <- query @AgendaBallot opener
   length prepared === 5
   ballots <- submit opener $ exerciseCmd proposal InviteBallots

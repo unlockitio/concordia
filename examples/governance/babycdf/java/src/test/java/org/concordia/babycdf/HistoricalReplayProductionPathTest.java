@@ -159,7 +159,7 @@ final class HistoricalReplayProductionPathTest {
                     .setKey(party(MEMBERS.get(i))).setValue(right));
             ballots.add(created("ballot-" + i, record("opener", party(OPENER),
                     "voter", party(MEMBERS.get(i)), "roundId", text("round"),
-                    "actionCid", ServiceLedgerValues.cid("action"), "closesAt", time(closes),
+                    "actionCid", ServiceLedgerValues.cid("action"), "closesAt", RoundAuthorityCodec.optional(time(closes)),
                     "consortiumId", text("cdf"), "right", right,
                     "vote", variant("Absent", ValueOuterClass.Value.getDefaultInstance()))));
         }
@@ -170,7 +170,7 @@ final class HistoricalReplayProductionPathTest {
                 "authority", RoundAuthorityCodec.encode(RoundAuthorityCodec.ATTESTED), "sourceSnapshot", optional(snapshot)))));
         ledger.acs.put("AgendaProposal", List.of(created("proposal", record(
                 "opener", party(OPENER), "members", electorate, "roundId", text("round"),
-                "actionCid", ServiceLedgerValues.cid("action"), "closesAt", time(closes),
+                "actionCid", ServiceLedgerValues.cid("action"), "closesAt", RoundAuthorityCodec.optional(time(closes)),
                 "sourceSnapshot", optional(snapshot), "consortiumId", text("cdf"),
                 "primaryRights", ValueOuterClass.Value.newBuilder().setGenMap(rights).build(),
                 "authority", RoundAuthorityCodec.encode(RoundAuthorityCodec.ATTESTED)))));

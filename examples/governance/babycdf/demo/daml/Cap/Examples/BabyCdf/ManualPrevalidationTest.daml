@@ -22,7 +22,7 @@ manualBallotPrevalidation milestone invalid = script do
   grant <- submit state.opener $ exerciseCmd state.governor ProposeAgenda with
     authority = ledgerAuthority
     proposer = state.opener; roundId = runId <> ":grant"; agenda = Grant grantSubject
-    baseVersion = 0; closesAt = addRelTime now (seconds 60); source = Some grantSource
+    baseVersion = 0; closesAt = Some (addRelTime now (seconds 60)); source = Some grantSource
     primaryRights = presentedRights state.core state.credentials
   proposal <- if milestone then do
     _ <- proposalVote runId
@@ -35,7 +35,7 @@ manualBallotPrevalidation milestone invalid = script do
     submit state.opener $ exerciseCmd state.governor ProposeAgenda with
       authority = ledgerAuthority
       proposer = state.opener; roundId = runId <> ":milestone"; agenda = Milestone subject
-      baseVersion = 0; closesAt = addRelTime now (hours 2); source = Some source
+      baseVersion = 0; closesAt = Some (addRelTime now (hours 2)); source = Some source
       primaryRights = presentedRights state.core state.credentials
    else pure grant
   Some selected <- queryContractId state.opener proposal
@@ -49,7 +49,7 @@ manualBallotPrevalidation milestone invalid = script do
     submit state.opener $ archiveCmd first
   else if invalid == 2 then do
     submit state.opener $ archiveCmd first
-    _ <- submit state.opener $ createCmd (ballot with closesAt = addRelTime ballot.closesAt (seconds 1))
+    _ <- submit state.opener $ createCmd (ballot with closesAt = fmap (`addRelTime` seconds 1) ballot.closesAt)
     pure ()
   else do
     _ <- submit ballot.voter $ exerciseCmd first CastAgendaVote with option = Count.Voted No

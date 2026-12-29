@@ -123,6 +123,7 @@ class PinSchemaLiveTest {
    public boolean anyActiveRound(){return false;}public void validate(SourceOpenerQueue.Binding b){}
    public void open(SourceOpenerQueue.Binding b,int seconds){opened.put(b.roundId(),new SourceOpenerQueue.Proof(b.roundId(),SourceOpenerQueue.digest(b),false));}
    public void openAt(SourceOpenerQueue.Binding b,Instant at){open(b,120);}
+   public void openExternal(SourceOpenerQueue.Binding b,Optional<Instant> sourceClosedAt){open(b,120);}
   };
   try(var queue=new SourceOpenerQueue(dir,queueLedger)){
    var scheduler=new SourceOpenerScheduler(c,ledger,queue,Clock.fixed(NOW,ZoneOffset.UTC),SourceOpenerScheduler.Scope.GENERIC,logs::add);

@@ -102,6 +102,8 @@ class IntakeBatchDriverTest {
         final Map<Long, IntakeBatchOutcome.SkipReason> skips = new LinkedHashMap<>();
         final Queue queue;
         Chunk(Queue queue) { this.queue = queue; }
+        final Set<Long> unusable = new java.util.HashSet<>();
+        public Set<Long> unusable() { return unusable; }
         public Map<Long, IntakeBatchOutcome.SkipReason> collect(List<Long> chunk) {
             collected.addAll(chunk);
             for (long number : chunk) {
@@ -211,6 +213,129 @@ class IntakeBatchDriverTest {
         assertTrue(failure.getMessage().contains("batchCount=2"), failure.getMessage());
     }
 
+    /** A second round of the same source, as two GitVotes on one pull request produce. */
+    static SourceOpenerQueue.Row sibling(long number, SourceOpenerQueue.State state, String reason) {
+        var b = binding(number);
+        return new SourceOpenerQueue.Row(new SourceOpenerQueue.Binding(b.repo(), number, b.kind(), b.credentialCid(),
+                b.version(), b.fingerprint(), b.evidenceDigest(), b.roundId() + "-sibling", b.eventAt(), b.sourceId(),
+                b.pinJson(), "", ""), state, reason);
+    }
+
+    @Test void anOpenedVoteNeverHidesItsFailedOrUncertainSibling() throws IOException {
+        for (var state : List.of(SourceOpenerQueue.State.blocked, SourceOpenerQueue.State.submission_uncertain)) {
+            var queue = new Queue();
+            var failed = sibling(100, state, "failed");
+            queue.rows.put(failed.binding().roundId(), failed);
+            var logs = new ArrayList<String>();
+            var summary = driver(config("proposals", 1, 50), new Catalogue().proposal(100, 10), queue, new Chunk(queue), noVotes(), logs).run();
+            boolean blocked = state == SourceOpenerQueue.State.blocked;
+            assertEquals(1, summary.count(blocked ? IntakeBatchOutcome.BLOCKED : IntakeBatchOutcome.SUBMISSION_UNCERTAIN));
+            assertEquals(0, summary.count(IntakeBatchOutcome.OPENED));
+            assertEquals(blocked ? 3 : 2, summary.exitCode());
+            assertTrue(summary.summaryLine().contains(" partially_opened=1"), summary.summaryLine());
+            assertTrue(logs.stream().anyMatch(line -> line.contains("round=round-100 outcome=opened")), logs.toString());
+            assertTrue(logs.stream().anyMatch(line -> line.contains("round=round-100-sibling outcome=" + state)), logs.toString());
+        }
+    }
+
+    @Test void aNewlyOpenedVoteIsNotMistakenForItsOlderOpenSibling() throws IOException {
+        var queue = new Queue();
+        var older = sibling(100, SourceOpenerQueue.State.proven_open, "");
+        queue.rows.put(older.binding().roundId(), older);
+        var catalogue = new Catalogue().proposal(100, 10);
+        var first = driver(config("proposals", 1, 50), catalogue, queue, new Chunk(queue), noVotes(), new ArrayList<>()).run();
+        assertEquals(1, first.count(IntakeBatchOutcome.OPENED));
+        var replay = driver(config("proposals", 1, 50), catalogue, queue, new Chunk(queue), noVotes(), new ArrayList<>()).run();
+        assertEquals(1, replay.count(IntakeBatchOutcome.ALREADY_OPEN));
+        assertEquals(0, replay.exitCode());
+    }
+
+    @Test void theDrainBudgetCoversEveryRoundOfASource() throws IOException {
+        var queue = new Queue();
+        for (int vote = 0; vote < 20; vote++) {
+            var b = sibling(100, SourceOpenerQueue.State.queued, "").binding();
+            var round = new SourceOpenerQueue.Binding(b.repo(), b.number(), b.kind(), b.credentialCid(), b.version(), b.fingerprint(),
+                    b.evidenceDigest(), b.roundId() + vote, b.eventAt(), b.sourceId(), b.pinJson(), "", "");
+            queue.rows.put(round.roundId(), new SourceOpenerQueue.Row(round, SourceOpenerQueue.State.queued, ""));
+        }
+        var summary = driver(config("proposals", 1, 50), new Catalogue().proposal(100, 10), queue, new Chunk(queue), noVotes(), new ArrayList<>()).run();
+        assertEquals(1, summary.count(IntakeBatchOutcome.OPENED));
+        assertTrue(queue.snapshot().stream().allMatch(row -> row.state() == SourceOpenerQueue.State.proven_open));
+    }
+
+    @Test void aSupersededRoundIsNotAFailedSibling() throws IOException {
+        var queue = new Queue();
+        var old = sibling(100, SourceOpenerQueue.State.blocked, SourceOpenerQueue.SUPERSEDED_ROUND_IDENTITY + ": later round");
+        queue.rows.put(old.binding().roundId(), old);
+        var summary = driver(config("proposals", 1, 50), new Catalogue().proposal(100, 10), queue, new Chunk(queue), noVotes(), new ArrayList<>()).run();
+        assertEquals(1, summary.count(IntakeBatchOutcome.OPENED));
+        assertEquals(0, summary.exitCode());
+    }
+
+    /** Runs one batch over source 100 with exactly these persisted rows; the collector adds none. */
+    private static IntakeBatchOutcome.Summary persisted(SourceOpenerQueue.Row... rows) throws IOException {
+        var queue = new Queue();
+        queue.blockedEarly = true;
+        for (var row : rows) queue.rows.put(row.binding().roundId(), row);
+        var chunk = new Chunk(queue);
+        chunk.skips.put(100L, IntakeBatchOutcome.SkipReason.NO_COMPLETE_READY_PIN);
+        return driver(config("proposals", 1, 50), new Catalogue().proposal(100, 10), queue, chunk, noVotes(), new ArrayList<>()).run();
+    }
+
+    private static SourceOpenerQueue.Row first(SourceOpenerQueue.State state, String reason) {
+        return new SourceOpenerQueue.Row(binding(100), state, reason);
+    }
+
+    @Test void aCancelledVoteIsNotAFailedRound() throws IOException {
+        var cancelled = sibling(100, SourceOpenerQueue.State.blocked, SourceOpenerQueue.SOURCE_VOTE_CANCELLED);
+        var opened = persisted(cancelled, first(SourceOpenerQueue.State.proven_open, ""));
+        assertEquals(1, opened.count(IntakeBatchOutcome.ALREADY_OPEN), opened.summaryLine());
+        assertEquals(0, opened.exitCode());
+        assertFalse(opened.summaryLine().contains("partially_opened"), opened.summaryLine());
+        var alone = persisted(cancelled);
+        assertEquals(1, alone.count(IntakeBatchOutcome.SKIPPED), alone.summaryLine());
+        assertEquals(0, alone.exitCode());
+    }
+
+    @Test void aCancelledVoteNeverHidesAnotherBlockedRound() throws IOException {
+        var summary = persisted(sibling(100, SourceOpenerQueue.State.blocked, SourceOpenerQueue.SOURCE_VOTE_CANCELLED),
+                first(SourceOpenerQueue.State.blocked, "exact credential/pin/head validation failed"));
+        assertEquals(1, summary.count(IntakeBatchOutcome.BLOCKED), summary.summaryLine());
+        assertEquals(3, summary.exitCode());
+    }
+
+    @Test void anEligibleRoundThatCannotBeQueuedFailsTheBatchEvenBesideAnOpenOne() throws IOException {
+        for (boolean open : new boolean[] {false, true}) {
+            var queue = new Queue();
+            if (open) queue.row(100, SourceOpenerQueue.State.proven_open, "");
+            var chunk = new Chunk(queue);
+            chunk.skips.put(100L, IntakeBatchOutcome.SkipReason.ROUND_EVIDENCE_CONFLICT);
+            chunk.unusable.add(100L);
+            var summary = driver(config("proposals", 1, 50), new Catalogue().proposal(100, 10), queue, chunk, noVotes(), new ArrayList<>()).run();
+            assertEquals(1, summary.count(IntakeBatchOutcome.BLOCKED), "open " + open);
+            assertEquals(3, summary.exitCode(), "open " + open);
+        }
+    }
+
+    @Test void aNeverSentRoundIsReportedAsNotSentAndFailsTheRun() throws IOException {
+        var summary = persisted(first(SourceOpenerQueue.State.queued, ""));
+        assertTrue(summary.summaryLine().contains(" not_sent=1"), summary.summaryLine());
+        assertEquals(0, summary.count(IntakeBatchOutcome.SUBMISSION_UNCERTAIN));
+        assertEquals(2, summary.exitCode());
+        var mixed = persisted(first(SourceOpenerQueue.State.queued, ""), sibling(100, SourceOpenerQueue.State.proven_open, ""));
+        assertTrue(mixed.summaryLine().contains(" not_sent=1"), mixed.summaryLine());
+        assertTrue(mixed.summaryLine().contains(" partially_opened=1"), mixed.summaryLine());
+        assertEquals(2, mixed.exitCode());
+    }
+
+    @Test void anOpenedVoteNeverHidesADivergedSibling() throws IOException {
+        var summary = persisted(first(SourceOpenerQueue.State.proven_open, ""),
+                sibling(100, SourceOpenerQueue.State.opened_elsewhere_diverged, ""));
+        assertEquals(1, summary.count(IntakeBatchOutcome.OPENED_ELSEWHERE_DIVERGED), summary.summaryLine());
+        assertEquals(0, summary.exitCode());
+        assertFalse(summary.summaryLine().contains("partially_opened"), summary.summaryLine());
+    }
+
     @Test void emptyCatalogueReportsZeroBatchesRatherThanAnEmptyRun() {
         var queue = new Queue();
         var failure = assertThrows(IllegalArgumentException.class,
@@ -240,8 +365,8 @@ class IntakeBatchDriverTest {
         queue.blockedEarly = true;
         var chunk = new Chunk(queue);
         var summary = driver(config("proposals", 1, 50), catalogue, queue, chunk, noVotes(), new ArrayList<>()).run();
-        // The row never left queued, so it is uncertain rather than silently retried forever.
-        assertEquals(1, summary.count(IntakeBatchOutcome.SUBMISSION_UNCERTAIN));
+        // The row never left queued, so it is reported as not sent rather than silently retried forever.
+        assertEquals(1, summary.count(IntakeBatchOutcome.NOT_SENT));
         assertEquals(2, summary.exitCode());
         // Bounded: one tick per chunk entry plus the fixed slack, never unbounded.
         assertTrue(queue.ticks.size() <= 1 + IntakeBatchDriver.TICK_SLACK, "ticks=" + queue.ticks.size());
@@ -253,7 +378,7 @@ class IntakeBatchDriverTest {
         var queue = new Queue();
         queue.blockedEarly = true;
         var summary = driver(config("proposals", 1, 50), catalogue, queue, new Chunk(queue), noVotes(), new ArrayList<>()).run();
-        assertEquals(5, summary.count(IntakeBatchOutcome.SUBMISSION_UNCERTAIN));
+        assertEquals(5, summary.count(IntakeBatchOutcome.NOT_SENT));
         assertEquals(5 + IntakeBatchDriver.TICK_SLACK, queue.ticks.size());
     }
 
@@ -499,6 +624,20 @@ class IntakeBatchDriverTest {
         assertDoesNotThrow(summary::summaryLine);
     }
 
+    @Test void anOpenRoundNeverHidesAFailedCollection() throws Exception {
+        for (boolean thrown : new boolean[]{true, false}) {
+            var queue = new Queue().row(100, SourceOpenerQueue.State.proven_open, "");
+            IntakeBatchDriver.ChunkCycle cycle = numbers -> {
+                if (thrown) throw new IOException("catalogue unavailable");
+                return Map.of(100L, IntakeBatchOutcome.SkipReason.EVIDENCE_FETCH_FAILED);
+            };
+            var summary = driver(config("proposals", 1, 50), new Catalogue().proposal(100, 10), queue, cycle, noVotes(),
+                    new ArrayList<>()).run();
+            assertEquals(1, summary.count(IntakeBatchOutcome.BLOCKED), "a later vote may be unread");
+            assertEquals(3, summary.exitCode());
+        }
+    }
+
     @Test void aCollectionFailureCastsNoVotes() throws Exception {
         var catalogue = new Catalogue().proposal(100, 10);
         var queue = new Queue();
@@ -518,7 +657,7 @@ class IntakeBatchDriverTest {
         queue.blockedEarly = true;
         var summary = driver(config("proposals", 1, 50), catalogue, queue, new Chunk(queue), noVotes(), new ArrayList<>()).run();
         assertEquals(4 + IntakeBatchDriver.TICK_SLACK, queue.ticks.size());
-        assertEquals(4, summary.count(IntakeBatchOutcome.SUBMISSION_UNCERTAIN));
+        assertEquals(4, summary.count(IntakeBatchOutcome.NOT_SENT));
         assertEquals(2, summary.exitCode());
     }
 

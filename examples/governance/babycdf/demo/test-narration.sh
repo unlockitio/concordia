@@ -196,8 +196,13 @@ REPO_REL="examples/governance/babycdf/demo/daml/Cap/Examples/BabyCdf/Live.daml"
 # `authority = ledgerAuthority` and widens the three `Resolution` patterns with
 # four wildcards for the new recorded fields. No narration, assertion, constant,
 # vote count or control flow changed; rounds resolve by the same ballot count.
-SPEC_VERSION='v34-round-authority'
-SPEC_DIGEST='e20ff1a804136615abf35174191f9ec597d1829902922d9afac18fd020989c24'
+# v35 makes the round deadline optional, because an External round mirrors a source
+# vote that may still be active. Native openings pass `Some closesAt`, comparisons
+# wrap the known time in `Some`, and awaitIntake aborts without a deadline. External
+# rounds are filtered out of both manual selection queries. Vote counts, the order of
+# operations and every native check are unchanged.
+SPEC_VERSION='v35-external-rounds'
+SPEC_DIGEST='e5096e37ca8801fbcec5fbd402eaf9271c2acdbac2226052782a9fb4544fdaa2'
 
 for required in "$LIVE" "$SELECTOR" "$RULE"; do
   if [ ! -f "$required" ]; then
@@ -483,7 +488,7 @@ def check_quorum_numbers(live_path, selector_path, rule_path):
     # The rule itself must still be the untouched atLeastPresent 3 /
     # shareOfVotes 1 2 decision. The demo illustrates it; it must not edit it.
     # Authorized protocol change: five primary seats, three YES, coverage through close.
-    for required in ["eligible permanent alternates = permanent", "now >= proposal.closesAt || earlyYes yesCount", "if earlyYes yesCount then Count.Decided Yes", "pinnedCounting (LedgerAuthority _) = QuorumCount (QuorumTerms with minPresent = 3; earlyYesAt = Some 3; earlyNoAt = Some 3)", "checkRight opener consortiumId member now right", "Count.Decided Yes -> Count.Undecided", "opensAt = now", "checkRight opener consortiumId member closesAt right", "checkRight opener consortiumId voter now right", "Set.fromList primaryMembers == permanent"]:
+    for required in ["eligible permanent alternates = permanent", "deadline <- requireDeadline proposal.closesAt", "now >= deadline || earlyYes yesCount", "if earlyYes yesCount then Count.Decided Yes", "pinnedCounting (LedgerAuthority _) = QuorumCount (QuorumTerms with minPresent = 3; earlyYesAt = Some 3; earlyNoAt = Some 3)", "checkRight opener consortiumId member now right", "Count.Decided Yes -> Count.Undecided", "opensAt = now", "Some deadline | not (isExternal authority) -> checkRight opener consortiumId member deadline right", "external round cannot be executed yet", "checkRight opener consortiumId voter now right", "Set.fromList primaryMembers == permanent"]:
         if required not in rule:
             failures.append("primary protocol invariant missing: " + required)
     resolve = rule.split("nonconsuming choice ResolveAgenda : Resolution", 1)[1]

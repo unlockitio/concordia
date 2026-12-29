@@ -213,7 +213,7 @@ import sys
 from pathlib import Path
 source = Path(sys.argv[1]).read_text()
 up = source.split('  up)', 1)[1].split('  down)', 1)[0]
-assert up.index('up_stage delegation-setup ') < up.index('up_stage delegation-publication ') < up.index('    start_agents')
+assert up.index('up_stage delegation-setup ') < up.index('up_stage delegation-publication ') < up.index('    worker_lifetime_run start_agents_recorded')
 agents = source.split('start_agents() {', 1)[1].split('\n}', 1)[0]
 # Intake FULL is opt-in, so it is reached only inside the UP_INTAKE_FULL guard;
 # the unconditional order is services then reviewer+intake.
@@ -264,11 +264,16 @@ for order in '2' '3' '4' '5' '5 3 2 4'; do
   else no 'retired step 6 fails closed'; fi
 done
 
+# --- 10. the launcher starts the cataloguer and never submits ballots ---
+# Only the command executed in the cataloguer branch counts, never a comment or another branch.
+if awk '/^ *if \[ "\$role" = cataloguer \]; then$/ {inside=1; next} inside && /^ *fi$/ {inside=0}
+  inside && /^ *exec java .* org\.concordia\.babycdf\.Intake --worker-role cataloguer --integrated-demo / {found=1}
+  END {exit !found}' "$HERE/compose/agents/entrypoint.sh"; then ok 'integrated launcher starts the cataloguer role'
+else no 'integrated launcher must start the cataloguer role'; fi
+# Integrated source polling is not another optional voting step.
+if grep -q -- 'GitVoteBallot\|--mirror-ballots\|--scripted-ballots' "$HERE/compose/agents/entrypoint.sh"; then
+  no 'integrated launcher must not submit source ballots'
+else ok 'integrated launcher submits no source ballots'; fi
+
 printf '\npassed %s, failed %s\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ] || exit 1
-
-# Integrated source polling is not another optional voting step.
-grep -q -- 'Intake --integrated-demo' "$HERE/compose/agents/entrypoint.sh"
-if grep -q -- 'GitVoteBallot\|--mirror-ballots\|--scripted-ballots' "$HERE/compose/agents/entrypoint.sh"; then
-  echo 'FAIL: integrated launcher must not submit source ballots'; exit 1
-fi

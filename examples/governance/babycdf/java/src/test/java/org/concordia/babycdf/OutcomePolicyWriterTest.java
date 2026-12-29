@@ -229,7 +229,7 @@ class OutcomePolicyWriterTest {
         var receipt = EventOuterClass.CreatedEvent.newBuilder().addSignatories("opener")
                 .setCreateArguments(record(fields.toArray()).getRecord()).build();
         var proposal = EventOuterClass.CreatedEvent.newBuilder().setContractId("proposal")
-                .setCreateArguments(record("closesAt", timestamp(NOW)).getRecord()).build();
+                .setCreateArguments(record("closesAt", RoundAuthorityCodec.optional(timestamp(NOW))).getRecord()).build();
         return SourceReceiptClassifier.classify("opener", b, java.util.Optional.of(NOW), receipt,
                 java.util.List.of(proposal), java.util.Optional.of(SourceOpenerLedger.none()));
     }

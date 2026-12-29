@@ -54,10 +54,13 @@ final class SourceReceiptClassifier {
   if(proposals.size()>1)throw new IOException("duplicate active proposal for round");
   String closes="",cid="";boolean differentDeadline=false;
   if(!proposals.isEmpty()) {
-   var p=proposals.getFirst();cid=p.getContractId();var time=IntakeLedger.field(p.getCreateArguments(),"closesAt");
-   if(!time.hasTimestamp())throw new IOException("active proposal lacks authoritative deadline");
-   long micros=time.getTimestamp();Instant actualDeadline=Instant.ofEpochSecond(Math.floorDiv(micros,1_000_000L),Math.floorMod(micros,1_000_000L)*1000L);
-   closes=actualDeadline.toString();differentDeadline=deadline.isPresent()&&!deadline.get().equals(actualDeadline);
+   var p=proposals.getFirst();cid=p.getContractId();var actual_=ServiceLedgerValues.closesAt(p.getCreateArguments());
+   // An External round keeps the source close time it was opened with; a later source closure is not a collision.
+   if(SourceOpenerQueue.external(b))closes=actual_.map(Instant::toString).orElse("");
+   else {
+    Instant actualDeadline=actual_.orElseThrow(()->new IOException("active proposal lacks authoritative deadline"));
+    closes=actualDeadline.toString();differentDeadline=deadline.isPresent()&&!deadline.get().equals(actualDeadline);
+   }
   }
   var kind=diverged?SourceOpenerQueue.ReceiptKind.diverged:differentDeadline?SourceOpenerQueue.ReceiptKind.opened_elsewhere:SourceOpenerQueue.ReceiptKind.exact;
   String reason=pinChanged&&actual.getVariant().getConstructor().equals("BlockedPin")?"blocked_reason_changed":"";

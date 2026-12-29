@@ -41,6 +41,22 @@ public final class SourceEvidenceCollector {
    result.kind=kind;result.sourceId=sourceId;result.original=original;result.amendment=amendment;
    result.championed=championed;result.historicalProof=historicalProof;return result;
   }
+  private List<OpeningPolicySelection.GitVoteInterval> votes=List.of();
+  private boolean external;private Instant sourceClosedAt;
+  /** True when this capability opens one GitVote as an ExternalAuthority round. */
+  boolean external(){return external;}
+  /** Close time of that GitVote, or null while it is active and for every other round. */
+  Instant sourceClosedAt(){return sourceClosedAt;}
+  /** The rounds this evidence opens: one per eligible GitVote, or this capability when it has none. */
+  List<Ready> rounds() {
+   if(votes.isEmpty())return List.of(this);
+   var out=new ArrayList<Ready>();for(var vote:votes)out.add(forVote(vote,revoteRound(number,vote.creationId())));return List.copyOf(out);
+  }
+  private Ready forVote(OpeningPolicySelection.GitVoteInterval vote,String voteRound) {
+   var result=new Ready(number,voteRound,head,pin,bodyDigest,vote.createdAt());
+   result.kind=kind;result.sourceId=sourceId;result.original=original;result.championed=championed;result.amendment=amendment;
+   result.external=true;result.sourceClosedAt=vote.closedAt();return result;
+  }
   /** True when the pinned snapshot has a champion, so this capability is ordinarily openable. */
   public boolean championed(){return championed;}
   /** The bound-snapshot historical proof, or null. Non-null implies historical-only opening. */
@@ -49,7 +65,12 @@ public final class SourceEvidenceCollector {
   public boolean historicalOnly(){return historicalProof!=null;}
   boolean matches(SourceOpenerQueue.Binding b){return b.repo().equals(REPO)&&b.number()==number&&b.kind().equals(kind)&&b.roundId().equals(round)&&b.pinJson().equals(pin)&&b.evidenceDigest().equals(bodyDigest)&&b.eventAt().equals(at)&&(kind.equals("milestone")?!b.amendmentOriginal().isEmpty():(amendment==null?b.amendmentOriginal().isEmpty():b.amendmentOriginal().equals(Long.toString(amendment.original()))));}
  }
- public record MilestoneCollection(Batch batch,List<Ready> ready){public MilestoneCollection{ready=List.copyOf(ready);}}
+ /** {@code votes} is null when the issue carries no GitVote comment at all. */
+ public record MilestoneCollection(Batch batch,List<Ready> ready,OpeningPolicySelection.Selection votes){
+  public MilestoneCollection{ready=List.copyOf(ready);}
+  public MilestoneCollection(Batch batch,List<Ready> ready){this(batch,ready,null);}
+ }
+ static String milestoneVoteRound(long number,long command,long creation){return REPO+"/issues/"+number+"/comments/"+command+"/vote/"+creation;}
  public List<Ready> readyMilestones(long number,Instant asOf)throws IOException {return collectMilestones(number,asOf).ready();}
  public MilestoneCollection collectMilestones(long number,Instant asOf)throws IOException {
   var issue=object("/issues/"+positive(number));var comments=array("/issues/"+number+"/comments?per_page=100");var events=array("/issues/"+number+"/events?per_page=100");
@@ -60,7 +81,17 @@ public final class SourceEvidenceCollector {
   for(var entry:batch.entries())if(entry.type().equals("command")&&java.util.stream.StreamSupport.stream(comments.data().spliterator(),false).anyMatch(c->c.path("id").asLong()==entry.numericId()&&commentSource(c,number)&&SourceEvidence.milestoneVoteCommand(c.path("body").asText()))){
    String pin;try{pin="pinned".equals(entry.payload().get("pin_status"))?json.writeValueAsString(List.of(entry.payload().get("delivery_commit"),entry.payload().get("issue_digest"),entry.numericId(),entry.at().toString())):json.writeValueAsString(Map.of("version",1,"constructor","BlockedPin","reason","Delivery evidence incomplete; opening based on current observed milestone comment only"));}catch(Exception invalid){throw new IOException("invalid milestone pin");}
    var ready=new Ready(number,entry.roundId(),"",pin,SourceObservation.hash(issue.data().path("body").asText()),entry.at());ready.kind="milestone";ready.sourceId=entry.numericId();out.add(ready);
-  }return new MilestoneCollection(batch,out);
+  }
+  // A milestone with any GitVote comment opens one External round per eligible vote and never falls
+  // back to a ledger round. Without one, the recognized command keeps its ledger round.
+  if(java.util.stream.StreamSupport.stream(comments.data().spliterator(),false).noneMatch(c->c.path("body").asText().startsWith("## Vote ")))return new MilestoneCollection(batch,out);
+  var votes=comments.complete()?OpeningPolicySelection.gitVotes(number,comments.data(),edits(comments),true)
+    :new OpeningPolicySelection.Selection(OpeningPolicySelection.Route.WAIT,"incomplete_capture",null);
+  if(votes.route()==OpeningPolicySelection.Route.NO_OPEN&&votes.intervals().isEmpty())return new MilestoneCollection(batch,out);
+  var rounds=new ArrayList<Ready>();
+  if(votes.route()==OpeningPolicySelection.Route.BALLOT)for(var vote:votes.eligible())for(var command:out)
+   if(command.sourceId()==vote.commandId())rounds.add(command.forVote(vote,milestoneVoteRound(number,vote.commandId(),vote.creationId())));
+  return new MilestoneCollection(batch,rounds,votes);
  }
  public record VoteCapture(Batch batch,JsonNode comments,boolean complete) {}
  public VoteCapture voteCapture(AttributedVoteInputs.Subject subject,String round,Instant asOf)throws IOException {
@@ -290,7 +321,7 @@ public final class SourceEvidenceCollector {
   // capability as an ordinary one: an unchampioned Ready carries historical=true or it does not
   // exist. No third capture is taken by the caller; a championed
   // proposal without historical intent follows its own ballot-route re-check.
-  String round=entry.roundId();
+  String round=entry.roundId();var votes=List.<OpeningPolicySelection.GitVoteInterval>of();
   if(!historicallyExempt(number)&&openingMatrixRequired) {
     var boundProposal=lastBoundProposal.get(number);
     var events=array("/issues/"+number+"/events?per_page=100");
@@ -301,11 +332,12 @@ public final class SourceEvidenceCollector {
     if(route.route()!=OpeningPolicySelection.Route.BALLOT) {
      proposalRejections.put(number,"historical_evidence_changed");return Optional.empty();
     }
-    if(route.revoteCreation()>0)round=revoteRound(number,route.revoteCreation());
+    votes=route.eligible();
+    if(route.intervals().size()>1)round=revoteRound(number,route.intervals().getLast().creationId());
    }
    var capability=new Ready(number,round,String.valueOf(entry.payload().get("head")),pin,
     String.valueOf(entry.payload().get("body_digest")),entry.at());
-  capability.championed=championed;
+  capability.championed=championed;capability.votes=votes;
   if(historicallyExempt(number)) {
    // Revalidate the selected historical route even when the source has a champion.
    var bound=boundHistoricalProof(number,entry,asOf,lastBoundProposal.get(number));

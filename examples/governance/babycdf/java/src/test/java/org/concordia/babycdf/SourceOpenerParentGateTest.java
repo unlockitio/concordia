@@ -66,7 +66,7 @@ class SourceOpenerParentGateTest {
  static EventOuterClass.CreatedEvent openRound(long proposalNumber)throws Exception {
   return event("pending-"+proposalNumber,record("opener",party(),"proposer",party(),"actionCid",
     ValueOuterClass.Value.newBuilder().setContractId("action-"+proposalNumber).build(),
-    "roundId",text(SourceEvidenceCollector.REPO+"/pull/"+proposalNumber),"closesAt",timestamp(NOW.plusSeconds(86400)),
+    "roundId",text(SourceEvidenceCollector.REPO+"/pull/"+proposalNumber),"closesAt",RoundAuthorityCodec.optional(timestamp(NOW.plusSeconds(86400))),
     "subject",record("url",text("https://github.com/"+SourceEvidenceCollector.REPO+"/pull/"+proposalNumber),"body",text("f".repeat(64))),
     "sourceSnapshot",some(snapshot(proposalNumber))));
  }

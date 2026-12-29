@@ -26,18 +26,45 @@ class OpeningPolicySelectionTest {
     @Test void trustedCreationWithoutClosureSelectsBallotForOpenAndMerged() throws Exception {
         for (String state : new String[]{"open", "closed"}) {
             String merged = state.equals("open") ? "null" : "\"2026-05-01T00:00:00Z\"";
-            assertEquals(OpeningPolicySelection.Route.BALLOT, OpeningPolicySelection.classify(197,
-                    capture(state, merged, vote("created", 106591916L, "197"), true)).route());
+            var selection = OpeningPolicySelection.classify(197,
+                    capture(state, merged, vote("created", 106591916L, "197"), true));
+            assertEquals(OpeningPolicySelection.Route.BALLOT, selection.route());
+            assertEquals(1, selection.intervals().size());
+            var interval = selection.intervals().getFirst();
+            assertEquals(7L, interval.creationId());
+            org.junit.jupiter.api.Assertions.assertNotNull(interval.createdAt());
+            org.junit.jupiter.api.Assertions.assertNull(interval.closedAt());
+            org.junit.jupiter.api.Assertions.assertNull(interval.cancelledAt());
         }
     }
 
-    @Test void trustedClosureOpensOnlyMergedNotOpenOrClosedUnmerged() throws Exception {
+    @Test void trustedCancellationIsNotAnActualClosure() throws Exception {
+        String creation = vote("created", 106591916L, "197");
+        String cancellation = vote("cancelled", 106591916L, "197");
+        String comments = creation.substring(0, creation.length()-1) + ","
+                + cancellation.substring(cancellation.indexOf("{\"id\":7"))
+                        .replace("\"id\":7", "\"id\":8").replace("#issuecomment-7", "#issuecomment-8");
+        var selection = OpeningPolicySelection.classify(197, capture("open", "null", comments, true));
+        assertEquals("vote_cancelled", selection.reason());
+        assertEquals(1, selection.intervals().size());
+        var interval = selection.intervals().getFirst();
+        assertEquals(7L, interval.creationId());
+        org.junit.jupiter.api.Assertions.assertNull(interval.closedAt());
+        org.junit.jupiter.api.Assertions.assertNotNull(interval.cancelledAt());
+    }
+
+    @Test void aClosedVoteOpensForOpenAndMergedProposals() throws Exception {
         String creation = vote("created", 106591916L, "197");
         String close = vote("closed", 106591916L, "197").replace("Vote closed (#197)", "Vote closed (#197) **passed**");
         String comments = creation.substring(0, creation.length()-1) + ","
                 + close.substring(close.indexOf("{\"id\":7")).replace("\"id\":7", "\"id\":8").replace("#issuecomment-7", "#issuecomment-8");
-        assertEquals("open_vote_closed", OpeningPolicySelection.classify(197,
-                capture("open", "null", comments, true)).reason());
+        var selection = OpeningPolicySelection.classify(197, capture("open", "null", comments, true));
+        assertEquals(OpeningPolicySelection.Route.BALLOT, selection.route());
+        assertEquals(1, selection.intervals().size());
+        var interval = selection.intervals().getFirst();
+        assertEquals(7L, interval.creationId());
+        org.junit.jupiter.api.Assertions.assertNotNull(interval.closedAt());
+        org.junit.jupiter.api.Assertions.assertNull(interval.cancelledAt());
         assertEquals(OpeningPolicySelection.Route.BALLOT, OpeningPolicySelection.classify(197,
                 capture("closed", "\"2026-05-01T00:00:00Z\"", comments, true)).route());
         assertEquals(OpeningPolicySelection.Route.NO_OPEN, OpeningPolicySelection.classify(197,

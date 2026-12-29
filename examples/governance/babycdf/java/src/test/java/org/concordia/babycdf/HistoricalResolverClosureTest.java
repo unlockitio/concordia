@@ -164,7 +164,7 @@ final class HistoricalResolverClosureTest {
                     .setKey(party(MEMBERS.get(i))).setValue(right));
             ballots.add(created("ballot-" + i, record("opener", party(OPENER), "voter", party(MEMBERS.get(i)),
                     "roundId", text("round"), "actionCid", ServiceLedgerValues.cid("action"),
-                    "closesAt", time(closes), "consortiumId", text("cdf"), "right", right,
+                    "closesAt", optional(time(closes)), "consortiumId", text("cdf"), "right", right,
                     "vote", i < yes ? variant("Voted", enumeration("Yes"))
                             : variant("Absent", ValueOuterClass.Value.getDefaultInstance()))));
         }
@@ -178,7 +178,7 @@ final class HistoricalResolverClosureTest {
                 .addFields(IntakeLedger.f("members", electorate))
                 .addFields(IntakeLedger.f("roundId", text("round")))
                 .addFields(IntakeLedger.f("actionCid", ServiceLedgerValues.cid("action")))
-                .addFields(IntakeLedger.f("closesAt", time(closes)))
+                .addFields(IntakeLedger.f("closesAt", optional(time(closes))))
                 .addFields(IntakeLedger.f("sourceSnapshot", optional(snapshot)))
                 .addFields(IntakeLedger.f("consortiumId", text("cdf")))
                 .addFields(IntakeLedger.f("primaryRights",
@@ -236,6 +236,26 @@ final class HistoricalResolverClosureTest {
 
     private static ResolverLedger ledgerUnder(Ledger ledger) {
         return new ResolverLedger(ledger, OPENER, PKG, GOVERNOR, "user-resolver");
+    }
+
+    @Test void anExternalRoundIsSkippedAndTheHistoricalRoundStillResolves() throws Exception {
+        var ledger = round(RoundAuthorityCodec.ATTESTED, true, MATCHING, 0);
+        var historical = ledger.acs.get("AgendaProposal").getFirst();
+        var external = ValueOuterClass.Record.newBuilder();
+        for (var field : historical.getCreateArguments().getFieldsList()) external.addFields(switch (field.getLabel()) {
+            case "roundId" -> IntakeLedger.f("roundId", text("external"));
+            case "closesAt" -> IntakeLedger.f("closesAt", optional(null));
+            case RoundAuthorityCodec.FIELD -> IntakeLedger.f(RoundAuthorityCodec.FIELD, RoundAuthorityCodec.external(
+                    "https://github.com/canton-foundation/canton-dev-fund/pull/184", 101, DECIDED, null));
+            default -> field;
+        });
+        ledger.acs.put("AgendaProposal", List.of(EventOuterClass.CreatedEvent.newBuilder().setContractId("external")
+                .setCreateArguments(external).build(), historical));
+        var logs = new ArrayList<String>();
+        var found = new ResolverLedger(ledger, OPENER, PKG, GOVERNOR, "user-resolver", logs::add).discover();
+        assertEquals(1, found.size());
+        assertEquals("proposal", IntakeLedger.field(closureOf(found.getFirst()), "proposalCid").getContractId());
+        assertEquals(List.of("[Resolver] skipped round=external reason=external_authority_not_resolvable"), logs);
     }
 
     @Test void aHistoricalRoundSuppliesTheMatchingAttestationAndNoBallots() throws Exception {
@@ -303,10 +323,10 @@ final class HistoricalResolverClosureTest {
         assertEquals("BLOCKED: unknown pinned round authority", failure.getMessage());
     }
 
-    @Test void anExternalAuthorityFailsClosedUntilItHasAClosure() throws Exception {
+    @Test void anExternalAuthorityYieldsNoResolutionUntilItHasAClosure() throws Exception {
         var ledger = round(RoundAuthorityCodec.EXTERNAL, false, MATCHING, 3);
-        var failure = assertThrows(IOException.class, () -> ledgerUnder(ledger).discover());
-        assertEquals("BLOCKED: external round authority has no resolver closure yet", failure.getMessage());
+        assertTrue(ledgerUnder(ledger).discover().isEmpty());
+        assertTrue(ledger.sent.isEmpty());
     }
 
     @Test void ambiguousAttestationsForTheSameRoundFailClosed() throws Exception {
