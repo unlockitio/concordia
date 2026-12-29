@@ -12,7 +12,7 @@ withdraw or cancel its allocations.
 | `cap-exchange-v1` | `exchange` | The types of an exchange |
 | `cap-exchange-utils` | `utils` | The helpers that a template calls to settle an exchange and to withdraw or cancel its allocations, and the functions that build allocation specifications |
 | `cap-exchange-test-templates` | `test-templates` | The templates that the ledger tests call the helpers through. Not for production |
-| `cap-exchange-testing` | `testing` | The test environment, with the Splice test registries and their DARs in `testing/lib` |
+| `cap-exchange-testing` | `testing` | The simulated wallet and backend of a party, and the Splice test registries, with their DARs in `testing/lib` |
 
 The documentation is in [`docs/cap-exchange`](../docs/cap-exchange/overview.md):
 

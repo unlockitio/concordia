@@ -4,7 +4,7 @@
 
 Types and helpers to settle an exchange between two parties on the Canton Token Standard V2
 
-cap-exchange settles an **exchange** between two parties each send tokens to the other, in one transaction. The **maker** proposes the terms, and the **taker** accepts them. For example, a maker offers 10 bonds for 80 USD. This exchange has two **transfer legs**: 10 bonds from the maker to the taker, and 80 USD from the taker to the maker.
+cap-exchange settles an **exchange**: two parties each send tokens to the other, in one transaction. The **maker** proposes the terms, and the **taker** accepts them. For example, a maker offers 10 bonds for 80 USD. This exchange has two **transfer legs**: 10 bonds from the maker to the taker, and 80 USD from the taker to the maker.
 
 The tokens follow the Canton Token Standard V2, which records the tokens of a party in contracts called **holdings**. The Token Standard defines how to lock and transfer holdings. cap-exchange adds types that describe an exchange, and helpers that an app calls to settle or cancel it.
 
@@ -44,7 +44,7 @@ The [OTC offer example](../../examples/exchange/otc-offer/README.md) has one tem
 | `cap-exchange-v1` | `exchange` | The types of an exchange |
 | `cap-exchange-utils` | `utils` | The helpers, in the modules under `Cap.Exchange.Utils.Common` |
 | `cap-exchange-test-templates` | `test-templates` | The templates that the ledger tests call the helpers through. Not for production |
-| `cap-exchange-testing` | `testing` | The test environment, with the Splice test registries and their DARs in `testing/lib` |
+| `cap-exchange-testing` | `testing` | The simulated wallet and backend of a party, and the Splice test registries, with their DARs in `testing/lib` |
 
 ## Limits
 

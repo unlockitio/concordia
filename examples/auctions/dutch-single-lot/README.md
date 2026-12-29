@@ -35,7 +35,7 @@ examples/auctions/dutch-single-lot/
     └── daml/Cap/Examples/Auctions/DutchSingleLot/Demo.daml
 ```
 
-The demo uses the registries and parties of `Cap.Auctions.Testing.Env`, the wallet helpers of `Cap.Exchange.Testing.Wallet`, and `Cap.Auctions.Testing.Backend.Dutch`, which requests the contexts from the registries. LOT is of a test-token registry and the payment is Amulet, and every party starts with 100 LOT and 1000 Amulet. A bid transfers the payment with the bidder and the principal as actors. Amulet's registry completes such a transfer in one step, as the Token Standard asks. The test token accepts only the sender as actor, so it cannot settle the payment. Run it with:
+The demo uses the registries and parties of `Cap.Auctions.Tests.Env`, the wallet helpers of `Cap.Exchange.Testing.Wallet`, and one module for each actor: `Cap.Auctions.Testing.Backend.Dutch.Principal` allocates the lot, `Cap.Auctions.Testing.Backend.Dutch.Operator` requests the context to settle the lot, and `Cap.Auctions.Testing.Backend.Dutch.Bidder` requests the context of the payment. LOT is of a test-token registry and the payment is Amulet, and every party starts with 100 LOT and 1000 Amulet. A bid transfers the payment with the bidder and the principal as actors. Amulet's registry completes such a transfer in one step, as the Token Standard asks. The test token accepts only the sender as actor, so it cannot settle the payment. Run it with:
 
 ```bash
 dpm build --all

@@ -1,0 +1,69 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | The app of a bidder in a Dutch auction, for the templates of
+-- cap-auctions-dutch-templates. It runs as the bidder, the owner of the
+-- bidder's accounts: every query in this module uses that party. The bidder
+-- does not see the auction, so the app gets the auction and the context of
+-- the lot from the operator's backend
+-- (Cap.Auctions.Testing.Backend.Dutch.Operator).
+--
+-- The app requests the context of the payment itself. The code in that
+-- context runs with the authority of the bidder, and its time of request
+-- sets the price of the bid.
+--
+-- No production app exists. This module shows the steps that one needs.
+module Cap.Auctions.Testing.Backend.Dutch.Bidder
+  ( prepareDutchBid
+  ) where
+
+import Daml.Script
+
+import qualified Splice.Api.Token.AllocationV2 as Alloc
+import Splice.TokenStandard.Utils (regularAccountOwner)
+import Splice.Testing.TokenStandard.MultiRegistry (MultiRegistry)
+import Splice.Testing.TokenStandard.WalletClientV2 (listUnlockedHoldingCidsFor)
+import Splice.Testing.Utils (Disclosures')
+
+import Cap.Exchange.ExchangeV1 (Accounts (..), SettleBatchContext)
+import Cap.Exchange.Testing.Backend (WithDisclosures (..), requestTakerLegTransferContext)
+import Cap.Auctions.AuctionV1 (Auction)
+import Cap.Auctions.BidV1 (Quote (..))
+import Cap.Auctions.Utils.Dutch (dutchClockPrice, mkDutchAuctionExchange)
+import Cap.Auctions.Dutch.Auction (DutchAuction (..), DutchAuction_Bid (..))
+
+
+-- | A bid on a DutchAuction for an amount of the lot at the clock price of
+-- now, paid from all of the bidder's unlocked holdings of the payment. Pass
+-- the auction and the lot's settle batch context as the operator's backend
+-- returned them, with the amount and the receipt of that request.
+--
+-- The disclosures are those of the payment's registry and of the operator's
+-- backend. A test submits them as the bidder, or changes one field of the
+-- argument first.
+prepareDutchBid
+  : MultiRegistry -> DutchAuction -> Accounts -> Decimal -> ContractId Alloc.Allocation
+  -> WithDisclosures SettleBatchContext
+  -> Script (DutchAuction_Bid, Disclosures')
+prepareDutchBid registries auction bidderAccounts lotAmount bidderReceiptAllocationCid lotSettleBatch = do
+  -- Compute the clock price of now.
+  now <- getTime
+  let price = dutchClockPrice auction.terms.direction auction.terms.reservePrice auction.clock
+        auction.schedule.biddingOpensAt now
+      exchange = mkDutchAuctionExchange (view (toInterface @Auction auction)) bidderAccounts
+        (Quote with price; amount = lotAmount)
+  -- List the bidder's unlocked holdings of the payment.
+  let bidderSendingAccount = bidderAccounts.sendingAccount
+  bidderHoldingCids <- listUnlockedHoldingCidsFor
+    bidderSendingAccount (regularAccountOwner bidderSendingAccount) auction.terms.payment
+  -- Request the transfer context of the payment.
+  paymentTransfer <- requestTakerLegTransferContext registries auction.schedule.settleBefore
+    bidderHoldingCids "bid" exchange
+  -- Build the choice argument.
+  let bidArgument = DutchAuction_Bid with
+        bidderAccounts
+        lotAmount
+        bidderHoldingCids
+        paymentTransferContext = paymentTransfer.context
+        bidderReceiptAllocationCid
+        lotSettleBatchContext = lotSettleBatch.context
+  pure (bidArgument, paymentTransfer.disclosures <> lotSettleBatch.disclosures)

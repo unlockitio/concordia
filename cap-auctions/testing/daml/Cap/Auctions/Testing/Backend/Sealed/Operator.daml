@@ -1,0 +1,64 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | The operator's backend of a sealed auction, for the templates of
+-- cap-auctions-sealed-templates. It runs as the operator: every query in this
+-- module uses the operator's party. The operator is an authority and an
+-- executor of the settlement, so it sees the auction, the bids and every
+-- allocation of the settlement. It does not see the holdings that the
+-- allocations lock. The registries disclose them, with the contexts to
+-- settle and to cancel.
+--
+-- No production backend exists. This module shows the steps that one needs.
+-- An app with its own templates takes the same steps, and fills in the close
+-- of its own auction template: clearSealedBids reads any bid with an IsBid
+-- instance.
+module Cap.Auctions.Testing.Backend.Sealed.Operator
+  ( prepareSealedClose
+  ) where
+
+import qualified DA.Map as Map
+import Daml.Script
+
+import Splice.Testing.TokenStandard.MultiRegistry (MultiRegistry)
+import Splice.Testing.Utils (Disclosures')
+
+import Cap.Exchange.Utils.Common.Settlement (selectBatchAllocations)
+import Cap.Exchange.Utils.Common.TransferLegs (mkTransferLegBatches)
+import Cap.Exchange.Testing.Backend
+  (queryAllocationsByContractIds, requestPerAllocationCancelContexts, requestSettleExchangesContexts)
+import Cap.Auctions.AuctionV1 (Auction)
+import Cap.Auctions.Utils.Sealed (clearSealedBids)
+import Cap.Auctions.Sealed.Auction (SealedAuction (..), SealedAuction_Close (..))
+import Cap.Auctions.Sealed.Bid (SealedBid (..))
+
+
+-- | The close of a SealedAuction with every bid of the auction: a settle batch
+-- context per admin for the exchanges of the winners, and a cancel context
+-- for each allocation that the close does not settle.
+--
+-- The bids are in the order in which the query returns them. The close awards
+-- quotes at one price in the order of the bids, so a production backend sorts
+-- them by the rule of its auction.
+prepareSealedClose
+  : MultiRegistry -> Party -> ContractId SealedAuction -> Script (SealedAuction_Close, Disclosures')
+prepareSealedClose registries operatorP auctionCid = do
+  -- Read the auction, and find its bids.
+  Some auction <- queryContractId operatorP auctionCid
+  bids <- queryFilter @SealedBid operatorP (\bid -> bid.auctionInfo == auction.auctionInfo)
+  -- Pick the winners, as the close does.
+  let (exchanges, keptBids, _) = clearSealedBids (view (toInterface @Auction auction)) bids
+  -- Look up the allocations of the principal and of the kept bids.
+  allocations <- queryAllocationsByContractIds operatorP
+    (auction.principalAllocationCids <> concatMap (\(_, bid) -> bid.allocationCids) keptBids)
+  -- Request a settle batch context from the registry of each admin.
+  settleBatches <- requestSettleExchangesContexts registries auction.auctionInfo.settlement exchanges allocations
+  -- Request a cancel context for each allocation that the close does not settle.
+  let settledAllocations = concat (Map.values (selectBatchAllocations (mkTransferLegBatches exchanges) allocations))
+  cancels <- requestPerAllocationCancelContexts registries operatorP
+    [allocationCid | (allocationCid, _) <- allocations, allocationCid `notElem` map fst settledAllocations]
+  -- Build the choice argument.
+  let closeArgument = SealedAuction_Close with
+        bidCids = map fst bids
+        settleBatchContexts = settleBatches.context
+        cancelContexts = cancels.context
+  pure (closeArgument, settleBatches.disclosures <> cancels.disclosures)

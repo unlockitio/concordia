@@ -11,8 +11,8 @@ to write the code are in [`DAML_STYLE.md`](DAML_STYLE.md).
   or their types, `-utils` for a utility package without templates,
   `-templates` for an upgradable package with templates, and the helpers that
   only those templates or their clients need,
-  `-testing` for a Daml Script package that sets up a test ledger or models
-  off-ledger actors, such as a wallet, an app backend or a service, and
+  `-testing` for a Daml Script package that models off-ledger actors, such
+  as a wallet, an app backend or a service, and
   `-test-templates` for a package of templates that only tests use, which
   does not depend on `daml-script`.
 - Start the name of a template in a `-test-templates` package with `Test`,
@@ -144,7 +144,7 @@ not met.
   - for a value of the interface types, the value (`validQuotes`,
     `clearQuotes`);
   - for a contract or view of an interface, the interface
-    (`validBidAccounts`, `clearBids`);
+    (`validBidAccounts`, `fetchBids`);
   - for the input of an auction format, the format and the thing
     (`validSealedBid`, `validDutchAuctionProposal`, `validDutchBid`).
 - Word each unmet condition as what is wrong: "the vote timeout 0s is not
@@ -216,6 +216,11 @@ stays pending.
   `get<Thing>`. End the name in `ByInterface` when the helper queries by
   interface (`findRulesByInterface`, `getMemberStatusByInterface`).
   `<thing>Of` reads a value without a query.
+- Name a Daml Script helper `query<Thing>sByContractIds` when its caller
+  passes the contract ids, after Daml Script's `queryInterfaceContractId`
+  (`queryAllocationsByContractIds`). `find<Thing>` is for a helper that
+  searches the ledger. The name has no `ByInterface`, because the type of the
+  contract ids shows the interface.
 - End the name of a Daml Script helper that models an off-ledger component
   and queries the ledger in `ByInterface` when it queries by interface
   (`queryInterface`, `queryInterfaceContractId`), and in `ByAppTemplate`
@@ -223,6 +228,37 @@ stays pending.
   component can run the query: only the app backend has the app's
   templates, and the DecOperator service depends on no app. Examples:
   `findRulesByInterface`, `findPendingEffectsByInterface`.
+
+## Backend helpers
+
+These rules apply to a Daml Script helper that models what a wallet or an app
+backend does before a party submits a choice. None of them submits that choice.
+A `prepare…` helper can have the wallet of the party allocate first, which is a
+transaction of its own (`prepareSealedAuctionAccept`).
+
+- Name it `request<Context>` when it asks the registries for the contexts of
+  what the caller passes: transfer legs, allocations, holdings or exchanges.
+  It returns them in a `WithDisclosures` (`requestTransferContext`,
+  `requestPerAdminSettleBatchContexts`, `requestSettleExchangesContexts`).
+- Name it `prepare<Action>` when it works out itself what the action needs,
+  for example by finding allocations or picking the winners, and then requests
+  the contexts (`prepareSettleByAllocation`, `prepareSealedClose`). It returns
+  the choice argument and the disclosures, or only the choice argument if the
+  choice needs no disclosure (`prepareSealedAuctionAccept`).
+- Name it `request<Context>` too when one actor asks the backend of another for
+  a context, even if that backend finds part of what the context needs
+  (`requestDutchLotSettleBatchContext`). The helper runs as the actor that
+  answers.
+- Give a helper that takes the accounts of the submitting party no party
+  argument. It reads as the owner of the accounts
+  (`prepareSealedAuctionAccept`, `prepareDutchBid`). A helper that takes only a
+  contract id needs the party that reads the contract
+  (`prepareSettleByAllocation`). So does one whose reader does not own the
+  accounts, such as an operator (`requestDutchLotSettleBatchContext`).
+- Use "context" only for what a registry returns for one call, such as a
+  `TransferContext` or a `SettleBatchContext`. Do not define a type
+  `<Action>Contexts` for the contexts of a choice: the choice argument holds
+  them.
 
 ## Ledger command helpers
 

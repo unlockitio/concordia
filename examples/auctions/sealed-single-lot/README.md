@@ -79,7 +79,7 @@ examples/auctions/sealed-single-lot/
         └── AllocateAndSetQuotes.daml
 ```
 
-The demo uses the registries and parties of `Cap.Auctions.Testing.Env`, the wallet helpers of `Cap.Exchange.Testing.Wallet`, and `Cap.Auctions.Testing.Backend.Sealed`, which requests the contexts from the registries. LOT and USD are two test-token registries with different admins, and every party starts with 100 LOT and 1000 USD. Run it with:
+The demo uses the registries and parties of `Cap.Auctions.Tests.Env`, and one module for each actor: `Cap.Auctions.Testing.Backend.Sealed.Principal` and `Cap.Auctions.Testing.Backend.Sealed.Bidder` make the allocations and prepare the acceptances and the bids, and `Cap.Auctions.Testing.Backend.Sealed.Operator` requests the contexts of the close from the registries. LOT and USD are two test-token registries with different admins, and every party starts with 100 LOT and 1000 USD. Run it with:
 
 ```bash
 dpm build --all

@@ -2,7 +2,7 @@
 
 # Bid
 
-How the close of an auction fetches, clears and closes the bids
+How the close of an auction fetches, checks and closes the bids
 
 Module `Cap.Auctions.Utils.Common.Bid`, in [`Bid.daml`](../../../cap-auctions/utils/daml/Cap/Auctions/Utils/Common/Bid.daml)
 
@@ -14,10 +14,9 @@ After bidding ends, the authorities exercise a choice on the auction contract, s
 
 1. fetch the bids, and abort if one does not belong there (`fetchBids`),
 2. ignore the bids that are not valid, for example two bids that share an account (`ignoreConflictingBids`),
-3. compute the exchange of each winner (`clearBids`),
-4. archive the bids that it did not ignore (`closeBid`).
+3. archive the bids that it did not ignore (`closeBid`).
 
-`defaultCloseSealedAuction` then settles the exchanges. An app can also write its own close with these functions. Step 2 is then optional.
+Before step 3, `defaultCloseSealedAuction` computes the exchange of each winner with `clearQuotes` of the `Clearing` module, which takes the accounts and the quotes of each bid. After step 3, it settles the exchanges. An app can also write its own close with these functions. Step 2 is then optional.
 
 An app can define its own bid template, so the module cannot know its fields. The template tells the module how to read and close its bids with an instance of the class `IsBid`.
 
@@ -122,18 +121,6 @@ For example, if Bob creates two bids with the same account, `defaultCloseSealedA
 
 If a close keeps both bids and one of them wins, the settlement uses the allocations of both for the same transfer, and the registry aborts it. No exchange of the auction then settles.
 
-### clearBids
-
-```daml
-clearBids
-  : IsBid t
-  => PricingRule -> AuctionTerms -> Accounts -> Contracts t -> Map ExchangeId Exchange
-```
-
-Returns the exchange of each bid that wins. In the example, with the rule that each winner pays its own price, Alice gets 4 LOT for 24 USD, and Carol gets the remaining 6 for 30 USD.
-
-`Accounts` are the principal's accounts. The bidders' accounts and quotes come from the bids. The order of the bids decides ties between equal prices.
-
 ### cancelReplacedAllocations
 
 ```daml
@@ -186,6 +173,8 @@ The authorities give the close the list of bids, so the first three are their er
 | Bids as `ContractId Bid` | `test_closeBidsByInterface` | The close works without knowing the template of the bids |
 | `validBidAccounts` | `test_validBidAccounts_principalAccount` | It reports an account of the principal |
 | `distinctAccountsAmongBids` | `test_distinctAccountsAmongBids` | It reports an account that is in two bids |
+| `ignoreConflictingBids` | `test_closeReturnsCountedBids` | The close counts Alice's bid, and ignores the two bids of Bob that share an account |
+| | `test_closeIgnoringEveryBidReturnsTheLot` | A close that ignores every bid returns the lot to the principal |
 | `cancelReplacedAllocations` | `test_quoteWithinBudgetAndSetAllocations` | The former allocation is cancelled, and its USD are unlocked |
 
-The first three and the last are in `cap-auctions/tests/ledger`, and the others in `cap-auctions/tests/unit`. No test of cap-auctions makes `fetchBids` abort, or closes an auction with bids that share an account.
+The tests of `validBidAccounts` and `distinctAccountsAmongBids` are in `cap-auctions/tests/unit`, and the others in `cap-auctions/tests/ledger`. No test of cap-auctions makes `fetchBids` abort.

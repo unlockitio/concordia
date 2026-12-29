@@ -45,6 +45,7 @@ module Cap.Auctions.Utils.Sealed
     -- * The close
     -- | A bid template has an IsBid instance, which the close uses.
   , IsBid (..)
+  , clearSealedBids
   , defaultCloseSealedAuction
   ) where
 
@@ -60,8 +61,8 @@ import Splice.Api.Token.MetadataV1 (ExtraArgs)
 import qualified Splice.Api.Token.AllocationV2 as Alloc
 import Splice.Api.Token.HoldingV2 (Holding, InstrumentId (..))
 
-import Cap.Core.Checks (Ignored, Unmet, requireMet)
-import Cap.Exchange.ExchangeV1 (Accounts (..), Admin, AllocateContext, SettleBatchContext)
+import Cap.Core.Checks (Contracts, Ignored, Unmet, requireMet)
+import Cap.Exchange.ExchangeV1 (Accounts (..), Admin, AllocateContext, Exchange, ExchangeId, SettleBatchContext)
 import Cap.Exchange.Utils.Common.Allocations
   ( allocateAndExpectCompleted, expectCancelAllocations, expectCancelNotSettledAllocations, fetchAllocations
   , mkOpenAllocationSpecification, mkOpenReceiptAllocationSpecification )
@@ -70,9 +71,8 @@ import Cap.Auctions.AuctionV1 (AuctionView (..), AuctionInfo (..), AuctionSchedu
 import Cap.Auctions.BidV1 (Quote)
 import Cap.Auctions.Utils.Common.Allocations (validateAllocationsMatchSpecifications)
 import Cap.Auctions.Utils.Common.Bid
-  ( IsBid (..), cancelReplacedAllocations, clearBids
-  , fetchBids, ignoreConflictingBids )
-import Cap.Auctions.Utils.Common.Clearing (capPricingRules, payAsBidName, uniformPriceName, vickreyName)
+  ( IsBid (..), cancelReplacedAllocations, fetchBids, ignoreConflictingBids )
+import Cap.Auctions.Utils.Common.Clearing (capPricingRules, clearQuotes, payAsBidName, uniformPriceName, vickreyName)
 import Cap.Auctions.Utils.Common.Exchanges (bidReceives, bidSends, principalReceives, principalSends)
 import Cap.Auctions.Utils.Common.Terms (requireBiddingOpen, validAuctionInfo, validAuctionSchedule, validAuctionTerms, validQuotes)
 
@@ -169,13 +169,30 @@ validBidSendAndReceiptAllocations auctionInfo terms schedule accounts quotes =
 -- The close
 ------------
 
+-- | Ignores the bids whose accounts conflict (ignoreConflictingBids) and
+-- clears the lot with the others (clearQuotes), under the rule of
+-- capPricingRules that the auction's mechanism names. Aborts if it names
+-- none. Returns the exchanges to settle, the kept bids and the ignored bids.
+--
+-- The close and the backend that prepares it both call this function: the
+-- registries are asked for the contexts of the exchanges before the close, so
+-- the backend needs the same exchanges as the close. Pass the same bids in
+-- the same order.
+clearSealedBids : IsBid t => AuctionView -> Contracts t -> (Map ExchangeId Exchange, Contracts t, Ignored t)
+clearSealedBids auction presentedBids =
+  let mechanism = auction.auctionInfo.mechanism
+      pricingRule = fromSomeNote ("the mechanism " <> mechanism <> " is not supported") (lookup mechanism capPricingRules)
+      (keptBids, ignoredBids) = ignoreConflictingBids auction.principalAccounts presentedBids
+      exchanges = clearQuotes pricingRule auction.terms auction.principalAccounts
+        [(bidAccounts bid, bidQuotes bid) | (_, bid) <- keptBids]
+  in (exchanges, keptBids, ignoredBids)
+
 -- | Closes the auction in one call, as the auction's authorities:
 --
--- 1. requires bidding to have closed and the mechanism to be one of
---    capPricingRules;
--- 2. fetches the presented bids (fetchBids) and ignores those whose
---    accounts conflict (ignoreConflictingBids);
--- 3. clears the lot (clearBids);
+-- 1. requires bidding to have closed;
+-- 2. fetches the presented bids (fetchBids);
+-- 3. ignores those whose accounts conflict and clears the lot with the
+--    others (clearSealedBids);
 -- 4. closes every kept bid (closeBid);
 -- 5. settles every exchange with the allocations made before the close
 --    (settleExchanges);
@@ -185,10 +202,11 @@ validBidSendAndReceiptAllocations auctionInfo terms schedule accounts quotes =
 -- Pass the auction's view (Cap.Auctions.AuctionV1), which states the
 -- principal's accounts and allocations. The auction is its own resolver.
 -- Returns each settled allocation with its result, the allocations cancelled
--- because no exchange uses them, and the ignored bids, for the choice's
--- result. An ignored bid stays until it expires, and its bidder withdraws its
--- allocations after the settlement deadline. The kept bids rely on the checks
--- they ran at submission (validSealedBid).
+-- because no exchange uses them, the kept bids, which took part in clearing
+-- the lot, and the ignored bids, for the choice's result. An ignored bid stays
+-- until it expires, and its bidder withdraws its allocations after the
+-- settlement deadline. The kept bids rely on the checks they ran at submission
+-- (validSealedBid).
 defaultCloseSealedAuction
   : (HasFetch t, HasSignatory t, IsBid t)
   => AuctionView
@@ -197,22 +215,17 @@ defaultCloseSealedAuction
   -> Map Admin SettleBatchContext
   -> Map (ContractId Alloc.Allocation) ExtraArgs
   -- ^ The context to cancel each allocation that no exchange uses.
-  -> Update ([(ContractId Alloc.Allocation, Alloc.AllocationResult)], [ContractId Alloc.Allocation], Ignored t)
+  -> Update ([(ContractId Alloc.Allocation, Alloc.AllocationResult)], [ContractId Alloc.Allocation], [ContractId t], Ignored t)
 defaultCloseSealedAuction auction bidCids settleBatchContexts cancelContexts = do
   let auctionInfo = auction.auctionInfo
       schedule = auction.schedule
-      principalAccounts = auction.principalAccounts
-      principalAllocationCids = auction.principalAllocationCids
   assertDeadlineExceeded "biddingClosesAt" schedule.biddingClosesAt
   assertWithinDeadline "settleBefore" schedule.settleBefore
-  let pricingRule = fromSomeNote ("the mechanism " <> auctionInfo.mechanism <> " is not supported")
-        (lookup auctionInfo.mechanism capPricingRules)
   presentedBids <- fetchBids auctionInfo bidCids
-  (keptBids, ignoredBids) <- ignoreConflictingBids principalAccounts presentedBids
 
-  let allExchanges = clearBids pricingRule auction.terms principalAccounts keptBids
+  let (allExchanges, keptBids, ignoredBids) = clearSealedBids auction presentedBids
 
-  principalAllocations <- fetchAllocations principalAllocationCids
+  principalAllocations <- fetchAllocations auction.principalAllocationCids
   bidAllocations <- fetchAllocations (concatMap (bidAllocationCids . snd) keptBids)
   forA_ keptBids $ \(bidCid, bid) -> closeBid bidCid bid
 
@@ -220,7 +233,7 @@ defaultCloseSealedAuction auction bidCids settleBatchContexts cancelContexts = d
   settled <- settleExchanges auctionInfo.settlement settleBatchContexts allExchanges allAllocations
   cancelled <- expectCancelNotSettledAllocations auctionInfo.settlement cancelContexts
     allAllocations settled
-  pure (settled, cancelled, ignoredBids)
+  pure (settled, cancelled, map fst keptBids, ignoredBids)
 
 
 -- Smart constructors

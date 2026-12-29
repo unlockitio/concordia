@@ -21,10 +21,11 @@ import Splice.Testing.Utils
 import Cap.Exchange.Utils.Common.Allocations
   ( mkExactAllocationSpecification, mkMakerExactAllocationSpecifications, mkTakerExactAllocationSpecifications )
 import Cap.Exchange.Utils.Common.TransferLegs (mkMakerSendingTransferLeg, mkTakerSendingTransferLeg)
-import Cap.Exchange.Testing.Env
-import Cap.Exchange.Testing.Registry (requestCancelContexts, requestSettleBatchContext, requestWithdrawContexts)
+import Cap.Exchange.Tests.Env
+import Cap.Exchange.Testing.Backend
+  (requestPerAllocationCancelContexts, requestPerAllocationWithdrawContexts, requestSettleBatchContext)
 import Cap.Exchange.Testing.Templates.SettleByAllocation
-import Cap.Exchange.Testing.Wallet (allocateSpecifications)
+import Cap.Exchange.Testing.Wallet (allocateWithSpecifications)
 import qualified Cap.Exchange.Testing.Backend.Taker as TakerBackend
 
 
@@ -38,7 +39,7 @@ import qualified Cap.Exchange.Testing.Backend.Taker as TakerBackend
 test_settleByAllocation_twoAdmins : Script ()
 test_settleByAllocation_twoAdmins = do
   env <- setupExchangeEnv "prefunded-two-admins"
-  makerAllocationCids <- allocateSpecifications env.registries env.makerP env.settlement
+  makerAllocationCids <- allocateWithSpecifications env.registries env.makerP env.settlement
     (mkMakerExactAllocationSpecifications env.settleBefore env.exchangeId env.exchange)
   _ <- submit env.makerP $ createCmd TestSettleByAllocation with
     exchange = env.exchange
@@ -49,7 +50,7 @@ test_settleByAllocation_twoAdmins = do
   -- Taker's app: finds the maker's contract. The taker's wallet allocates
   -- the taker's sides of the exchange that the contract states.
   [(settleByAllocationCid, settleByAllocation)] <- query @TestSettleByAllocation env.takerP
-  takerAllocationCids <- allocateSpecifications env.registries env.takerP settleByAllocation.settlement
+  takerAllocationCids <- allocateWithSpecifications env.registries env.takerP settleByAllocation.settlement
     (mkTakerExactAllocationSpecifications settleByAllocation.settleBefore settleByAllocation.exchangeId
       settleByAllocation.exchange)
   -- Taker's backend: prepares the choice.
@@ -69,7 +70,7 @@ test_settleByAllocation_oneAdmin = do
   setupEnv <- setupExchangeEnv "prefunded-one-admin"
   let env = setupEnv with
         exchange.terms.takerSends.instrument = setupEnv.usdInstrumentId
-  makerAllocationCids <- allocateSpecifications env.registries env.makerP env.settlement
+  makerAllocationCids <- allocateWithSpecifications env.registries env.makerP env.settlement
     (mkMakerExactAllocationSpecifications env.settleBefore env.exchangeId env.exchange)
   _ <- submit env.makerP $ createCmd TestSettleByAllocation with
     exchange = env.exchange
@@ -80,7 +81,7 @@ test_settleByAllocation_oneAdmin = do
   -- Taker's app: finds the maker's contract. The taker's wallet allocates
   -- the taker's sides of the exchange that the contract states.
   [(settleByAllocationCid, settleByAllocation)] <- query @TestSettleByAllocation env.takerP
-  takerAllocationCids <- allocateSpecifications env.registries env.takerP settleByAllocation.settlement
+  takerAllocationCids <- allocateWithSpecifications env.registries env.takerP settleByAllocation.settlement
     (mkTakerExactAllocationSpecifications settleByAllocation.settleBefore settleByAllocation.exchangeId
       settleByAllocation.exchange)
   -- Taker's backend: prepares the choice.
@@ -102,7 +103,7 @@ test_settleByAllocation_oneAdminTwoAccounts = do
       env = setupEnv with
         exchange.terms.takerSends.instrument = setupEnv.usdInstrumentId
         exchange.makerAccounts.receivingAccount = makerUsdAccount
-  makerAllocationCids <- allocateSpecifications env.registries env.makerP env.settlement
+  makerAllocationCids <- allocateWithSpecifications env.registries env.makerP env.settlement
     (mkMakerExactAllocationSpecifications env.settleBefore env.exchangeId env.exchange)
   _ <- submit env.makerP $ createCmd TestSettleByAllocation with
     exchange = env.exchange
@@ -113,7 +114,7 @@ test_settleByAllocation_oneAdminTwoAccounts = do
   -- Taker's app: finds the maker's contract. The taker's wallet allocates
   -- the taker's sides of the exchange that the contract states.
   [(settleByAllocationCid, settleByAllocation)] <- query @TestSettleByAllocation env.takerP
-  takerAllocationCids <- allocateSpecifications env.registries env.takerP settleByAllocation.settlement
+  takerAllocationCids <- allocateWithSpecifications env.registries env.takerP settleByAllocation.settlement
     (mkTakerExactAllocationSpecifications settleByAllocation.settleBefore settleByAllocation.exchangeId
       settleByAllocation.exchange)
   -- Taker's backend: prepares the choice.
@@ -131,7 +132,7 @@ test_settleByAllocation_oneAdminTwoAccounts = do
 test_settleByAllocation_allocationListedTwice : Script ()
 test_settleByAllocation_allocationListedTwice = do
   env <- setupExchangeEnv "prefunded-listed-twice"
-  makerAllocationCids <- allocateSpecifications env.registries env.makerP env.settlement
+  makerAllocationCids <- allocateWithSpecifications env.registries env.makerP env.settlement
     (mkMakerExactAllocationSpecifications env.settleBefore env.exchangeId env.exchange)
   _ <- submit env.makerP $ createCmd TestSettleByAllocation with
     exchange = env.exchange
@@ -142,7 +143,7 @@ test_settleByAllocation_allocationListedTwice = do
   -- Taker's app: finds the maker's contract. The taker's wallet allocates
   -- the taker's sides of the exchange that the contract states.
   [(settleByAllocationCid, settleByAllocation)] <- query @TestSettleByAllocation env.takerP
-  _ <- allocateSpecifications env.registries env.takerP settleByAllocation.settlement
+  _ <- allocateWithSpecifications env.registries env.takerP settleByAllocation.settlement
     (mkTakerExactAllocationSpecifications settleByAllocation.settleBefore settleByAllocation.exchangeId
       settleByAllocation.exchange)
   -- Taker's backend: prepares the choice.
@@ -164,7 +165,7 @@ test_settleByAllocation_allocationListedTwice = do
 test_settleByAllocation_settleBatchContextOfOtherAdmin : Script ()
 test_settleByAllocation_settleBatchContextOfOtherAdmin = do
   env <- setupExchangeEnv "prefunded-other-context"
-  makerAllocationCids <- allocateSpecifications env.registries env.makerP env.settlement
+  makerAllocationCids <- allocateWithSpecifications env.registries env.makerP env.settlement
     (mkMakerExactAllocationSpecifications env.settleBefore env.exchangeId env.exchange)
   _ <- submit env.makerP $ createCmd TestSettleByAllocation with
     exchange = env.exchange
@@ -175,21 +176,21 @@ test_settleByAllocation_settleBatchContextOfOtherAdmin = do
   -- Taker's app: finds the maker's contract. The taker's wallet allocates
   -- the taker's sides of the exchange that the contract states.
   [(settleByAllocationCid, settleByAllocation)] <- query @TestSettleByAllocation env.takerP
-  _ <- allocateSpecifications env.registries env.takerP settleByAllocation.settlement
+  _ <- allocateWithSpecifications env.registries env.takerP settleByAllocation.settlement
     (mkTakerExactAllocationSpecifications settleByAllocation.settleBefore settleByAllocation.exchangeId
       settleByAllocation.exchange)
   -- Taker's backend: prepares the choice.
   (settleArgument, settleDisclosures) <- TakerBackend.prepareSettleByAllocation
     env.registries env.takerP settleByAllocationCid
-  (counterfeitSettleBatchContext, counterfeitDisclosures) <- requestSettleBatchContext env.registries
+  counterfeitSettleBatch <- requestSettleBatchContext env.registries
     settleByAllocation.settlement env.counterfeitInstrumentId.admin
     [mkTakerSendingTransferLeg settleByAllocation.exchangeId settleByAllocation.exchange]
     [] -- no allocation of the settlement is under the taker's registry
   submitWithDisclosuresMustFail''
     (expectMessageContains ("no settle batch context for admin " <> show env.amuletInstrumentId.admin)) env.takerP
-    (settleDisclosures <> counterfeitDisclosures) $
+    (settleDisclosures <> counterfeitSettleBatch.disclosures) $
     exerciseCmd settleByAllocationCid settleArgument with
-      settleBatchContexts = Map.insert env.counterfeitInstrumentId.admin counterfeitSettleBatchContext
+      settleBatchContexts = Map.insert env.counterfeitInstrumentId.admin counterfeitSettleBatch.context
         (Map.delete env.amuletInstrumentId.admin settleArgument.settleBatchContexts)
   expectExchangeNotSettled env
 
@@ -197,7 +198,7 @@ test_settleByAllocation_settleBatchContextOfOtherAdmin = do
 test_settleByAllocation_afterSettleBefore : Script ()
 test_settleByAllocation_afterSettleBefore = do
   env <- setupExchangeEnv "prefunded-closed"
-  makerAllocationCids <- allocateSpecifications env.registries env.makerP env.settlement
+  makerAllocationCids <- allocateWithSpecifications env.registries env.makerP env.settlement
     (mkMakerExactAllocationSpecifications env.settleBefore env.exchangeId env.exchange)
   _ <- submit env.makerP $ createCmd TestSettleByAllocation with
     exchange = env.exchange
@@ -208,7 +209,7 @@ test_settleByAllocation_afterSettleBefore = do
   -- Taker's app: finds the maker's contract. The taker's wallet allocates
   -- the taker's sides of the exchange that the contract states.
   [(settleByAllocationCid, settleByAllocation)] <- query @TestSettleByAllocation env.takerP
-  _ <- allocateSpecifications env.registries env.takerP settleByAllocation.settlement
+  _ <- allocateWithSpecifications env.registries env.takerP settleByAllocation.settlement
     (mkTakerExactAllocationSpecifications settleByAllocation.settleBefore settleByAllocation.exchangeId
       settleByAllocation.exchange)
   -- Taker's backend: prepares the choice.
@@ -231,7 +232,7 @@ test_settleByAllocation_afterSettleBefore = do
 test_settleByAllocation_missingAllocation : Script ()
 test_settleByAllocation_missingAllocation = do
   env <- setupExchangeEnv "prefunded-missing-allocation"
-  makerAllocationCids <- allocateSpecifications env.registries env.makerP env.settlement
+  makerAllocationCids <- allocateWithSpecifications env.registries env.makerP env.settlement
     (mkMakerExactAllocationSpecifications env.settleBefore env.exchangeId env.exchange)
   _ <- submit env.makerP $ createCmd TestSettleByAllocation with
     exchange = env.exchange
@@ -242,7 +243,7 @@ test_settleByAllocation_missingAllocation = do
   -- Taker's app: finds the maker's contract. The taker's wallet allocates
   -- only the taker's receipt of what the maker sends.
   [(settleByAllocationCid, settleByAllocation)] <- query @TestSettleByAllocation env.takerP
-  [takerReceiptCid] <- allocateSpecifications env.registries env.takerP settleByAllocation.settlement
+  [takerReceiptCid] <- allocateWithSpecifications env.registries env.takerP settleByAllocation.settlement
     [ mkExactAllocationSpecification settleByAllocation.settleBefore
         settleByAllocation.exchange.terms.makerSends.instrument.admin
         settleByAllocation.exchange.takerAccounts.receivingAccount
@@ -261,7 +262,7 @@ test_settleByAllocation_missingAllocation = do
 test_settleByAllocation_counterfeitSettlementFactory : Script ()
 test_settleByAllocation_counterfeitSettlementFactory = do
   env <- setupExchangeEnv "prefunded-other-factory"
-  makerAllocationCids <- allocateSpecifications env.registries env.makerP env.settlement
+  makerAllocationCids <- allocateWithSpecifications env.registries env.makerP env.settlement
     (mkMakerExactAllocationSpecifications env.settleBefore env.exchangeId env.exchange)
   _ <- submit env.makerP $ createCmd TestSettleByAllocation with
     exchange = env.exchange
@@ -272,20 +273,20 @@ test_settleByAllocation_counterfeitSettlementFactory = do
   -- Taker's app: finds the maker's contract. The taker's wallet allocates
   -- the taker's sides of the exchange that the contract states.
   [(settleByAllocationCid, settleByAllocation)] <- query @TestSettleByAllocation env.takerP
-  _ <- allocateSpecifications env.registries env.takerP settleByAllocation.settlement
+  _ <- allocateWithSpecifications env.registries env.takerP settleByAllocation.settlement
     (mkTakerExactAllocationSpecifications settleByAllocation.settleBefore settleByAllocation.exchangeId
       settleByAllocation.exchange)
   -- Taker's backend: prepares the choice.
   (settleArgument, settleDisclosures) <- TakerBackend.prepareSettleByAllocation
     env.registries env.takerP settleByAllocationCid
-  (counterfeitSettleBatchContext, counterfeitDisclosures) <- requestSettleBatchContext env.registries
+  counterfeitSettleBatch <- requestSettleBatchContext env.registries
     settleByAllocation.settlement env.counterfeitInstrumentId.admin
     [mkTakerSendingTransferLeg settleByAllocation.exchangeId settleByAllocation.exchange]
     [] -- no allocation of the settlement is under the taker's registry
   submitWithDisclosuresMustFail'' (expectMessageContains "allocation.admin") env.takerP
-    (settleDisclosures <> counterfeitDisclosures) $
+    (settleDisclosures <> counterfeitSettleBatch.disclosures) $
     exerciseCmd settleByAllocationCid settleArgument with
-      settleBatchContexts = Map.insert env.amuletInstrumentId.admin counterfeitSettleBatchContext
+      settleBatchContexts = Map.insert env.amuletInstrumentId.admin counterfeitSettleBatch.context
         settleArgument.settleBatchContexts
   expectExchangeNotSettled env
 
@@ -299,7 +300,7 @@ test_settleByAllocation_counterfeitSettlementFactory = do
 test_settleByAllocation_withdraw : Script ()
 test_settleByAllocation_withdraw = do
   env <- setupExchangeEnv "prefunded-withdraw"
-  makerAllocationCids <- allocateSpecifications env.registries env.makerP env.settlement
+  makerAllocationCids <- allocateWithSpecifications env.registries env.makerP env.settlement
     (mkMakerExactAllocationSpecifications env.settleBefore env.exchangeId env.exchange)
   settleByAllocationCid <- submit env.makerP $ createCmd TestSettleByAllocation with
     exchange = env.exchange
@@ -308,14 +309,14 @@ test_settleByAllocation_withdraw = do
     makerAllocations = makerAllocationCids
     settleBefore = env.settleBefore
   checkUnlockedBalance env.makerP env.eurInstrumentId 9.5
-  (withdrawContexts, withdrawContextDisclosures) <- requestWithdrawContexts env.registries env.makerP makerAllocationCids
+  withdraws <- requestPerAllocationWithdrawContexts env.registries env.makerP makerAllocationCids
   submitWithDisclosuresMustFail''
     (expectMessageContains "Cannot withdraw a committed allocation before its settlement deadline")
-    env.makerP withdrawContextDisclosures $
-    exerciseCmd settleByAllocationCid TestSettleByAllocation_Withdraw with withdrawContexts
+    env.makerP withdraws.disclosures $
+    exerciseCmd settleByAllocationCid TestSettleByAllocation_Withdraw with withdrawContexts = withdraws.context
   setTime (addRelTime env.settleBefore (microseconds 1))
-  withdrawnAllocationCids <- submitWithDisclosures' env.makerP withdrawContextDisclosures $
-    exerciseCmd settleByAllocationCid TestSettleByAllocation_Withdraw with withdrawContexts
+  withdrawnAllocationCids <- submitWithDisclosures' env.makerP withdraws.disclosures $
+    exerciseCmd settleByAllocationCid TestSettleByAllocation_Withdraw with withdrawContexts = withdraws.context
   withdrawnAllocationCids === makerAllocationCids
   checkUnlockedBalance env.makerP env.eurInstrumentId 40.0
   expectExchangeNotSettled env
@@ -326,7 +327,7 @@ test_settleByAllocation_withdraw = do
 test_settleByAllocation_cancel : Script ()
 test_settleByAllocation_cancel = do
   env <- setupExchangeEnv "prefunded-reject"
-  makerAllocationCids <- allocateSpecifications env.registries env.makerP env.settlement
+  makerAllocationCids <- allocateWithSpecifications env.registries env.makerP env.settlement
     (mkMakerExactAllocationSpecifications env.settleBefore env.exchangeId env.exchange)
   _ <- submit env.makerP $ createCmd TestSettleByAllocation with
     exchange = env.exchange
@@ -336,9 +337,9 @@ test_settleByAllocation_cancel = do
     settleBefore = env.settleBefore
   -- Taker's backend: finds the maker's contract and prepares the choice.
   [(settleByAllocationCid, settleByAllocation)] <- query @TestSettleByAllocation env.takerP
-  (cancelContexts, cancelContextDisclosures) <- requestCancelContexts env.registries env.takerP settleByAllocation.makerAllocations
-  cancelledAllocationCids <- submitWithDisclosures' env.takerP cancelContextDisclosures $
-    exerciseCmd settleByAllocationCid TestSettleByAllocation_Cancel with cancelContexts
+  cancels <- requestPerAllocationCancelContexts env.registries env.takerP settleByAllocation.makerAllocations
+  cancelledAllocationCids <- submitWithDisclosures' env.takerP cancels.disclosures $
+    exerciseCmd settleByAllocationCid TestSettleByAllocation_Cancel with cancelContexts = cancels.context
   cancelledAllocationCids === makerAllocationCids
   checkUnlockedBalance env.makerP env.eurInstrumentId 40.0
   expectExchangeNotSettled env
@@ -357,8 +358,8 @@ test_settleByAllocation_cancelWithAllocationOfOtherTrade = do
       secondSettlement = env.settlement with id = "second-trade"
       makerSpecifications = mkMakerExactAllocationSpecifications env.settleBefore env.exchangeId env.exchange
   -- Maker's wallet: allocates for each trade.
-  firstTradeAllocationCids <- allocateSpecifications env.registries env.makerP firstSettlement makerSpecifications
-  secondTradeAllocationCids <- allocateSpecifications env.registries env.makerP secondSettlement makerSpecifications
+  firstTradeAllocationCids <- allocateWithSpecifications env.registries env.makerP firstSettlement makerSpecifications
+  secondTradeAllocationCids <- allocateWithSpecifications env.registries env.makerP secondSettlement makerSpecifications
   checkUnlockedBalance env.makerP env.eurInstrumentId 20.0
   _ <- submit env.makerP $ createCmd TestSettleByAllocation with
     exchange = env.exchange
@@ -368,9 +369,9 @@ test_settleByAllocation_cancelWithAllocationOfOtherTrade = do
     settleBefore = env.settleBefore
   -- Taker's backend: finds the contract of the second trade and cancels it.
   [(secondTradeCid, secondTrade)] <- query @TestSettleByAllocation env.takerP
-  (cancelContexts, cancelContextDisclosures) <- requestCancelContexts env.registries env.takerP secondTrade.makerAllocations
+  cancels <- requestPerAllocationCancelContexts env.registries env.takerP secondTrade.makerAllocations
   submitWithDisclosuresMustFail'' (expectMessageContains "is for another settlement") env.takerP
-    cancelContextDisclosures $
-    exerciseCmd secondTradeCid TestSettleByAllocation_Cancel with cancelContexts
+    cancels.disclosures $
+    exerciseCmd secondTradeCid TestSettleByAllocation_Cancel with cancelContexts = cancels.context
   -- The maker's EUR is still locked for both trades.
   checkUnlockedBalance env.makerP env.eurInstrumentId 20.0

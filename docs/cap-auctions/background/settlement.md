@@ -172,13 +172,19 @@ stores a factory id
 | Sealed, single lot (outcome fixed at the close) | Every transfer leg side, receipts included | Not possible (section 3.1) | Not provided |
 | Dutch, single lot, pay-as-bid (outcome fixed at a claim) | The principal's lot, and the bidder's receipt of the lot | The bidder's payment | Not provided |
 
-No choice that settles creates an allocation. The choices that settle nothing
-can: with `SealedAuctionProposal_AllocateAndAccept`,
-`DutchAuctionProposal_AllocateAndAccept` and
-`SealedBidProposal_AllocateAndAccept`, a party creates its allocations and
-accepts in one transaction. They abort if a registry leaves an allocation
-pending. The party then creates its allocations first, and uses the `_Accept`
-choice.
+No choice that settles creates an allocation. Some choices that settle nothing
+do:
+
+- With `SealedAuctionProposal_AllocateAndAccept`,
+  `DutchAuctionProposal_AllocateAndAccept` and
+  `SealedBidProposal_AllocateAndAccept`, a party creates its allocations and
+  accepts in one transaction.
+- With `SealedBid_AllocateAndSetQuotes`, a bidder replaces its quotes and the
+  allocation of what it sends in one transaction.
+
+They abort if a registry leaves an allocation pending. The party then creates
+its allocations first. It uses the `_Accept` choice to accept, or
+`SealedBid_SetAllocations` and then `SealedBid_SetQuotes` to change a bid.
 
 [cap-auctions modules](../modules/overview.md) describes the modules.
 
@@ -193,7 +199,7 @@ The helpers enforce the rules of sections 2 and 3:
 - `settleDutchLot` settles the lot of one bid in one batch. The bidder's
   receipt settles in its last iteration. The principal's allocation continues
   in a next iteration that reserves the remainder, unless the bid sells what
-  remains. The function returns the principal's allocations for the next bid,
+  remains. The function returns the principal's allocation for the next bid,
   or `None` when the lot is sold.
 
 ### 4.3. Two compositions
@@ -205,7 +211,7 @@ The helpers enforce the rules of sections 2 and 3:
    (`validSealedBid`).
 2. At the close, fetch the bids and ignore the conflicting ones
    (`fetchBids`, `ignoreConflictingBids`).
-3. Award the lot and turn the awards into exchanges (`clearBids`).
+3. Award the lot and turn the awards into exchanges (`clearQuotes`).
 4. Close each kept bid (`closeBid`).
 5. Settle every exchange (`settleExchanges`).
 6. Cancel the allocations that were not settled
@@ -225,5 +231,5 @@ The helpers enforce the rules of sections 2 and 3:
    same transaction, and the registry aborts it unless the receipt
    authorizes the bidder's receiver side.
 4. Unless the lot is sold, create the auction again with the principal's
-   next allocations, which `settleDutchLot` returns, and the supply that
+   next allocation, which `settleDutchLot` returns, and the supply that
    remains.

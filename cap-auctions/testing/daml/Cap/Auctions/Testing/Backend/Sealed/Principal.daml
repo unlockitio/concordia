@@ -1,0 +1,77 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | The app of the principal in a sealed auction, for the templates of
+-- cap-auctions-sealed-templates. It runs as the principal, the owner of the
+-- accounts that the caller passes: every query in this module uses that
+-- party. It prepares the acceptance of the proposal in one of two ways:
+--
+-- * The principal's wallet allocates before the acceptance:
+--   prepareSealedAuctionAccept.
+-- * The acceptance allocates, in one transaction:
+--   prepareSealedAuctionAllocateAndAccept requests the contexts for it.
+--
+-- No production app exists. This module shows the steps that one needs.
+module Cap.Auctions.Testing.Backend.Sealed.Principal
+  ( prepareSealedAuctionAccept
+  , prepareSealedAuctionAllocateAndAccept
+  ) where
+
+import Daml.Script
+
+import Splice.Testing.TokenStandard.MultiRegistry (MultiRegistry)
+import Splice.Testing.TokenStandard.WalletClientV2 (listUnlockedHoldingCidsFor)
+import Splice.Testing.Utils (Disclosures')
+
+import Cap.Exchange.ExchangeV1 (Accounts (..))
+import Cap.Exchange.Utils.Common.Accounts (expectSameOwner)
+import Cap.Exchange.Testing.Wallet (allocateWithSpecifications)
+import Cap.Auctions.Testing.Backend (requestSendAndReceiptAllocateContexts)
+import Cap.Auctions.Utils.Common.Exchanges (principalSends)
+import Cap.Auctions.Utils.Sealed (mkPrincipalSendAndReceiptAllocationSpecifications)
+import Cap.Auctions.Sealed.AuctionProposal
+  (SealedAuctionProposal (..), SealedAuctionProposal_Accept (..), SealedAuctionProposal_AllocateAndAccept (..))
+
+
+-- | The acceptance of a SealedAuctionProposal with allocations that the
+-- principal's wallet makes first: what the principal sends, and its receipt.
+-- Each allocation is a transaction of its own, so this function submits them.
+-- It does not submit the acceptance, which needs no context and no
+-- disclosure. Fails if a registry leaves an allocation pending.
+prepareSealedAuctionAccept
+  : MultiRegistry -> ContractId SealedAuctionProposal -> Accounts -> Script SealedAuctionProposal_Accept
+prepareSealedAuctionAccept registries proposalCid principalAccounts = do
+  let principalP = expectSameOwner principalAccounts
+  -- Read the proposal.
+  Some proposal <- queryContractId principalP proposalCid
+  -- Allocate with the principal's wallet.
+  principalAllocationCids <- allocateWithSpecifications registries principalP proposal.auctionInfo.settlement
+    (mkPrincipalSendAndReceiptAllocationSpecifications proposal.terms proposal.schedule principalAccounts)
+  -- Build the choice argument.
+  pure SealedAuctionProposal_Accept with principalAccounts; principalAllocationCids
+
+-- | The acceptance of a SealedAuctionProposal that also makes the principal's
+-- allocations: all of the unlocked holdings in the sending account of what
+-- the principal sends (principalSends), and an allocate context from the
+-- registry of each allocation.
+prepareSealedAuctionAllocateAndAccept
+  : MultiRegistry -> ContractId SealedAuctionProposal -> Accounts
+  -> Script (SealedAuctionProposal_AllocateAndAccept, Disclosures')
+prepareSealedAuctionAllocateAndAccept registries proposalCid principalAccounts = do
+  let principalP = expectSameOwner principalAccounts
+  -- Read the proposal.
+  Some proposal <- queryContractId principalP proposalCid
+  -- List the principal's unlocked holdings of what it sends.
+  let (sentInstrumentId, _) = principalSends proposal.terms
+  inputHoldingCids <- listUnlockedHoldingCidsFor principalAccounts.sendingAccount principalP sentInstrumentId
+  -- Request the allocate contexts of what the principal sends and of its
+  -- receipt.
+  allocates <- requestSendAndReceiptAllocateContexts registries principalP proposal.auctionInfo.settlement inputHoldingCids
+    (mkPrincipalSendAndReceiptAllocationSpecifications proposal.terms proposal.schedule principalAccounts)
+  -- Build the choice argument.
+  let (sendAllocateContext, receiptAllocateContext) = allocates.context
+      acceptArgument = SealedAuctionProposal_AllocateAndAccept with
+        principalAccounts
+        inputHoldingCids
+        sendAllocateContext
+        receiptAllocateContext
+  pure (acceptArgument, allocates.disclosures)

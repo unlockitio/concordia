@@ -24,7 +24,8 @@ module Cap.Auctions.Dutch.Auction
 
 import DA.Action (unless)
 import DA.Assert (assertDeadlineExceeded)
-import DA.Map (Map)
+import qualified DA.Map as Map
+import DA.Optional (optionalToList)
 import qualified DA.Set as Set
 import DA.Time (isLedgerTimeGE)
 
@@ -52,19 +53,26 @@ template DutchAuction
     principalAccounts : Accounts
     -- ^ The principal's sending and receiving accounts. Their owner is the
     -- principal, which signs the auction.
-    principalAllocationCids : [ContractId Alloc.Allocation]
+    principalAllocationCid : ContractId Alloc.Allocation
     -- ^ The principal's open allocation of the lot. Each bid replaces it
     -- with its next iteration.
     remainingLotSupply : Decimal
     -- ^ How much of the lot is not sold yet.
+    extraObservers : [Party]
+    -- ^ Parties that see the auction, such as an auditor or the invited
+    -- bidders. They also see everything that each bid does: the bidder, its
+    -- price and amount, and the holdings that it spends. The participant of
+    -- each must vet the packages of a bid, or the bid fails.
   where
     signatory Set.toList auctionInfo.resolverId.authorities, expectSameOwner principalAccounts
+    observer extraObservers
     ensure remainingLotSupply > 0.0
 
     interface instance Auction for DutchAuction where
       view = AuctionView with
-        auctionInfo; terms; schedule; principalAccounts; principalAllocationCids
+        auctionInfo; terms; schedule; principalAccounts
         clock = Some clock
+        principalAllocationCids = [principalAllocationCid]
         meta = emptyMetadata
 
     -- | Buys an amount of the lot at the clock price of
@@ -108,39 +116,42 @@ template DutchAuction
             exchange = mkDutchAuctionExchange auctionView bidderAccounts bid
         requireMet (validDutchBid auctionView remainingLotSupply bidderAccounts bid)
         paymentResult <- payBid auctionView paymentTransferContext bidderHoldingCids exchange
-        nextLotAllocationCids <- settleDutchLot auctionView remainingLotSupply lotSettleBatchContext
-          bidderReceiptAllocationCid exchange
-        auctionCid <- case nextLotAllocationCids of
+        nextPrincipalAllocationCid <- settleDutchLot auctionView principalAllocationCid remainingLotSupply
+          lotSettleBatchContext bidderReceiptAllocationCid exchange
+        auctionCid <- case nextPrincipalAllocationCid of
           None -> pure None
-          Some allocationCids -> Some <$> create this with
-            principalAllocationCids = allocationCids
+          Some nextCid -> Some <$> create this with
+            principalAllocationCid = nextCid
             remainingLotSupply = remainingLotSupply - lotAmount
         pure DutchAuction_BidResult with price; auctionCid; paymentResult
 
-    -- | Once bidding has closed, cancels the principal's allocations, which
+    -- | Once bidding has closed, cancels the principal's allocation, which
     -- returns the unsold lot. The principal or the authorities expire it, so
     -- the principal does not depend on the authorities to get the lot back.
     -- The executors cancel with the authority of the authorities, which the
     -- auction proposal requires to include them.
     --
     -- From the settlement deadline on, the choice only archives the auction.
-    -- After the deadline the principal can withdraw its allocations itself, and
-    -- cancelling them would fail if it already did.
+    -- After the deadline the principal can withdraw its allocation itself, and
+    -- cancelling it would fail if it already did.
     choice DutchAuction_Expire : DutchAuction_ExpireResult
       with
         actors : [Party]
         -- ^ The principal, or every authority.
-        cancelContexts : Map (ContractId Alloc.Allocation) ExtraArgs
-        -- ^ The context to cancel each of the principal's allocations. Not
-        -- used from the settlement deadline on.
+        cancelContext : Optional ExtraArgs
+        -- ^ The context to cancel the principal's allocation. Not used from
+        -- the settlement deadline on, so it can be None then. Before the
+        -- deadline, the choice aborts without it.
       controller actors
       do
         requireMet (validActors "expire" [[expectSameOwner principalAccounts], Set.toList auctionInfo.resolverId.authorities] actors)
         assertDeadlineExceeded "biddingClosesAt" schedule.biddingClosesAt
         settlementDeadlinePassed <- isLedgerTimeGE schedule.settleBefore
         unless settlementDeadlinePassed do
-          principalAllocations <- fetchAllocations principalAllocationCids
-          _ <- expectCancelAllocations auctionInfo.settlement cancelContexts principalAllocations
+          principalAllocation <- fetch principalAllocationCid
+          let cancelContexts = Map.fromList [(principalAllocationCid, extraArgs) | extraArgs <- optionalToList cancelContext]
+          _ <- expectCancelAllocations auctionInfo.settlement cancelContexts
+            [(principalAllocationCid, view principalAllocation)]
           pure ()
         pure DutchAuction_ExpireResult with unsold = remainingLotSupply
 

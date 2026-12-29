@@ -1,0 +1,58 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | The operator's backend of a Dutch auction, for the templates of
+-- cap-auctions-dutch-templates. It runs as the operator: every query in this
+-- module uses the operator's party. The operator is an authority and an
+-- executor of the settlement, so it sees the auction and every allocation of
+-- the settlement, the bidder's receipt included.
+--
+-- The app of a bidder calls it before each bid, because the bidder does not
+-- see the auction or the principal's allocation. The operator discloses
+-- both. No party but the principal sees the holdings that this allocation
+-- locks. The lot's registry discloses them, with the settle batch context.
+--
+-- No production backend exists. This module shows the steps that one needs.
+module Cap.Auctions.Testing.Backend.Dutch.Operator
+  ( requestDutchLotSettleBatchContext
+  ) where
+
+import Daml.Script
+
+import qualified Splice.Api.Token.AllocationV2 as Alloc
+import Splice.Testing.TokenStandard.MultiRegistry (MultiRegistry)
+import Splice.Testing.Utils (queryDisclosure')
+
+import Cap.Exchange.ExchangeV1 (SettleBatchContext)
+import Cap.Exchange.Testing.Backend
+  (WithDisclosures (..), discloseTokenAllocations, queryAllocationsByContractIds, requestSettleBatchContext)
+import Cap.Auctions.AuctionV1 (Auction)
+import Cap.Auctions.Utils.Dutch (mkDutchLotSettleBatch)
+import Cap.Auctions.Dutch.Auction (DutchAuction (..))
+
+
+-- | The settle batch context of the lot for a bid of the amount, with the
+-- bidder's receipt of the lot, whose account receives the lot. The
+-- disclosures are the registry's, the auction and the principal's allocation.
+--
+-- Request it again after another bid: each bid archives the auction and the
+-- principal's allocation, and creates new ones.
+requestDutchLotSettleBatchContext
+  : MultiRegistry -> Party -> ContractId DutchAuction -> Decimal -> ContractId Alloc.Allocation
+  -> Script (WithDisclosures SettleBatchContext)
+requestDutchLotSettleBatchContext registries operatorP auctionCid lotAmount bidderReceiptAllocationCid = do
+  -- Read the auction.
+  Some auction <- queryContractId operatorP auctionCid
+  -- Look up the principal's allocation of the lot and the bidder's receipt,
+  -- which states the account that receives the lot.
+  [principalAllocation] <- queryAllocationsByContractIds operatorP [auction.principalAllocationCid]
+  [bidderReceiptAllocation@(_, receiptView)] <- queryAllocationsByContractIds operatorP [bidderReceiptAllocationCid]
+  -- Request the context of the batch that the bid settles.
+  let (transferLegs, finalizedAllocations) = mkDutchLotSettleBatch (view (toInterface @Auction auction))
+        auction.remainingLotSupply receiptView.allocation.authorizer lotAmount principalAllocation bidderReceiptAllocation
+  lotSettleBatch <- requestSettleBatchContext registries auction.auctionInfo.settlement auction.terms.lot.admin
+    transferLegs finalizedAllocations
+  -- Disclose to the bidder what it does not see.
+  auctionDisclosure <- queryDisclosure' @DutchAuction operatorP auctionCid
+  principalAllocationDisclosure <- discloseTokenAllocations operatorP [auction.principalAllocationCid]
+  pure lotSettleBatch with
+    disclosures = mconcat [lotSettleBatch.disclosures, auctionDisclosure, principalAllocationDisclosure]

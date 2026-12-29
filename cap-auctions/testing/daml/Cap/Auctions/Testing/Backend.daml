@@ -1,0 +1,38 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | The requests that the backends of several auction actors share. The
+-- backends of one actor import this module, and Cap.Exchange.Testing.Backend
+-- for the requests that are not specific to an auction.
+module Cap.Auctions.Testing.Backend
+  ( requestSendAndReceiptAllocateContexts
+  ) where
+
+import qualified DA.Traversable as Traversable
+import Daml.Script
+
+import qualified Splice.Api.Token.AllocationV2 as Alloc
+import Splice.Api.Token.HoldingV2 (Holding)
+import Splice.Testing.TokenStandard.MultiRegistry (MultiRegistry)
+
+import Cap.Exchange.ExchangeV1 (AllocateContext)
+import Cap.Exchange.Testing.Backend (WithDisclosures (..), requestAllocateContext)
+
+
+-- | The two allocate contexts of allocateSendAndReceiptAndExpectCompleted,
+-- which the principal and a bidder of a sealed auction use: one for what the
+-- party sends, funded from the input holdings, and one for its receipt, which
+-- uses no holdings. The second is None if one allocation both sends and
+-- receives. Takes the same specifications as that function, the receipt last.
+requestSendAndReceiptAllocateContexts
+  : MultiRegistry -> Party -> Alloc.SettlementInfo -> [ContractId Holding] -> [Alloc.AllocationSpecification]
+  -> Script (WithDisclosures (AllocateContext, Optional AllocateContext))
+requestSendAndReceiptAllocateContexts registries actorP settlement inputHoldingCids specifications = do
+  (sendSpecification, receiptSpecification) <- case specifications of
+    [send] -> pure (send, None)
+    [send, receipt] -> pure (send, Some receipt)
+    _ -> fail ("expected one or two allocations, not " <> show (length specifications))
+  sendAllocate <- requestAllocateContext registries actorP settlement inputHoldingCids sendSpecification
+  receiptAllocate <- Traversable.mapA (requestAllocateContext registries actorP settlement []) receiptSpecification
+  pure WithDisclosures with
+    context = (sendAllocate.context, fmap (.context) receiptAllocate)
+    disclosures = sendAllocate.disclosures <> optional mempty (.disclosures) receiptAllocate

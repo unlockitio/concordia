@@ -1,11 +1,11 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- | Bids at the close: fetching the presented bids, clearing them and
--- closing them. The class IsBid gives what the close reads of a bid and how
--- it closes one. fetchBids aborts on the errors of the party that presents
--- the bids. ignoreConflictingBids leaves out the bids whose accounts
--- conflict, which would make the settlement abort. defaultCloseSealedAuction uses
--- it, and it is optional in another close.
+-- | Bids at the close: fetching the presented bids, checking them against
+-- each other and closing them. The class IsBid gives what the close reads of
+-- a bid and how it closes one. fetchBids aborts on the errors of the party
+-- that presents the bids. ignoreConflictingBids leaves out the bids whose
+-- accounts conflict, which would make the settlement abort.
+-- defaultCloseSealedAuction uses it, and it is optional in another close.
 module Cap.Auctions.Utils.Common.Bid
   ( -- * Bids
     IsBid (..)
@@ -20,9 +20,6 @@ module Cap.Auctions.Utils.Common.Bid
   , validBidAccounts
   , distinctAccountsAmongBids
   , ignoreConflictingBids
-
-    -- * Clearing
-  , clearBids
   ) where
 
 import DA.Action (void)
@@ -34,12 +31,11 @@ import qualified Splice.Api.Token.AllocationV2 as Alloc
 
 import Cap.Core.Checks (ContractFilter, Contracts, Unmet, ignoreFailing, require, requireMet)
 import Cap.Core.Fetch (HasCheckedFetch (..), fetchChecked, validateSignedByIdAuthorities)
-import Cap.Exchange.ExchangeV1 (Accounts (..), Exchange, ExchangeId)
+import Cap.Exchange.ExchangeV1 (Accounts (..))
 import Cap.Exchange.Utils.Common.Accounts (accountsList)
 import Cap.Exchange.Utils.Common.Allocations (expectCancelAllocations, fetchAllocations)
-import Cap.Auctions.AuctionV1 (AuctionInfo (..), AuctionTerms)
+import Cap.Auctions.AuctionV1 (AuctionInfo (..))
 import Cap.Auctions.BidV1
-import Cap.Auctions.Utils.Common.Clearing (PricingRule, clearQuotes)
 
 
 -- Bids
@@ -162,21 +158,7 @@ distinctAccountsAmongBids bids bid =
     usesAccount account accounts = account `elem` accountsList accounts
 
 -- | Ignores the bids that use one of the principal's accounts or share an
--- account with another bid. It fetches nothing.
+-- account with another bid.
 ignoreConflictingBids : IsBid t => Accounts -> ContractFilter t
 ignoreConflictingBids principalAccounts =
   ignoreFailing [validBidAccounts principalAccounts] [distinctAccountsAmongBids]
-
-
--- Clearing
------------
-
--- | Clears the auction's lot among the bids (clearQuotes), in the order
--- that breaks ties, and returns the exchange of each bid awarded an amount,
--- keyed by its ExchangeId.
-clearBids
-  : IsBid t
-  => PricingRule -> AuctionTerms -> Accounts -> Contracts t -> Map ExchangeId Exchange
-clearBids pricingRule terms principalAccounts bids =
-  clearQuotes pricingRule terms principalAccounts
-    [(bidAccounts bid, bidQuotes bid) | (_, bid) <- bids]

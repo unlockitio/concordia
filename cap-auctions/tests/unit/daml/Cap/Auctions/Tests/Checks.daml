@@ -11,10 +11,14 @@ import DA.Time (addRelTime, days, microseconds)
 import Daml.Script
 
 import Splice.Api.Token.HoldingV2 (InstrumentId (..))
+import Splice.Api.Token.MetadataV1 (emptyMetadata)
 import Splice.TokenStandard.Utils (basicAccount)
 
+import Cap.Exchange.ExchangeV1 (Accounts (..))
+import Cap.Exchange.Utils.Common.TransferLegs (mkMakerSendingTransferLeg)
 import Cap.Auctions.BidV1
 import Cap.Auctions.AuctionV1
+import Cap.Auctions.Utils.Dutch (mkDutchAuctionExchange, mkDutchLotSettleBatch)
 import Cap.Auctions.Utils.Sealed (mkBidSendAndReceiptAllocationSpecifications, mkPrincipalSendAndReceiptAllocationSpecifications, validBidSendAndReceiptAllocations)
 import Cap.Auctions.Utils.Common.Bid (distinctAccountsAmongBids, validBidAccounts)
 import Cap.Auctions.Utils.Common.Terms (validAuctionInfo, validAuctionSchedule, validAuctionTerms, validQuotes, validateLotAmount)
@@ -180,6 +184,35 @@ test_validBidSendAndReceiptAllocations_unrequestedAndDuplicate = do
     === ["the allocation " <> show cid2 <> " was not requested"]
   check [(cid1, sent), (cid2, sent)]
     === ["several allocations of " <> show (basicAccount aliceParty) <> " under admin " <> show paymentAdminParty]
+
+
+-- The lot of a Dutch bid
+-------------------------
+
+-- | The batch that settles the lot has the transfer leg that the exchange of
+-- the bid has: mkDutchLotSettleBatch builds it without the exchange. Every
+-- account differs, so a wrong one shows.
+test_mkDutchLotSettleBatch_transferLegOfTheExchange : Script ()
+test_mkDutchLotSettleBatch_transferLegOfTheExchange = do
+  allocationCid <- allocationStandIn lotAdminParty
+  let accountsOf party = Accounts with
+        sendingAccount = (basicAccount party) with id = "sending"
+        receivingAccount = (basicAccount party) with id = "receiving"
+      bidderAccounts = accountsOf aliceParty
+      auctionView = AuctionView with
+        auctionInfo = auction
+        terms = auctionTerms
+        schedule = auctionSchedule
+        clock = None
+        principalAccounts = accountsOf principalParty
+        principalAllocationCids = []
+        meta = emptyMetadata
+      exchange = mkDutchAuctionExchange auctionView bidderAccounts (Quote with price = 7.0; amount = 4.0)
+      principalAllocation = (allocationCid, validAllocationView lotAdminParty principalParty [("LOT", 10.0)])
+      bidderReceiptAllocation = (allocationCid, validAllocationView lotAdminParty aliceParty [])
+      (transferLegs, _) = mkDutchLotSettleBatch auctionView 10.0 bidderAccounts.receivingAccount 4.0
+        principalAllocation bidderReceiptAllocation
+  transferLegs === [mkMakerSendingTransferLeg "bid" exchange]
 
 
 -- Among bids

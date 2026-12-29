@@ -28,6 +28,7 @@ Each part of the library has a folder with the same name. A folder can have:
 - **`background/`:** what a reader needs to know about Daml, Canton or the Token Standard before reading about the part. Some of these pages still describe Concordia too.
 - **`deep-dives/`:** how one type or flow of the part works, why it is this way, and what a reader can rely on.
 - **`guides/`:** the steps of one task.
+- **`testing/`:** what the tests of the part must show, with an overview and one page per use case. Only cap-auctions has this folder.
 
 A page that is not written yet has a placeholder, which says so.
 
@@ -68,11 +69,15 @@ A page that is not written yet has a placeholder, which says so.
 | `cap-auctions` | [Overview](cap-auctions/overview.md) | Auctions that settle with the Token Standard V2, and their terms |
 |  | [Architecture](cap-auctions/architecture.md) | The packages of cap-auctions, and why the helpers are separate from the templates |
 |  | [Modules](cap-auctions/modules/overview.md) | What each module is for, and how the helpers work together |
-|  | [Bid](cap-auctions/modules/bid.md) | How the close of an auction fetches, clears and closes the bids |
+|  | [Bid](cap-auctions/modules/bid.md) | How the close of an auction fetches, checks and closes the bids |
 |  | [Settling auction exchanges](cap-auctions/background/settlement.md) | How an auction settles its exchanges at the close or at a claim |
 |  | [Who confirms and who sees a transaction](cap-auctions/background/confirmation.md) | Which parties can stop a transaction, and what they see before it commits |
 |  | [Trust in the executors](cap-auctions/background/trust.md) | What an allocation lets the executors do, and how to reduce that trust |
 |  | [Build an auction format](cap-auctions/guides/build-a-format.md) (not written yet) | The steps to write an auction with the helpers of cap-auctions |
+|  | [Testing](cap-auctions/testing/overview.md) | What the tests of cap-auctions must show, and why they are designed this way |
+|  | [Sealed-bid auction tests](cap-auctions/testing/sealed.md) | The cases of an app that uses the sealed-bid templates |
+|  | [Dutch auction tests](cap-auctions/testing/dutch.md) | The cases of an app that uses the Dutch templates |
+|  | [Own template tests](cap-auctions/testing/own-templates.md) | The cases of an app that writes its own templates |
 | `testing` | [Overview](testing/overview.md) (not written yet) | What is tested, how to run the tests and what CI runs |
 |  | [Architecture](testing/architecture.md) (not written yet) | How the test packages are organized, and why |
 |  | [Modules](testing/modules.md) (not written yet) | What each module with test helpers is for, and when to import it |

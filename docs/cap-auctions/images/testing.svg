@@ -1,0 +1,102 @@
+<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1262 846' width='1262' height='846' role='img' aria-label='The test packages of cap-auctions, the files of each one and what each file holds' font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+<rect width='1262' height='846' fill='#ffffff'/>
+<defs><marker id='head' viewBox='0 0 10 10' refX='9' refY='5' markerWidth='8' markerHeight='8' orient='auto'><path d='M0,0 L10,5 L0,10 z' fill='#33332f'/></marker></defs>
+<rect x='24' y='24' width='1214' height='206' rx='8' fill='#f6f6f3' stroke='#cfcfca' stroke-width='1.5'/>
+<text x='40' y='53' font-size='16' fill='#1f1f1f' font-weight="600" >cap-auctions/tests/ledger</text>
+<rect x='40' y='68' width='288' height='146' rx='6' fill='#ffffff' stroke='#d9bd80' stroke-width='1.5' stroke-dasharray='4 3'/>
+<text x='52' y='89' font-size='14' fill='#1f1f1f' font-family='ui-monospace, Menlo, Consolas, monospace'>Sealed.daml</text>
+<text x='52' y='108' font-size='13.5' fill='#33332f' >Proposal and acceptance</text>
+<text x='52' y='127' font-size='13.5' fill='#33332f' >Bids</text>
+<text x='52' y='146' font-size='13.5' fill='#33332f' >Close</text>
+<text x='52' y='165' font-size='13.5' fill='#33332f' >Cancellation and expiry</text>
+<text x='52' y='184' font-size='13.5' fill='#33332f' >Who sees what</text>
+<text x='52' y='203' font-size='13.5' fill='#33332f' >Attacks</text>
+<rect x='338' y='68' width='288' height='146' rx='6' fill='#ffffff' stroke='#d9bd80' stroke-width='1.5' stroke-dasharray='4 3'/>
+<text x='350' y='89' font-size='14' fill='#1f1f1f' font-family='ui-monospace, Menlo, Consolas, monospace'>Dutch.daml</text>
+<text x='350' y='108' font-size='13.5' fill='#33332f' >Proposal and acceptance</text>
+<text x='350' y='127' font-size='13.5' fill='#33332f' >Bids</text>
+<text x='350' y='146' font-size='13.5' fill='#33332f' >Expiry</text>
+<text x='350' y='165' font-size='13.5' fill='#33332f' >Who sees what</text>
+<text x='350' y='184' font-size='13.5' fill='#33332f' >Attacks</text>
+<rect x='636' y='68' width='288' height='146' rx='6' fill='#ffffff' stroke='#d9bd80' stroke-width='1.5' stroke-dasharray='4 3'/>
+<text x='648' y='89' font-size='14' fill='#1f1f1f' font-family='ui-monospace, Menlo, Consolas, monospace'>OwnTemplates.daml</text>
+<text x='648' y='108' font-size='13.5' fill='#33332f' >Bids without the Bid interface</text>
+<text x='648' y='127' font-size='13.5' fill='#33332f' >Two bid templates in one close</text>
+<text x='648' y='146' font-size='13.5' fill='#33332f' >Unsigned and unchecked bids</text>
+<rect x='934' y='68' width='288' height='146' rx='6' fill='#fbeed3' stroke='#d9bd80' stroke-width='1.5'/>
+<text x='946' y='89' font-size='14' fill='#1f1f1f' font-family='ui-monospace, Menlo, Consolas, monospace'>Env.daml</text>
+<text x='946' y='108' font-size='13.5' fill='#33332f' >Parties and their holdings</text>
+<text x='946' y='127' font-size='13.5' fill='#33332f' >Test registries</text>
+<text x='946' y='146' font-size='13.5' fill='#33332f' >Terms and schedule of an auction</text>
+<rect x='24' y='266' width='820' height='244' rx='8' fill='#f6f6f3' stroke='#cfcfca' stroke-width='1.5'/>
+<text x='40' y='295' font-size='16' fill='#1f1f1f' font-weight="600" >cap-auctions/testing</text>
+<rect x='520' y='276' width='308' height='50' rx='6' fill='#fbeed3' stroke='#d9bd80' stroke-width='1.5'/>
+<text x='532' y='297' font-size='14' fill='#1f1f1f' font-family='ui-monospace, Menlo, Consolas, monospace'>Backend.daml</text>
+<text x='532' y='316' font-size='13.5' fill='#33332f' >Requests that several backends make</text>
+<text x='40' y='328' font-size='14' fill='#4a4a46' font-weight="600" >Sealed/</text>
+<rect x='40' y='336' width='389' height='50' rx='6' fill='#fbeed3' stroke='#d9bd80' stroke-width='1.5'/>
+<text x='52' y='357' font-size='14' fill='#1f1f1f' font-family='ui-monospace, Menlo, Consolas, monospace'>Principal.daml</text>
+<text x='52' y='376' font-size='13.5' fill='#33332f' >Contexts to accept the proposal</text>
+<rect x='40' y='392' width='389' height='50' rx='6' fill='#fbeed3' stroke='#d9bd80' stroke-width='1.5'/>
+<text x='52' y='413' font-size='14' fill='#1f1f1f' font-family='ui-monospace, Menlo, Consolas, monospace'>Bidder.daml</text>
+<text x='52' y='432' font-size='13.5' fill='#33332f' >Contexts to bid or change a bid</text>
+<rect x='40' y='448' width='389' height='50' rx='6' fill='#fbeed3' stroke='#d9bd80' stroke-width='1.5'/>
+<text x='52' y='469' font-size='14' fill='#1f1f1f' font-family='ui-monospace, Menlo, Consolas, monospace'>Operator.daml</text>
+<text x='52' y='488' font-size='13.5' fill='#33332f' >Contexts to close the auction</text>
+<text x='439' y='328' font-size='14' fill='#4a4a46' font-weight="600" >Dutch/</text>
+<rect x='439' y='336' width='389' height='50' rx='6' fill='#fbeed3' stroke='#d9bd80' stroke-width='1.5'/>
+<text x='451' y='357' font-size='14' fill='#1f1f1f' font-family='ui-monospace, Menlo, Consolas, monospace'>Principal.daml</text>
+<text x='451' y='376' font-size='13.5' fill='#33332f' >Contexts to accept the proposal</text>
+<rect x='439' y='392' width='389' height='50' rx='6' fill='#fbeed3' stroke='#d9bd80' stroke-width='1.5'/>
+<text x='451' y='413' font-size='14' fill='#1f1f1f' font-family='ui-monospace, Menlo, Consolas, monospace'>Bidder.daml</text>
+<text x='451' y='432' font-size='13.5' fill='#33332f' >Price and context of a payment</text>
+<rect x='439' y='448' width='389' height='50' rx='6' fill='#fbeed3' stroke='#d9bd80' stroke-width='1.5'/>
+<text x='451' y='469' font-size='14' fill='#1f1f1f' font-family='ui-monospace, Menlo, Consolas, monospace'>Operator.daml</text>
+<text x='451' y='488' font-size='13.5' fill='#33332f' >Context to settle the lot</text>
+<rect x='860' y='266' width='378' height='244' rx='8' fill='#f6f6f3' stroke='#cfcfca' stroke-width='1.5'/>
+<text x='876' y='295' font-size='16' fill='#1f1f1f' font-weight="600" >cap-auctions/test-templates</text>
+<rect x='876' y='336' width='346' height='50' rx='6' fill='#fbeed3' stroke='#d9bd80' stroke-width='1.5'/>
+<text x='888' y='357' font-size='14' fill='#1f1f1f' font-family='ui-monospace, Menlo, Consolas, monospace'>Sealed/Plain.daml</text>
+<text x='888' y='376' font-size='13.5' fill='#33332f' >Bids that do not implement Bid</text>
+<rect x='876' y='392' width='346' height='50' rx='6' fill='#ffffff' stroke='#d9bd80' stroke-width='1.5' stroke-dasharray='4 3'/>
+<text x='888' y='413' font-size='14' fill='#1f1f1f' font-family='ui-monospace, Menlo, Consolas, monospace'>Attacks.daml</text>
+<text x='888' y='432' font-size='13.5' fill='#33332f' >A false allocation and a false payment</text>
+<rect x='24' y='546' width='1214' height='110' rx='8' fill='#f6f6f3' stroke='#cfcfca' stroke-width='1.5'/>
+<text x='40' y='575' font-size='16' fill='#1f1f1f' font-weight="600" >cap-exchange/testing</text>
+<rect x='40' y='590' width='386' height='50' rx='6' fill='#fbeed3' stroke='#d9bd80' stroke-width='1.5'/>
+<text x='52' y='611' font-size='14' fill='#1f1f1f' font-family='ui-monospace, Menlo, Consolas, monospace'>Backend.daml</text>
+<text x='52' y='630' font-size='13.5' fill='#33332f' >Requests that every backend makes</text>
+<rect x='438' y='590' width='386' height='50' rx='6' fill='#fbeed3' stroke='#d9bd80' stroke-width='1.5'/>
+<text x='450' y='611' font-size='14' fill='#1f1f1f' font-family='ui-monospace, Menlo, Consolas, monospace'>Wallet.daml</text>
+<text x='450' y='630' font-size='13.5' fill='#33332f' >Allocations that a party creates</text>
+<rect x='836' y='590' width='386' height='50' rx='6' fill='#fbeed3' stroke='#d9bd80' stroke-width='1.5'/>
+<text x='848' y='611' font-size='14' fill='#1f1f1f' font-family='ui-monospace, Menlo, Consolas, monospace'>Splice/Testing/</text>
+<text x='848' y='630' font-size='13.5' fill='#33332f' >Test registries and a wallet client</text>
+<rect x='24' y='676' width='1214' height='110' rx='8' fill='#f6f6f3' stroke='#cfcfca' stroke-width='1.5'/>
+<text x='40' y='705' font-size='16' fill='#1f1f1f' font-weight="600" >cap-auctions/tests/unit</text>
+<rect x='40.0' y='720' width='228.4' height='50' rx='6' fill='#fbeed3' stroke='#d9bd80' stroke-width='1.5'/>
+<text x='52.0' y='741' font-size='14' fill='#1f1f1f' font-family='ui-monospace, Menlo, Consolas, monospace'>Clearing.daml</text>
+<text x='52.0' y='760' font-size='13.5' fill='#33332f' >Who gets how much</text>
+<rect x='278.4' y='720' width='228.4' height='50' rx='6' fill='#fbeed3' stroke='#d9bd80' stroke-width='1.5'/>
+<text x='290.4' y='741' font-size='14' fill='#1f1f1f' font-family='ui-monospace, Menlo, Consolas, monospace'>SingleLotPricing.daml</text>
+<text x='290.4' y='760' font-size='13.5' fill='#33332f' >What each winner pays</text>
+<rect x='516.8' y='720' width='228.4' height='50' rx='6' fill='#fbeed3' stroke='#d9bd80' stroke-width='1.5'/>
+<text x='528.8' y='741' font-size='14' fill='#1f1f1f' font-family='ui-monospace, Menlo, Consolas, monospace'>Clock.daml</text>
+<text x='528.8' y='760' font-size='13.5' fill='#33332f' >The price at a time</text>
+<rect x='755.2' y='720' width='228.4' height='50' rx='6' fill='#fbeed3' stroke='#d9bd80' stroke-width='1.5'/>
+<text x='767.2' y='741' font-size='14' fill='#1f1f1f' font-family='ui-monospace, Menlo, Consolas, monospace'>Checks.daml</text>
+<text x='767.2' y='760' font-size='13.5' fill='#33332f' >Terms, quotes, allocations</text>
+<rect x='993.6' y='720' width='228.4' height='50' rx='6' fill='#fbeed3' stroke='#d9bd80' stroke-width='1.5'/>
+<text x='1005.6' y='741' font-size='14' fill='#1f1f1f' font-family='ui-monospace, Menlo, Consolas, monospace'>Fixtures.daml</text>
+<text x='1005.6' y='760' font-size='13.5' fill='#33332f' >Test terms and bids</text>
+<path d='M434,230 L434,264' fill='none' stroke='#33332f' stroke-width='1.8' marker-end='url(#head)'/>
+<path d='M1049,230 L1049,264' fill='none' stroke='#33332f' stroke-width='1.8' marker-end='url(#head)'/>
+<path d='M434,510 L434,544' fill='none' stroke='#33332f' stroke-width='1.8' marker-end='url(#head)'/>
+<text x='24' y='820' font-size='15' fill='#1f1f1f' font-weight="600" >Key</text>
+<rect x='72' y='806' width='26' height='18' rx='4' fill='#fbeed3' stroke='#d9bd80' stroke-width='1.5'/>
+<text x='106' y='820' font-size='14' fill='#33332f' >In the repository</text>
+<rect x='257.8' y='806' width='26' height='18' rx='4' fill='#ffffff' stroke='#d9bd80' stroke-width='1.5' stroke-dasharray='4 3'/>
+<text x='291.8' y='820' font-size='14' fill='#33332f' >To write, or to write again</text>
+<path d='M492,815 L532,815' fill='none' stroke='#33332f' stroke-width='1.8' marker-end='url(#head)'/>
+<text x='542' y='820' font-size='14' fill='#33332f' >uses</text>
+</svg>

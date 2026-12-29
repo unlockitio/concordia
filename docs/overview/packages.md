@@ -15,9 +15,9 @@ Each part of the library is a directory at the root of the repository. Each box 
 - **`utils`:** the helper functions that the choices of a template call. An app calls them from its own templates, and the templates of Concordia call them too.
 - **`templates`:** the templates that dec-operator provides, for example to request membership, and the helpers to execute the members' actions.
 - **`sealed` and `dutch`:** the templates of cap-auctions, one package for each kind of auction. In a sealed-bid auction, bidders place bids that one choice closes. In a Dutch auction, the price falls over time and each bid settles at once.
-- **`testing`:** models of what runs outside the ledger, and the setup of a test ledger. They are written in Daml Script, the language for tests and scripts that submit commands to a ledger. That of cap-governance closes decisions and runs pending effects. That of dec-operator is the service of one member. Those of cap-exchange and cap-auctions set up a ledger with token registries, and simulate the wallets and app backends.
+- **`testing`:** models of what runs outside the ledger. They are written in Daml Script, the language for tests and scripts that submit commands to a ledger. That of cap-governance closes decisions and runs pending effects. That of dec-operator is the service of one member. Those of cap-exchange and cap-auctions simulate the wallets, the app backends and the token registries.
 - **`test-templates`:** the templates through which the ledger tests of cap-exchange call the helpers. Those of cap-auctions are for bids that do not implement the `Bid` interface. Those of cap-governance are for the tests of an app.
-- **`tests/unit` and `tests/ledger`:** the tests. Unit tests check the helpers, and ledger tests check contracts on a test ledger. The ledger tests of cap-exchange and cap-auctions also use test token registries.
+- **`tests/unit` and `tests/ledger`:** the tests. Unit tests check the helpers, and ledger tests set up a test ledger and check contracts on it. The ledger tests of cap-exchange and cap-auctions also use test token registries.
 
 ## Interfaces and types
 

@@ -16,7 +16,7 @@ An app defines the templates of its workflow. For a sealed-bid or a Dutch auctio
 
 - **Interfaces.** Concordia defines interfaces for some contracts, such as vote records, auctions and bids. If the template of an app implements one, wallets, services and other apps can read and use its contracts without knowing the template. For example, a wallet written against the `Bid` interface can show the bids of any auction app whose bids implement it.
 - **Helpers.** Functions that the choices of the app call to settle an exchange, apply a pricing rule, close a decision or execute its action.
-- **Testing tools.** Daml Script code that an app can use in its tests. It sets up a test ledger with tokens, and simulates what runs outside the ledger, such as wallets, app backends and the service that closes decisions. Concordia does not provide the services themselves yet.
+- **Testing tools.** Daml Script code that an app can use in its tests. It simulates what runs outside the ledger, such as token registries, wallets, app backends and the service that closes decisions. Concordia does not provide the services themselves yet.
 
 If all the code that reads or exercises an app's contracts knows their templates, a plain template that calls the helpers is enough.
 

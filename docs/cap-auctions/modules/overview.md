@@ -17,7 +17,7 @@ A **module** is one Daml source file. The templates of an auction call the helpe
 
 | Module | What it does | Page |
 |---|---|---|
-| `Bid` | Fetches, clears and closes the bids at the close. Can also ignore the bids that are not valid, for example two bids that share an account | [Bid](bid.md) |
+| `Bid` | Fetches and closes the bids at the close. Can also ignore bids that share an account with each other or with the principal | [Bid](bid.md) |
 | `Clearing` | Decides how much of the lot each quote gets and what each winner pays | Not written yet |
 | `Clock` | Computes the price of a clock auction at a given time | Not written yet |
 | `Terms` | Checks the terms and the schedule of an auction, and quotes against the terms | [Below](#capauctionsutilscommonterms) |
@@ -91,14 +91,14 @@ For an auction whose bids are contracts that one choice closes. It supports forw
 - **The proposal.** `mkPrincipalSendAndReceiptAllocationSpecifications` describes the allocations that the principal's wallet creates. `validSealedAuctionProposal` and `validPrincipalSendAndReceiptAllocations` check the proposal and those allocations.
 - **The bid.** `mkBidSendAndReceiptAllocationSpecifications` describes the allocations of a bidder. `validSealedBid` checks the quotes and the allocations together. A bid runs it when it is created, and each time its quotes or allocations change.
 - **Allocating in a choice.** `allocateSendAndReceiptAndExpectCompleted` creates the allocations of the principal or of a bidder inside the choice with which it accepts. It aborts if a registry leaves an allocation pending.
-- **The close.** `defaultCloseSealedAuction` fetches the bids, picks the winners, settles every exchange and cancels the allocations that no exchange uses.
+- **The close.** `defaultCloseSealedAuction` fetches the bids, picks the winners, settles every exchange and cancels the allocations that no exchange uses. It picks the winners with `clearSealedBids`. The backend that prepares the close calls the same function, because it requests the contexts of the exchanges before the close.
 
 ### Cap.Auctions.Utils.Dutch
 
 For an auction where each bid settles at once, at the price of the clock. It supports forward auctions only, and each bidder pays the price at which it bids. The principal's allocation of the lot stays open between bids, and each bid takes a part of it.
 
 - **The proposal.** `validDutchAuctionProposal` also checks that the price reaches the reserve price before bidding closes. `validPrincipalSendAllocation` checks the principal's allocation of the lot.
-- **The bid.** `validDutchBid` checks the amount against what remains of the lot. `payBid` transfers the payment to the principal. `settleDutchLot` settles the lot and returns the principal's allocations for the next bid, or `None` when the lot is sold. The module also exports the helpers of cap-exchange that `settleDutchLot` uses, for an app that settles the lot in another way.
+- **The bid.** `validDutchBid` checks the amount against what remains of the lot. `payBid` transfers the payment to the principal. `settleDutchLot` settles the lot and returns the principal's allocation for the next bid, or `None` when the lot is sold. It settles the batch of `mkDutchLotSettleBatch`: the transfer leg of the lot and the finalized allocations. The backend calls the same function to request the context of the lot. The module also exports the helpers of cap-exchange that `settleDutchLot` uses, for an app that settles the lot in another way.
 
 This format has no function for the whole bid, as `defaultCloseSealedAuction` is for the sealed close. The bid choice of the template calls these helpers in turn, then creates the auction again with what remains of the lot. Only the template can create its own contract.
 
@@ -136,8 +136,8 @@ The templates of a sealed-bid auction of one lot.
 
 - **`SealedAuctionProposal`** (`Cap.Auctions.Sealed.AuctionProposal`). The authorities propose the auction to the principal. Accepting creates the auction and one bid proposal for each invited bidder.
 - **`SealedBidProposal`** (`Cap.Auctions.Sealed.BidProposal`). The invitation of one bidder. Accepting it archives the invitation and creates the bid, so each invitation gives one bid.
-- **`SealedBid`** (`Cap.Auctions.Sealed.Bid`). The bid. Only the bidder and the authorities are stakeholders of it.
-- **`SealedAuction`** (`Cap.Auctions.Sealed.Auction`). `SealedAuction_Close` picks the winners and settles.
+- **`SealedBid`** (`Cap.Auctions.Sealed.Bid`). The bid. Only the bidder and the authorities are stakeholders of it. While bidding is open, the bidder can change its quotes (`SealedBid_SetQuotes`), its allocations (`SealedBid_SetAllocations`) or both in one transaction (`SealedBid_AllocateAndSetQuotes`), or withdraw the bid (`SealedBid_Withdraw`).
+- **`SealedAuction`** (`Cap.Auctions.Sealed.Auction`). `SealedAuction_Close` picks the winners and settles. Its result lists the bids that it counted. `extraObservers` names parties that see the auction and its close, such as an auditor.
 
 If the authorities call off the auction, they cancel it with `SealedAuction_Cancel` and each bid with `SealedBid_Cancel`. Both release the allocations at once. If the authorities do nothing, the allocations stay locked until the settlement deadline, `settleBefore`. After it, each party withdraws its own allocations, and `SealedAuction_Expire` and `SealedBid_Expire` archive the contracts.
 
@@ -148,30 +148,64 @@ The principal and the bidders each have two choices to accept. `SealedAuctionPro
 The templates of a Dutch auction of one lot.
 
 - **`DutchAuctionProposal`** (`Cap.Auctions.Dutch.AuctionProposal`). The authorities propose the auction and its clock. The principal accepts before bidding opens, with `DutchAuctionProposal_AllocateAndAccept` or `DutchAuctionProposal_Accept`.
-- **`DutchAuction`** (`Cap.Auctions.Dutch.Auction`). `DutchAuction_Bid` buys an amount of the lot. `DutchAuction_Expire` returns what is not sold after bidding closes. From the settlement deadline, it only archives the auction, and the principal withdraws its allocations itself.
+- **`DutchAuction`** (`Cap.Auctions.Dutch.Auction`). `DutchAuction_Bid` buys an amount of the lot. `extraObservers` names parties that see the auction and each bid. `DutchAuction_Expire` returns what is not sold after bidding closes. From the settlement deadline, it only archives the auction, and the principal withdraws its allocation itself.
 
 The price of a bid is the clock price at `paymentTransferContext.requestedAt`, the time at which the bidder requested the context of its payment. The bidder then signs a known price, and the choice does not call `getTime`, which would limit the time that the bidder has to sign. A bid submitted later still pays that price, and a `requestedAt` after the ledger time fails.
 
 ## cap-auctions-testing
 
-### Cap.Auctions.Testing.Env
+Each module below, except the first, models the backend or the app of one actor, for the templates of the sealed and Dutch auctions. A `prepare…` function returns the argument of a choice and the disclosures to submit with it. A function that returns only the argument makes the allocations first, with the wallet of the party, and its choice needs no disclosure.
 
-The ledger that auction tests run on. `setupAuctionEnv` creates a test registry for LOT, one for USD and one for Amulet, and the parties with their holdings. It also gives the terms and the schedule of a forward auction. A test changes the auction one field at a time.
+### Cap.Auctions.Testing.Backend
 
-### Cap.Auctions.Testing.Backend.Sealed
+`requestSendAndReceiptAllocateContexts` requests the contexts to allocate what a party of a sealed auction sends and its receipt. The backends of the principal and of the bidder call it.
 
-What the operator's backend does before the close. `requestSealedCloseContexts` picks the winners with the functions that the close uses, and requests from the registries the contexts to settle and to cancel. It takes the bids in the order in which the close takes them.
+### Cap.Auctions.Testing.Backend.Sealed.Principal
 
-### Cap.Auctions.Testing.Backend.Dutch
+What the app of the principal does before it accepts a `SealedAuctionProposal`:
 
-What the backend does before a bid. `requestDutchBidContexts` requests the contexts to transfer the payment and to settle the lot.
+- **`prepareSealedAuctionAccept`** makes the allocations first, for `SealedAuctionProposal_Accept`.
+- **`prepareSealedAuctionAllocateAndAccept`** lists the holdings of what the principal sends and requests the contexts to allocate, for `SealedAuctionProposal_AllocateAndAccept`.
+
+### Cap.Auctions.Testing.Backend.Sealed.Bidder
+
+What the app of a bidder does before it bids or changes its bid:
+
+- **`prepareSealedBidAccept`** makes the allocations first, for `SealedBidProposal_Accept`.
+- **`prepareSealedBidAllocateAndAccept`** lists the holdings of what the bid sends and requests the contexts to allocate, for `SealedBidProposal_AllocateAndAccept`.
+- **`prepareSealedBidAllocateAndSetQuotes`** requests the context to cancel the allocation of what the bid sends, and the context of the new one, for `SealedBid_AllocateAndSetQuotes`.
+
+### Cap.Auctions.Testing.Backend.Sealed.Operator
+
+What the operator's backend does before the close of a `SealedAuction`. `prepareSealedClose` finds the bids of the auction and picks the winners with the function that the close uses (`clearSealedBids`). It then requests from the registries the contexts to settle and to cancel, for `SealedAuction_Close`.
+
+For an app with its own auction template, the backend takes the same steps and fills in the choice of that template. `clearSealedBids` accepts any bid with an `IsBid` instance.
+
+### Cap.Auctions.Testing.Backend.Dutch.Principal
+
+What the app of the principal does before it accepts a `DutchAuctionProposal`:
+
+- **`prepareDutchAuctionAccept`** allocates the lot first, for `DutchAuctionProposal_Accept`.
+- **`prepareDutchAuctionAllocateAndAccept`** lists the holdings of the lot and requests the context to allocate it, for `DutchAuctionProposal_AllocateAndAccept`.
+
+### Cap.Auctions.Testing.Backend.Dutch.Operator
+
+What the operator's backend does before a bid on a `DutchAuction`. `requestDutchLotSettleBatchContext` requests from the registry the context to settle the lot, for the amount and the receipt of the bidder. The receipt states the account that receives the lot. It also discloses the auction and the principal's allocation, which the bidder does not see.
+
+### Cap.Auctions.Testing.Backend.Dutch.Bidder
+
+What the app of the bidder does next. `prepareDutchBid` computes the price of the clock, lists the bidder's holdings and requests the context to transfer the payment. It takes the auction and the context of the lot from the operator's backend, and returns the argument of `DutchAuction_Bid` and the disclosures.
 
 ## Tests
 
-The unit tests (`cap-auctions/tests/unit`) test the checks, the clearing and the clocks without a ledger. The ledger tests (`cap-auctions/tests/ledger`) run auctions on the test environment, with the templates of `cap-auctions/sealed` and `cap-auctions/dutch`, and those of `cap-auctions/test-templates` for bids without the `Bid` interface. They do not depend on an example.
+The unit tests (`cap-auctions/tests/unit`) test the checks, the clearing and the clocks without a ledger. The ledger tests (`cap-auctions/tests/ledger`) run auctions on the ledger that `setupAuctionEnv` sets up, with the templates of `cap-auctions/sealed` and `cap-auctions/dutch`, and those of `cap-auctions/test-templates` for bids without the `Bid` interface. They do not depend on an example.
 
 | Test module | Template | Covers |
 |---|---|---|
-| `Sealed` | `SealedAuctionProposal`, `SealedBidProposal`, `SealedBid`, `SealedAuction` | Accepting, rejecting and withdrawing the proposals, changing, withdrawing, cancelling and expiring a bid, the check of its allocations, the close, and cancelling and expiring the auction |
+| `Sealed` | `SealedAuctionProposal`, `SealedBidProposal`, `SealedBid`, `SealedAuction` | Accepting, rejecting and withdrawing the proposals, changing, withdrawing, cancelling and expiring a bid, the check of its allocations, the close, in a forward and in a reverse auction, and cancelling and expiring the auction |
 | | `TestPlainBid`, `TestPlainAuction` | The close with bids that do not implement `Bid`, and with bids passed as contract ids of `Bid` |
 | `Dutch` | `DutchAuctionProposal`, `DutchAuction` | Accepting, rejecting and withdrawing the proposal, bids that take parts of the lot, the time that fixes the price, the check of the bidder's receipt and payment, the return of the unsold lot, and the expiry after the principal withdrew its allocation |
+
+### Cap.Auctions.Tests.Env
+
+The ledger that the auction tests and the demos of the auction examples run on. `setupAuctionEnv` creates a test registry for LOT, one for USD and one for Amulet, and the parties with their holdings. It also gives the terms and the schedule of a forward auction. A test changes the auction one field at a time.

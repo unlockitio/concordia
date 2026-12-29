@@ -17,7 +17,7 @@ On the ledger, this auction is a set of contracts: a proposal to the principal, 
 | `cap-auctions-sealed-templates` | The templates of a sealed-bid auction: bidders submit bids that the others do not see, and one choice then picks the winners | The helpers and the interfaces |
 | `cap-auctions-dutch-templates` | The templates of a Dutch auction: the price falls over time, and each bid buys at the current price | The helpers and the interfaces |
 
-`cap-auctions-testing` is for tests only. It sets up a test ledger, and simulates the backend of an app.
+`cap-auctions-testing` is for tests only. It simulates the backend of an app.
 
 ## Which packages an app needs
 

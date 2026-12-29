@@ -46,7 +46,8 @@ then move between that party and the winners.
   principal and the bidders, and resolve it.
 - *Executors*: The parties that settle the auction. Every allocation of the
   auction names them. They can be the authorities or another set of parties
-  (see [trust.md](background/trust.md)).
+  (see [trust.md](background/trust.md)). The templates of the library require
+  each executor to be one of the authorities.
 - *Resolver*: The contract that computes the outcome. It can be created for
   one auction, or be a standing contract that resolves many auctions.
 - *Resolution*: The step that collects the bids, checks them, runs the
@@ -230,11 +231,18 @@ explains the rules behind these limits.
 - **Leaving out a bid can change the result.** The next bid can win instead.
   Under uniform-price and Vickrey, a losing bid can also set the price that
   the winners pay.
+- **A bidder cannot verify that the close included every bid.** The authorities
+  choose the bids that they pass to the close, and the bidders do not see that
+  list ([Bid](modules/bid.md#limits)).
 - **The principal can block the close, and the authorities cannot close
   without it.** It signs the auction, and its assets move.
 - **The principal sees every bid in the close before it confirms.** It can
   refuse an outcome that it does not like, and it then knows the quotes of an
   auction that did not settle. The bidders do not see each other's bids.
+- **An extra observer also sees every bid in the close.** The authorities can
+  name extra observers in the auction proposal, such as an auditor. The bid
+  proposal does not show them to the bidders. The participant node of each must
+  vet the packages of the close, or the close fails.
 - **The assets stay locked while the auction is not settled.** The principal
   and the bidders can withdraw their allocations only after the settlement
   deadline, `settleBefore`. Before it, the authorities can cancel the auction

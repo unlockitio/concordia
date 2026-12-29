@@ -92,43 +92,32 @@ Settles transfer legs by allocation, one batch per admin.
 - `mkFinalizedAllocationBatchesInLastIteration` finalizes the allocations that end with the settlement. `mkFinalizedAllocationBatchesReservingRemainder` finalizes open allocations so that each continues in a next iteration that reserves the remainder: what it reserved minus what it sends.
 - `settleExchanges` settles the transfer legs of one or more exchanges with the allocations of every party. It is the function that a template that settles only by allocation calls.
 - `settleTransferLegsInLastIteration` settles transfer legs grouped by admin. Each open allocation settles in its last iteration, and the registry releases what it reserved and did not send.
-- `settleBatches` settles finalized allocations, one batch per admin. A workflow that settles a lot in parts, such as a Dutch auction, finalizes the allocations that continue one way and those that end the other way, and settles both with it.
-- `settleBatch` settles one Token Standard batch, with allocations that the caller finalizes.
+- `settleBatches` settles finalized allocations, one batch per admin. A workflow that uses an open allocation again later finalizes the allocations that continue one way and those that end the other way, and settles both with it.
+- `settleBatch` settles one Token Standard batch, with allocations that the caller finalizes. A Dutch auction settles the lot of each bid with it.
 
 ## cap-exchange-testing
-
-### Cap.Exchange.Testing.Env
-
-The ledger that exchange tests run on. `setupExchangeEnv` creates one Splice TestTokenV2 registry and two Amulet registries, a maker and a taker with holdings, and an exchange of EUR for Amulet between them. The TestTokenV2 registry belongs to the cash admin, which issues EUR and USD. The Amulet registries belong to the DSO and to a DSO party that the taker controls. The taker's Amulet (`counterfeitInstrumentId`) is for the attack tests. The taker holds any amount of it, and its registry returns contexts that the taker can pass for the instruments of the exchange.
-
-The two transfer legs of the exchange settle under two admins. The taker's Amulet can also move by transfer, because Amulet's registry completes a transfer in one step when the receiver is an actor. For an exchange whose two transfer legs settle in one batch, a test makes the taker send USD (`env with exchange.terms.takerSends.instrument = env.usdInstrumentId`). A test changes the exchange one field at a time and passes the env to the other functions:
-
-- `expectExchangeSettled` and `expectExchangeNotSettled` check both parties' balances after an acceptance.
-
-### Cap.Exchange.Testing.Registry
-
-The requests that a backend sends to the registries before it submits. Each function takes the `MultiRegistry`, not a test environment, so the tests of cap-exchange and cap-auctions use the same ones. Each returns the contexts and the disclosures that the submission needs.
-
-- `requestTransferContext` requests the `TransferContext` of one transfer leg, with the actors that the choice's transfer has.
-- `requestAllocateContext` requests the `AllocateContext` of one allocation, for a choice that creates it.
-- `requestSettleBatchContext` and `requestSettleBatchContexts` request the `SettleBatchContext` of one batch, or of each batch of a settlement as a `Map Admin SettleBatchContext`. Pass the transfer legs and the finalized allocations that the choice settles. The registry discloses the holdings that these allocations lock, which the executors do not see.
-- `requestWithdrawContexts` and `requestCancelContexts` request the context to withdraw or cancel each allocation.
-
-In a script, Splice's `RegistryApiV2` answers these requests by reading the registry's contracts. A production backend calls the registry's HTTP API instead.
 
 ### Cap.Exchange.Testing.Wallet
 
 What a party's wallet does, in addition to Splice's `WalletClientV2`.
 
-- `allocateSpecifications` creates one allocation per allocation specification, and fails unless each allocation completes. For an account whose provider must approve, call Splice's `allocateV2`, which returns the pending instruction.
-- `discloseTokenAllocations` discloses TestTokenV2 allocations to a party that does not see them. It does not disclose the holdings that they lock.
+- `allocateWithSpecifications` creates one allocation per allocation specification, and fails unless each allocation completes. For an account whose provider must approve, call Splice's `allocateV2`, which returns the pending instruction.
 
-### Cap.Exchange.Testing.Backend.Allocations
+### Cap.Exchange.Testing.Backend
 
-The queries that the app backends of exchanges and auctions share.
+What the app backends of exchanges and auctions do before a party submits. The functions are in the order of the flow. They take the `MultiRegistry`, not an `ExchangeEnv` or an `AuctionEnv`, so the tests of cap-exchange and cap-auctions use the same ones.
 
-- `listSettlementAllocations` lists the allocations of a settlement that a party sees. An executor sees all of them.
-- `findAllocationsByInterface` returns the allocations with the given contract ids and their views, as `fetchAllocations` does in a choice. It fails if the party does not see one of them.
+- **The result of a request.** Each `request…` function returns a `WithDisclosures`: the `context` that goes into the choice argument, and the `disclosures` that the submission needs.
+- **Allocating.** `requestAllocateContext` requests the `AllocateContext` of one allocation, for a choice that creates it.
+- **Finding the allocations of the settlement.** `listSettlementAllocations` lists the allocations of a settlement that a party sees. An executor sees all of them. `listSettlementAllocationsOfAccounts` keeps those that one of the accounts authorizes. `queryAllocationsByContractIds` returns the allocations with the given contract ids and their views, as `fetchAllocations` does in a choice. It fails if the party does not see one of them.
+- **Disclosing allocations to the submitter.** `discloseTokenAllocations` discloses TestTokenV2 allocations to a submitter that does not see them, such as a bidder in a Dutch auction. It does not disclose the holdings that they lock.
+- **Settling by transfer.** `requestTakerLegTransferContext` requests the `TransferContext` for a choice that calls `sendTakerLegAndExpectCompleted`. It takes the exchange, and builds the same transfer from it. `requestTransferContext` requests the context of any transfer leg, with the actors that the choice's transfer has.
+- **Settling by allocation.** `requestSettleExchangesContexts` requests the settle batch contexts for a choice that calls `settleExchanges`. It takes the exchanges and the allocations, and builds the same transfer legs and finalized allocations from them. `requestPerAdminSettleBatchContexts` and `requestSettleBatchContext` request the `SettleBatchContext` of each batch of a settlement, as a `Map Admin SettleBatchContext`, or of one batch. Pass the transfer legs and the finalized allocations that the choice settles. The registry discloses the holdings that these allocations lock, which the executors do not see.
+- **Ending without a settlement.** `requestPerAllocationWithdrawContexts` and `requestPerAllocationCancelContexts` request the context to withdraw or cancel each allocation.
+
+A choice that finalizes its allocations itself, such as a bid in a Dutch auction, has no function of its own here. Its backend finalizes them as the choice does, and calls `requestSettleBatchContext`.
+
+In a script, Splice's `RegistryApiV2` answers the requests by reading the registry's contracts. A production backend calls the registry's HTTP API instead.
 
 ### Cap.Exchange.Testing.Backend.Taker
 
@@ -138,7 +127,7 @@ The `Splice.Testing.*` modules are copies of Splice's test registries and wallet
 
 ## Tests
 
-The unit tests (`cap-exchange/tests/unit`) test the checks and the transfer legs without a ledger. The ledger tests (`cap-exchange/tests/ledger`) call the helpers through the templates of `cap-exchange/test-templates`, on the test environment. They do not depend on an example.
+The unit tests (`cap-exchange/tests/unit`) test the checks and the transfer legs without a ledger. The ledger tests (`cap-exchange/tests/ledger`) call the helpers through the templates of `cap-exchange/test-templates`, on the ledger that `setupExchangeEnv` sets up. They do not depend on an example.
 
 | Test module | Test template | Covers |
 |---|---|---|
@@ -149,3 +138,11 @@ The unit tests (`cap-exchange/tests/unit`) test the checks and the transfer legs
 | `AllocationRequests` | `TestAllocationRequest`, `TestSettleByAllocation` | A Token Standard wallet creates the allocations of `mkTakerExactAllocationSpecifications` from an `AllocationRequest`, and the exchange settles with them |
 
 The tests also show the attack that each check stops, and the registry rejecting each wrong context that cap-exchange does not check.
+
+### Cap.Exchange.Tests.Env
+
+The ledger that the exchange tests and the demo of the OTC offer example run on. `setupExchangeEnv` creates one Splice TestTokenV2 registry and two Amulet registries, a maker and a taker with holdings, and an exchange of EUR for Amulet between them. The TestTokenV2 registry belongs to the cash admin, which issues EUR and USD. The Amulet registries belong to the DSO and to a DSO party that the taker controls. The taker's Amulet (`counterfeitInstrumentId`) is for the attack tests. The taker holds any amount of it, and its registry returns contexts that the taker can pass for the instruments of the exchange.
+
+The two transfer legs of the exchange settle under two admins. The taker's Amulet can also move by transfer, because Amulet's registry completes a transfer in one step when the receiver is an actor. For an exchange whose two transfer legs settle in one batch, a test makes the taker send USD (`env with exchange.terms.takerSends.instrument = env.usdInstrumentId`). A test changes the exchange one field at a time and passes the env to the other functions:
+
+- `expectExchangeSettled` and `expectExchangeNotSettled` check both parties' balances after an acceptance.

@@ -1,9 +1,9 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- | One happy path per OTC offer template that README.md lists. The maker
--- sends 30.5 EUR and the taker 200.25 Amulet. The registries,
--- parties and helpers come from cap-exchange/testing. Each script checks
--- both parties' balances at the end.
+-- sends 30.5 EUR and the taker 200.25 Amulet. The registries and parties
+-- come from cap-exchange/tests/ledger, and the helpers from
+-- cap-exchange/testing. Each script checks both parties' balances at the end.
 module Cap.Examples.Exchange.OtcOffer.Demo where
 
 import Daml.Script
@@ -13,8 +13,8 @@ import Splice.Testing.Utils (submitWithDisclosures')
 import Cap.Exchange.Utils.Common.Allocations
   ( mkExactAllocationSpecification, mkMakerExactAllocationSpecifications, mkTakerExactAllocationSpecifications )
 import Cap.Exchange.Utils.Common.TransferLegs (mkMakerSendingTransferLeg)
-import Cap.Exchange.Testing.Env
-import Cap.Exchange.Testing.Wallet (allocateSpecifications)
+import Cap.Exchange.Tests.Env
+import Cap.Exchange.Testing.Wallet (allocateWithSpecifications)
 
 import Cap.Examples.Exchange.OtcOffer.Backend
 import Cap.Examples.Exchange.OtcOffer.MakerPrefundsTakerTransfersOtcOffer
@@ -25,16 +25,16 @@ import Cap.Examples.Exchange.OtcOffer.PrefundedOtcOffer
 prefundedOtcOffer : Script ()
 prefundedOtcOffer = do
   env <- setupExchangeEnv "otc-prefunded"
-  makerAllocations <- allocateSpecifications env.registries env.makerP env.settlement
+  makerAllocations <- allocateWithSpecifications env.registries env.makerP env.settlement
     (mkMakerExactAllocationSpecifications env.settleBefore env.exchangeId env.exchange)
   otcOfferCid <- submit env.makerP $ createCmd PrefundedOtcOffer with
     exchange = env.exchange
     settlement = env.settlement
     makerAllocations
     settleBefore = env.settleBefore
-  _ <- allocateSpecifications env.registries env.takerP env.settlement
+  _ <- allocateWithSpecifications env.registries env.takerP env.settlement
     (mkTakerExactAllocationSpecifications env.settleBefore env.exchangeId env.exchange)
-  (acceptArgument, acceptDisclosures) <- preparePrefundedOtcOfferAccept env otcOfferCid
+  (acceptArgument, acceptDisclosures) <- preparePrefundedOtcOfferAccept env.registries env.takerP otcOfferCid
   submitWithDisclosures' env.takerP acceptDisclosures $ exerciseCmd otcOfferCid acceptArgument
   expectExchangeSettled env
 
@@ -45,7 +45,7 @@ makerPrefundsTakerTransfersOtcOffer = do
   env <- setupExchangeEnv "otc-maker-prefunds"
   let makerSendsAdminP = env.exchange.terms.makerSends.instrument.admin
       makerSendsTransferLeg = mkMakerSendingTransferLeg env.exchangeId env.exchange
-  makerAllocations <- allocateSpecifications env.registries env.makerP env.settlement
+  makerAllocations <- allocateWithSpecifications env.registries env.makerP env.settlement
     [ mkExactAllocationSpecification env.settleBefore makerSendsAdminP
         env.exchange.makerAccounts.sendingAccount [makerSendsTransferLeg] ]
   otcOfferCid <- submit env.makerP $ createCmd MakerPrefundsTakerTransfersOtcOffer with
@@ -54,9 +54,10 @@ makerPrefundsTakerTransfersOtcOffer = do
     makerAllocations
     settleBefore = env.settleBefore
   -- The taker's receipt of what the maker sends.
-  _ <- allocateSpecifications env.registries env.takerP env.settlement
+  _ <- allocateWithSpecifications env.registries env.takerP env.settlement
     [ mkExactAllocationSpecification env.settleBefore makerSendsAdminP
         env.exchange.takerAccounts.receivingAccount [makerSendsTransferLeg] ]
-  (acceptArgument, acceptDisclosures) <- prepareMakerPrefundsTakerTransfersOtcOfferAccept env otcOfferCid
+  (acceptArgument, acceptDisclosures) <- prepareMakerPrefundsTakerTransfersOtcOfferAccept
+    env.registries env.takerP otcOfferCid
   submitWithDisclosures' env.takerP acceptDisclosures $ exerciseCmd otcOfferCid acceptArgument
   expectExchangeSettled env

@@ -104,8 +104,8 @@
 <path d="M704.0,1010 h30 v24 h-22" fill="none" stroke="#17202c" stroke-width="1.6" marker-end="url(#arrow)"/>
 <rect x="740.0" y="1009" width="235.8" height="17" fill="#f8f9fb"/>
 <text x="744.0" y="1020" font-size="12" font-weight="400" fill="#5b6573" text-anchor="start">award the lot, build the exchanges</text>
-<rect x="740.0" y="1025" width="72.8" height="17" fill="#f8f9fb"/>
-<text x="744.0" y="1036" font-size="12" font-weight="400" fill="#9a4a00" text-anchor="start" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace">clearBids</text>
+<rect x="740.0" y="1025" width="87.2" height="17" fill="#f8f9fb"/>
+<text x="744.0" y="1036" font-size="12" font-weight="400" fill="#9a4a00" text-anchor="start" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace">clearQuotes</text>
 <rect x="735.4" y="1066" width="121.2" height="18" fill="#f8f9fb"/>
 <text x="796.0" y="1078" font-size="13" font-weight="600" fill="#17202c" text-anchor="middle">close each bid</text>
 <rect x="755.1" y="1093" width="81.7" height="17" fill="#f8f9fb"/>

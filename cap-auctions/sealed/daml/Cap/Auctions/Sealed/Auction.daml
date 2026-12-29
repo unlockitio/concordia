@@ -46,6 +46,10 @@ data SealedAuction_CloseResult = SealedAuction_CloseResult
     cancelled : [ContractId Alloc.Allocation]
     -- ^ The allocations of the principal and of the kept bids that no exchange
     -- uses.
+    countedBidCids : [ContractId SealedBid]
+    -- ^ The bids that took part in picking the winners, winning or not. The
+    -- close archived them. A bid of the auction that is neither here nor in
+    -- ignoredBids was not passed to the close.
     ignoredBids : Ignored SealedBid
     -- ^ The bids that use an account of the principal or of another bid.
     -- They stay open until SealedBid_Cancel or SealedBid_Expire.
@@ -71,8 +75,14 @@ template SealedAuction
     principalAllocationCids : [ContractId Alloc.Allocation]
     -- ^ The principal's open allocations: the lot, and the receipt of the
     -- payment.
+    extraObservers : [Party]
+    -- ^ Parties that see the auction, such as an auditor. They also see
+    -- everything that SealedAuction_Close does, with the quotes of every
+    -- presented bid, before the close commits and even if it then fails. The
+    -- participant of each must vet the packages of the close, or it fails.
   where
     signatory Set.toList auctionInfo.resolverId.authorities, expectSameOwner principalAccounts
+    observer extraObservers
 
     interface instance Auction for SealedAuction where
       view = AuctionView with
@@ -92,9 +102,9 @@ template SealedAuction
         -- ^ The context to cancel each allocation that no exchange uses.
       controller Set.toList auctionInfo.resolverId.authorities
       do
-        (settled, cancelled, ignoredBids) <- defaultCloseSealedAuction (view (toInterface @Auction this))
+        (settled, cancelled, countedBidCids, ignoredBids) <- defaultCloseSealedAuction (view (toInterface @Auction this))
           bidCids settleBatchContexts cancelContexts
-        pure SealedAuction_CloseResult with settled; cancelled; ignoredBids
+        pure SealedAuction_CloseResult with settled; cancelled; countedBidCids; ignoredBids
 
     -- | The authorities call off the auction before the settlement deadline.
     -- The choice cancels the principal's allocations, as the executors, so

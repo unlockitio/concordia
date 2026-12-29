@@ -76,7 +76,7 @@ dpm test --package-root examples/auctions/dutch-single-lot/demo
 dpm test --package-root examples/exchange/otc-offer/demo
 ```
 
-`examples/dec-name-registry/e2e` runs the governance flow and the auction flow through the members' services and the app backend. The `demo` packages run one script per step, except `examples/exchange/otc-offer/demo`, which runs one script per template.
+`examples/dec-name-registry/e2e` runs the governance flow and the auction flow through the members' services and the app backend. The `demo` of the name registry has one script per case. Those of the auctions run one whole auction, and that of the sealed auction also tests the choices that allocate in the same transaction. `examples/exchange/otc-offer/demo` has one script per template.
 
 ## Run the demos on a sandbox
 

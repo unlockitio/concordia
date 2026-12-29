@@ -8,7 +8,6 @@
 module Cap.Examples.Auctions.SealedSingleLot.AllocateAndSetQuotes where
 
 import DA.Assert ((===))
-import qualified DA.Map as Map
 import Daml.Script
 
 import Splice.Api.Token.HoldingV2 (Account (..), InstrumentId (..))
@@ -17,51 +16,22 @@ import Splice.Testing.Registries.TestTokenV2_RegistryV2 (TestTokenV2Registry (..
 import Splice.Testing.Tokens.TestTokenV2.AccountConfig (AccountConfig (..), PartyConfig (..))
 import Splice.Testing.TokenStandard.WalletClientV2
   ( acceptAllocationInstructionV2, allocateV2, checkBalance, checkUnlockedBalance, createBatchingUtility
-  , listAllocationInstructionsV2, listAllocationsV2, listUnlockedHoldingCidsFor )
+  , listAllocationInstructionsV2, listAllocationsV2 )
 import Splice.Testing.Utils
-  ( Disclosures', discloseMany', expectMessageContains
+  ( expectMessageContains
   , submitWithDisclosures', submitWithDisclosuresMustFail', submitWithDisclosuresMustFail'' )
 
 import Cap.Exchange.ExchangeV1 (Accounts (..))
-import Cap.Auctions.AuctionV1
 import Cap.Auctions.BidV1
 import Cap.Auctions.Utils.Sealed (mkBidSendAndReceiptAllocationSpecifications)
 
-import Cap.Auctions.Sealed.Auction (SealedAuction_Close (..))
-import Cap.Auctions.Sealed.Bid
 import Cap.Auctions.Sealed.BidProposal
-import Cap.Examples.Auctions.SealedSingleLot.AllocateAndAccept (prepareAllocateAndAccept, setupAcceptedAuction)
+import Cap.Examples.Auctions.SealedSingleLot.AllocateAndAccept (setupAcceptedAuction)
 
-import Cap.Exchange.Testing.Registry (requestAllocateContext, requestCancelContexts)
-import Cap.Exchange.Testing.Wallet (allocateSpecifications)
-import Cap.Auctions.Testing.Backend.Sealed
-import Cap.Auctions.Testing.Env
-
-
--- | The bidder's app prepares the change: it reads the bid, picks the
--- bidder's unlocked holdings of the payment, and requests from the registry
--- the context to cancel the allocation of what the bid sends, and the
--- factory for the new one. The request names only the unlocked holdings,
--- because the released ones do not exist yet. Returns the choice argument
--- and the registry's disclosures.
-prepareAllocateAndSetQuotes
-  : AuctionEnv -> ContractId SealedBid -> Party -> [Quote] -> Script (SealedBid_AllocateAndSetQuotes, Disclosures')
-prepareAllocateAndSetQuotes env bidCid bidderP newQuotes = do
-  Some bid <- queryContractId bidderP bidCid
-  inputHoldingCids <- listUnlockedHoldingCidsFor bid.accounts.sendingAccount bidderP bid.terms.payment
-  allocation :: _ <- pure (mkBidSendAndReceiptAllocationSpecifications bid.terms bid.schedule bid.accounts newQuotes)
-  -- Both ways to place a bid in these tests list the sending allocation first.
-  sendAllocationCid :: _ <- pure bid.allocationCids
-  (cancelContexts, cancelDisclosures) <- requestCancelContexts env.registries bidderP [sendAllocationCid]
-  Some cancelExtraArgs <- pure (Map.lookup sendAllocationCid cancelContexts)
-  (allocateContext, allocateDisclosures) <- requestAllocateContext env.registries bidderP bid.auctionInfo.settlement
-    inputHoldingCids allocation
-  let change = SealedBid_AllocateAndSetQuotes with
-        newQuotes
-        inputHoldingCids
-        cancelExtraArgs
-        allocateContext
-  pure (change, cancelDisclosures <> allocateDisclosures)
+import Cap.Exchange.Testing.Wallet (allocateWithSpecifications)
+import Cap.Auctions.Testing.Backend.Sealed.Bidder (prepareSealedBidAllocateAndAccept, prepareSealedBidAllocateAndSetQuotes)
+import Cap.Auctions.Testing.Backend.Sealed.Operator (prepareSealedClose)
+import Cap.Auctions.Tests.Env
 
 
 -- | Alice bids 6 at 100, which locks 600 of her 1000 USD, and raises to 6 at
@@ -71,14 +41,14 @@ test_allocateAndSetQuotes_raiseSettles : Script ()
 test_allocateAndSetQuotes_raiseSettles = do
   (env, auctionCid, bidProposalCid) <- setupAcceptedAuction "set-quotes-raise"
   setTime env.schedule.biddingOpensAt
-  (acceptBid, acceptDisclosures) <- prepareAllocateAndAccept env bidProposalCid env.aliceP (mkAccounts env.aliceP)
+  (acceptBid, acceptDisclosures) <- prepareSealedBidAllocateAndAccept env.registries bidProposalCid (mkAccounts env.aliceP)
     [Quote with price = 100.0; amount = 6.0]
   placed <- submitWithDisclosures' env.aliceP acceptDisclosures $ exerciseCmd bidProposalCid acceptBid
   Some formerBid <- queryContractId env.aliceP placed.bidCid
   checkUnlockedBalance env.aliceP env.usdInstrumentId 400.0
 
   let newQuotes = [Quote with price = 150.0; amount = 6.0]
-  (change, disclosures) <- prepareAllocateAndSetQuotes env placed.bidCid env.aliceP newQuotes
+  (change, disclosures) <- prepareSealedBidAllocateAndSetQuotes env.registries env.aliceP placed.bidCid newQuotes
   changed <- submitWithDisclosures' env.aliceP disclosures $ exerciseCmd placed.bidCid change
   queryContractId env.aliceP placed.bidCid >>= (=== None)
   Some bid <- queryContractId env.aliceP changed.bidCid
@@ -92,13 +62,9 @@ test_allocateAndSetQuotes_raiseSettles = do
 
   -- Operator's backend: closes the auction with the raised bid.
   setTime env.schedule.biddingClosesAt
-  Some auction <- queryContractId env.authorityP auctionCid
-  closeContexts <- requestSealedCloseContexts env.registries env.authorityP (view (toInterface @Auction auction)) [bid]
-  _ <- submit (actAs env.authorityP <> discloseMany' closeContexts.disclosures) $
-    exerciseCmd auctionCid SealedAuction_Close with
-      bidCids = [changed.bidCid]
-      settleBatchContexts = closeContexts.settleBatchContexts
-      cancelContexts = closeContexts.cancelContexts
+  (closeArgument, closeDisclosures) <- prepareSealedClose env.registries env.authorityP auctionCid
+  closeArgument.bidCids === [changed.bidCid]
+  _ <- submitWithDisclosures' env.authorityP closeDisclosures $ exerciseCmd auctionCid closeArgument
   checkBalance env.principalP env.usdInstrumentId 1900.0
   checkBalance env.aliceP env.usdInstrumentId 100.0
   checkBalance env.aliceP env.lotInstrumentId 106.0
@@ -111,18 +77,18 @@ test_allocateAndSetQuotes_withoutOtherHoldings : Script ()
 test_allocateAndSetQuotes_withoutOtherHoldings = do
   (env, _, bidProposalCid) <- setupAcceptedAuction "set-quotes-released"
   setTime env.schedule.biddingOpensAt
-  (acceptBid, acceptDisclosures) <- prepareAllocateAndAccept env bidProposalCid env.aliceP (mkAccounts env.aliceP)
+  (acceptBid, acceptDisclosures) <- prepareSealedBidAllocateAndAccept env.registries bidProposalCid (mkAccounts env.aliceP)
     [Quote with price = 8.0; amount = 6.0]
   placed <- submitWithDisclosures' env.aliceP acceptDisclosures $ exerciseCmd bidProposalCid acceptBid
   checkUnlockedBalance env.aliceP env.usdInstrumentId 952.0
 
-  (sameFunds, sameFundsDisclosures) <- prepareAllocateAndSetQuotes env placed.bidCid env.aliceP
+  (sameFunds, sameFundsDisclosures) <- prepareSealedBidAllocateAndSetQuotes env.registries env.aliceP placed.bidCid
     [Quote with price = 6.0; amount = 8.0]
   changed <- submitWithDisclosures' env.aliceP sameFundsDisclosures $
     exerciseCmd placed.bidCid sameFunds with inputHoldingCids = []
   checkUnlockedBalance env.aliceP env.usdInstrumentId 952.0
 
-  (lessFunds, lessFundsDisclosures) <- prepareAllocateAndSetQuotes env changed.bidCid env.aliceP
+  (lessFunds, lessFundsDisclosures) <- prepareSealedBidAllocateAndSetQuotes env.registries env.aliceP changed.bidCid
     [Quote with price = 6.0; amount = 6.0]
   _ <- submitWithDisclosures' env.aliceP lessFundsDisclosures $
     exerciseCmd changed.bidCid lessFunds with inputHoldingCids = []
@@ -139,10 +105,10 @@ test_allocateAndSetQuotes_oneAllocation = do
     schedule = env.schedule
     bidder = env.aliceP
   setTime env.schedule.biddingOpensAt
-  (acceptBid, acceptDisclosures) <- prepareAllocateAndAccept env bidProposalCid env.aliceP (mkAccounts env.aliceP)
+  (acceptBid, acceptDisclosures) <- prepareSealedBidAllocateAndAccept env.registries bidProposalCid (mkAccounts env.aliceP)
     [Quote with price = 8.0; amount = 6.0]
   placed <- submitWithDisclosures' env.aliceP acceptDisclosures $ exerciseCmd bidProposalCid acceptBid
-  (change, disclosures) <- prepareAllocateAndSetQuotes env placed.bidCid env.aliceP [Quote with price = 9.0; amount = 6.0]
+  (change, disclosures) <- prepareSealedBidAllocateAndSetQuotes env.registries env.aliceP placed.bidCid [Quote with price = 9.0; amount = 6.0]
   changed <- submitWithDisclosures' env.aliceP disclosures $ exerciseCmd placed.bidCid change
   Some bid <- queryContractId env.aliceP changed.bidCid
   aliceAllocations <- listAllocationsV2 (basicAccount env.aliceP) env.aliceP
@@ -176,14 +142,14 @@ test_allocateAndSetQuotes_pendingAllocation = do
   [pendingAllocation] <- listAllocationInstructionsV2 bankAccount bankP
   _ <- acceptAllocationInstructionV2 env.registries bankP pendingAllocation
   [(sendAllocationCid, _)] <- listAllocationsV2 bankAccount env.aliceP
-  receiptAllocationCids <- allocateSpecifications env.registries env.aliceP env.auctionInfo.settlement [receiptSpecification]
+  receiptAllocationCids <- allocateWithSpecifications env.registries env.aliceP env.auctionInfo.settlement [receiptSpecification]
   accepted <- submit env.aliceP $ exerciseCmd bidProposalCid SealedBidProposal_Accept with
     accounts
     allocationCids = sendAllocationCid :: receiptAllocationCids
     quotes
   let bidCid = accepted.bidCid
 
-  (change, disclosures) <- prepareAllocateAndSetQuotes env bidCid env.aliceP [Quote with price = 9.0; amount = 6.0]
+  (change, disclosures) <- prepareSealedBidAllocateAndSetQuotes env.registries env.aliceP bidCid [Quote with price = 9.0; amount = 6.0]
   submitWithDisclosuresMustFail'' (expectMessageContains "pending allocation of") env.aliceP disclosures $
     exerciseCmd bidCid change
   Some bid <- queryContractId env.aliceP bidCid
@@ -199,10 +165,10 @@ test_allocateAndSetQuotes_refusedChanges : Script ()
 test_allocateAndSetQuotes_refusedChanges = do
   (env, _, bidProposalCid) <- setupAcceptedAuction "set-quotes-refused"
   setTime env.schedule.biddingOpensAt
-  (acceptBid, acceptDisclosures) <- prepareAllocateAndAccept env bidProposalCid env.aliceP (mkAccounts env.aliceP)
+  (acceptBid, acceptDisclosures) <- prepareSealedBidAllocateAndAccept env.registries bidProposalCid (mkAccounts env.aliceP)
     [Quote with price = 8.0; amount = 6.0]
   placed <- submitWithDisclosures' env.aliceP acceptDisclosures $ exerciseCmd bidProposalCid acceptBid
-  (change, disclosures) <- prepareAllocateAndSetQuotes env placed.bidCid env.aliceP [Quote with price = 9.0; amount = 6.0]
+  (change, disclosures) <- prepareSealedBidAllocateAndSetQuotes env.registries env.aliceP placed.bidCid [Quote with price = 9.0; amount = 6.0]
 
   submitWithDisclosuresMustFail' env.authorityP disclosures $ exerciseCmd placed.bidCid change
   submitWithDisclosuresMustFail'' (expectMessageContains "is below the reserve price") env.aliceP disclosures $
@@ -214,7 +180,7 @@ test_allocateAndSetQuotes_refusedChanges = do
   checkUnlockedBalance env.aliceP env.usdInstrumentId 952.0
 
   changed <- submitWithDisclosures' env.aliceP disclosures $ exerciseCmd placed.bidCid change
-  (lateChange, lateDisclosures) <- prepareAllocateAndSetQuotes env changed.bidCid env.aliceP [Quote with price = 10.0; amount = 6.0]
+  (lateChange, lateDisclosures) <- prepareSealedBidAllocateAndSetQuotes env.registries env.aliceP changed.bidCid [Quote with price = 10.0; amount = 6.0]
   setTime env.schedule.biddingClosesAt
   submitWithDisclosuresMustFail'' (expectMessageContains "Ledger time is at or past deadline 'biddingClosesAt'") env.aliceP lateDisclosures $
     exerciseCmd changed.bidCid lateChange

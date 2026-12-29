@@ -124,4 +124,4 @@ Returns the two accounts as a list, or one if they are the same. `validateAreDis
 | `validateAreDistinctAccounts` | `test_validateAreDistinctAccounts_distinct` | It accepts distinct accounts, and one account used twice by one party |
 | | `test_validateAreDistinctAccounts_shared` | It reports each shared account once |
 
-These are in `cap-exchange/tests/unit`. The unit tests of cap-auctions test the comparison of `expectSameOwner` with a known party. `accountsList` has no test of its own. No test creates an offer with a shared account.
+These are in `cap-exchange/tests/unit`. The ledger tests of cap-auctions test the comparison of `expectSameOwner` with a known party. `accountsList` has no test of its own. No test creates an offer with a shared account.

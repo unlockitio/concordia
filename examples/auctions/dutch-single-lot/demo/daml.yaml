@@ -35,6 +35,7 @@ data-dependencies:
 - ../../../../cap-auctions/bid/.daml/dist/cap-auctions-bid-v1-0.1.0.dar
 - ../../../../cap-auctions/utils/.daml/dist/cap-auctions-utils-0.1.0.dar
 - ../../../../cap-auctions/testing/.daml/dist/cap-auctions-testing-0.1.0.dar
+- ../../../../cap-auctions/tests/ledger/.daml/dist/cap-auctions-tests-ledger-0.1.0.dar
 - ../../../../cap-auctions/dutch/.daml/dist/cap-auctions-dutch-templates-0.1.0.dar
 build-options:
   - --target=2.3

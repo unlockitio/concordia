@@ -47,6 +47,10 @@ template SealedAuctionProposal
     invited : [Party]
     -- ^ The bidders, each at most once. Accepting creates one bid proposal
     -- for each. A bidder does not see this list.
+    extraObservers : [Party]
+    -- ^ The extraObservers of the auction, which see every bid at the close.
+    -- They do not see the proposal. The bid proposals do not show them to the
+    -- bidders.
   where
     signatory Set.toList auctionInfo.resolverId.authorities
     observer principal
@@ -111,7 +115,7 @@ template SealedAuctionProposal
         principalAllocations <- fetchAllocations principalAllocationCids
         requireMet (validPrincipalSendAndReceiptAllocations auctionInfo terms schedule principalAccounts principalAllocations)
         auctionCid <- create SealedAuction with
-          auctionInfo; terms; schedule; principalAccounts; principalAllocationCids
+          auctionInfo; terms; schedule; principalAccounts; principalAllocationCids; extraObservers
         forA_ invited $ \bidder ->
           create SealedBidProposal with auctionInfo; terms; schedule; bidder
         pure SealedAuctionProposal_AcceptResult with auctionCid

@@ -19,18 +19,16 @@
 --   (mkDutchAuctionExchange). The bid transfers the payment from the bidder's
 --   holdings to the principal (payBid), and settles the lot, the transfer
 --   leg "bid/maker", in one batch of the lot's admin (settleDutchLot)
---   with the principal's open allocation and the bidder's receipt. The
---   receipt settles in its last iteration
---   (mkFinalizedAllocationBatchesInLastIteration). The principal's allocation
---   continues in a next iteration that reserves what it did not send, for
---   the next bid
---   (mkFinalizedAllocationBatchesReservingRemainder,
---   expectNextIterationAllocationCids), and the bid that sells what remains
---   settles it in its last iteration (settleTransferLegsInLastIteration).
+--   with the principal's open allocation and the bidder's receipt
+--   (mkDutchLotSettleBatch). The receipt settles in its last
+--   iteration. The principal's allocation continues in a next iteration that
+--   reserves what it did not send, for the next bid
+--   (expectNextIterationAllocationCid), and the bid that takes all that
+--   remains settles it in its last iteration.
 -- * The auction is forward: the principal sells.
 --
 -- The bid's helpers take the auction's view (Cap.Auctions.AuctionV1), which
--- states the principal's accounts and allocations.
+-- states the principal's accounts.
 module Cap.Auctions.Utils.Dutch
   ( -- * The auction proposal
     -- | The principal's wallet allocates, then the proposal runs its
@@ -38,7 +36,6 @@ module Cap.Auctions.Utils.Dutch
     mkPrincipalSendAllocationSpecification
   , validDutchAuctionProposal
   , validPrincipalSendAllocation
-  , fetchAllocations
 
     -- * The bid, in order
     -- | The bidder's wallet makes its receipt, then DutchAuction_Bid runs
@@ -49,15 +46,13 @@ module Cap.Auctions.Utils.Dutch
   , validDutchBid
   , mkDutchAuctionExchange
   , payBid
+  , mkDutchLotSettleBatch
   , settleDutchLot
-  , mkMakerSendingTransferLeg
-  , mkMakerSendingTransferLegBatch
   , mkFinalizedAllocationBatchesReservingRemainder
   , mkFinalizedAllocationBatchesInLastIteration
   , selectBatchAllocations
-  , settleBatches
-  , settleTransferLegsInLastIteration
-  , expectNextIterationAllocationCids
+  , settleBatch
+  , expectNextIterationAllocationCid
 
     -- * Expiry
   , expectCancelAllocations
@@ -69,19 +64,18 @@ import qualified DA.TextMap as TextMap
 import DA.Time (subTime)
 
 import qualified Splice.Api.Token.AllocationV2 as Alloc
-import Splice.Api.Token.HoldingV2 (Holding)
+import Splice.Api.Token.HoldingV2 (Account, Holding)
+import Splice.Api.Token.MetadataV1 (emptyMetadata)
 import qualified Splice.Api.Token.TransferInstructionV2 as TI
 
 import Cap.Core.Checks (Unmet)
 import Cap.Exchange.ExchangeV1 (Accounts (..), Exchange (..), SettleBatchContext, TransferContext)
 import Cap.Exchange.Utils.Common.Accounts (expectSameOwner)
 import Cap.Exchange.Utils.Common.Allocations
-  (expectCancelAllocations, fetchAllocations, mkOpenAllocationSpecification, mkOpenReceiptAllocationSpecification)
+  (expectCancelAllocations, mkOpenAllocationSpecification, mkOpenReceiptAllocationSpecification)
 import Cap.Exchange.Utils.Common.Settlement
-  ( mkFinalizedAllocationBatchesReservingRemainder, mkFinalizedAllocationBatchesInLastIteration, selectBatchAllocations, settleBatches
-  , settleTransferLegsInLastIteration )
-import Cap.Exchange.Utils.Common.TransferLegs
-  (mkMakerSendingTransferLeg, mkMakerSendingTransferLegBatch)
+  ( mkFinalizedAllocationBatchesReservingRemainder, mkFinalizedAllocationBatchesInLastIteration, selectBatchAllocations
+  , settleBatch )
 import Cap.Exchange.Utils.Common.Transfers (sendTakerLegAndExpectCompleted)
 import Cap.Auctions.AuctionV1 (AuctionView (..), AuctionInfo (..), AuctionSchedule (..), AuctionTerms (..), Direction (..), PriceClock)
 import Cap.Auctions.BidV1 (Quote (..))
@@ -126,15 +120,15 @@ validDutchAuctionProposal auctionInfo terms schedule clock =
     <> validDutchClockDeadline terms.direction terms.reservePrice clock
          (subTime schedule.biddingClosesAt schedule.biddingOpensAt)
 
--- | Requires the principal's allocations to be its open allocation of the
--- lot (mkPrincipalSendAllocationSpecification) and no other: every bid
--- settles the principal's side of the lot with it. Pass the allocations
--- fetched with fetchAllocations.
+-- | Requires the principal's allocation to be its open allocation of the lot
+-- (mkPrincipalSendAllocationSpecification): every bid settles the principal's
+-- side of the lot with it.
 validPrincipalSendAllocation
   : AuctionInfo -> AuctionTerms -> AuctionSchedule -> Accounts
-  -> [(ContractId Alloc.Allocation, Alloc.AllocationView)] -> Unmet
-validPrincipalSendAllocation auctionInfo terms schedule principalAccounts =
-  validateAllocationsMatchSpecifications auctionInfo.settlement [mkPrincipalSendAllocationSpecification terms schedule principalAccounts]
+  -> (ContractId Alloc.Allocation, Alloc.AllocationView) -> Unmet
+validPrincipalSendAllocation auctionInfo terms schedule principalAccounts principalAllocation =
+  validateAllocationsMatchSpecifications auctionInfo.settlement
+    [mkPrincipalSendAllocationSpecification terms schedule principalAccounts] [principalAllocation]
 
 
 -- The bid, in order
@@ -186,14 +180,67 @@ payBid auction paymentTransferContext bidderHoldingCids exchange =
   sendTakerLegAndExpectCompleted auction.schedule.settleBefore paymentTransferContext
     bidderHoldingCids "bid" exchange
 
--- | Settles the lot of a bid in one batch of the lot's admin, with the
--- principal's open allocation and the bidder's open receipt, which ends.
+-- | The batch that settles the lot of a bid: its transfer leg and the
+-- two finalized allocations, all under the lot's admin. The principal's
+-- allocation continues in a next iteration that reserves what the bid did not
+-- take, or ends if the bid takes all that remains. The bidder's receipt ends.
 --
--- Returns the principal's allocations for the next bid, which reserve what
+-- The bid (settleDutchLot) and the backend that prepares it both call this
+-- function: the registry is asked for the context of the batch before the
+-- bid, with the same transfer leg and allocations. It takes no exchange,
+-- because that backend knows neither the price nor the bidder's sending
+-- account. The transfer leg is the one that mkMakerSendingTransferLeg builds
+-- from the exchange of the bid.
+mkDutchLotSettleBatch
+  : AuctionView
+  -> Decimal
+  -- ^ How much of the lot remained before the bid.
+  -> Account
+  -- ^ The account that receives the lot. The bidder's receipt states it.
+  -> Decimal
+  -- ^ How much of the lot the bid takes.
+  -> (ContractId Alloc.Allocation, Alloc.AllocationView)
+  -- ^ The principal's open allocation of the lot.
+  -> (ContractId Alloc.Allocation, Alloc.AllocationView)
+  -- ^ The bidder's open receipt of the lot.
+  -> ([Alloc.TransferLeg], [Alloc.FinalizedAllocation])
+mkDutchLotSettleBatch auction remainingLotSupply receivingAccount lotAmount principalAllocation bidderReceiptAllocation =
+  let
+    -- The principal sends the amount of the lot to the bidder.
+    lotTransferLeg = Alloc.TransferLeg with
+      transferLegId = "bid/maker"
+      sender = auction.principalAccounts.sendingAccount
+      receiver = receivingAccount
+      amount = lotAmount
+      instrumentId = auction.terms.lot.id
+      meta = emptyMetadata
+
+    -- The lot's admin has the only batch.
+    transferLegBatch = Map.fromList [(auction.terms.lot.admin, [lotTransferLeg])]
+    principalBatch = selectBatchAllocations transferLegBatch [principalAllocation]
+    receiptBatch = selectBatchAllocations transferLegBatch [bidderReceiptAllocation]
+
+    -- The principal's allocation continues if some of the lot remains.
+    finalizedPrincipalBatch =
+      if lotAmount < remainingLotSupply
+        then mkFinalizedAllocationBatchesReservingRemainder transferLegBatch principalBatch
+        else mkFinalizedAllocationBatchesInLastIteration transferLegBatch principalBatch
+    finalizedReceiptBatch = mkFinalizedAllocationBatchesInLastIteration transferLegBatch receiptBatch
+  in
+    ( [lotTransferLeg]
+    , concat (Map.values finalizedPrincipalBatch <> Map.values finalizedReceiptBatch) )
+
+-- | Settles the lot of a bid in one batch of the lot's admin, with the
+-- principal's open allocation and the bidder's open receipt
+-- (mkDutchLotSettleBatch).
+--
+-- Returns the principal's allocation for the next bid, which reserves what
 -- the bid did not take, or None if the bid takes all that remains. Check the
 -- bid first (validDutchBid): this does not check the amount.
 settleDutchLot
   : AuctionView
+  -> ContractId Alloc.Allocation
+  -- ^ The principal's open allocation of the lot.
   -> Decimal
   -- ^ How much of the lot remained before the bid.
   -> SettleBatchContext
@@ -201,39 +248,28 @@ settleDutchLot
   -> ContractId Alloc.Allocation
   -- ^ The bidder's open receipt of the lot.
   -> Exchange
-  -> Update (Optional [ContractId Alloc.Allocation])
-settleDutchLot auction remainingLotSupply lotSettleBatchContext bidderReceiptAllocationCid exchange = do
-  principalAllocations <- fetchAllocations auction.principalAllocationCids
-  bidderReceiptAllocation <- fetchAllocations [bidderReceiptAllocationCid]
-  let settlement = auction.auctionInfo.settlement
-      lot = exchange.terms.makerSends
-      transferLegsBatch = mkMakerSendingTransferLegBatch "bid" exchange
-      settleBatchContexts = Map.fromList [(lot.instrument.admin, lotSettleBatchContext)]
-      principalBatches = selectBatchAllocations transferLegsBatch principalAllocations
-      receiptBatches = selectBatchAllocations transferLegsBatch bidderReceiptAllocation
-  if lot.amount < remainingLotSupply
-    then do
-      settled <- settleBatches settlement settleBatchContexts transferLegsBatch $
-        Map.unionWith (<>)
-          (mkFinalizedAllocationBatchesReservingRemainder transferLegsBatch principalBatches)
-          (mkFinalizedAllocationBatchesInLastIteration transferLegsBatch receiptBatches)
-      Some <$> expectNextIterationAllocationCids auction.principalAllocationCids settled
-    else do
-      _ <- settleTransferLegsInLastIteration settlement settleBatchContexts transferLegsBatch
-        (Map.unionWith (<>) principalBatches receiptBatches)
-      pure None
+  -> Update (Optional (ContractId Alloc.Allocation))
+settleDutchLot auction principalAllocationCid remainingLotSupply lotSettleBatchContext bidderReceiptAllocationCid exchange = do
+  principalAllocation <- fetch principalAllocationCid
+  bidderReceiptAllocation <- fetch bidderReceiptAllocationCid
+  let lotAmount = exchange.terms.makerSends.amount
+      (transferLegs, finalizedAllocations) = mkDutchLotSettleBatch auction remainingLotSupply
+        exchange.takerAccounts.receivingAccount lotAmount
+        (principalAllocationCid, view principalAllocation) (bidderReceiptAllocationCid, view bidderReceiptAllocation)
+  result <- settleBatch auction.auctionInfo.settlement lotSettleBatchContext transferLegs finalizedAllocations
+  -- The batch returns one result per allocation, in the order of the
+  -- allocations it is given.
+  let settledAllocations = zip (map (.allocationCid) finalizedAllocations) result.allocationSettleResults
+  if lotAmount < remainingLotSupply
+    then Some <$> expectNextIterationAllocationCid principalAllocationCid settledAllocations
+    else pure None
 
--- | The allocation of the next iteration of each allocation, in the same
--- order, from the results of the settlement. Aborts unless each continued.
-expectNextIterationAllocationCids
-  : [ContractId Alloc.Allocation] -> [(ContractId Alloc.Allocation, Alloc.AllocationResult)]
-  -> Update [ContractId Alloc.Allocation]
-expectNextIterationAllocationCids allocationCids settled = do
-  let next =
-        [ (allocationCid, nextCid)
-        | (allocationCid, result) <- settled
-        , Alloc.AllocationResult_Settled (Some nextCid) <- [result.output]
-        ]
-  forA allocationCids $ \allocationCid ->
-    optional (abort ("the allocation " <> show allocationCid <> " has no next iteration")) pure
-      (lookup allocationCid next)
+-- | The allocation of the next iteration of the allocation, from the results
+-- of the settlement. Aborts unless the allocation continued.
+expectNextIterationAllocationCid
+  : ContractId Alloc.Allocation -> [(ContractId Alloc.Allocation, Alloc.AllocationResult)]
+  -> Update (ContractId Alloc.Allocation)
+expectNextIterationAllocationCid allocationCid settledAllocations =
+  case (.output) <$> lookup allocationCid settledAllocations of
+    Some (Alloc.AllocationResult_Settled (Some nextIterationAllocationCid)) -> pure nextIterationAllocationCid
+    _ -> abort ("the allocation " <> show allocationCid <> " has no next iteration")

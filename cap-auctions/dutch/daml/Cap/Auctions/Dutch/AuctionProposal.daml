@@ -42,6 +42,9 @@ template DutchAuctionProposal
     terms : AuctionTerms
     schedule : AuctionSchedule
     clock : PriceClock
+    extraObservers : [Party]
+    -- ^ The extraObservers of the auction, which see every bid. They do not
+    -- see the proposal.
   where
     signatory Set.toList auctionInfo.resolverId.authorities
     observer principal
@@ -82,7 +85,7 @@ template DutchAuctionProposal
           (mkPrincipalSendAllocationSpecification terms schedule principalAccounts)
         accepted <- exercise self DutchAuctionProposal_Accept with
           principalAccounts
-          principalAllocationCids = [allocationCid]
+          principalAllocationCid = allocationCid
         pure DutchAuctionProposal_AllocateAndAcceptResult with auctionCid = accepted.auctionCid
 
     -- | The principal accepts with an open allocation of the lot that it made
@@ -92,9 +95,9 @@ template DutchAuctionProposal
       with
         principalAccounts : Accounts
         -- ^ The principal's sending and receiving accounts.
-        principalAllocationCids : [ContractId Allocation]
+        principalAllocationCid : ContractId Allocation
         -- ^ The principal's open allocation of the lot
-        -- (mkPrincipalSendAllocationSpecification), and no other.
+        -- (mkPrincipalSendAllocationSpecification).
       controller principal
       do
         requireMet
@@ -102,11 +105,13 @@ template DutchAuctionProposal
           | expectSameOwner principalAccounts /= principal
           ]
         assertWithinDeadline "biddingOpensAt" schedule.biddingOpensAt
-        principalAllocations <- fetchAllocations principalAllocationCids
-        requireMet (validPrincipalSendAllocation auctionInfo terms schedule principalAccounts principalAllocations)
+        principalAllocation <- fetch principalAllocationCid
+        requireMet (validPrincipalSendAllocation auctionInfo terms schedule principalAccounts
+          (principalAllocationCid, view principalAllocation))
         auctionCid <- create DutchAuction with
-          auctionInfo; terms; schedule; clock; principalAccounts; principalAllocationCids
+          auctionInfo; terms; schedule; clock; principalAccounts; principalAllocationCid
           remainingLotSupply = terms.supply
+          extraObservers
         pure DutchAuctionProposal_AcceptResult with auctionCid
 
     -- | The principal rejects the auction.

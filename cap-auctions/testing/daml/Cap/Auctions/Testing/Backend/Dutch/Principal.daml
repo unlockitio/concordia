@@ -1,0 +1,73 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | The app of the principal in a Dutch auction, for the templates of
+-- cap-auctions-dutch-templates. It runs as the principal, the owner of the
+-- accounts that the caller passes: every query in this module uses that
+-- party. It prepares the acceptance of the proposal in one of two ways:
+--
+-- * The principal's wallet allocates the lot before the acceptance:
+--   prepareDutchAuctionAccept.
+-- * The acceptance allocates, in one transaction:
+--   prepareDutchAuctionAllocateAndAccept requests the context for it.
+--
+-- The principal has no receipt, because each bidder pays it by transfer.
+--
+-- No production app exists. This module shows the steps that one needs.
+module Cap.Auctions.Testing.Backend.Dutch.Principal
+  ( prepareDutchAuctionAccept
+  , prepareDutchAuctionAllocateAndAccept
+  ) where
+
+import Daml.Script
+
+import Splice.Testing.TokenStandard.MultiRegistry (MultiRegistry)
+import Splice.Testing.TokenStandard.WalletClientV2 (listUnlockedHoldingCidsFor)
+import Splice.Testing.Utils (Disclosures')
+
+import Cap.Exchange.ExchangeV1 (Accounts (..))
+import Cap.Exchange.Utils.Common.Accounts (expectSameOwner)
+import Cap.Exchange.Testing.Backend (requestAllocateContext)
+import Cap.Exchange.Testing.Wallet (allocateWithSpecifications)
+import Cap.Auctions.Utils.Dutch (mkPrincipalSendAllocationSpecification)
+import Cap.Auctions.Dutch.AuctionProposal
+  (DutchAuctionProposal (..), DutchAuctionProposal_Accept (..), DutchAuctionProposal_AllocateAndAccept (..))
+
+
+-- | The acceptance of a DutchAuctionProposal with the open allocation of the
+-- lot that the principal's wallet makes first. The allocation is a
+-- transaction of its own, so this function submits it. It does not submit the
+-- acceptance, which needs no context and no disclosure. Fails if the registry
+-- leaves the allocation pending.
+prepareDutchAuctionAccept
+  : MultiRegistry -> ContractId DutchAuctionProposal -> Accounts -> Script DutchAuctionProposal_Accept
+prepareDutchAuctionAccept registries proposalCid principalAccounts = do
+  let principalP = expectSameOwner principalAccounts
+  -- Read the proposal.
+  Some proposal <- queryContractId principalP proposalCid
+  -- Allocate the lot with the principal's wallet.
+  [principalAllocationCid] <- allocateWithSpecifications registries principalP proposal.auctionInfo.settlement
+    [mkPrincipalSendAllocationSpecification proposal.terms proposal.schedule principalAccounts]
+  -- Build the choice argument.
+  pure DutchAuctionProposal_Accept with principalAccounts; principalAllocationCid
+
+-- | The acceptance of a DutchAuctionProposal that also allocates the lot: all
+-- of the unlocked holdings of the lot in the sending account, and an allocate
+-- context from its registry.
+prepareDutchAuctionAllocateAndAccept
+  : MultiRegistry -> ContractId DutchAuctionProposal -> Accounts
+  -> Script (DutchAuctionProposal_AllocateAndAccept, Disclosures')
+prepareDutchAuctionAllocateAndAccept registries proposalCid principalAccounts = do
+  let principalP = expectSameOwner principalAccounts
+  -- Read the proposal.
+  Some proposal <- queryContractId principalP proposalCid
+  -- List the principal's unlocked holdings of the lot.
+  inputHoldingCids <- listUnlockedHoldingCidsFor principalAccounts.sendingAccount principalP proposal.terms.lot
+  -- Request the allocate context of the lot.
+  allocate <- requestAllocateContext registries principalP proposal.auctionInfo.settlement inputHoldingCids
+    (mkPrincipalSendAllocationSpecification proposal.terms proposal.schedule principalAccounts)
+  -- Build the choice argument.
+  let acceptArgument = DutchAuctionProposal_AllocateAndAccept with
+        principalAccounts
+        inputHoldingCids
+        allocateContext = allocate.context
+  pure (acceptArgument, allocate.disclosures)

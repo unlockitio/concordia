@@ -16,19 +16,20 @@ module Cap.Examples.Exchange.OtcOffer.Backend
   ) where
 
 import qualified DA.Map as Map
+import DA.Optional (fromOptional)
 import Daml.Script
 
-import Splice.TokenStandard.Utils (nonIteratedAllocation)
+import Splice.TokenStandard.Utils (regularAccountOwner)
+import Splice.Testing.TokenStandard.MultiRegistry (MultiRegistry)
 import Splice.Testing.TokenStandard.WalletClientV2 (listUnlockedHoldingCidsFor)
 import Splice.Testing.Utils (Disclosures')
 
-import Cap.Exchange.Utils.Common.Accounts (expectSameOwner)
 import Cap.Exchange.Utils.Common.Settlement (mkFinalizedAllocationBatchesInLastIteration, selectBatchAllocations)
-import Cap.Exchange.Utils.Common.TransferLegs (mkTransferLegBatches, mkMakerSendingTransferLeg, mkTakerSendingTransferLeg)
+import Cap.Exchange.Utils.Common.TransferLegs (mkMakerSendingTransferLeg, mkMakerSendingTransferLegBatch)
 
-import Cap.Exchange.Testing.Env (ExchangeEnv (..))
-import Cap.Exchange.Testing.Registry (requestSettleBatchContext, requestSettleBatchContexts, requestTransferContext)
-import Cap.Exchange.Testing.Backend.Allocations (findAllocationsByInterface, listSettlementAllocationsOfAccounts)
+import Cap.Exchange.Testing.Backend
+  ( listSettlementAllocationsOfAccounts, queryAllocationsByContractIds, requestSettleBatchContext
+  , requestSettleExchangesContexts, requestTakerLegTransferContext )
 
 import Cap.Examples.Exchange.OtcOffer.MakerPrefundsTakerTransfersOtcOffer
 import Cap.Examples.Exchange.OtcOffer.PrefundedOtcOffer
@@ -38,62 +39,63 @@ import Cap.Examples.Exchange.OtcOffer.PrefundedOtcOffer
 -- settlement, and one settle batch context per admin of the exchange's
 -- instruments.
 preparePrefundedOtcOfferAccept
-  : ExchangeEnv -> ContractId PrefundedOtcOffer -> Script (PrefundedOtcOffer_Accept, Disclosures')
-preparePrefundedOtcOfferAccept env prefundedOtcOfferCid = do
+  : MultiRegistry -> Party -> ContractId PrefundedOtcOffer -> Script (PrefundedOtcOffer_Accept, Disclosures')
+preparePrefundedOtcOfferAccept registries takerP prefundedOtcOfferCid = do
   -- Read the offer.
-  Some prefundedOtcOffer <- queryContractId env.takerP prefundedOtcOfferCid
+  Some prefundedOtcOffer <- queryContractId takerP prefundedOtcOfferCid
   let exchange = prefundedOtcOffer.exchange
-      transferLegBatches = mkTransferLegBatches (Map.fromList [(env.exchangeId, exchange)])
   -- Look up the maker's allocations that the offer names.
-  makerAllocations <- findAllocationsByInterface env.takerP prefundedOtcOffer.makerAllocations
+  makerAllocations <- queryAllocationsByContractIds takerP prefundedOtcOffer.makerAllocations
   -- Find the taker's allocations of the settlement.
-  takerAllocations <- listSettlementAllocationsOfAccounts env.takerP prefundedOtcOffer.settlement exchange.takerAccounts
+  takerAllocations <- listSettlementAllocationsOfAccounts takerP prefundedOtcOffer.settlement exchange.takerAccounts
   -- Request a settle batch context from the registry of each admin.
-  (settleBatchContexts, settleBatchContextDisclosures) <- requestSettleBatchContexts env.registries
-    prefundedOtcOffer.settlement transferLegBatches
-    (mkFinalizedAllocationBatchesInLastIteration transferLegBatches (selectBatchAllocations transferLegBatches (makerAllocations <> takerAllocations)))
+  settleBatches <- requestSettleExchangesContexts registries prefundedOtcOffer.settlement
+    (Map.fromList [("otc", exchange)]) (makerAllocations <> takerAllocations)
   -- Build the choice argument.
   let acceptChoiceArgument = PrefundedOtcOffer_Accept with
         takerAllocations = map fst takerAllocations
-        settleBatchContexts
-  pure (acceptChoiceArgument, settleBatchContextDisclosures)
+        settleBatchContexts = settleBatches.context
+  pure (acceptChoiceArgument, settleBatches.disclosures)
 
 -- | The acceptance of a MakerPrefundsTakerTransfersOtcOffer: a transfer
 -- context for the taker's transfer leg, from all of the taker's unlocked
 -- holdings of what it sends, the taker's receipt of the maker's transfer
--- leg, and the settle batch context of the maker's transfer leg. Fails
--- unless the taker has exactly one allocation of the settlement.
+-- leg, and the settle batch context of the maker's transfer leg, with the
+-- allocations that the acceptance settles in it. Fails unless the taker has
+-- exactly one allocation of the settlement.
 prepareMakerPrefundsTakerTransfersOtcOfferAccept
-  : ExchangeEnv -> ContractId MakerPrefundsTakerTransfersOtcOffer
+  : MultiRegistry -> Party -> ContractId MakerPrefundsTakerTransfersOtcOffer
   -> Script (MakerPrefundsTakerTransfersOtcOffer_Accept, Disclosures')
-prepareMakerPrefundsTakerTransfersOtcOfferAccept env otcOfferCid = do
+prepareMakerPrefundsTakerTransfersOtcOfferAccept registries takerP otcOfferCid = do
   -- Read the offer.
-  Some otcOffer <- queryContractId env.takerP otcOfferCid
+  Some otcOffer <- queryContractId takerP otcOfferCid
   let exchange = otcOffer.exchange
+      makerSendingAdmin = exchange.terms.makerSends.instrument.admin
+      makerTransferLegBatches = mkMakerSendingTransferLegBatch "otc" exchange
+  -- Look up the maker's allocations that the offer names.
+  makerAllocations <- queryAllocationsByContractIds takerP otcOffer.makerAllocations
   -- Find the taker's receipt of the maker's transfer leg.
-  takerAllocations <- listSettlementAllocationsOfAccounts env.takerP otcOffer.settlement exchange.takerAccounts
-  takerReceiptCid <- case takerAllocations of
-    [(takerReceiptCid, _)] -> pure takerReceiptCid
+  takerAllocations <- listSettlementAllocationsOfAccounts takerP otcOffer.settlement exchange.takerAccounts
+  takerReceipt@(takerReceiptCid, _) <- case takerAllocations of
+    [takerReceipt] -> pure takerReceipt
     _ -> fail ("the taker has " <> show (length takerAllocations) <> " allocations of the settlement, not one receipt")
+  -- Finalize the allocations that the acceptance settles.
+  let makerFinalizedAllocationBatches = mkFinalizedAllocationBatchesInLastIteration makerTransferLegBatches
+        (selectBatchAllocations makerTransferLegBatches (makerAllocations <> [takerReceipt]))
   -- List the taker's unlocked holdings of what it sends.
+  let takerSendingAccount = exchange.takerAccounts.sendingAccount
   takerInputHoldingCids <- listUnlockedHoldingCidsFor
-    exchange.takerAccounts.sendingAccount env.takerP exchange.terms.takerSends.instrument
+    takerSendingAccount (regularAccountOwner takerSendingAccount) exchange.terms.takerSends.instrument
   -- Request the transfer context of the taker's transfer leg.
-  (takerTransferContext, takerTransferContextDisclosures) <- requestTransferContext env.registries
-    [expectSameOwner exchange.takerAccounts, expectSameOwner exchange.makerAccounts]
-    otcOffer.settleBefore exchange.terms.takerSends.instrument.admin
-    takerInputHoldingCids (mkTakerSendingTransferLeg env.exchangeId exchange)
+  takerTransfer <- requestTakerLegTransferContext registries otcOffer.settleBefore takerInputHoldingCids "otc" exchange
   -- Request the settle batch context of the maker's transfer leg.
-  (makerSettleBatchContext, makerSettleBatchContextDisclosures) <- requestSettleBatchContext env.registries
-    otcOffer.settlement exchange.terms.makerSends.instrument.admin
-    [mkMakerSendingTransferLeg env.exchangeId exchange]
-    (map nonIteratedAllocation (otcOffer.makerAllocations <> [takerReceiptCid]))
+  makerSettleBatch <- requestSettleBatchContext registries otcOffer.settlement makerSendingAdmin
+    [mkMakerSendingTransferLeg "otc" exchange]
+    (fromOptional [] (Map.lookup makerSendingAdmin makerFinalizedAllocationBatches))
   -- Build the choice argument.
   let acceptChoiceArgument = MakerPrefundsTakerTransfersOtcOffer_Accept with
         takerInputHoldingCids
-        takerTransferContext
+        takerTransferContext = takerTransfer.context
         takerReceiptCid
-        makerSettleBatchContext
-  pure
-    ( acceptChoiceArgument
-    , takerTransferContextDisclosures <> makerSettleBatchContextDisclosures )
+        makerSettleBatchContext = makerSettleBatch.context
+  pure (acceptChoiceArgument, takerTransfer.disclosures <> makerSettleBatch.disclosures)

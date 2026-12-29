@@ -13,10 +13,10 @@ import Splice.Testing.Utils (submitWithDisclosures')
 
 import Cap.Exchange.Utils.Common.Allocations
   ( mkMakerExactAllocationSpecifications, mkTakerExactAllocationSpecifications )
-import Cap.Exchange.Testing.Env
+import Cap.Exchange.Tests.Env
 import Cap.Exchange.Testing.Templates.AllocationRequest
 import Cap.Exchange.Testing.Templates.SettleByAllocation
-import Cap.Exchange.Testing.Wallet (allocateSpecifications)
+import Cap.Exchange.Testing.Wallet (allocateWithSpecifications)
 import qualified Cap.Exchange.Testing.Backend.Taker as TakerBackend
 
 
@@ -26,7 +26,7 @@ import qualified Cap.Exchange.Testing.Backend.Taker as TakerBackend
 test_takerFundsThroughWallet : Script ()
 test_takerFundsThroughWallet = do
   env <- setupExchangeEnv "request"
-  makerAllocationCids <- allocateSpecifications env.registries env.makerP env.settlement
+  makerAllocationCids <- allocateWithSpecifications env.registries env.makerP env.settlement
     (mkMakerExactAllocationSpecifications env.settleBefore env.exchangeId env.exchange)
   _ <- submit env.makerP $ createCmd TestSettleByAllocation with
     exchange = env.exchange

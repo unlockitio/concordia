@@ -1,0 +1,121 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | The app of a bidder in a sealed auction, for the templates of
+-- cap-auctions-sealed-templates. It runs as the bidder, which sees its bid
+-- proposal, its bid and its own allocations, and no other bid. It prepares
+-- the bid in one of two ways, and a change of its quotes:
+--
+-- * The bidder's wallet allocates before the bid: prepareSealedBidAccept.
+-- * The bid allocates, in one transaction:
+--   prepareSealedBidAllocateAndAccept requests the contexts for it.
+-- * New quotes that need another allocation:
+--   prepareSealedBidAllocateAndSetQuotes. Quotes that the allocation already
+--   covers need no preparation (SealedBid_SetQuotes).
+--
+-- No production app exists. This module shows the steps that one needs.
+module Cap.Auctions.Testing.Backend.Sealed.Bidder
+  ( prepareSealedBidAccept
+  , prepareSealedBidAllocateAndAccept
+  , prepareSealedBidAllocateAndSetQuotes
+  ) where
+
+import qualified DA.Map as Map
+import Daml.Script
+
+import Splice.Testing.TokenStandard.MultiRegistry (MultiRegistry)
+import Splice.Testing.TokenStandard.WalletClientV2 (listUnlockedHoldingCidsFor)
+import Splice.Testing.Utils (Disclosures')
+
+import Cap.Exchange.ExchangeV1 (Accounts (..))
+import Cap.Exchange.Utils.Common.Accounts (expectSameOwner)
+import Cap.Exchange.Testing.Backend
+  (queryAllocationsByContractIds, requestAllocateContext, requestPerAllocationCancelContexts)
+import Cap.Exchange.Testing.Wallet (allocateWithSpecifications)
+import Cap.Auctions.BidV1 (Quote)
+import Cap.Auctions.Testing.Backend (requestSendAndReceiptAllocateContexts)
+import Cap.Auctions.Utils.Common.Exchanges (bidSends)
+import Cap.Auctions.Utils.Sealed (mkBidSendAndReceiptAllocationSpecifications)
+import Cap.Auctions.Sealed.Bid (SealedBid (..), SealedBid_AllocateAndSetQuotes (..))
+import Cap.Auctions.Sealed.BidProposal
+  (SealedBidProposal (..), SealedBidProposal_Accept (..), SealedBidProposal_AllocateAndAccept (..))
+
+
+-- | The bid on a SealedBidProposal with allocations that the bidder's wallet
+-- makes first: what the quotes can need, and its receipt. Each allocation is
+-- a transaction of its own, so this function submits them. It does not submit
+-- the bid, which needs no context and no disclosure. Fails if a registry
+-- leaves an allocation pending.
+prepareSealedBidAccept
+  : MultiRegistry -> ContractId SealedBidProposal -> Accounts -> [Quote] -> Script SealedBidProposal_Accept
+prepareSealedBidAccept registries bidProposalCid accounts quotes = do
+  let bidderP = expectSameOwner accounts
+  -- Read the bid proposal.
+  Some bidProposal <- queryContractId bidderP bidProposalCid
+  -- Allocate with the bidder's wallet.
+  allocationCids <- allocateWithSpecifications registries bidderP bidProposal.auctionInfo.settlement
+    (mkBidSendAndReceiptAllocationSpecifications bidProposal.terms bidProposal.schedule accounts quotes)
+  -- Build the choice argument.
+  pure SealedBidProposal_Accept with accounts; allocationCids; quotes
+
+-- | The bid on a SealedBidProposal that also makes the bidder's allocations:
+-- all of the unlocked holdings in the sending account of what the bid sends
+-- (bidSends), and an allocate context from the registry of each allocation.
+prepareSealedBidAllocateAndAccept
+  : MultiRegistry -> ContractId SealedBidProposal -> Accounts -> [Quote]
+  -> Script (SealedBidProposal_AllocateAndAccept, Disclosures')
+prepareSealedBidAllocateAndAccept registries bidProposalCid accounts quotes = do
+  let bidderP = expectSameOwner accounts
+  -- Read the bid proposal.
+  Some bidProposal <- queryContractId bidderP bidProposalCid
+  -- List the bidder's unlocked holdings of what the bid sends.
+  let (sentInstrumentId, _) = bidSends bidProposal.terms quotes
+  inputHoldingCids <- listUnlockedHoldingCidsFor accounts.sendingAccount bidderP sentInstrumentId
+  -- Request the allocate contexts of what the bid sends and of its receipt.
+  allocates <- requestSendAndReceiptAllocateContexts registries bidderP bidProposal.auctionInfo.settlement inputHoldingCids
+    (mkBidSendAndReceiptAllocationSpecifications bidProposal.terms bidProposal.schedule accounts quotes)
+  -- Build the choice argument.
+  let (sendAllocateContext, receiptAllocateContext) = allocates.context
+      acceptArgument = SealedBidProposal_AllocateAndAccept with
+        accounts
+        quotes
+        inputHoldingCids
+        sendAllocateContext
+        receiptAllocateContext
+  pure (acceptArgument, allocates.disclosures)
+
+-- | The change of the quotes of a SealedBid with a new allocation of what the
+-- bid sends: the context to cancel the former allocation, and the allocate
+-- context of the new one. The request names only the holdings that are
+-- unlocked now, because those that the cancellation releases do not exist
+-- yet.
+prepareSealedBidAllocateAndSetQuotes
+  : MultiRegistry -> Party -> ContractId SealedBid -> [Quote]
+  -> Script (SealedBid_AllocateAndSetQuotes, Disclosures')
+prepareSealedBidAllocateAndSetQuotes registries bidderP bidCid newQuotes = do
+  -- Read the bid.
+  Some bid <- queryContractId bidderP bidCid
+  -- Find the allocation of what the bid sends, by its admin and account.
+  sendSpecification :: _ <- pure
+    (mkBidSendAndReceiptAllocationSpecifications bid.terms bid.schedule bid.accounts newQuotes)
+  allocations <- queryAllocationsByContractIds bidderP bid.allocationCids
+  [sendAllocationCid] <- pure
+    [ allocationCid
+    | (allocationCid, allocationView) <- allocations
+    , allocationView.allocation.admin == sendSpecification.admin
+    , allocationView.allocation.authorizer == sendSpecification.authorizer
+    ]
+  -- Request the context to cancel it.
+  cancels <- requestPerAllocationCancelContexts registries bidderP [sendAllocationCid]
+  Some cancelContext <- pure (Map.lookup sendAllocationCid cancels.context)
+  -- List the bidder's unlocked holdings of what the bid sends, and request
+  -- the context of the new allocation.
+  let (sentInstrumentId, _) = bidSends bid.terms newQuotes
+  inputHoldingCids <- listUnlockedHoldingCidsFor bid.accounts.sendingAccount bidderP sentInstrumentId
+  allocate <- requestAllocateContext registries bidderP bid.auctionInfo.settlement inputHoldingCids sendSpecification
+  -- Build the choice argument.
+  let setQuotesArgument = SealedBid_AllocateAndSetQuotes with
+        newQuotes
+        inputHoldingCids
+        cancelContext
+        allocateContext = allocate.context
+  pure (setQuotesArgument, cancels.disclosures <> allocate.disclosures)

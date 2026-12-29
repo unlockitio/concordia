@@ -16,8 +16,8 @@ import Splice.Testing.Utils
   (expectMessageContains, submitWithDisclosures', submitWithDisclosuresMustFail'')
 
 import Cap.Exchange.Utils.Common.TransferLegs (mkTakerSendingTransferLeg)
-import Cap.Exchange.Testing.Env
-import Cap.Exchange.Testing.Registry (requestTransferContext)
+import Cap.Exchange.Tests.Env
+import Cap.Exchange.Testing.Backend (requestTransferContext)
 import Cap.Exchange.Testing.Templates.SettleByTransferAsSender
 
 
@@ -36,10 +36,12 @@ test_settleByTransferAsSender_completesWithPreapproval = do
   -- Taker's backend: prepares the choice, whose transfer has the taker as
   -- its only actor.
   senderInputHoldingCids <- listUnlockedHoldingCidsFor transferLeg.sender env.takerP env.amuletInstrumentId
-  (senderTransferContext, disclosures) <- requestTransferContext env.registries [env.takerP]
+  senderTransfer <- requestTransferContext env.registries [env.takerP]
     env.settleBefore env.amuletInstrumentId.admin senderInputHoldingCids transferLeg
-  _ <- submitWithDisclosures' env.takerP disclosures $
-    exerciseCmd settleCid TestSettleByTransferAsSender_Settle with senderInputHoldingCids; senderTransferContext
+  _ <- submitWithDisclosures' env.takerP senderTransfer.disclosures $
+    exerciseCmd settleCid TestSettleByTransferAsSender_Settle with
+      senderInputHoldingCids
+      senderTransferContext = senderTransfer.context
   checkBalance env.takerP env.amuletInstrumentId (240.0 - transferLeg.amount)
   checkBalance env.makerP env.amuletInstrumentId transferLeg.amount
 
@@ -56,10 +58,12 @@ test_settleByTransferAsSender_abortsWithoutPreapproval = do
   -- Taker's backend: prepares the choice, whose transfer has the taker as
   -- its only actor.
   senderInputHoldingCids <- listUnlockedHoldingCidsFor transferLeg.sender env.takerP env.amuletInstrumentId
-  (senderTransferContext, disclosures) <- requestTransferContext env.registries [env.takerP]
+  senderTransfer <- requestTransferContext env.registries [env.takerP]
     env.settleBefore env.amuletInstrumentId.admin senderInputHoldingCids transferLeg
-  submitWithDisclosuresMustFail'' (expectMessageContains "did not complete") env.takerP disclosures $
-    exerciseCmd settleCid TestSettleByTransferAsSender_Settle with senderInputHoldingCids; senderTransferContext
+  submitWithDisclosuresMustFail'' (expectMessageContains "did not complete") env.takerP senderTransfer.disclosures $
+    exerciseCmd settleCid TestSettleByTransferAsSender_Settle with
+      senderInputHoldingCids
+      senderTransferContext = senderTransfer.context
   checkBalance env.takerP env.amuletInstrumentId 240.0
   checkBalance env.makerP env.amuletInstrumentId 0.0
 
@@ -78,15 +82,15 @@ test_settleByTransferAsSender_contextOneDayOld = do
   senderInputHoldingCids <- listUnlockedHoldingCidsFor transferLeg.sender env.takerP env.amuletInstrumentId
   let requestContext = requestTransferContext env.registries [env.takerP]
         env.settleBefore env.amuletInstrumentId.admin senderInputHoldingCids transferLeg
-  (oldContext, oldDisclosures) <- requestContext
+  oldTransfer <- requestContext
   passTime (days 1)
-  submitWithDisclosuresMustFail'' (expectMessageContains "transfer.requestedAt + 1 day") env.takerP oldDisclosures $
+  submitWithDisclosuresMustFail'' (expectMessageContains "transfer.requestedAt + 1 day") env.takerP oldTransfer.disclosures $
     exerciseCmd settleCid TestSettleByTransferAsSender_Settle with
       senderInputHoldingCids
-      senderTransferContext = oldContext
-  (newContext, newDisclosures) <- requestContext
-  _ <- submitWithDisclosures' env.takerP newDisclosures $
+      senderTransferContext = oldTransfer.context
+  newTransfer <- requestContext
+  _ <- submitWithDisclosures' env.takerP newTransfer.disclosures $
     exerciseCmd settleCid TestSettleByTransferAsSender_Settle with
       senderInputHoldingCids
-      senderTransferContext = newContext
+      senderTransferContext = newTransfer.context
   checkBalance env.makerP env.amuletInstrumentId transferLeg.amount

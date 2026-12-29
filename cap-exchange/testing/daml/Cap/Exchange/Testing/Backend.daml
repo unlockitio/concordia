@@ -1,0 +1,334 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | What an app backend does before a party submits. The backends of an
+-- exchange and of an auction use these functions. The sections follow the
+-- flow: the parties allocate, the backend finds and discloses the
+-- allocations, and a choice settles by transfer or by allocation, or the
+-- allocations end without a settlement.
+--
+-- Each request asks the registry of an admin for a factory or a choice
+-- context through Splice's RegistryApiV2, and returns it in the type that the
+-- choice takes. RegistryApiV2 models the registry: it reads the registry's
+-- contracts directly. A backend on a ledger calls the registry's HTTP API
+-- instead.
+--
+-- Two requests each go with one function of the library:
+-- requestTakerLegTransferContext with sendTakerLegAndExpectCompleted, and
+-- requestSettleExchangesContexts with settleExchanges. Each takes the same
+-- exchanges, and builds the same transfer or the same finalized allocations
+-- from them. A registry returns a context for these, so a backend that builds
+-- others can miss a context or a disclosure that the choice needs.
+--
+-- A choice that finalizes its allocations itself, for example to keep an
+-- open allocation for a next iteration, has no function of its own here. Its
+-- backend finalizes them as the choice does, and calls
+-- requestPerAdminSettleBatchContexts or requestSettleBatchContext.
+--
+-- Splice's test trading app has the same query as listSettlementAllocations,
+-- for its own trades (queryTradesWithAllocations,
+-- Splice.Testing.Apps.TradingAppV2_Backend).
+module Cap.Exchange.Testing.Backend
+  ( -- * The result of a request
+    WithDisclosures (..)
+
+    -- * Allocating
+  , requestAllocateContext
+
+    -- * Finding the allocations of the settlement
+  , listSettlementAllocations
+  , listSettlementAllocationsOfAccounts
+  , queryAllocationsByContractIds
+
+    -- * Disclosing allocations to the submitter
+  , discloseTokenAllocations
+
+    -- * Settling by transfer
+  , requestTakerLegTransferContext
+  , requestTransferContext
+
+    -- * Settling by allocation
+  , requestSettleExchangesContexts
+  , requestPerAdminSettleBatchContexts
+  , requestSettleBatchContext
+
+    -- * Ending without a settlement
+  , requestPerAllocationWithdrawContexts
+  , requestPerAllocationCancelContexts
+  ) where
+
+import DA.List (dedup)
+import DA.Map (Map)
+import qualified DA.Map as Map
+import DA.Optional (fromOptional)
+import Daml.Script
+
+import Splice.Api.Token.MetadataV1 (ExtraArgs (..), emptyMetadata)
+import Splice.Api.Token.HoldingV2 (Holding, InstrumentId (..))
+import qualified Splice.Api.Token.AllocationV2 as Alloc
+import qualified Splice.Api.Token.AllocationInstructionV2 as AI
+import qualified Splice.Api.Token.TransferInstructionV2 as TI
+import Splice.TokenStandard.Utils (regularAccountOwner)
+
+import Splice.Testing.Tokens.TestTokenV2.Allocation (TokenAllocationV2)
+import Splice.Testing.TokenStandard.MultiRegistry (MultiRegistry, getRegistryApiV2)
+import qualified Splice.Testing.TokenStandard.RegistryApiV2 as RegistryApiV2
+import Splice.Testing.Utils (Disclosures', emptyExtraArgs, queryDisclosure')
+
+import Cap.Exchange.ExchangeV1
+  ( Accounts, Admin, AllocateContext (..), Exchange (..), ExchangeId, FinalizedAllocationBatches
+  , SettleBatchContext (..), TransferContext (..), TransferLegBatches )
+import Cap.Exchange.Utils.Common.Accounts (accountsList)
+import Cap.Exchange.Utils.Common.Settlement (mkFinalizedAllocationBatchesInLastIteration, selectBatchAllocations)
+import Cap.Exchange.Utils.Common.TransferLegs (mkTakerSendingTransferLeg, mkTransferLegBatches)
+
+
+-- The result of a request
+--------------------------
+
+-- | What a registry returns for a request, or a backend for the requests of
+-- one choice. The two parts go to different places: the context into the
+-- choice argument, and the disclosures into the submission.
+data WithDisclosures a = WithDisclosures
+  with
+    context : a
+    disclosures : Disclosures'
+    -- ^ The contracts that the choice uses and that the submitter may not
+    -- see. A submission with several contexts needs the disclosures
+    -- of all of them.
+
+
+-- Allocating
+-------------
+
+-- | The allocation factory of the specification's admin and its context for
+-- the allocation, funded from the input holdings, with the actor as the only
+-- actor of the AllocationFactory_Allocate that the choice exercises.
+requestAllocateContext
+  : MultiRegistry -> Party -> Alloc.SettlementInfo -> [ContractId Holding] -> Alloc.AllocationSpecification
+  -> Script (WithDisclosures AllocateContext)
+requestAllocateContext registries actorP settlement inputHoldingCids allocation = do
+  registry <- getRegistryApiV2 registries allocation.admin
+  requestedAt <- getTime
+  factoryWithContext <- RegistryApiV2.getAllocationFactory registry AI.AllocationFactory_Allocate with
+    settlement
+    allocation
+    requestedAt
+    inputHoldingCids
+    extraArgs = emptyExtraArgs
+    actors = [actorP]
+  pure WithDisclosures with
+    context = AllocateContext with
+      factoryCid = factoryWithContext.factoryCid
+      requestedAt
+      extraArgs = factoryWithContext.arg.extraArgs
+    disclosures = factoryWithContext.disclosures
+
+
+-- Withdraw and cancel allocations
+----------------------------------
+
+-- | The context to withdraw each allocation, from the registry of the
+-- allocation's admin. The viewer is a party that sees the allocations.
+requestPerAllocationWithdrawContexts
+  : MultiRegistry -> Party -> [ContractId Alloc.Allocation]
+  -> Script (WithDisclosures (Map (ContractId Alloc.Allocation) ExtraArgs))
+requestPerAllocationWithdrawContexts registries viewerP allocationCids = do
+  allocations <- queryAllocationsByContractIds viewerP allocationCids
+  withdraws <- forA allocations $ \(allocationCid, allocationView) -> do
+    registry <- getRegistryApiV2 registries allocationView.allocation.admin
+    withdraw <- RegistryApiV2.getAllocation_WithdrawContext registry allocationCid emptyMetadata
+    pure (allocationCid, withdraw)
+  pure WithDisclosures with
+    context = Map.fromList
+      [ (allocationCid, ExtraArgs with context = withdraw.choiceContext; meta = emptyMetadata)
+      | (allocationCid, withdraw) <- withdraws ]
+    disclosures = mconcat [withdraw.disclosures | (_, withdraw) <- withdraws]
+
+-- | The context to cancel each allocation, from the registry of the
+-- allocation's admin. The viewer is a party that sees the allocations.
+requestPerAllocationCancelContexts
+  : MultiRegistry -> Party -> [ContractId Alloc.Allocation]
+  -> Script (WithDisclosures (Map (ContractId Alloc.Allocation) ExtraArgs))
+requestPerAllocationCancelContexts registries viewerP allocationCids = do
+  allocations <- queryAllocationsByContractIds viewerP allocationCids
+  cancels <- forA allocations $ \(allocationCid, allocationView) -> do
+    registry <- getRegistryApiV2 registries allocationView.allocation.admin
+    cancel <- RegistryApiV2.getAllocation_CancelContext registry allocationCid emptyMetadata
+    pure (allocationCid, cancel)
+  pure WithDisclosures with
+    context = Map.fromList
+      [ (allocationCid, ExtraArgs with context = cancel.choiceContext; meta = emptyMetadata)
+      | (allocationCid, cancel) <- cancels ]
+    disclosures = mconcat [cancel.disclosures | (_, cancel) <- cancels]
+
+
+-- Finding the allocations of the settlement
+--------------------------------------------
+
+-- | Every allocation of the settlement that the viewer sees, with its view.
+-- An executor of the settlement sees every allocation. Compares the
+-- whole SettlementInfo, as Splice's settlement factory does when it settles
+-- an allocation.
+listSettlementAllocations
+  : Party -> Alloc.SettlementInfo -> Script [(ContractId Alloc.Allocation, Alloc.AllocationView)]
+listSettlementAllocations viewerP settlement = do
+  visibleAllocations <- queryInterface @Alloc.Allocation viewerP
+  pure
+    [ (allocationCid, allocationView)
+    | (allocationCid, Some allocationView) <- visibleAllocations
+    , allocationView.settlement == settlement
+    ]
+
+-- | The allocations of the settlement that the viewer sees
+-- (listSettlementAllocations) and that one of the accounts authorizes.
+listSettlementAllocationsOfAccounts
+  : Party -> Alloc.SettlementInfo -> Accounts -> Script [(ContractId Alloc.Allocation, Alloc.AllocationView)]
+listSettlementAllocationsOfAccounts viewerP settlement accounts = do
+  settlementAllocations <- listSettlementAllocations viewerP settlement
+  pure
+    [ (allocationCid, allocationView)
+    | (allocationCid, allocationView) <- settlementAllocations
+    , allocationView.allocation.authorizer `elem` accountsList accounts
+    ]
+
+-- | The allocations with the contract ids, such as those that an offer
+-- names, with their views, in the order given: what fetchAllocations
+-- (Cap.Exchange.Utils.Common.Allocations) returns to the choice. Fails
+-- unless the viewer sees each of them. A backend that does not have the
+-- contract ids uses listSettlementAllocations.
+queryAllocationsByContractIds
+  : Party -> [ContractId Alloc.Allocation] -> Script [(ContractId Alloc.Allocation, Alloc.AllocationView)]
+queryAllocationsByContractIds viewerP allocationCids =
+  forA allocationCids $ \allocationCid -> do
+    optionalAllocationView <- queryInterfaceContractId @Alloc.Allocation viewerP allocationCid
+    case optionalAllocationView of
+      Some allocationView -> pure (allocationCid, allocationView)
+      None -> fail (show viewerP <> " does not see allocation " <> show allocationCid)
+
+
+-- Disclosing allocations to the submitter
+------------------------------------------
+
+-- | Discloses TestTokenV2 allocations to a party that does not see them,
+-- such as a bidder that settles with the principal's allocation. The viewer
+-- sees them: it is an executor of the settlement or the owner of the
+-- account. This does not disclose the holdings that the allocations lock.
+-- The registry does, with the context to settle or to cancel an allocation.
+--
+-- Daml Script discloses a contract by its template, so this helper names
+-- TestTokenV2's, and fails on an allocation of another token. A backend on a
+-- ledger reads the allocations by interface, and the Ledger API returns each
+-- one's template id and blob.
+discloseTokenAllocations : Party -> [ContractId Alloc.Allocation] -> Script Disclosures'
+discloseTokenAllocations viewerP allocationCids =
+  mconcat <$> forA allocationCids (queryDisclosure' @TokenAllocationV2 viewerP . coerceContractId)
+
+
+-- Settling by transfer
+-----------------------
+
+-- | The transfer context of the taker's transfer leg of the exchange, from
+-- the input holdings, executing before executeBefore. The actors are the
+-- taker and the maker, as in sendTakerLegAndExpectCompleted.
+requestTakerLegTransferContext
+  : MultiRegistry -> Time -> [ContractId Holding] -> ExchangeId -> Exchange
+  -> Script (WithDisclosures TransferContext)
+requestTakerLegTransferContext registries executeBefore inputHoldingCids exchangeId exchange =
+  requestTransferContext registries
+    (dedup [regularAccountOwner transferLeg.sender, regularAccountOwner transferLeg.receiver])
+    executeBefore exchange.terms.takerSends.instrument.admin inputHoldingCids transferLeg
+  where
+    transferLeg = mkTakerSendingTransferLeg exchangeId exchange
+
+-- | The admin's transfer factory and its context for the transfer of the
+-- transfer leg from the input holdings, executing before executeBefore, with
+-- the meta of the transfer leg. One party makes the request, off the ledger.
+-- The actors are not that party: they are the actors of the
+-- TransferFactory_Transfer that the choice exercises, which the request
+-- describes to the registry. Pass the sender for
+-- sendTransferLegAsSenderAndExpectCompleted, and the sender and the
+-- receiver for sendTransferLegAsSenderAndReceiverAndExpectCompleted. In
+-- Canton Coin the context does not depend on the actors, and it holds the
+-- receiver's TransferPreapproval if there is one.
+requestTransferContext
+  : MultiRegistry -> [Party] -> Time -> Admin -> [ContractId Holding] -> Alloc.TransferLeg
+  -> Script (WithDisclosures TransferContext)
+requestTransferContext registries actorsP executeBefore admin inputHoldingCids transferLeg = do
+  registry <- getRegistryApiV2 registries admin
+  requestedAt <- getTime
+  factoryWithContext <- RegistryApiV2.getTransferFactory registry TI.TransferFactory_Transfer with
+    transfer = TI.Transfer with
+      sender = transferLeg.sender
+      receiver = transferLeg.receiver
+      amount = transferLeg.amount
+      instrumentId = InstrumentId with admin; id = transferLeg.instrumentId
+      requestedAt
+      executeBefore
+      inputHoldingCids
+      meta = transferLeg.meta
+    actors = actorsP
+    extraArgs = emptyExtraArgs
+  pure WithDisclosures with
+    context = TransferContext with
+      factoryCid = factoryWithContext.factoryCid
+      requestedAt
+      extraArgs = factoryWithContext.arg.extraArgs
+    disclosures = factoryWithContext.disclosures
+
+
+-- Settling by allocation
+-------------------------
+
+-- | The settle batch context of each admin of the exchanges' instruments, with
+-- each allocation in its last iteration. Pass the exchanges and the
+-- allocations that the choice passes to settleExchanges.
+requestSettleExchangesContexts
+  : MultiRegistry -> Alloc.SettlementInfo -> Map ExchangeId Exchange
+  -> [(ContractId Alloc.Allocation, Alloc.AllocationView)]
+  -> Script (WithDisclosures (Map Admin SettleBatchContext))
+requestSettleExchangesContexts registries settlement exchanges allAllocations =
+  requestPerAdminSettleBatchContexts registries settlement transferLegBatches
+    (mkFinalizedAllocationBatchesInLastIteration transferLegBatches (selectBatchAllocations transferLegBatches allAllocations))
+  where
+    transferLegBatches = mkTransferLegBatches exchanges
+
+-- | The settle batch context of each admin of the transfer leg batches, as
+-- requestSettleBatchContext requests each, with the disclosures of all. The
+-- backend finalizes the allocations as the choice does
+-- (mkFinalizedAllocationBatchesInLastIteration,
+-- mkFinalizedAllocationBatchesReservingRemainder).
+requestPerAdminSettleBatchContexts
+  : MultiRegistry -> Alloc.SettlementInfo -> TransferLegBatches -> FinalizedAllocationBatches
+  -> Script (WithDisclosures (Map Admin SettleBatchContext))
+requestPerAdminSettleBatchContexts registries settlement transferLegBatches finalizedAllocationBatches = do
+  settleBatches <- forA (Map.toList transferLegBatches) $ \(admin, transferLegs) -> do
+    settleBatch <- requestSettleBatchContext registries settlement admin transferLegs
+      (fromOptional [] (Map.lookup admin finalizedAllocationBatches))
+    pure (admin, settleBatch)
+  pure WithDisclosures with
+    context = Map.fromList [(admin, settleBatch.context) | (admin, settleBatch) <- settleBatches]
+    disclosures = mconcat [settleBatch.disclosures | (_, settleBatch) <- settleBatches]
+
+-- | The admin's settlement factory and its context for one batch of the
+-- settlement. The transfer legs and the finalized allocations are those
+-- that the batch settles: the registry discloses the holdings that these
+-- allocations lock, which the executors do not see. The settlement's
+-- executors are the actors.
+requestSettleBatchContext
+  : MultiRegistry -> Alloc.SettlementInfo -> Admin -> [Alloc.TransferLeg] -> [Alloc.FinalizedAllocation]
+  -> Script (WithDisclosures SettleBatchContext)
+requestSettleBatchContext registries settlement admin transferLegs finalizedAllocations = do
+  registry <- getRegistryApiV2 registries admin
+  factoryWithContext <- RegistryApiV2.getSettlementFactory registry Alloc.SettlementFactory_SettleBatch with
+    settlement
+    transferLegs
+    allocations = finalizedAllocations
+    actors = settlement.executors
+    extraArgs = emptyExtraArgs
+  pure WithDisclosures with
+    context = SettleBatchContext with
+      factoryCid = factoryWithContext.factoryCid
+      extraArgs = factoryWithContext.arg.extraArgs
+    disclosures = factoryWithContext.disclosures
+
+

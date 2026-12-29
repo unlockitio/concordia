@@ -45,9 +45,9 @@ The sealed-bid and the Dutch templates of cap-auctions each import one module of
 Each part has its tests in packages of their own, and no library test depends on an example. There are four kinds of test package:
 
 - **Unit tests** (`tests/unit`) test the helpers without a token registry, the app with which an issuer issues and manages its tokens. Every part has them.
-- **Ledger tests** (`tests/ledger`) test contracts on the ledger. Those of cap-exchange and cap-auctions settle against test token registries. Those of cap-core use templates of their own. cap-governance and dec-operator have no ledger tests, so some of their unit tests submit to the ledger.
+- **Ledger tests** (`tests/ledger`) set up a ledger and test contracts on it. Those of cap-exchange and cap-auctions settle against test token registries, and the demos of the examples use the same setup. Those of cap-core use templates of their own. cap-governance and dec-operator have no ledger tests, so some of their unit tests submit to the ledger.
 - **Test templates** (`test-templates`) are templates that call the helpers, so that the ledger tests do not need the templates of an example. cap-exchange and cap-auctions have them. Those of cap-auctions are only for bids that do not implement the `Bid` interface. cap-governance also has test templates, which are for the tests of an app.
-- **Script helpers** (`testing`) set up the ledger or simulate what happens off-ledger. They model registries, wallets, app backends and the service of a dec-operator member. Every part except cap-core has them. The examples use them too.
+- **Script helpers** (`testing`) simulate what happens off-ledger. They model registries, wallets, app backends and the service of a dec-operator member. Every part except cap-core has them. The examples use them too.
 
 ## Next steps
 

@@ -2,9 +2,10 @@
 
 -- | The happy path that README.md draws. The principal sells 10 LOT for
 -- Amulet, from a clock price of 10 down to a reserve price of 5. The operator
--- is the only authority and the only executor. The registries, parties and
--- helpers come from cap-auctions/testing: LOT is of a test-token registry,
--- and every party starts with 100 LOT and 1000 Amulet. A bidder pays by
+-- is the only authority and the only executor. The registries and parties
+-- come from cap-auctions/tests/ledger, and the helpers from
+-- cap-auctions/testing: LOT is of a test-token registry, and every party
+-- starts with 100 LOT and 1000 Amulet. A bidder pays by
 -- transfer, with itself and the principal as actors, and Amulet's registry
 -- completes such a transfer in one step.
 module Cap.Examples.Auctions.DutchSingleLot.Demo where
@@ -16,19 +17,19 @@ import DA.Time (addRelTime, hours)
 import Daml.Script
 
 import Splice.TokenStandard.Utils (basicAccount)
-import Splice.Testing.Utils (discloseMany', queryDisclosure')
-import Splice.Testing.TokenStandard.WalletClientV2 (checkBalance, listAllocationsV2, listUnlockedHoldingCidsFor)
+import Splice.Testing.Utils (discloseMany')
+import Splice.Testing.TokenStandard.WalletClientV2 (checkBalance, listAllocationsV2)
 
 import Cap.Auctions.AuctionV1
-import Cap.Auctions.BidV1 (Quote (..))
-import Cap.Auctions.Utils.Dutch (mkBidderReceiptAllocationSpecification, dutchClockPrice, mkPrincipalSendAllocationSpecification)
+import Cap.Auctions.Utils.Dutch (mkBidderReceiptAllocationSpecification)
 
-import Cap.Auctions.Dutch.Auction
-import Cap.Auctions.Dutch.AuctionProposal (DutchAuctionProposal (..), DutchAuctionProposal_Accept (..))
+import Cap.Auctions.Dutch.AuctionProposal (DutchAuctionProposal (..))
 
-import Cap.Exchange.Testing.Wallet (allocateSpecifications)
-import Cap.Auctions.Testing.Backend.Dutch
-import Cap.Auctions.Testing.Env
+import Cap.Exchange.Testing.Wallet (allocateWithSpecifications)
+import Cap.Auctions.Testing.Backend.Dutch.Bidder (prepareDutchBid)
+import Cap.Auctions.Testing.Backend.Dutch.Operator (requestDutchLotSettleBatchContext)
+import Cap.Auctions.Testing.Backend.Dutch.Principal (prepareDutchAuctionAccept)
+import Cap.Auctions.Tests.Env
 
 
 -- | Alice bids 6 two hours after bidding opens, at 8. Bob bids 4 three
@@ -45,50 +46,40 @@ dutchSingleLotPayAsBid = do
   base <- setupAuctionEnv "dutch-bids"
   let env = base with terms.payment = base.amuletInstrumentId
   let operatorP = env.authorityP
-      principalAccounts = mkAccounts env.principalP
 
   -- Setup: the operator proposes the auction with a clock from 10 that falls
-  -- by 1 every hour. Before bidding opens, the principal makes its open
-  -- allocations and accepts.
+  -- by 1 every hour. Before bidding opens, the principal's wallet makes its
+  -- open allocation of the lot (prepareDutchAuctionAccept), and the principal
+  -- accepts.
   auctionProposal <- submit operatorP $ createCmd DutchAuctionProposal with
     principal = env.principalP
     auctionInfo = env.auctionInfo
     terms = env.terms
     schedule = env.schedule
     clock = PriceClock with startPrice = 10.0; priceStep = 1.0; tickInterval = hours 1
-  principalAllocationCids <- allocateSpecifications env.registries env.principalP env.auctionInfo.settlement
-    [mkPrincipalSendAllocationSpecification env.terms env.schedule principalAccounts]
-  accepted <- submit env.principalP $
-    exerciseCmd auctionProposal DutchAuctionProposal_Accept with principalAccounts; principalAllocationCids
+    extraObservers = []
+  accept <- prepareDutchAuctionAccept env.registries auctionProposal (mkAccounts env.principalP)
+  accepted <- submit env.principalP $ exerciseCmd auctionProposal accept
   let auction = accepted.auctionCid
 
-  -- Bids: each bidder's wallet makes its open receipt of the lot, and
-  -- collects its Amulet holdings. The backend requests the contexts of the
-  -- payment and of the lot's batch. The operator discloses the auction and
-  -- the principal's allocation to the bidder, and the lot's registry the
-  -- holdings that the allocation locks. Each bid archives the auction and creates it again
-  -- with what remains, until the lot is sold.
+  -- Bids: each bidder's wallet makes its open receipt of the lot. The
+  -- operator's backend requests the context of the lot's batch, and discloses
+  -- the auction and the principal's allocation to the bidder. The lot's
+  -- registry discloses the holdings that the allocation locks. The bidder's
+  -- app then lists the bidder's Amulet holdings and requests the context of
+  -- the payment. Each bid archives the auction and creates it again with what
+  -- remains, until the lot is sold.
   sold <- foldlA (\current (bidderP, hoursOpen, amount, price) -> do
       Some auctionCid <- pure current
-      [bidderReceiptAllocationCid] <- allocateSpecifications env.registries bidderP env.auctionInfo.settlement
+      [bidderReceiptAllocationCid] <- allocateWithSpecifications env.registries bidderP env.auctionInfo.settlement
         [mkBidderReceiptAllocationSpecification env.terms env.schedule (mkAccounts bidderP)]
       setTime (addRelTime env.schedule.biddingOpensAt (hours hoursOpen))
-      now <- getTime
-      Some auctionC <- queryContractId operatorP auctionCid
-      let clockPrice = dutchClockPrice env.terms.direction env.terms.reservePrice auctionC.clock env.schedule.biddingOpensAt now
-      bidderHoldingCids <- listUnlockedHoldingCidsFor (basicAccount bidderP) bidderP env.terms.payment
-      auctionDisclosure <- queryDisclosure' @DutchAuction operatorP auctionCid
-      bidContexts <- requestDutchBidContexts env.registries operatorP (view (toInterface @Auction auctionC))
-        auctionC.remainingLotSupply (mkAccounts bidderP) (Quote with price = clockPrice; amount)
-        bidderHoldingCids bidderReceiptAllocationCid
-      result <- submit (actAs bidderP <> discloseMany' (auctionDisclosure <> bidContexts.disclosures)) $
-        exerciseCmd auctionCid DutchAuction_Bid with
-          bidderAccounts = mkAccounts bidderP
-          lotAmount = amount
-          bidderHoldingCids
-          paymentTransferContext = bidContexts.paymentTransferContext
-          bidderReceiptAllocationCid
-          lotSettleBatchContext = bidContexts.lotSettleBatchContext
+      Some currentAuction <- queryContractId operatorP auctionCid
+      lotSettleBatch <- requestDutchLotSettleBatchContext env.registries operatorP auctionCid
+        amount bidderReceiptAllocationCid
+      (bidArgument, bidDisclosures) <- prepareDutchBid env.registries currentAuction
+        (mkAccounts bidderP) amount bidderReceiptAllocationCid lotSettleBatch
+      result <- submit (actAs bidderP <> discloseMany' bidDisclosures) $ exerciseCmd auctionCid bidArgument
       result.price === price
       pure result.auctionCid)
     (Some auction)

@@ -76,7 +76,7 @@ template TestPlainAuction
         cancelContexts : Map (ContractId Alloc.Allocation) ExtraArgs
       controller Set.toList auction.auctionInfo.resolverId.authorities
       do
-        (settled, _, _) <- defaultCloseSealedAuction auction bidCids settleBatchContexts cancelContexts
+        (settled, _, _, _) <- defaultCloseSealedAuction auction bidCids settleBatchContexts cancelContexts
         pure TestPlainAuction_CloseResult with settled
 
     choice TestPlainAuction_CloseByInterface : TestPlainAuction_CloseResult
@@ -86,5 +86,5 @@ template TestPlainAuction
         cancelContexts : Map (ContractId Alloc.Allocation) ExtraArgs
       controller Set.toList auction.auctionInfo.resolverId.authorities
       do
-        (settled, _, _) <- defaultCloseSealedAuction auction bidCids settleBatchContexts cancelContexts
+        (settled, _, _, _) <- defaultCloseSealedAuction auction bidCids settleBatchContexts cancelContexts
         pure TestPlainAuction_CloseResult with settled

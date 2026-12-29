@@ -23,19 +23,19 @@ import qualified DA.Map as Map
 import DA.Optional (fromOptional)
 import Daml.Script
 
+import Splice.TokenStandard.Utils (regularAccountOwner)
 import Splice.Testing.TokenStandard.MultiRegistry (MultiRegistry)
 import Splice.Testing.TokenStandard.WalletClientV2 (listUnlockedHoldingCidsFor)
 import Splice.Testing.Utils (Disclosures')
 
-import Cap.Exchange.Utils.Common.Accounts (expectSameOwner)
 import Cap.Exchange.Utils.Common.Settlement (mkFinalizedAllocationBatchesInLastIteration, selectBatchAllocations)
-import Cap.Exchange.Utils.Common.TransferLegs
-  (mkMakerSendingTransferLeg, mkMakerSendingTransferLegBatch, mkTakerSendingTransferLeg, mkTransferLegBatches)
+import Cap.Exchange.Utils.Common.TransferLegs (mkMakerSendingTransferLeg, mkMakerSendingTransferLegBatch)
 
-import Cap.Exchange.Testing.Registry (requestSettleBatchContext, requestSettleBatchContexts, requestTransferContext)
 import Cap.Exchange.Testing.Templates.SettleByAllocation
 import Cap.Exchange.Testing.Templates.SettleByTransferAndAllocation
-import Cap.Exchange.Testing.Backend.Allocations (findAllocationsByInterface, listSettlementAllocationsOfAccounts)
+import Cap.Exchange.Testing.Backend
+  ( listSettlementAllocationsOfAccounts, queryAllocationsByContractIds, requestSettleBatchContext
+  , requestSettleExchangesContexts, requestTakerLegTransferContext )
 
 
 -- | The settle choice of a TestSettleByAllocation: the taker's allocations of the
@@ -47,20 +47,18 @@ prepareSettleByAllocation registries takerP settleByAllocationCid = do
   -- Read the contract to settle.
   Some settleByAllocation <- queryContractId takerP settleByAllocationCid
   let exchange = settleByAllocation.exchange
-      transferLegBatches = mkTransferLegBatches (Map.fromList [(settleByAllocation.exchangeId, exchange)])
   -- Look up the maker's allocations that the contract names.
-  makerAllocations <- findAllocationsByInterface takerP settleByAllocation.makerAllocations
+  makerAllocations <- queryAllocationsByContractIds takerP settleByAllocation.makerAllocations
   -- Find the taker's allocations of the settlement.
   takerAllocations <- listSettlementAllocationsOfAccounts takerP settleByAllocation.settlement exchange.takerAccounts
   -- Request a settle batch context from the registry of each admin.
-  (settleBatchContexts, settleBatchContextDisclosures) <- requestSettleBatchContexts registries
-    settleByAllocation.settlement transferLegBatches
-    (mkFinalizedAllocationBatchesInLastIteration transferLegBatches (selectBatchAllocations transferLegBatches (makerAllocations <> takerAllocations)))
+  settleBatches <- requestSettleExchangesContexts registries settleByAllocation.settlement
+    (Map.fromList [(settleByAllocation.exchangeId, exchange)]) (makerAllocations <> takerAllocations)
   -- Build the choice argument.
   let settleArgument = TestSettleByAllocation_Settle with
         takerAllocations = map fst takerAllocations
-        settleBatchContexts
-  pure (settleArgument, settleBatchContextDisclosures)
+        settleBatchContexts = settleBatches.context
+  pure (settleArgument, settleBatches.disclosures)
 
 -- | The settle choice of a TestSettleByTransferAndAllocation: a transfer
 -- context for the taker's transfer leg, from all of the taker's unlocked
@@ -80,7 +78,7 @@ prepareSettleByTransferAndAllocation registries takerP settleByTransferAndAlloca
       makerTransferLegs = [mkMakerSendingTransferLeg exchangeId exchange]
       makerTransferLegBatches = mkMakerSendingTransferLegBatch exchangeId exchange
   -- Look up the maker's allocations that the contract names.
-  makerAllocations <- findAllocationsByInterface takerP settleByTransferAndAllocation.makerAllocations
+  makerAllocations <- queryAllocationsByContractIds takerP settleByTransferAndAllocation.makerAllocations
   -- Find the taker's receipt of the maker's transfer leg.
   takerAllocations <- listSettlementAllocationsOfAccounts takerP settleByTransferAndAllocation.settlement exchange.takerAccounts
   takerReceipt@(takerReceiptCid, _) <- case takerAllocations of
@@ -90,23 +88,20 @@ prepareSettleByTransferAndAllocation registries takerP settleByTransferAndAlloca
   let makerFinalizedAllocationBatches = mkFinalizedAllocationBatchesInLastIteration makerTransferLegBatches
         (selectBatchAllocations makerTransferLegBatches (makerAllocations <> [takerReceipt]))
   -- List the taker's unlocked holdings of what it sends.
+  let takerSendingAccount = exchange.takerAccounts.sendingAccount
   takerInputHoldingCids <- listUnlockedHoldingCidsFor
-    exchange.takerAccounts.sendingAccount takerP exchange.terms.takerSends.instrument
+    takerSendingAccount (regularAccountOwner takerSendingAccount) exchange.terms.takerSends.instrument
   -- Request the transfer context of the taker's transfer leg.
-  (takerTransferContext, takerTransferContextDisclosures) <- requestTransferContext registries
-    [expectSameOwner exchange.takerAccounts, expectSameOwner exchange.makerAccounts]
-    settleByTransferAndAllocation.settleBefore exchange.terms.takerSends.instrument.admin
-    takerInputHoldingCids (mkTakerSendingTransferLeg exchangeId exchange)
+  takerTransfer <- requestTakerLegTransferContext registries settleByTransferAndAllocation.settleBefore
+    takerInputHoldingCids exchangeId exchange
   -- Request the settle batch context of the maker's transfer leg.
-  (makerSettleBatchContext, makerSettleBatchContextDisclosures) <- requestSettleBatchContext registries
+  makerSettleBatch <- requestSettleBatchContext registries
     settleByTransferAndAllocation.settlement makerSendingAdmin makerTransferLegs
     (fromOptional [] (Map.lookup makerSendingAdmin makerFinalizedAllocationBatches))
   -- Build the choice argument.
   let settleArgument = TestSettleByTransferAndAllocation_Settle with
         takerInputHoldingCids
-        takerTransferContext
+        takerTransferContext = takerTransfer.context
         takerReceiptCid
-        makerSettleBatchContext
-  pure
-    ( settleArgument
-    , takerTransferContextDisclosures <> makerSettleBatchContextDisclosures )
+        makerSettleBatchContext = makerSettleBatch.context
+  pure (settleArgument, takerTransfer.disclosures <> makerSettleBatch.disclosures)

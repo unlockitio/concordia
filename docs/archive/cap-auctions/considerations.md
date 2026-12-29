@@ -31,7 +31,7 @@ What the request must contain depends on the registry:
   the context. The settle request must therefore contain transfer legs with
   every such account. The operator sees the bids, so it can clear them with
   the functions that the close uses and send the resulting transfer legs, as
-  `requestSealedCloseContexts` (`cap-auctions/testing`) does. Extra accounts
+  `prepareSealedClose` (`cap-auctions/testing`) does. Extra accounts
   are harmless: the token fetches every config in the context and only
   requires those it needs.
   Because the allocate context depends on the authorizer, the choices that

@@ -34,6 +34,8 @@ data-dependencies:
 - ../auction/.daml/dist/cap-auctions-auction-v1-0.1.0.dar
 - ../bid/.daml/dist/cap-auctions-bid-v1-0.1.0.dar
 - ../utils/.daml/dist/cap-auctions-utils-0.1.0.dar
+- ../sealed/.daml/dist/cap-auctions-sealed-templates-0.1.0.dar
+- ../dutch/.daml/dist/cap-auctions-dutch-templates-0.1.0.dar
 build-options:
   - --target=2.3
   - --explicit-serializable=yes

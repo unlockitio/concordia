@@ -106,7 +106,7 @@ template SealedBid
         inputHoldingCids : [ContractId Holding]
         -- ^ The holdings to add to the released ones. Empty if those are
         -- enough. The registry returns the change.
-        cancelExtraArgs : ExtraArgs
+        cancelContext : ExtraArgs
         -- ^ The context to cancel the allocation of what the bid sends.
         allocateContext : AllocateContext
         -- ^ For the new allocation of what the bid sends.
@@ -127,7 +127,7 @@ template SealedBid
         releasedHoldingCids <- forA sendAllocations $ \(allocationCid, _) -> do
           cancelled <- exercise allocationCid Alloc.Allocation_Cancel with
             actors = auctionInfo.settlement.executors
-            extraArgs = cancelExtraArgs
+            extraArgs = cancelContext
           requireMet
             [ "allocation " <> show allocationCid <> " is not cancelled"
             | cancelled.output /= Alloc.AllocationResult_Cancelled
