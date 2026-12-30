@@ -1,6 +1,7 @@
 package org.concordia.babycdf;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import java.time.Instant;
 import java.util.*;
 
 /** Offline adapter for the captured GitVote binding-votes table. */
@@ -96,5 +97,147 @@ public final class GitVoteTableInputs {
     private static AttributedVoteInputs.Result invalid(AttributedVoteInputs.Subject subject, String context,
             DelegatedIdentityConfig config) {
         return AttributedVoteInputs.prepare(subject, context, config, true, false, List.of());
+    }
+
+    public enum CreationStatus { CLOSED, ACTIVE, CANCELLED, INCOMPLETE, INVALID }
+
+    /** {@code votedAt} is empty when the source timestamp is unusable; it is never inferred from the close. */
+    public record BindingVote(AttributedVoteInputs.Observation vote, String sourceTimestamp, Optional<Instant> votedAt) {}
+
+    /** Only CLOSED carries a tally: CLOSED with no binding votes is a positively reported zero. */
+    public record CreationRound(long creationId, CreationStatus status, OptionalLong closeId,
+            List<BindingVote> bindingVotes, String reason) {
+        public CreationRound { bindingVotes = List.copyOf(bindingVotes); }
+    }
+
+    private static final java.util.regex.Pattern BINDING_HEADING =
+            java.util.regex.Pattern.compile("### Binding votes \\((\\d{1,9})\\)");
+    private static final java.util.regex.Pattern NON_BINDING_HEADING = java.util.regex.Pattern.compile(
+            "(?:### |<summary>\\s*<h3>)?Non-binding votes \\(\\d+\\)(?:</h3>\\s*</summary>)?");
+    private static final java.time.format.DateTimeFormatter VOTE_TIME = new java.time.format.DateTimeFormatterBuilder()
+            .appendPattern("uuuu-MM-dd H:mm:ss")
+            .appendFraction(java.time.temporal.ChronoField.NANO_OF_SECOND, 0, 9, true)
+            .appendLiteral(' ').appendOffset("+HH:MM:SS", "+00:00:00")
+            .toFormatter(Locale.ROOT).withResolverStyle(java.time.format.ResolverStyle.STRICT);
+
+    /** Extracts the binding votes of the one round opened by the given trusted GitVote creation comment. */
+    public static CreationRound extractCreation(AttributedVoteInputs.Subject subject, long creationId,
+            JsonNode comments, JsonNode edits, boolean complete) {
+        if (!complete) return without(creationId, CreationStatus.INCOMPLETE, "incomplete_capture");
+        if (comments == null || !comments.isArray())
+            return without(creationId, CreationStatus.INVALID, "malformed_capture");
+        if (!subject.repository().equals(SourceEvidenceCollector.REPO))
+            return without(creationId, CreationStatus.INVALID, "unsupported_repository");
+        var selection = OpeningPolicySelection.gitVotes(subject.number(), comments, edits,
+                subject.kind().equals("milestone"));
+        if (selection.route() == OpeningPolicySelection.Route.WAIT)
+            return without(creationId, CreationStatus.INVALID, selection.reason());
+        var intervals = selection.intervals().stream().filter(row -> row.creationId() == creationId).toList();
+        if (intervals.size() != 1) return without(creationId, CreationStatus.INVALID, "unknown_creation");
+        var interval = intervals.getFirst();
+        if (interval.cancelledAt() != null) return without(creationId, CreationStatus.CANCELLED, "vote_cancelled");
+        if (interval.closedAt() == null) return without(creationId, CreationStatus.ACTIVE, "vote_active");
+        long closeId = interval.terminatorId().orElseThrow();
+        var closes = new ArrayList<JsonNode>();
+        for (var comment : comments) if (comment.path("id").longValue() == closeId) closes.add(comment);
+        if (closes.size() != 1) return without(creationId, CreationStatus.INVALID, "ambiguous_close");
+        var close = closes.getFirst();
+        try {
+            return new CreationRound(creationId, CreationStatus.CLOSED, OptionalLong.of(close.path("id").longValue()),
+                    bindingVotes(subject, close, interval), "");
+        } catch (MalformedClose malformed) {
+            return without(creationId, CreationStatus.INVALID, malformed.getMessage());
+        }
+    }
+
+    private static CreationRound without(long creationId, CreationStatus status, String reason) {
+        return new CreationRound(creationId, status, OptionalLong.empty(), List.of(), reason);
+    }
+
+    private static final class MalformedClose extends Exception {
+        MalformedClose(String reason) { super(reason); }
+    }
+
+    private static List<BindingVote> bindingVotes(AttributedVoteInputs.Subject subject, JsonNode close,
+            OpeningPolicySelection.GitVoteInterval interval) throws MalformedClose {
+        enum Section { INTRODUCTION, SUMMARY, BINDING, NON_BINDING }
+        var section = Section.INTRODUCTION;
+        var summary = new ArrayList<List<String>>();
+        var binding = new ArrayList<List<String>>();
+        long declared = 0;
+        String[] lines = close.path("body").asText().split("\\R");
+        if (!lines[0].strip().equals("## Vote closed")) throw new MalformedClose("malformed_close_title");
+        for (int i = 1; i < lines.length; i++) {
+            String line = lines[i].strip();
+            var heading = BINDING_HEADING.matcher(line);
+            if (line.equals("### Summary") && section == Section.INTRODUCTION) section = Section.SUMMARY;
+            else if (heading.matches() && section == Section.SUMMARY) {
+                section = Section.BINDING;
+                declared = Long.parseLong(heading.group(1));
+                if (declared == 0) throw new MalformedClose("inconsistent_binding_count");
+            } else if (NON_BINDING_HEADING.matcher(line).matches()
+                    && (section == Section.SUMMARY || section == Section.BINDING)) section = Section.NON_BINDING;
+            else if (line.startsWith("#")) throw new MalformedClose("unexpected_close_section");
+            else if (section == Section.SUMMARY || section == Section.BINDING) {
+                if (line.startsWith("|")) (section == Section.SUMMARY ? summary : binding).add(cells(line));
+                else if (!line.isEmpty() && !line.equals("<details>") && !line.startsWith("<!--"))
+                    throw new MalformedClose("unexpected_close_content");
+            }
+        }
+        if (summary.size() != 3 || !summary.get(0).equals(List.of("In favor", "Against", "Abstain", "Not voted"))
+                || !separator(summary.get(1), 4)
+                || !summary.get(2).stream().allMatch(count -> count.matches("[0-9]{1,9}")))
+            throw new MalformedClose("missing_or_malformed_summary");
+        var counts = summary.get(2).stream().map(Long::parseLong).toList();
+        if (counts.get(0) + counts.get(1) + counts.get(2) != declared)
+            throw new MalformedClose("inconsistent_binding_count");
+        if (section != Section.BINDING && binding.isEmpty() && declared == 0) return List.of();
+        if (binding.size() != declared + 2 || !binding.get(0).equals(List.of("User", "Vote", "Timestamp"))
+                || !separator(binding.get(1), 3)) throw new MalformedClose("malformed_binding_table");
+        var votes = new ArrayList<BindingVote>();
+        var voters = new HashSet<String>();
+        var tally = new EnumMap<AttributedVoteInputs.Choice, Long>(AttributedVoteInputs.Choice.class);
+        var evidence = new AttributedVoteInputs.Evidence(close.path("html_url").asText(), close.path("id").asText(),
+                subject.sha());
+        for (var row : binding.subList(2, binding.size())) {
+            if (row.size() != 3 || !row.get(0).startsWith("@")
+                    || !AttributedVoteInputs.validLogin(row.get(0).substring(1)))
+                throw new MalformedClose("malformed_binding_row");
+            String login = row.get(0).substring(1);
+            var choice = switch (row.get(1)) {
+                case "In favor" -> AttributedVoteInputs.Choice.YES;
+                case "Against" -> AttributedVoteInputs.Choice.NO;
+                case "Abstain" -> AttributedVoteInputs.Choice.ABSTAIN;
+                default -> throw new MalformedClose("malformed_binding_row");
+            };
+            if (!voters.add(login.toLowerCase(Locale.ROOT))) throw new MalformedClose("duplicate_binding_voter");
+            var votedAt = voteTime(row.get(2));
+            if (votedAt.isPresent() && (votedAt.get().isBefore(interval.createdAt())
+                    || votedAt.get().isAfter(interval.closedAt())))
+                throw new MalformedClose("binding_vote_outside_round");
+            tally.merge(choice, 1L, Long::sum);
+            votes.add(new BindingVote(new AttributedVoteInputs.Observation(login, choice, evidence), row.get(2), votedAt));
+        }
+        var reported = Map.of(AttributedVoteInputs.Choice.YES, counts.get(0),
+                AttributedVoteInputs.Choice.NO, counts.get(1), AttributedVoteInputs.Choice.ABSTAIN, counts.get(2));
+        for (var column : reported.entrySet())
+            if (!column.getValue().equals(tally.getOrDefault(column.getKey(), 0L)))
+                throw new MalformedClose("inconsistent_binding_count");
+        return votes;
+    }
+
+    private static List<String> cells(String line) throws MalformedClose {
+        String[] parts = line.split("\\|", -1);
+        if (parts.length < 3 || !parts[parts.length - 1].isBlank()) throw new MalformedClose("malformed_table_row");
+        return Arrays.stream(parts, 1, parts.length - 1).map(String::strip).toList();
+    }
+
+    private static boolean separator(List<String> cells, int columns) {
+        return cells.size() == columns && cells.stream().allMatch(cell -> cell.matches(":?-+:?"));
+    }
+
+    private static Optional<Instant> voteTime(String source) {
+        try { return Optional.of(java.time.OffsetDateTime.parse(source, VOTE_TIME).toInstant()); }
+        catch (java.time.DateTimeException unusable) { return Optional.empty(); }
     }
 }

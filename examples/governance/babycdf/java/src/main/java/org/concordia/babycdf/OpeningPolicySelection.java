@@ -22,7 +22,9 @@ final class OpeningPolicySelection {
             return value != null && value.matches("[0-9a-f]{64}");
         }
     }
-    record GitVoteInterval(long creationId, long commandId, Instant createdAt, Instant closedAt, Instant cancelledAt) {}
+    /** {@code terminatorId} is the closing or cancelling comment, empty while the vote is active. */
+    record GitVoteInterval(long creationId, long commandId, Instant createdAt, Instant closedAt, Instant cancelledAt,
+                           java.util.OptionalLong terminatorId) {}
 
     record Selection(Route route, String reason, Proof proof, java.util.List<GitVoteInterval> intervals) {
         Selection(Route route, String reason, Proof proof) { this(route, reason, proof, java.util.List.of()); }
@@ -192,7 +194,9 @@ final class OpeningPolicySelection {
                 var endedAt = end == null ? null : timestamp(end.path("created_at"));
                 observedIntervals.add(new GitVoteInterval(interval[1].path("id").longValue(),
                         interval[0].path("id").longValue(), timestamp(interval[1].path("created_at")),
-                        cancelled(end) ? null : endedAt, cancelled(end) ? endedAt : null));
+                        cancelled(end) ? null : endedAt, cancelled(end) ? endedAt : null,
+                        end == null ? java.util.OptionalLong.empty()
+                                : java.util.OptionalLong.of(end.path("id").longValue())));
             }
         }
         if (observedIntervals.isEmpty()) return new Selection(Route.NO_OPEN, "no_gitvote", null);
