@@ -63,7 +63,7 @@ data ExecutionTiming
   deriving (Eq, Show)
 
 
-------------------  EXECUTABLE  ------------------
+------------------  TIMELOCK  ------------------
 
 -- | Who may execute or cancel a timelocked action, and when. The vote record
 -- stores them in ET_Timelocked, and the Timelock that the closing creates

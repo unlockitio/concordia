@@ -40,7 +40,7 @@ instance IsAnyValue Decision where
   fromAnyValue (AV_List [AV_Text "KeepRegistry", AV_Party party]) = Some (KeepRegistry party)
   fromAnyValue _ = None
 
--- These policies are local to the demo, not a rule of the CIPs name model.
+-- These policies are local to the demo, not a rule of the credential name model.
 data ElectoratePolicy = SnapshotAtOpen | CurrentMembership deriving (Eq, Show)
 data Decision = KeepFirst | KeepSecond | KeepRegistry Party deriving (Eq, Show)
 
@@ -393,7 +393,7 @@ template Ruling
     signatory caseAuthority
     observer Set.toList (Set.union participants electorate)
 
-    -- An acknowledgement is separate from the registry's CIPs credential act.
+    -- An acknowledgement is separate from the registry's credential act.
     choice Ruling_Follow : ContractId Ruling
       with
         registry : Party

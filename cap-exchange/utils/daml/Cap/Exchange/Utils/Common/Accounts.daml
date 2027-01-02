@@ -4,10 +4,7 @@
 --
 -- cap-exchange uses regular accounts only, as Splice's holdings do: each
 -- account has an owner, who sends from it and receives into it, and the
--- helpers act as that owner (Splice's regularAccountOwner). For regular and
--- special accounts, and the provider of an account, see CIP-0112, section
--- 4.3.2:
--- https://github.com/canton-foundation/cips/blob/main/cip-0112/cip-0112.md#432-accounts-instead-of-parties
+-- helpers act as that owner (Splice's regularAccountOwner).
 -- An account's provider, if any, approves as the registry's account
 -- configuration requires, outside the exchange: a provider that must co-sign
 -- each transfer is not supported.

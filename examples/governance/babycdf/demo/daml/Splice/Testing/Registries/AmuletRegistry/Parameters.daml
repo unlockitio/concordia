@@ -141,7 +141,7 @@ issuanceConfig_10plus = IssuanceConfig with
   validatorRewardCap = 0.2
   featuredAppRewardCap = 100.0
   unfeaturedAppRewardCap = 0.6
-  optValidatorFaucetCap = None -- We use the default of 2.85 USD introduced in the upgrade for CIP-3
+  optValidatorFaucetCap = None -- We use the default of 2.85 USD
   optDevelopmentFundPercentage = Some 0.0
 
 

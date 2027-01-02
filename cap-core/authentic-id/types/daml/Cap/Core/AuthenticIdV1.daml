@@ -14,5 +14,5 @@ data AuthenticId = AuthenticId
   with
     authorities : Set Party
     name : Text
-    -- ^ The authorities are trusted to keep it unique and so a
+    -- ^ The authorities are trusted to keep it unique.
   deriving (Eq, Show, Ord)

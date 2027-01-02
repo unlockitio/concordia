@@ -81,7 +81,7 @@ readIdentity targetId cid = do
   pure None
 
 
-------------------  CHECKS OF ACTION AND EXECUTABLE  ------------------
+------------------  CHECKS OF EXTERNAL ACTION AND TIMELOCK  ------------------
 -- The checks that the ExternalAction and Timelock interfaces require of their
 -- implementations. An implementation runs the check for its choice first. The
 -- time checks do not call getTime.

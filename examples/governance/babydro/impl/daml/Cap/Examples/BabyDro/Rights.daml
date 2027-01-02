@@ -76,7 +76,7 @@ template RegisteredVotingRight
       view = rightView dro consortiumId member issuedAt expiresAt
       credential_publicFetchImpl _ _ = pure (view (toInterface @Credential this))
       credential_removeSelfAsHolderImpl _ _ = abort "voting right holder cannot be removed"
-      -- Both CIPs archive choices route here, so this abort closes the holder
+      -- Both credential archive choices route here, so this abort closes the holder
       -- route and the anchorer route alike. Retirement goes through the
       -- template's own revocation choice instead.
       credential_archiveAsAllHoldersImpl _ _ = abort "voting right is retired only by issuer revocation"
@@ -155,7 +155,7 @@ template VotingRightInvitation
         assertMsg "invitation already expired" (issuedAt < expiresAt)
         create DirectVotingRight with dro; consortiumId; member; stint; issuedAt; expiresAt
 
-    -- The registry route mints the same entitlement through the CIPs registry
+    -- The registry route mints the same entitlement through the credential registry
     -- factory. The factory is the DRO's contract, so the member needs it
     -- disclosed; the resulting right is identical in weight and validity.
     choice VotingRightInvitation_AcceptRegistered : ContractId RegisteredVotingRight
@@ -165,7 +165,7 @@ template VotingRightInvitation
         issuedAt <- getTime
         assertMsg "invitation already expired" (issuedAt < expiresAt)
         let credential = rightView dro consortiumId member issuedAt expiresAt
-        -- The CIPs issue choice carries no BabyDRO fields, so the stint rides
+        -- The credential issue choice carries no BabyDRO fields, so the stint rides
         -- in the registration metadata the factory reads back.
         let registration = RegisteredCredentialView dro issuedAt (Some expiresAt)
               (TextMap.fromList [("babydro/stint", AV_Int stint)])

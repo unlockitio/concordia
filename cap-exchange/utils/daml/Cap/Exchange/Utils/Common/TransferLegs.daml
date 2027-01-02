@@ -2,9 +2,10 @@
 
 -- | The two transfer legs of an exchange. A Token Standard transfer leg
 -- names no admin: the container it settles in, a transfer, an allocation or
--- a batch, states the admin, and so does its context, which an acceptance
--- checks against the admin of the instrument in the terms. So a transfer
--- leg here is a bare Alloc.TransferLeg. Every function is pure.
+-- a batch, states the admin. The helpers that settle an exchange take the
+-- admin from the instrument in its terms. The submitter's context states
+-- none. So a transfer leg here is a bare Alloc.TransferLeg. Every function
+-- is pure.
 --
 -- A batch requires each transfer leg id once
 -- (Splice.Api.Token.AllocationV2, SettlementFactory_SettleBatch), and the

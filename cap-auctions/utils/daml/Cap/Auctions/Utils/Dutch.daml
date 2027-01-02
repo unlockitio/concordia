@@ -9,9 +9,8 @@
 -- * At the acceptance, the principal makes its open allocation of the lot,
 --   reserving the supply (mkPrincipalSendAllocationSpecification).
 -- * Before it bids, the bidder makes its open receipt of the lot
---   (mkBidderReceiptAllocationSpecification). For why the receiver allocates
---   too, see CIP-0112, section 4.3.1:
---   https://github.com/canton-foundation/cips/blob/main/cip-0112/cip-0112.md#431-configurable-executors-and-batch-settlement-via-settlementfactory
+--   (mkBidderReceiptAllocationSpecification). The batch that settles the lot
+--   needs the receiver's authorization too, and aborts without it.
 --   The bidder's wallet creates it, from an allocation request or as the app
 --   asks it, so a registry that takes several steps to create an allocation
 --   works too.

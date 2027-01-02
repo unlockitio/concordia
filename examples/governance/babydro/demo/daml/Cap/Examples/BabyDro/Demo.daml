@@ -741,7 +741,7 @@ rightRoutes = script do
   -- transaction cannot carry one.
   Some live <- queryContractId a founded
   Set.fromList (Map.keys live.admitted) === founders
-  -- A member cannot take its own entitlement off the ledger, by either CIPs
+  -- A member cannot take its own entitlement off the ledger, by either credential
   -- archive route or by removing itself as holder.
   submitMustFailContaining "voting right is retired only by issuer revocation" b [] $
     exerciseCmd (toInterfaceContractId @Credential bRight) Credential_ArchiveAsAllHolders

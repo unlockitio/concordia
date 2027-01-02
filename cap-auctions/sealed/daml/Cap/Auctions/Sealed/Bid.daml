@@ -145,8 +145,7 @@ template SealedBid
     -- | The bidder replaces the bid's allocations with ones that it made
     -- before. The choice cancels, as the executors, each allocation that the
     -- bid no longer lists: the bidder cannot withdraw a committed allocation
-    -- before its deadline (CIP-0112, section 4.3.6):
-    -- https://github.com/canton-foundation/cips/blob/main/cip-0112/cip-0112.md#436-committed-allocations-and-iterated-settlement
+    -- before its deadline.
     --
     -- To quote beyond what its allocations reserve, the bidder first sets
     -- larger allocations, then quotes.

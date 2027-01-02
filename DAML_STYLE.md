@@ -4,7 +4,7 @@
 
 Adapted from the [Splice Daml Style Guide](https://github.com/canton-network/splice/blob/3992cf7246fab1d32d7fc6db67fbbe43ff9acba1/DAML_STYLE.md) (Apache-2.0), with changes for Concordia.
 
-Apply these rules to code you write or change. Don't rewrite existing code only to follow them, as that adds review noise. The rules for names are in [`NAMING.md`](NAMING.md).
+Apply these rules to code you write or change. The rules for names are in [`NAMING.md`](NAMING.md).
 
 ## Future proofing
 
@@ -85,13 +85,19 @@ Write doc comments for app developers and auditors, and only where they add info
   ```
 
 * On internal helpers, comment only on caller obligations ("Callers MUST ...") and non-obvious choices. Explain why, not what the code does.
-* When code follows a rule that a Canton Improvement Proposal (CIP) defines, such as the Token Standard, link to the section of the CIP that states the rule. Do not copy the rule into the comment, because the copy can become wrong when the CIP changes. If only the Daml interface states the rule, name the module and the choice or field instead, e.g. `Splice.Api.Token.AllocationV2`, `SettlementInfo.id`. Say only what the code adds or does differently:
+* Keep a module header to what the module is for and what its callers must do. The order in which several functions or templates are used belongs in the docs of the package.
+* State a rule of the Token Standard or of Canton in one sentence, where a caller or an implementer needs it. Do not link to a Canton Improvement Proposal (CIP), unless the code is safe only because another party follows the rule, such as a check that the code leaves to the registry. To point to a Daml interface, name the module and the choice or field, e.g. `Splice.Api.Token.AllocationV2`, `SettlementInfo.id`.
+* To decide where a sentence goes, ask who would make a mistake without it:
 
-  ```daml
-  -- | Settles the exchanges and keeps the remainder of each allocation for the
-  -- next iteration. For iterated settlement, see CIP-0112, section 4.3.6:
-  -- https://github.com/canton-foundation/cips/blob/main/cip-0112/cip-0112.md#436-committed-allocations-and-iterated-settlement
-  ```
+  | The sentence says | Where it goes |
+  |---|---|
+  | What an implementer, caller or controller must do, or what the code does not check | The doc comment of that interface, choice or function |
+  | What a field means, if its name and type leave it open | The comment below the field |
+  | Why a line that looks wrong is right | A comment next to the line |
+  | How several functions or templates work together | `docs/<package>/`, in `architecture.md`, `modules` or `deep-dives/` |
+  | How Canton or the Token Standard works | `docs/<package>/background/` |
+  | Why the design is this one and not another | `docs/<package>/`, in the page about that part |
+  | What the code or another comment already says | Nowhere: delete it |
 
 ## Tests
 

@@ -83,16 +83,15 @@ data ExchangeTerms = ExchangeTerms
     takerSends : Sending
   deriving (Eq, Show)
 
--- | What one transfer leg moves: an amount of an instrument. The amount is
--- positive.
+-- | What one transfer leg moves: an amount of an instrument. The library does
+-- not check that the amount is positive. A registry can reject it when the
+-- transfer leg settles.
 data Sending = Sending
   with
     instrument : InstrumentId
     amount : Decimal
     meta : Metadata
-    -- ^ The metadata of the transfer leg, for example a reason. For the metadata
-    -- keys, see CIP-0056, "Generic Metadata":
-    -- https://github.com/canton-foundation/cips/blob/main/cip-0056/cip-0056.md#generic-metadata
+    -- ^ The metadata of the transfer leg, for example a reason.
     -- It becomes the transfer leg's meta, and the meta of the transfer when
     -- the transfer leg settles by transfer. A registry's batch matches each
     -- allocation's transfer leg sides against the transfer legs, meta

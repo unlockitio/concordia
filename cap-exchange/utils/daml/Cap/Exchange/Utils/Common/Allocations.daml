@@ -35,9 +35,6 @@
 --   (Cap.Exchange.Utils.Common.Settlement, settleTransferLegsInLastIteration).
 --   An open receipt reserves nothing: its funding map is empty.
 --
--- For iterated settlement (nextIterationFunding) and committed allocations,
--- see the same section of CIP-0112.
---
 -- A wallet creates the allocations from the specifications, for example
 -- from an app's allocation request (Token Standard AllocationRequest).
 --
@@ -233,8 +230,8 @@ validateAllocationIsWithdrawn allocationCid result =
 -- authorized it, with its context from the map, and aborts unless each was
 -- withdrawn (validateAllocationIsWithdrawn). Returns them. Withdrawing needs
 -- the owner's authority only; cancelling needs that of every executor of
--- the settlement. For when a committed allocation can be withdrawn, see
--- CIP-0112, section 4.3.6, linked in the module header.
+-- the settlement. A committed allocation cannot be withdrawn before its
+-- settlement deadline.
 expectWithdrawAllocations
   : Party -> Map (ContractId Alloc.Allocation) ExtraArgs -> [ContractId Alloc.Allocation]
   -> Update [ContractId Alloc.Allocation]
@@ -264,8 +261,7 @@ validateAllocationIsCancelled allocationCid result =
 -- settlement, which the registry does not check, or is not cancelled
 -- (validateAllocationIsCancelled). Returns them. Pass the allocations as
 -- fetchAllocations returns them. Cancelling needs the authority of every
--- executor. It also releases committed allocations (CIP-0112, section 4.3.6,
--- linked in the module header).
+-- executor. It also releases committed allocations.
 expectCancelAllocations
   : Alloc.SettlementInfo -> Map (ContractId Alloc.Allocation) ExtraArgs
   -> [(ContractId Alloc.Allocation, Alloc.AllocationView)]

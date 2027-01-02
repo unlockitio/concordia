@@ -204,9 +204,10 @@ clearSealedBids auction presentedBids =
 -- Returns each settled allocation with its result, the allocations cancelled
 -- because no exchange uses them, the kept bids, which took part in clearing
 -- the lot, and the ignored bids, for the choice's result. An ignored bid stays
--- until it expires, and its bidder withdraws its allocations after the
--- settlement deadline. The kept bids rely on the checks they ran at submission
--- (validSealedBid).
+-- active, with its allocations. Before the settlement deadline, the
+-- authorities can release them with a choice of the bid template, such as
+-- SealedBid_Cancel. From the deadline on, its bidder can withdraw them. The
+-- kept bids rely on the checks they ran at submission (validSealedBid).
 defaultCloseSealedAuction
   : (HasFetch t, HasSignatory t, IsBid t)
   => AuctionView

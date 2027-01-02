@@ -39,9 +39,7 @@ data AuctionInfo = AuctionInfo
     -- ^ The name of the pricing rule.
     settlement : SettlementInfo
     -- ^ The settlement of every exchange of the auction. Its executors settle
-    -- and cancel the auction's allocations. The resolver keeps its id unique,
-    -- as CIP-0112, section 4.3.8, requires of an app:
-    -- https://github.com/canton-foundation/cips/blob/main/cip-0112/cip-0112.md#438-app-wallet-and-asset-guidelines-for-allocations
+    -- and cancel the auction's allocations. The resolver keeps its id unique.
   deriving (Eq, Show)
 
 data Direction
@@ -114,7 +112,7 @@ data AuctionView = AuctionView
     schedule : AuctionSchedule
     clock : Optional PriceClock
     -- ^ The price clock of a clock auction, None in the other formats. 
-    -- Implementations MUST require that the clock amtches the format in mechanism
+    -- Implementations MUST require that the clock matches the format in mechanism
     principalAccounts : Accounts
     -- ^ The principal's sending and receiving accounts. The principal is
     -- their owner.
