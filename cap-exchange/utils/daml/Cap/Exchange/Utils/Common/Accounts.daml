@@ -1,17 +1,10 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- | The parties of an exchange, which its accounts name.
+-- | Finds the parties of an exchange from its accounts, and validates the
+-- accounts.
 --
--- cap-exchange uses regular accounts only, as Splice's holdings do: each
--- account has an owner, who sends from it and receives into it, and the
--- helpers act as that owner (Splice's regularAccountOwner).
--- An account's provider, if any, approves as the registry's account
--- configuration requires, outside the exchange: a provider that must co-sign
--- each transfer is not supported.
---
--- A template takes the maker and the taker from the accounts
--- (expectSameOwner exchange.makerAccounts), so it stores no party that
--- could differ from the owner of an account.
+-- Every account must have an owner. The helpers act as the owner only: if an
+-- account has a provider, it MUST give its approval outside the exchange.
 module Cap.Exchange.Utils.Common.Accounts
   ( accountsList
   , expectSameOwner
@@ -26,13 +19,13 @@ import Cap.Core.Checks (Unmet, validateAreDistinct)
 import Cap.Exchange.ExchangeV1 (Accounts (..))
 
 
--- | The sending and the receiving account. Returns one account if they are
--- the same.
+-- | The sending and the receiving account, or one account if they are the
+-- same.
 accountsList : Accounts -> [Account]
 accountsList accounts = dedup [accounts.sendingAccount, accounts.receivingAccount]
 
--- | The party whose accounts these are. Aborts unless the sending and the
--- receiving account have the same owner.
+-- | Expects the owner of both accounts. Aborts if the owners differ or an account has
+-- no owner.
 expectSameOwner : Accounts -> Party
 expectSameOwner accounts = case (accounts.sendingAccount.owner, accounts.receivingAccount.owner) of
   (Some owner, Some receiver) | owner == receiver -> owner
@@ -41,8 +34,9 @@ expectSameOwner accounts = case (accounts.sendingAccount.owner, accounts.receivi
         <> " do not have the same owner"
     )
 
--- | Requires no account to be in the accounts of more than one party. A
--- party that sends from and receives into one account uses it once.
+-- | Validates that no two parties share an account. A party is allowed to send
+-- from and receive into the same account. Does not check that the parties
+-- differ.
 validateAreDistinctAccounts : [Accounts] -> Unmet
 validateAreDistinctAccounts accountsOfParties =
   validateAreDistinct "the account"

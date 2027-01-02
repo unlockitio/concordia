@@ -1,23 +1,15 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- | The two transfer legs of an exchange. A Token Standard transfer leg
--- names no admin: the container it settles in, a transfer, an allocation or
--- a batch, states the admin. The helpers that settle an exchange take the
--- admin from the instrument in its terms. The submitter's context states
--- none. So a transfer leg here is a bare Alloc.TransferLeg. Every function
--- is pure.
+-- | Builds the two transfer legs of an exchange, and groups transfer legs by
+-- admin.
 --
--- A batch requires each transfer leg id once
--- (Splice.Api.Token.AllocationV2, SettlementFactory_SettleBatch), and the
--- transfer legs of every exchange under one admin settle in one batch. So
--- each exchange of a settlement has an ExchangeId, and its transfer legs are
--- "<exchangeId>/maker" and "<exchangeId>/taker" (mkMakerSendingTransferLeg,
--- mkTakerSendingTransferLeg). An allocation states these ids in its transfer
--- leg sides, so the parties agree on the ExchangeId with the terms.
--- mkTransferLegBatches groups the transfer legs of the exchanges by the
--- admin of their instrument, one batch each. mkMakerSendingTransferLegBatch
--- is the batch of the transfer leg the maker sends, for a choice that
--- settles the other transfer leg by transfer.
+-- Each exchange of a settlement MUST have its own ExchangeId: the transfer
+-- leg ids are derived from it, and MUST be unique in a batch. An exact allocation
+-- states these ids, so the parties MUST agree on the ExchangeId before they
+-- allocate.
+--
+-- A transfer leg does not state its admin. The admin is that of its instrument
+-- in the terms.
 module Cap.Exchange.Utils.Common.TransferLegs
   ( mkMakerSendingTransferLeg
   , mkTakerSendingTransferLeg
@@ -33,9 +25,8 @@ import qualified Splice.Api.Token.AllocationV2 as Alloc
 import Cap.Exchange.ExchangeV1 (TransferLegBatches, Exchange (..), ExchangeId)
 
 
--- | The transfer leg the maker sends, with the id "<exchangeId>/maker",
--- from the maker's sending account to the taker's receiving account. It
--- settles under the admin of exchange.terms.makerSends.instrument.
+-- | The transfer leg from the maker's sending account to the taker's receiving
+-- account, with the id "<exchangeId>/maker".
 mkMakerSendingTransferLeg : ExchangeId -> Exchange -> Alloc.TransferLeg
 mkMakerSendingTransferLeg exchangeId exchange = Alloc.TransferLeg with
   transferLegId = exchangeId <> "/maker"
@@ -45,9 +36,8 @@ mkMakerSendingTransferLeg exchangeId exchange = Alloc.TransferLeg with
   instrumentId = exchange.terms.makerSends.instrument.id
   meta = exchange.terms.makerSends.meta
 
--- | The transfer leg the taker sends, with the id "<exchangeId>/taker",
--- from the taker's sending account to the maker's receiving account. It
--- settles under the admin of exchange.terms.takerSends.instrument.
+-- | The transfer leg from the taker's sending account to the maker's receiving
+-- account, with the id "<exchangeId>/taker".
 mkTakerSendingTransferLeg : ExchangeId -> Exchange -> Alloc.TransferLeg
 mkTakerSendingTransferLeg exchangeId exchange = Alloc.TransferLeg with
   transferLegId = exchangeId <> "/taker"
@@ -57,19 +47,15 @@ mkTakerSendingTransferLeg exchangeId exchange = Alloc.TransferLeg with
   instrumentId = exchange.terms.takerSends.instrument.id
   meta = exchange.terms.takerSends.meta
 
--- | The batch of the transfer leg the maker sends
--- (mkMakerSendingTransferLeg), under the admin of
--- exchange.terms.makerSends.instrument. For a choice that settles only that
--- transfer leg by allocation, because the taker sends its own by transfer.
--- The batch needs an allocation for both sides of the transfer leg: the
--- maker's allocation and the taker's receipt.
+-- | The batch with only the transfer leg that the maker sends, for a choice
+-- where the taker sends by transfer. The batch needs the maker's allocation
+-- and the taker's receipt.
 mkMakerSendingTransferLegBatch : ExchangeId -> Exchange -> TransferLegBatches
 mkMakerSendingTransferLegBatch exchangeId exchange =
   Map.fromList [(exchange.terms.makerSends.instrument.admin, [mkMakerSendingTransferLeg exchangeId exchange])]
 
--- | Both transfer legs of every exchange, grouped by the admin they settle
--- under: one batch per admin. Within an admin, the transfer legs follow the
--- order of the exchanges, the maker's before the taker's.
+-- | The transfer legs of every exchange, in one batch per admin. Within a batch,
+-- they follow the order of the exchanges, the maker's before the taker's.
 mkTransferLegBatches : Map ExchangeId Exchange -> TransferLegBatches
 mkTransferLegBatches exchanges = Map.fromListWithR (<>)
   [ transferLeg

@@ -9,25 +9,16 @@ A **module** is one Daml source file. This page says what each module of cap-exc
 | Module | What it does | Page |
 |---|---|---|
 | `Accounts` | Finds the maker and the taker from their accounts, and checks the accounts | [Accounts](accounts.md) |
-| `TransferLegs` | Builds the two transfer legs of an exchange, and groups them by admin | Not written yet |
+| `TransferLegs` | Builds the two transfer legs of an exchange, and groups them by admin | [TransferLegs](transfer-legs.md) |
 | `Allocations` | Describes, fetches, withdraws and cancels allocations | Not written yet |
 | `Transfers` | Sends a transfer leg by transfer | Not written yet |
 | `Settlement` | Settles transfer legs by allocation | Not written yet |
 
 Their full names start with `Cap.Exchange.Utils.Common.`.
 
-## How the helpers work together
-
-A maker offers 10 bonds for 80 USD, and both parties lock what they send:
-
-1. **The parties allocate.** `Allocations` describes the allocations that the wallet of each party creates.
-2. **The maker creates the offer.** `Accounts` gives the template its signatory, the maker, and its observer, the taker.
-3. **The taker accepts.** `Allocations` fetches the allocations of both parties. `Settlement` settles them, and uses `TransferLegs` to build the transfer legs from the terms.
-4. **If the offer ends without a trade,** `Allocations` cancels or withdraws the maker's allocations.
-
-If the taker sends by transfer instead, `Transfers` sends the USD in step 3, and `Settlement` settles only the bonds. [Settle an exchange](../deep-dives/settling-an-exchange.md) describes both ways.
-
 `cap-exchange-utils` defines no data types. Its functions use the types of `cap-exchange-v1`, the Token Standard and the standard library. The checks return `Unmet` of cap-core, a list of messages. The `-- |` comments in the code document each function, and [`NAMING.md`](../../../NAMING.md) explains the names.
+
+[Settle an exchange](../deep-dives/settling-an-exchange.md) shows how the helpers work together.
 
 ## cap-exchange-v1
 
@@ -53,7 +44,7 @@ Finds the maker and the taker from the owners of their accounts, so that a templ
 
 ### Cap.Exchange.Utils.Common.TransferLegs
 
-Builds the two transfer legs of an exchange from its `ExchangeId` (`mkMakerSendingTransferLeg`, `mkTakerSendingTransferLeg`). Groups the transfer legs of one or more exchanges by the admin of their instrument (`mkTransferLegBatches`). `mkMakerSendingTransferLegBatch` builds the batch of the transfer leg that the maker sends, for a choice where the taker sends its own by transfer. Every function is pure. A template uses it when it settles transfer legs one by one. `settleExchanges` calls it internally.
+Builds the two transfer legs of an exchange from its `ExchangeId`, and groups transfer legs by the admin of their instrument, one batch per admin. [TransferLegs](transfer-legs.md) describes each helper and the decisions.
 
 ### Cap.Exchange.Utils.Common.Allocations
 
@@ -61,7 +52,7 @@ Works with the allocations of a party.
 
 - **Fetch.** `fetchAllocations` fetches allocations with their views, for the settlement helpers.
 - **Specify.** The `mk…Specification` functions build the allocation specifications that a wallet creates allocations from. They build exact allocations for known transfer legs, open allocations for transfer legs not known yet, and open receipts. [Settle an exchange](../deep-dives/settling-an-exchange.md#exact-and-open-allocations) describes the two kinds.
-- **Allocate.** `allocateAndExpectCompleted` creates an allocation inside a choice that settles nothing, with the authority of the party that controls it. It aborts if the registry leaves the allocation pending.
+- **Allocate.** `allocateAndExpectCompleted` creates an allocation and aborts unless it is completed.
 - **End.** `expectWithdrawAllocations` withdraws a party's allocations. `expectCancelAllocations` cancels them as the executors, and aborts if one is for another settlement. `expectCancelNotSettledAllocations` cancels those that a settlement did not settle.
 
 A registry that needs several steps to create an allocation leaves it pending. So every allocation, receipts included, exists before the choice that settles it.

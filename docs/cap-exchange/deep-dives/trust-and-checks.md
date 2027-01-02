@@ -2,7 +2,7 @@
 
 # Trust and checks
 
-What cap-exchange checks, what it leaves to the token registries, and why a context states no admin
+What cap-exchange validates, what it leaves to the token registries, and why a context states no admin
 
 ## The problem
 
@@ -28,7 +28,7 @@ The contexts of several batches come as a `Map Admin SettleBatchContext`. The su
 
 **This relies on package vetting.** The factory makes these checks, so its code must be correct. The maker signs the offer, so the maker's participant must have vetted the package of every factory that the acceptance uses.
 
-## What cap-exchange checks
+## What cap-exchange validates
 
 Each of these checks covers something that the registry does not:
 
@@ -47,10 +47,6 @@ Each of these checks covers something that the registry does not:
 - **To the parties:** whether the terms are good. The helpers do not check amounts, for example. The registry decides which amounts it moves.
 - **To the taker's client:** the state of the offer before accepting, such as whether the maker's allocations exist and are committed.
 - **To the template:** anything specific to the workflow. For example, an auction ignores a bid with a wrong allocation, so that one bid does not abort the whole settlement.
-
-## Accounts with a provider
-
-A provider, such as a custodian, can have to approve the movements of an account. It can approve an allocation before the exchange settles. It cannot approve a transfer that the acceptance makes: the transfer stays pending, and the acceptance aborts. A taker with such an account locks what it sends by allocation instead.
 
 ## What you can rely on
 

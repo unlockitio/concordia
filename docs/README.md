@@ -62,6 +62,7 @@ A page that is not written yet has a placeholder, which says so.
 |  | [Architecture](cap-exchange/architecture.md) (not written yet) | How cap-exchange is built, and its design decisions |
 |  | [Modules](cap-exchange/modules/overview.md) | What each module is for, and how the helpers work together |
 |  | [Accounts](cap-exchange/modules/accounts.md) | How a template finds the parties of an exchange, and checks their accounts |
+|  | [TransferLegs](cap-exchange/modules/transfer-legs.md) | How a template builds the transfer legs of an exchange, and groups them by admin |
 |  | [Settlement in the Token Standard](cap-exchange/background/settlement.md) | How allocations and transfers move tokens, and what the registries return |
 |  | [Trust in token registries](cap-exchange/background/trust.md) | What a registry checks, and how a participant decides which registry code it runs |
 |  | [Settle an exchange](cap-exchange/deep-dives/settling-an-exchange.md) | How the acceptance of an offer settles both transfer legs, and why the maker allocates in advance |
